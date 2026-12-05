@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Real checked source and admitted-package body controls.
+
+use super::*;
+use crate::spine::{self, ComposedUnit};
+use filament_eval::FamilyOutcome;
+use filament_exact::{FieldValue, Integer, ObjectId, Outcome, ScalarLimits, UniverseId};
+use filament_semantic_value::catalog::UndefinedCoded;
+use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_eval::simulation::model::PackageModelInput;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::intake::package_input;
+use ix_trace_rs::trace;
+
+const READ_HELPER: &str = "function read using v(x: Config::ConfigVersion): Integer pure { let held = x in convert<Integer>(held.versionNumber) }";
+
+fn fixture(
+    body: &str,
+    helpers: &str,
+) -> (ComposedUnit, fsl_semantics::model::intake::PackageInput) {
+    let packages =
+        package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+            .expect("the real ConfigVersion domain admits");
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         model Config = \"example/config-version\";\n\
+         {helpers}\n\
+         hyper Reads using inf over behaviours (v: Config::ConfigVersion) \
+         forall trace a of Config forall trace b of Config {{ always holds({body}) }}\n"
+    );
+    let unit = spine::compose(
+        crate::SourceIdentity::new("checker-body", "hyper-cursors"),
+        "hyper-cursors.native",
+        source.as_bytes(),
+        &packages,
+        &spine::DependencyInput::default(),
+        spine::SpineLimits::default(),
+    )
+    .expect("the actual model hyper clause checks and emits");
+    (unit, packages)
+}
+
+fn limits() -> ScalarLimits {
+    ScalarLimits {
+        integer_bits: 4096,
+        decimal_digits: 1000,
+        scale_expansion: 1000,
+        text_input_bytes: 1000,
+        text_scalars: 1000,
+        normalized_scalars: 1000,
+        unit_edges: 100,
+        value_occurrences: 10000,
+        work_units: 10000,
+        result_units: 10000,
+    }
+}
+
+fn clause(unit: &ComposedUnit) -> CheckedHyperClause {
+    unit.package.graph().hyper_clauses()[0].evaluator_view()
+}
+fn atom(clause: &CheckedHyperClause) -> FormulaNodeId {
+    let index = clause
+        .formula()
+        .nodes()
+        .iter()
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
+        .expect("the actual formula has an atom");
+    FormulaNodeId::from_arena_index(index)
+}
+fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReference {
+    let object_type = clause.parameters()[0].object().clone();
+    let key = unit
+        .package
+        .graph()
+        .object_type_key(object_type.clone())
+        .expect("the actual checked object type resolves");
+    let universe = fsl_semantics::model::key::object_type_node_key(&key)
+        .expect("the domain declaration has its structural universe key");
+    ObjectReference::new(
+        UniverseId::new(universe),
+        object_type,
+        ObjectId::new("v").expect("nonempty key"),
+    )
+}
+fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> ObjectEnvironment {
+    ObjectEnvironment::new(
+        ObjectClosure::new(
+            unit.package.graph().evaluator_scope().types(),
+            [(
+                key.clone(),
+                vec![(
+                    "versionNumber",
+                    FieldValue::Present(Value::Integer(Integer::from(version))),
+                )],
+            )],
+            &[],
+        )
+        .expect("the typed model object closure admits"),
+    )
+}
+fn bindings(clause: &CheckedHyperClause, reference: &ObjectReference) -> Vec<HyperSlot> {
+    clause
+        .atom_slots()
+        .iter()
+        .map(|_| HyperSlot::Bound(Value::Reference(reference.clone())))
+        .collect()
+}
+fn truth(evaluation: Evaluation, expected: bool) {
+    assert!(
+        matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) if value==expected)
+    );
+}
+
+#[test]
+#[trace("FR-487-AC-3", "FR-487-AC-9")]
+fn source_atom_reads_each_actual_component_with_one_shared_reference() {
+    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
+    let clause = clause(&unit);
+    let reference = reference(&unit, &clause);
+    let zero = environment(&unit, &reference, 0);
+    let one = environment(&unit, &reference, 1);
+    let cancel = Cancel::new();
+    let package = SubjectPackage::Source {
+        package: &unit.package,
+        read: None,
+    };
+    for (components, expected) in [([&zero, &zero], true), ([&zero, &one], false)] {
+        let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+        truth(
+            evaluate_hyper_atom(
+                &package,
+                &clause,
+                atom(&clause),
+                bindings(&clause, &reference),
+                &components,
+                None,
+                &mut meter,
+                &cancel,
+            )
+            .expect("the real source atom evaluates"),
+            expected,
+        );
+    }
+}
+
+#[test]
+#[trace("FR-487-AC-9", "FR-049-AC-6")]
+fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
+    let (unit, _) = fixture("read(v @ a) = 0", READ_HELPER);
+    let clause = clause(&unit);
+    let reference = reference(&unit, &clause);
+    let present = environment(&unit, &reference, 1);
+    let absent = ObjectEnvironment::default();
+    let slots = clause
+        .atom_slots()
+        .iter()
+        .map(|slot| {
+            if slot.trace() == 0 {
+                HyperSlot::Absent {
+                    key: reference.clone(),
+                    population: "config_history".to_owned(),
+                }
+            } else {
+                HyperSlot::Bound(Value::Reference(reference.clone()))
+            }
+        })
+        .collect();
+    let cancel = Cancel::new();
+    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let result = evaluate_hyper_atom(
+        &SubjectPackage::Source {
+            package: &unit.package,
+            read: None,
+        },
+        &clause,
+        atom(&clause),
+        slots,
+        &[&absent, &present],
+        None,
+        &mut meter,
+        &cancel,
+    )
+    .expect("absence is a typed evaluation result");
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome else {
+        panic!("the helper read must retain the absent-key result");
+    };
+    assert_eq!(
+        cause.undefined_record(),
+        StateModelUndefined::AbsentKey {
+            binding: "config_history".to_owned(),
+            key: render_identity(b"v"),
+        }
+        .undefined_record()
+    );
+    assert_eq!(
+        meter
+            .admitted_charges()
+            .iter()
+            .filter(|charge| charge.point == filament_exact::ChargePoint::FunctionCall)
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[trace("FR-487-AC-3", "FR-940-AC-16")]
+fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
+    let (unit, packages) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
+    let source_clause = clause(&unit);
+    let reference = reference(&unit, &source_clause);
+    let zero = environment(&unit, &reference, 0);
+    let one = environment(&unit, &reference, 1);
+    let read_limits = fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
+    let mut joins = read_limits.native_join_budget();
+    let evidence =
+        fsl_package::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
+            .expect("the actual selected domain supplies native admission evidence");
+    let admitted = fsl_package::admit_checked_package_with_catalog(
+        unit.emitted.bytes(),
+        &evidence,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        read_limits,
+        &mut joins,
+    )
+    .expect("the genuine emitted package admits");
+    let identities = unit
+        .emitted_unit
+        .emission()
+        .identity_rows(&admitted, &mut joins)
+        .expect("the actual emission identity rows join");
+    let equality = unit
+        .emitted_unit
+        .emission()
+        .equality_witness(&admitted, &mut joins)
+        .expect("the actual equality witness joins");
+    let bare = BarePackage::new(&admitted)
+        .with_canonical_bytes(unit.emitted.bytes())
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut joins,
+        )
+        .expect("the actual package supplies admit");
+    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
+        .expect("the original package model metadata admits");
+    let claim = source_clause
+        .occurrence()
+        .expect("the assembled source clause has its occurrence");
+    let rebuilt = input
+        .hyper_clause(claim, 10000)
+        .expect("the admitted clause rebuilds");
+    let cancel = Cancel::new();
+    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    truth(
+        evaluate_hyper_atom(
+            &SubjectPackage::Package(&input),
+            &rebuilt,
+            atom(&rebuilt),
+            bindings(&rebuilt, &reference),
+            &[&zero, &one],
+            None,
+            &mut meter,
+            &cancel,
+        )
+        .expect("the actual bytes-only atom evaluates"),
+        false,
+    );
+}
+
+#[test]
+#[trace("FR-487-AC-9")]
+fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_another() {
+    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
+    let clause = clause(&unit);
+    let named = reference(&unit, &clause);
+    let other = ObjectReference::new(
+        named.universe().clone(),
+        named.object_type().clone(),
+        ObjectId::new("w").expect("nonempty key"),
+    );
+    let reads = BTreeMap::new();
+    let (context, _) = Context::bind(
+        vec![
+            HyperSlot::Absent {
+                key: named,
+                population: "first".to_owned(),
+            },
+            HyperSlot::Absent {
+                key: ObjectReference::new(
+                    other.universe().clone(),
+                    other.object_type().clone(),
+                    ObjectId::new("x").expect("nonempty key"),
+                ),
+                population: "second".to_owned(),
+            },
+        ],
+        &[],
+        &reads,
+        None,
+    );
+    assert!(context.absent(&Value::Reference(other)).is_err());
+}
+
+#[test]
+#[trace("FR-487-AC-9")]
+fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_one() {
+    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
+    let clause = clause(&unit);
+    let reference = reference(&unit, &clause);
+    let zero = environment(&unit, &reference, 0);
+    let one = environment(&unit, &reference, 1);
+    let condition = clause
+        .condition(atom(&clause))
+        .expect("the actual atom resolves");
+    let node = condition.body().root();
+    let reads = BTreeMap::new();
+
+    let two = [&zero, &one];
+    let (context, _) = Context::bind(Vec::new(), &two, &reads, None);
+    assert!(
+        matches!(context.objects(node), Err(Halt::Fault(_))),
+        "a node that names no component must not read component 0 of two"
+    );
+    let reference_fault = context.reference(
+        node,
+        World::Source(unit.package.graph()),
+        reference.object_type(),
+        b"v",
+    );
+    assert!(matches!(reference_fault, Err(Halt::Fault(_))));
+
+    let one_only = [&one];
+    let (context, _) = Context::bind(Vec::new(), &one_only, &reads, None);
+    match context.objects(node) {
+        Ok(read) => assert!(std::ptr::eq(read, &one)),
+        Err(_) => panic!("one environment is the only component to read"),
+    }
+}

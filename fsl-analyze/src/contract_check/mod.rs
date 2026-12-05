@@ -24,7 +24,12 @@
 //!
 //! [`contract_item`] is the only constructor of the arm's work.
 
+mod derive;
 pub mod manifest;
+mod selection;
+pub use derive::ContractTarget;
+pub use fsl_replay::contract_check::ContractRefusal;
+pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
@@ -37,7 +42,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
     CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractForm, ContractSelection, ContractSimulationInput, ContractSubject, ContractTarget,
+    ContractForm, ContractSelection, ContractSimulationInput, ContractSubject,
     ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
@@ -85,34 +90,6 @@ pub enum ContractOutcome {
         /// The per-expansion candidate bound.
         max_candidates: u64,
     },
-}
-
-/// Why the arm settles without a check.
-#[derive(Debug)]
-pub enum ContractRefusal {
-    /// A native constructor stopped before producing a case or verdict.
-    Expansion(ExpansionStop),
-    /// The form or an element it reads lies outside what the arm decides.
-    Unsupported(ContractForm, ContractCheckUnsupported),
-    /// The item reads the populations of another model, which the record does
-    /// not carry (FSpec FR-485-AC-20): one cause whose models are the
-    /// context model's name, then each other model's.
-    CrossModelState(ContractForm, Vec<String>),
-    /// The subject's model system does not admit.
-    Admission,
-    /// A broken invariant.
-    Fault(InternalFault),
-}
-
-impl From<fsl_replay::contract_check::ContractCheckError> for ContractRefusal {
-    fn from(error: fsl_replay::contract_check::ContractCheckError) -> Self {
-        match error {
-            fsl_replay::contract_check::ContractCheckError::Expansion(stop) => {
-                Self::Expansion(stop)
-            }
-            fsl_replay::contract_check::ContractCheckError::Fault(fault) => Self::Fault(fault),
-        }
-    }
 }
 
 /// The abstract side of a simulation item: the package that holds the
@@ -173,6 +150,7 @@ fn case_budget(request: &ContractRequest<'_>) -> u64 {
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a check.
+#[implements("FSpec-FR-485-AC-2", "FSpec-FR-485-AC-3")]
 pub fn check_contract(
     request: ContractRequest<'_>,
     cancel: &Cancel,
@@ -181,7 +159,7 @@ pub fn check_contract(
     let meter = request.subject.meter;
     let max_candidates = request.subject.expansion.max_candidates;
     let budget = case_budget(&request);
-    if let Some(reason) = request.claim.refusal() {
+    if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));
     }
     let package = request_package(&request);
@@ -202,6 +180,7 @@ pub fn check_contract(
         )));
     }
     let (concrete, abstract_system) = open(&request, package, simulation)?;
+    let replay = replay_request(&request)?;
     let target = match if let Some(simulation) = simulation {
         simulation_target(
             request.claim.clone(),
@@ -233,7 +212,7 @@ pub fn check_contract(
         .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
     let initial = target
         .initial_cases()
-        .map_err(ContractRefusal::from)?
+        .map_err(ContractRefusal::Expansion)?
         .into_iter()
         .map(Ok);
     let declared = declared
@@ -278,10 +257,10 @@ pub fn check_contract(
             CaseVerdict::Stopped(stop) => return stopped(stop),
             CaseVerdict::Violated(counterexample) => {
                 return Ok(
-                    match target
-                        .replay(&counterexample)
-                        .map_err(ContractRefusal::from)?
-                    {
+                    match fsl_replay::contract_check::replay_contract_counterexample(
+                        &replay,
+                        &counterexample,
+                    )? {
                         Some(reproduced) => {
                             let wire = target.wire(reproduced.counterexample());
                             if let Err(fsl_replay::CounterexampleWireError::CrossModelState {
@@ -330,7 +309,7 @@ pub(crate) fn read_received(
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> Result<ReceivedContract, ContractRefusal> {
     let form = request.claim.form();
-    if let Some(reason) = request.claim.refusal() {
+    if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));
     }
     let package = request_package(&request);
@@ -342,6 +321,7 @@ pub(crate) fn read_received(
             .map(|simulation| simulation as &dyn ContractSimulationInput),
     };
     let (concrete, abstract_system) = open(&request, package, simulation)?;
+    let replay = replay_request(&request)?;
     let target = match if let Some(simulation) = simulation {
         simulation_target(
             request.claim.clone(),
@@ -368,9 +348,8 @@ pub(crate) fn read_received(
         Ok(target) => target,
         Err(reason) => return Err(ContractRefusal::Unsupported(form, reason)),
     };
-    let read = target
-        .read_document(received)
-        .map_err(ContractRefusal::from)?;
+    let read =
+        fsl_replay::contract_check::read_contract_counterexample_document(&replay, received)?;
     Ok(match read {
         fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
             let wire = target.wire(reproduced.counterexample());
@@ -482,7 +461,7 @@ fn open<'a>(
 ) -> Result<Systems<'a>, ContractRefusal> {
     if let Some(simulation) = simulation {
         let abstract_initial = simulation.abstract_initial().to_vec();
-        return fsl_replay::open_systems(
+        return crate::model_check::refinement_kernel::open_systems(
             simulation.refinement(),
             &request.subject,
             simulation.world(),
@@ -608,7 +587,7 @@ pub(crate) fn package_step_relation_item<'a>(
                     return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
                 }
             };
-            match selected.refusal() {
+            match refusal(&selected) {
                 Some(reason) => EngineReport::Contract(Box::new(ContractReport::Unsupported(
                     selected.form(),
                     reason,
@@ -841,7 +820,7 @@ fn simulation_target<'s, 'a>(
     concrete: &'s ModelSystem<'a>,
     abstract_system: Option<&'s ModelSystem<'a>>,
 ) -> Result<Result<ContractTarget<'s, 'a>, ContractCheckUnsupported>, InternalFault> {
-    if let Some(reason) = claim.refusal() {
+    if let Some(reason) = refusal(&claim) {
         return Ok(Err(reason));
     }
     if !matches!(&claim.target, ContractSubject::Simulation { .. }) {
@@ -859,11 +838,59 @@ fn simulation_target<'s, 'a>(
             "a-simulation-item-has-its-abstract-system",
         ));
     }
-    Ok(Ok(ContractTarget {
-        claim,
-        package: None,
-        simulation: Some(simulation),
-        concrete,
-        abstract_system,
-    }))
+    Ok(Ok(ContractTarget(
+        fsl_replay::contract_check::ContractTargetData {
+            claim,
+            package: None,
+            simulation: Some(simulation),
+            concrete,
+            abstract_system,
+        },
+    )))
+}
+
+#[implements("FR-940-AC-55")]
+pub(crate) fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
+    if claim.bound {
+        return Some(ContractCheckUnsupported::NoImplementationEngine);
+    }
+    match claim.target {
+        ContractSubject::Frame | ContractSubject::NotStepSimulable => {
+            Some(ContractCheckUnsupported::NoContractLevelReading)
+        }
+        _ => None,
+    }
+}
+
+/// Carry the original package identity and native bindings to replay.
+#[implements("FR-1051-AC-4")]
+fn replay_request<'a>(
+    request: &ContractRequest<'a>,
+) -> Result<fsl_replay::contract_check::ContractReplayRequest<'a>, ContractRefusal> {
+    let mut subject =
+        fsl_replay::checked_subject(&request.subject, Vec::new()).ok_or_else(|| {
+            ContractRefusal::Fault(InternalFault::new(
+                "contract-check",
+                "source-package-input-is-admitted",
+            ))
+        })?;
+    if let Some(package) = request_package(request) {
+        subject.package = fsl_replay::SubjectPackage::Source {
+            package,
+            read: None,
+        };
+    }
+    let abstract_initial = match request.input.as_ref() {
+        Some(ContractInput::Simulation(simulation)) => simulation.abstract_initial().to_vec(),
+        _ => request
+            .abstract_subject
+            .as_ref()
+            .map(|subject| subject.initial.clone())
+            .unwrap_or_default(),
+    };
+    Ok(fsl_replay::contract_check::ContractReplayRequest {
+        subject,
+        claim: request.claim.claim.clone(),
+        abstract_initial,
+    })
 }

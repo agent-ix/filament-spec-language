@@ -68,8 +68,9 @@ fn settled(
                 clause_node.clone(),
                 occurrence.clone(),
             ),
-            &letters,
+            None,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     };
     let record = settle_model_check(
@@ -194,7 +195,7 @@ fn an_operation_the_loop_takes_in_part_is_named_each_with_the_identity_it_leaves
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");
     };
-    let hints = hints_of(&fixture, counterexample, is_three);
+    let hints = hints_of(&fixture, counterexample);
     assert_eq!(hints.len(), 1, "{hints:?}");
     let hint = &hints[0];
     assert_eq!(hint.suggested.kind(), FairnessKind::Strong);
@@ -219,7 +220,7 @@ fn an_operation_the_loop_takes_in_part_is_named_each_with_the_identity_it_leaves
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");
     };
-    let hints = hints_of(&free, counterexample, is_three);
+    let hints = hints_of(&free, counterexample);
     let whole: Vec<_> = hints
         .iter()
         .filter(|hint| hint.suggested.granularity() == FairnessGranularity::Whole)
@@ -248,7 +249,7 @@ fn a_stutter_loop_a_bounded_prefix_and_a_deadlock_carry_no_hint() {
         .lasso
         .as_ref()
         .is_some_and(|lasso| lasso.terminal_stutter));
-    assert!(hints_of(&stutter, counterexample, is_zero).is_empty());
+    assert!(hints_of(&stutter, counterexample).is_empty());
 
     let bounded = bounded_fixture("eventually[0,1] holds(c.value = 3)");
     let outcome = bounded.decide(is_three).expect("checked");
@@ -257,12 +258,12 @@ fn a_stutter_loop_a_bounded_prefix_and_a_deadlock_carry_no_hint() {
     };
     assert!(counterexample.lasso.is_none());
     assert_eq!(counterexample.prefix.len(), 1);
-    assert!(hints_of(&bounded, counterexample, is_three).is_empty());
+    assert!(hints_of(&bounded, counterexample).is_empty());
 
     let case = model_settle_support::case(CONTRACT, &[0]);
     let deadlock = model_settle_support::counterexample(&case);
     assert_eq!(deadlock.kind, CounterexampleKind::Deadlock);
-    let replayed = model_settle_support::replay(&case, deadlock).expect("replays");
+    let replayed = model_settle_support::replay(&case, deadlock, &Cancel::new()).expect("replays");
     assert!(matches!(
         replayed.settlement,
         ModelTraceSettlement::Reproduced { .. }
@@ -290,7 +291,7 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
         counterexample.lasso.as_ref().map(|lasso| lasso.entry),
         Some(0)
     );
-    let hints = hints_of(&fixture, counterexample, is_one);
+    let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, &outcome, is_one);
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(
@@ -321,7 +322,7 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
         terminal_stutter: false,
         terminal_stutter_delay: None,
     });
-    let hints = hints_of(&fixture, &stemmed, is_one);
+    let hints = hints_of(&fixture, &stemmed);
     assert_eq!(hints.len(), 1, "{hints:?}");
     assert_eq!(hints[0].first_enabled_position, 0);
 }
@@ -342,7 +343,7 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
         panic!("expected a violation, got {outcome:?}");
     };
     assert_eq!(fixture.values(counterexample, "c"), [0, 2, 0]);
-    let hints = hints_of(&fixture, counterexample, is_one);
+    let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, &outcome, is_one);
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(
@@ -478,7 +479,7 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
 
     let (each, payload) =
         crate::strong_fairness::mutex_lasso_for(crate::strong_fairness::STRONG_EACH);
-    let refused = crate::lasso_replay::replay_with(&each, payload.clone(), is_one);
+    let refused = crate::lasso_replay::replay_with(&each, payload.clone());
     assert!(
         matches!(refused, Err(fsl_replay::ReplayRefusal::UnfairLasso { .. })),
         "{refused:?}"
@@ -510,7 +511,7 @@ fn hints_come_in_the_models_operation_order() {
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");
     };
-    let names: Vec<_> = hints_of(&free, counterexample, is_three)
+    let names: Vec<_> = hints_of(&free, counterexample)
         .iter()
         .map(|hint| hint.suggested.operation().name().to_owned())
         .collect();

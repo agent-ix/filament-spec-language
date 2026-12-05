@@ -73,11 +73,16 @@ impl MeasureProductKey<'_, '_> {
         value: &Integer,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
-        let mut budget = self.budget.borrow_mut();
-        budget
-            .integer(value)
-            .map_err(|_| Error::ReservationDenied { requested: 0 })?;
-        fsl_foundation::scalar_wire::integer(value, self.max_bytes, Some(&mut **budget), writer)
+        // The streaming writer reserves through the same budget as it emits, so the
+        // borrow ends before the first byte is written.
+        let text = {
+            let mut budget = self.budget.borrow_mut();
+            budget
+                .integer(value)
+                .map_err(|_| Error::ReservationDenied { requested: 0 })?;
+            fsl_foundation::scalar_wire::integer_text(value, self.max_bytes, Some(&mut **budget))?
+        };
+        writer.string(&text)
     }
     fn rational<S: Sink + ?Sized>(
         &self,

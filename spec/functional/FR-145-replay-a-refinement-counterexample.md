@@ -42,6 +42,16 @@ trace, and reruns `check_step` (FR-141) at the failing position, or for a
 lasso checks it fair under `F_C` and evaluates the violated `F_A`
 constraint over its loop. Replay needs no model checker.
 
+The existing checked-package replay entries SHALL resolve the refinement
+from the retained checked package's native claim-and-subject record and
+open their own concrete and abstract systems. The checked owner and its
+admitted dependency closure determine the abstract declaration; a caller's
+opened system or mapping evaluator SHALL NOT determine either subject's
+meaning (FR-1051). These entries SHALL retain the original replay ceilings
+and, when supplied, the original item's cumulative retained-byte allowance.
+This checked-package path does not replace the byte-provision arm's
+recompilation and identity checks.
+
 ## Use case
 
 A verification operator, or an auditor with only the source and the
@@ -68,6 +78,9 @@ count.
   `relation-undetermined`. It is not an FSpec `TemporalCounterexample` and
   has no `RefinementFailure` member.
 
+- The original caller's borrowed `Cancel`, retained by the native refinement
+  replay request and forwarded unchanged by automatic readmission.
+
 ## Outputs
 
 - An FR-072 replay result on the `ModelTrace` arm whose arm result names
@@ -77,6 +90,15 @@ count.
   `ReplayRefusal` with no partial result.
 
 ## Behavior
+
+- Replay SHALL poll the original cancellation handle before subject admission,
+  during replay and timed endpoint/component traversal, and before returning
+  evidence. It SHALL preserve an already observed first cause without polling
+  again. Requested or deadline cancellation returns the existing typed
+  `ReplayRefusal::Cancelled` and no mapped trace, reproduced witness or partial
+  result. A stop returned by the handoff carries the cause of the original
+  handle and the first denial of the original budgets. Existing non-cancellation refusals keep their
+  order.
 
 - The executor SHALL recompile and check the concrete package by FR-098's
   rules and the abstract subject's package with it (the same package, or
@@ -152,8 +174,9 @@ count.
 | FR-145-AC-5 | FR-142-AC-8's counterexample replays to `reproduced-with-evaluated-witness`; the same payload with its cause changed to `precondition-false` settles `inconclusive`, `ReplayParity`. | Test (TC-554) |
 | FR-145-AC-6 | Replaying a hand-built payload (a recorded `AbstractStepRejected` over `HeavyEnq`'s `put(1)` step, since `HeavyEnq` under B produces no counterexample) under the meter B settles V-7: execution `resource-incomplete`, `Incomplete(LimitReached{EvaluationMeter, B, setting})`, never `inconclusive`/`ReplayParity`. | Test (TC-550) |
 | FR-145-AC-7 | FR-148's strengthened-assumption paired lasso reproduces `ProtocolAssumptionNotEstablished{reason: strengthened}` only when both paths close in the paired product, every specification assumption holds and the named implementation assumption fails; replay keeps the item inconclusive. A `relation-undetermined` result with no violating paired lasso reproduces only when the exact identities, finite paired prefixes and `ContractUndetermined` fairness-predicate locus agree. A changed identity, path, reason or locus settles `inconclusive`, `ReplayParity`. | Test (TC-553) |
-
 | FR-145-AC-8 | A replayed `Undefined` result reproduces only when its recorded position, row, locus and cause all equal the evaluator's first matching undefined result; changing any one of those fields settles `inconclusive` with `ReplayParity`. | Test |
+| FR-145-AC-9 | Ordinary, timed and free-delay refinement requests borrow the original caller Cancel. Pre-cancellation and cancellation during replay or endpoint components preserve Requested/Deadline as the typed replay refusal with no mapped evidence; automatic readmission uses the invocation handle. The corresponding uncancelled honest and forged witnesses retain their previous results. | Test |
+
 ## Dependencies
 
 - ADR-020 §6 RC-1 to RC-3; ADR-018 §5 CX-3; ADR-015; ADR-027 PX-1 and

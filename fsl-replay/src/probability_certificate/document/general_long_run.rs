@@ -1446,6 +1446,52 @@ mod tests {
         ));
     }
 
+    #[trace("FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn general_reset_non_reset_choices_retain_post_state_and_ordinary_support() {
+        use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
+        let cancel = Cancel::new();
+        let original = key(&GeneralLongRunControl::Ready { held: false })
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        for action in [
+            ProductAction::PostState(original.clone()),
+            ProductAction::UnitDelay,
+            ProductAction::IdleDelay,
+            ProductAction::TerminalStutter,
+        ] {
+            let mut document = envelope_document(
+                LongRunOptimization::Minimum,
+                ProbabilityLimitReading::Liminf,
+            );
+            document.certificate.components.clear();
+            document.certificate.predicate_states.clear();
+            document.certificate.values[0].state = original.clone();
+            document.ranking = vec![(original.clone(), 1)];
+            document.policy = vec![LongRunPolicyRow {
+                state: original.clone(),
+                choice: LongRunPolicyChoice::Deterministic(action),
+            }];
+            let bytes = write_general_long_run_reset_probability_certificate(
+                &document,
+                1,
+                limits(),
+                &cancel,
+            )
+            .unwrap();
+            assert_eq!(
+                read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &cancel)
+                    .unwrap(),
+                document
+            );
+        }
+    }
+
     #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13")]
     #[test]
     fn general_envelope_round_trips_all_five_optimizations_and_directional_readings() {

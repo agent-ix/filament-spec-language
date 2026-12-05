@@ -133,7 +133,12 @@ impl QualifiedBoundedMonitor {
         if context.profile != TemporalProfile::EventPositionFalseExtension {
             return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
         }
-        let automaton = translate_body(formula, context.profile, max_states)?;
+        let automaton = translate_body(
+            formula,
+            context.profile,
+            max_states,
+            filament_exact::Meter::new(super::UNMETERED),
+        )?;
         Ok(Self {
             translation,
             monitor: Monitor::bad_prefix(automaton, max_states)?,

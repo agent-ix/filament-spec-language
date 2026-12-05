@@ -463,10 +463,14 @@ impl Fixture {
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let clause = &self.clauses[index];
         let evaluator_clause = clause.evaluator_view();
-        let nodes = translate(&evaluator_clause, 1 << 20)
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let nodes = translate(
+            &evaluator_clause,
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         assert_eq!(nodes.len(), atoms.len(), "one predicate per `holds` atom");
         let system = self.system();
         let node = &self.package.graph().temporal_clauses()[index];
@@ -571,24 +575,12 @@ impl Fixture {
     }
 
     /// FR-128: replay `payload`, a counterexample of clause `clause` (`None`:
-    /// of the deadlock-freedom item), its atoms read by `atoms`.
+    /// of the deadlock-freedom item), with checker-owned atom readings.
     pub(crate) fn replay(
         &self,
         clause: Option<usize>,
-        atoms: Vec<Atom>,
         payload: TemporalCounterexample,
     ) -> ModelTraceSettlement {
-        let (letters, _) = match clause {
-            Some(index) => self.letters(index, atoms),
-            None => (
-                Letters {
-                    nodes: Vec::new(),
-                    atoms: Vec::new(),
-                    reads: Vec::new(),
-                },
-                Vec::new(),
-            ),
-        };
         replay_unit(
             &ReplayUnit {
                 checked: &self.package,
@@ -610,7 +602,6 @@ impl Fixture {
             },
             payload,
             clause.map(|index| clause_identity(&self.package, index)),
-            &letters,
         )
     }
 }

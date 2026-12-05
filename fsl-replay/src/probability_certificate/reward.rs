@@ -155,6 +155,7 @@ pub(super) fn objective(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 #[implements("FR-201-AC-68")]
+#[implements("FR-201-AC-91", "FSpec-FR-412-AC-45")]
 pub(super) fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -327,9 +328,6 @@ pub(super) fn enumerate(
         )
     };
     if profile != RewardProfile::Acyclic {
-        if profile == RewardProfile::CyclicDtmc && workload.is_none() {
-            return Err(ProbabilityDocumentError::Unsupported);
-        }
         // Original model admission does not evaluate the query predicate or
         // accumulated costs. Its full exploration remains caller-controlled.
         control.phase(RewardProbabilityPhase::Original)?;

@@ -412,22 +412,37 @@ fn materialize_inner(
     } else if measured {
         let mut scope = measure_scope.borrow_mut();
         let (meter, storage) = &mut *scope;
-        let kind = match claim.form {
-            ProbForm::Quantile { .. } => fsl_replay::MeasurePayoffKind::Satisfied,
-            ProbForm::MeanOfFraction { .. } => fsl_replay::MeasurePayoffKind::Fraction,
-            _ => fsl_replay::MeasurePayoffKind::Event,
-        };
-        let (control, sums) = kind
-            .initial_control(
-                system,
-                claim,
-                false,
-                document_limits,
-                cancel,
-                meter,
-                storage,
-            )
-            .map_err(ProbabilityWitnessError::from)?;
+        let plan_error = plan_fault_error;
+        let (mut plan, predicates) = crate::exact_probabilistic::plan::Plan::of(
+            claim,
+            limits.model.max_automaton_states,
+            work.meter().with_cancel(cancel.clone()),
+        )
+        .map_err(plan_error)?;
+        let inputs = predicates
+            .iter()
+            .map(|(_, predicate)| (*predicate, reference))
+            .collect::<Vec<_>>();
+        let truths = system
+            .state_predicates_with_cancel(initial, &inputs, cancel)
+            .map_err(|error| {
+                ProbabilityWitnessError::Build(Box::new(
+                    fsl_replay::ExactProbBuildIssue::Expansion(error),
+                ))
+            })?
+            .into_iter()
+            .map(|reading| match reading {
+                PredicateReading::True => Ok(true),
+                PredicateReading::False => Ok(false),
+                PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(
+                    Box::new(fsl_replay::ExactProbBuildIssue::Predicate(outcome)),
+                )),
+                PredicateReading::Undefined { cause, .. } => Err(ProbabilityWitnessError::from(
+                    fsl_replay::ProbabilityDocumentError::UndefinedPredicate(cause),
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (control, sums) = plan.start(&truths, meter).map_err(plan_error)?;
         measure_source = Some((
             control.ok_or(ProbabilityWitnessError::Refused)?,
             sums.clone().ok_or(ProbabilityWitnessError::Refused)?,
@@ -1121,5 +1136,65 @@ mod receipt_tests {
             Err(ProbabilityWitnessError::Refused)
         ));
         assert_eq!(scheduler.get(&key), Some(&first));
+    }
+
+    /// QSL-4271 FND-001: a plan translation stopped by cancellation or by the work
+    /// limit settles as that stop, not as a refused witness. No owning AC:
+    /// FR-203-AC-33 states the replay outcome, this asserts only the mapping.
+    #[test]
+    fn a_plan_translation_stopped_by_cancel_or_work_is_not_a_refused_witness() {
+        use crate::exact_probabilistic::plan::PlanFault;
+        use fsl_eval::automaton::AutomatonError;
+        let cancelled = plan_fault_error(PlanFault::Automaton(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested,
+        )));
+        assert!(matches!(
+            cancelled,
+            ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ));
+        let work = plan_fault_error(PlanFault::Automaton(AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 7,
+        }));
+        assert!(matches!(
+            work,
+            ProbabilityWitnessError::Limit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits
+                },
+                value: 7
+            }
+        ));
+    }
+}
+
+/// The witness error of a plan fault.
+fn plan_fault_error(error: crate::exact_probabilistic::plan::PlanFault) -> ProbabilityWitnessError {
+    use crate::exact_probabilistic::plan::PlanFault;
+    match error {
+        PlanFault::Measure(error) => {
+            ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::from(error))
+        }
+        PlanFault::Broken(invariant) => {
+            ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::from(
+                fsl_eval::probabilistic::MeasureError::Broken(invariant),
+            ))
+        }
+        PlanFault::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(cause)) => {
+            ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        }
+        PlanFault::Automaton(fsl_eval::automaton::AutomatonError::Work { limit_kind, limit }) => {
+            ProbabilityWitnessError::Limit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                value: limit,
+            }
+        }
+        PlanFault::Automaton(_) | PlanFault::TimedFormShape { .. } => {
+            ProbabilityWitnessError::Refused
+        }
     }
 }

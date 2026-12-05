@@ -222,7 +222,6 @@ impl World {
     fn settle(
         &self,
         item: ModelCheckItem<'_>,
-        letters: &dyn ModelLetters,
         outcome: &ModelCheckOutcome<ProtocolTransition>,
         max_live_instances: Option<u64>,
     ) -> ModelCheckRecord<ProtocolTransition> {
@@ -240,7 +239,7 @@ impl World {
             )
             .expect("the protocol item names its package"),
             &Cancel::new(),
-            |payload| self.replay(payload.clone(), letters, max_live_instances),
+            |payload| self.replay(payload.clone(), max_live_instances),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -329,7 +328,7 @@ impl World {
                         max_live_instances: None,
                     },
                     &envelope_at(payload.clone(), node, occurrence),
-                    &crate::counter::Letters { atom: |_| None },
+                    None,
                     ReplayLimits::default(),
                 )
             },
@@ -341,7 +340,6 @@ impl World {
     fn replay(
         &self,
         payload: TemporalCounterexample<ProtocolTransition>,
-        letters: &dyn ModelLetters,
         max_live_instances: Option<u64>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let unit =
@@ -378,7 +376,7 @@ impl World {
                 max_live_instances,
             },
             &envelope_at(payload, clause_node, occurrence),
-            letters,
+            None,
             ReplayLimits::default(),
         )
     }
@@ -1349,7 +1347,7 @@ fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three
         assert_eq!(used.value, bound);
         assert!(*states >= 1);
         assert_eq!(stats.instance_limited, *states);
-        let record = world.settle(item, &letters, &outcome, requested);
+        let record = world.settle(item, &outcome, requested);
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
@@ -1418,7 +1416,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = never.settle(item, &letters, &outcome, None);
+    let record = never.settle(item, &outcome, None);
     assert_eq!(record.label, ResultLabel::Proved);
     assert_eq!(
         record.instance_bound,
@@ -1447,7 +1445,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         .map(|step| step.transition.kind())
         .collect();
     assert_eq!(kinds, [StepKind::Activate, StepKind::Attempt]);
-    let record = always.settle(item, &letters, &outcome, Some(1));
+    let record = always.settle(item, &outcome, Some(1));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(
         record.instance_bound,
@@ -1484,7 +1482,7 @@ fn the_instance_bound_settles_before_the_horizon() {
         ),
         "{horizon:?}"
     );
-    let record = world.settle(item, &letters, &horizon, Some(1));
+    let record = world.settle(item, &horizon, Some(1));
     assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
@@ -1553,7 +1551,7 @@ fn liveness_over_on_each_settles_instance_bound_after_no_fair_lasso() {
         assert_eq!(used.value, bound);
         assert!(*states > 0);
         assert_eq!(stats.instance_limited, *states);
-        let record = world.settle(item, &letters, &outcome, Some(bound));
+        let record = world.settle(item, &outcome, Some(bound));
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
@@ -1605,7 +1603,7 @@ fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
     assert!(loop_kinds.contains(&StepKind::Attempt), "{loop_kinds:?}");
     assert!(loop_kinds.contains(&StepKind::Finish), "{loop_kinds:?}");
     assert!(stats.instance_limited > 0);
-    let record = world.settle(item, &letters, &outcome, Some(1));
+    let record = world.settle(item, &outcome, Some(1));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(
         record.instance_bound,
@@ -1707,7 +1705,7 @@ fn an_on_each_repeat_self_loop_is_fair_at_the_instance_bound() {
         StepKind::Attempt
     );
     assert!(stats.instance_limited > 0);
-    let record = world.settle(item, &letters, &outcome, Some(1));
+    let record = world.settle(item, &outcome, Some(1));
     assert_eq!(record.label, ResultLabel::Refuted);
 }
 
@@ -3027,4 +3025,127 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         "invalid_runtime_input/missing-name"
     );
     assert_eq!(refusal.position(), Some(0));
+}
+
+/// FR-217-AC-11: the FR-433 document of a native protocol deadlock refutation
+/// (roles `w`, no capacities), read as a wire and replayed over the checked
+/// item's own protocol subject, settles as the typed replay does; a step's
+/// post-state replaced and a step's transition replaced are each refused at
+/// their pointers.
+#[trace("FR-217-AC-11")]
+#[test]
+fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
+    let world = World::new(&stuck(), &["c"], &[0]);
+    let ModelCheckOutcome::Violated { counterexample, .. } = world.deadlock() else {
+        panic!("the stuck protocol must refute deadlock freedom");
+    };
+    let subject = world.subject();
+    let over = fsl_eval::simulation::protocol::over_reference(
+        subject.model.simulation.clone(),
+        "R",
+        &crate::fill::instance("c"),
+    )
+    .expect("the over reference resolves");
+    let (_, item) = protocol_anchor(&world.checked, "R");
+    let written = fsl_replay::protocol_temporal_wire(
+        &counterexample,
+        &fsl_replay::ProtocolWire {
+            protocol: "R".to_owned(),
+            over,
+            roles: subject
+                .roles
+                .iter()
+                .map(|binding| (binding.role.clone(), binding.model.clone()))
+                .collect(),
+            capacities: Vec::new(),
+            max_live_instances: None,
+        },
+        Some(&item),
+    )
+    .expect("the refutation is spelled");
+    let trace_subject = ProtocolTraceSubject {
+        model: ModelTraceSubject {
+            timed: None,
+            initial: world.initial.clone(),
+            universes: universe(&world.keys),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            stutter_closure: false,
+        },
+        protocol: "R".to_owned(),
+        over: instance("c"),
+        roles: subject.roles.clone(),
+        capacities: Vec::new(),
+        memory: subject.memory.clone(),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let limits = fsl_replay::CallerLimits::default();
+    let source = fsl_replay::CheckedItemSource {
+        package: &world.checked,
+        packages: &world.documents.packages,
+        snapshots: &world.documents.snapshots,
+        limits: &limits,
+    };
+    let replay_wire = |document: &Json| {
+        let read = fsl_replay::read_protocol_counterexample(document)
+            .expect("a well-shaped document reads");
+        fsl_replay::replay_protocol_wire(&source, &trace_subject, &read, &item)
+    };
+    let native = replay_wire(&written).expect("the native subject replays the wire");
+    assert!(
+        matches!(
+            native.settlement,
+            fsl_replay::ModelTraceSettlement::Reproduced { .. }
+        ),
+        "{:?}",
+        native.settlement
+    );
+
+    let refused = |document: Json, pointer: &str| match replay_wire(&document) {
+        Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
+            *refusal,
+            fsl_replay::ModelTraceRefusal::NativeWire {
+                pointer: pointer.to_owned()
+            }
+        ),
+        other => panic!("expected the native-wire refusal at {pointer}, got {other:?}"),
+    };
+    // Append to the first string leaf of a member that is not a `type` tag.
+    fn bump(value: &mut Json) -> bool {
+        match value {
+            Json::Array(items) => items.iter_mut().any(bump),
+            Json::Object(members) => members
+                .iter_mut()
+                .filter(|(name, _)| name.as_str() != "type")
+                .any(|(_, member)| bump(member)),
+            Json::String(text) => {
+                text.push('x');
+                true
+            }
+            Json::Null | Json::Number(_) | Json::Bool(_) => false,
+        }
+    }
+    let last = written["prefix"].as_array().expect("a prefix").len() - 1;
+    let mut post = written.clone();
+    {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let key = post["prefix"][last]["post_state"]["key"]
+            .as_str()
+            .expect("a key")
+            .to_owned();
+        let mut state: Json = serde_json::from_slice(&engine.decode(key).expect("base64url"))
+            .expect("a canonical key");
+        state["queues"]["entries"] = Json::from(vec![Json::from(0)]);
+        post["prefix"][last]["post_state"]["key"] = Json::from(
+            engine.encode(serde_json::to_vec(&state).expect("the key writes")),
+        );
+    }
+    refused(post, &format!("/prefix/{last}/post_state"));
+    let mut step = written.clone();
+    assert!(bump(&mut step["prefix"][last]["transition"]));
+    refused(step, &format!("/prefix/{last}/transition"));
 }

@@ -225,11 +225,15 @@ impl CandidateCount {
 }
 
 /// One object of the expanded state.
-pub(super) struct Row {
-    pub(super) population: DeclarationKey,
-    pub(super) key: String,
-    pub(super) reference: ObjectReference,
-    pub(super) type_key: DeclarationKey,
+pub struct Row {
+    /// The declared population supplying this object row.
+    pub population: DeclarationKey,
+    /// The object's declared key.
+    pub key: String,
+    /// Its admitted native model reference.
+    pub reference: ObjectReference,
+    /// The object's most-specific type declaration.
+    pub type_key: DeclarationKey,
 }
 
 impl Row {
@@ -550,7 +554,7 @@ pub(crate) struct Applied {
 /// shared native reference represented once even when several populations
 /// list that object.
 #[implements("FR-120-AC-2")]
-pub(super) fn rows_of(
+pub fn rows_of(
     system: &ModelSystem<'_>,
     state: &fsl_semantics::model::state::ModelState,
 ) -> Result<Vec<Row>, ExpansionStop> {

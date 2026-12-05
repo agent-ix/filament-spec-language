@@ -1621,6 +1621,8 @@ impl<'c> Mapping<'c> {
             | Production::GuaranteeInitial
             | Production::GuaranteeProgress
             | Production::GuaranteeEnvironment
+            | Production::InductionDeclaration
+            | Production::InductionMember
             | Production::CompositionDeclaration
             | Production::CompositionComponent
             | Production::CompositionGuarantee
@@ -2550,6 +2552,8 @@ impl<'c> Mapping<'c> {
             | Production::GuaranteeInitial
             | Production::GuaranteeProgress
             | Production::GuaranteeEnvironment
+            | Production::InductionDeclaration
+            | Production::InductionMember
             | Production::CompositionDeclaration
             | Production::CompositionComponent
             | Production::CompositionGuarantee

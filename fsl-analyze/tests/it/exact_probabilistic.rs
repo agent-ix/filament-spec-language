@@ -282,8 +282,16 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         .certificate_state
         .as_ref()
         .expect("the product key carries its independently checkable timed state");
+    // The key reads through the public typed item and carries one clock for each
+    // place of the timed subject (the check `digital_key_clocks` made, which now
+    // belongs to the checker; the placement by identity is covered in-crate).
+    let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
+        .expect("the pre-read key is a digital product key");
+    let system = world.system();
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
+        .expect("a timed subject");
     assert!(
-        fsl_replay::digital_key_clocks(&world.system(), claim, timed_key).is_some(),
+        !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),
         "the pre-read key carries the delayed clock valuation"
     );
 }
@@ -5327,7 +5335,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
         row["state"] = serde_json::json!(base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(serde_json::to_vec(&key).expect("canonical forged key")));
         sort_value_rows(&mut forged);
-        fsl_replay::reset_product_key_membership_checks();
+        fsl_replay::ProductKeyMembershipProbe::reset();
         let result = checked(&forged);
         assert!(
             matches!(
@@ -5342,7 +5350,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
             "{name} is not a member of the independently reconstructed formula product: {result:?}"
         );
         assert_eq!(
-            fsl_replay::product_key_membership_checks(),
+            fsl_replay::ProductKeyMembershipProbe::checks(),
             0,
             "{name} refuses before certificate membership"
         );

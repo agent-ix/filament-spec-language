@@ -39,6 +39,7 @@ mod extension_declaration;
 mod guarantee_declaration;
 mod hybrid_declaration;
 mod hyper_clause;
+mod induction_declaration;
 mod object_declaration;
 mod probabilistic;
 mod protocol_clause;
@@ -87,6 +88,9 @@ pub use guarantee_declaration::{
 pub use hyper_clause::{
     AlignSkipForm, ExecutionBindingForm, HyperBehavioursForm, HyperFiniteForm, ModelRelationForm,
     QuantifierForm, QuantifierKind, TraceDomainForm,
+};
+pub use induction_declaration::{
+    InductionDeclarationForm, InductionMemberForm, InductionMemberKind,
 };
 pub use protocol_control::{
     AwaitForm, ChannelForm, ChannelOrdering, FenceForm, JoinPolicy, LoopProofForm, Outstanding,

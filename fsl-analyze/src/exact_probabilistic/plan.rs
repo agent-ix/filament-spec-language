@@ -3,7 +3,7 @@
 //! monitor for a bounded event, the accumulator of a bounded measure, and no
 //! control at all for an unbounded form (FR-196 "Behavior").
 
-use filament_exact::{Identifier, Rational, Value};
+use filament_exact::{Identifier, Meter, Rational, Value};
 use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
@@ -40,7 +40,7 @@ impl From<AutomatonError> for PlanFault {
 
 /// The state predicates a claim reads at each model state, in the order
 /// their truths are kept.
-pub(super) type Reads<'c> = Vec<(UndefinedRead, &'c CheckedPredicate)>;
+pub(crate) type Reads<'c> = Vec<(UndefinedRead, &'c CheckedPredicate)>;
 
 fn reward_weight(
     weighting: Option<&Weighting>,
@@ -54,7 +54,7 @@ fn reward_weight(
 }
 
 /// How the claim's control advances.
-pub(super) enum Plan<'c> {
+pub(crate) enum Plan<'c> {
     /// A bounded event: FR-126's deterministic monitor, reading one letter
     /// per position.
     Formula(Box<Monitor<PropertyAutomaton>>),
@@ -70,9 +70,10 @@ impl<'c> Plan<'c> {
     /// # Errors
     ///
     /// The automaton's refusal when a bounded event does not translate.
-    pub(super) fn of(
+    pub(crate) fn of(
         claim: &'c CheckedProbabilisticClaim,
         max_automaton_states: u64,
+        meter: Meter,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
@@ -85,8 +86,12 @@ impl<'c> Plan<'c> {
                     .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
                 let evaluator_formula = formula.formula().evaluator_view();
                 let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
-                let automaton =
-                    translate_body(&evaluator_formula, evaluator_profile, max_automaton_states)?;
+                let automaton = translate_body(
+                    &evaluator_formula,
+                    evaluator_profile,
+                    max_automaton_states,
+                    meter,
+                )?;
                 let reads = automaton
                     .atoms()
                     .iter()
@@ -208,7 +213,7 @@ impl<'c> Plan<'c> {
 
     /// The control and amounts at an initial model state, whose predicates
     /// read `truths`.
-    pub(super) fn start(
+    pub(crate) fn start(
         &mut self,
         truths: &[bool],
         meter: &mut filament_exact::Meter,

@@ -174,9 +174,9 @@ fn on_both_routes(name: &str, body: &str, items: Value) -> (Run, Run) {
     (source, package)
 }
 
-/// FR-940-AC-70: the package hyper evaluator admits and replays the same
+/// FR-940-AC-72: the package hyper evaluator admits and replays the same
 /// reference-literal counterexample as checked-source analysis.
-#[trace("FR-487-AC-13", "FR-940-AC-70")]
+#[trace("FR-487-AC-13", "FR-940-AC-72")]
 #[test]
 fn a_package_hyper_reference_literal_matches_source_and_replays() {
     let ws = Workspace::new("package-hyper-reference-literal-parity");
@@ -220,7 +220,7 @@ fn a_package_hyper_reference_literal_matches_source_and_replays() {
 
 /// FR-940 package admission refuses a stale object literal before evaluating
 /// the hyper body or observing a trace tuple.
-#[trace("FR-487-AC-13", "FR-940-AC-70")]
+#[trace("FR-487-AC-13", "FR-940-AC-72")]
 #[test]
 fn a_package_hyper_reference_literal_outside_the_population_is_refused_before_observation() {
     let ws = Workspace::new("package-hyper-reference-literal-stale-binding");
@@ -511,14 +511,20 @@ fn check_universal_atoms_and_certificate<'a>(
         simulation,
         proof_bounds: Vec::new(),
     }];
-    let original = PackageHyperClosureRequest::new(
-        bare,
-        clause.assembled_occurrence().expect("occurrence"),
-        &subjects,
-        UNLIMITED,
-        10_000,
-    )
-    .expect("checker independently rebuilds package clause");
+    let original = PackageHyperClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native package subject")
+                })
+                .collect(),
+            claim: clause.assembled_occurrence().expect("occurrence").clone(),
+            position_limit: 10_000,
+        },
+        meter: UNLIMITED,
+    };
     let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
@@ -588,14 +594,23 @@ fn check_universal_atoms_and_certificate<'a>(
             // closure (its states are at most 3, the automaton of `Tight`
             // moves to acceptance at value 3), so the check rejects it
             // `SuccessorMissing`.
-            let forged_request = PackageHyperClosureRequest::new(
-                bare,
-                tight.assembled_occurrence().expect("occurrence"),
-                &subjects,
-                UNLIMITED,
-                10_000,
-            )
-            .expect("the checker rebuilds the tight package clause");
+            let forged_request = PackageHyperClosureRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: subjects
+                        .iter()
+                        .map(|subject| {
+                            fsl_replay::checked_subject(
+                                &subject.simulation,
+                                subject.proof_bounds.clone(),
+                            )
+                            .expect("native package subject")
+                        })
+                        .collect(),
+                    claim: tight.assembled_occurrence().expect("occurrence").clone(),
+                    position_limit: 10_000,
+                },
+                meter: UNLIMITED,
+            };
             let checked = check_package_hyper_closure(
                 &forged_request,
                 &certificate,

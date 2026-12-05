@@ -18,8 +18,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject, ProtocolSubjectData};
 use fsl_eval::simulation::model::{
     ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimulationRequest,
-    ModelSystem, PackageModelInput, PopulationUniverse,
+    ModelSystem, PackageModelInput, PopulationUniverse, ReferenceBudget,
 };
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
 use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
@@ -113,13 +114,33 @@ pub struct CheckedSubject<'a> {
     pub limits: SubjectRunLimits,
     /// The proof bounds the item is qualified by.
     pub proof_bounds: Vec<ProofBound>,
+    /// The original invocation's resource ledger, when one is in use.
+    /// It grants no declaration or evaluator authority.
+    pub reference_budget: Option<ReferenceBudget>,
+}
+
+/// The native checked owner and per-alias bindings of a hyper or relation item.
+/// The checker resolves semantic clause and alias facts from `claim`.
+#[derive(Clone)]
+pub struct CheckedProductSubject<'a> {
+    /// Original model inputs, one per alias in declaration order.
+    pub subjects: Vec<CheckedSubject<'a>>,
+    /// The authored occurrence within their common checked owner.
+    pub claim: OccurrenceKey,
+    /// Original bound for rebuilding admitted package temporal positions.
+    pub position_limit: u64,
 }
 
 impl<'a> CheckedSubject<'a> {
     /// FR-120's simulation request over the checker's own model input.
+    #[implements("FR-1051-AC-4", "FR-531-AC-69")]
     pub(crate) fn simulation(&self) -> ModelSimulationRequest<'a> {
+        let mut input = self.package.input();
+        if let Some((budget, identity)) = &self.reference_budget {
+            input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
+        }
         ModelSimulationRequest {
-            input: self.package.input(),
+            input,
             packages: self.binding.packages,
             normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
@@ -181,6 +202,15 @@ impl OwnClause<'_> {
         match self {
             Self::Source(node) => node.clause(),
             Self::Package { clause, .. } => clause,
+        }
+    }
+
+    /// The step identities the clause reads (FR-205-AC-17), which the
+    /// checker's protocol system keys its cycles by, as the search's does.
+    pub(crate) fn step_reads(&self, model: &ModelSystem<'_>) -> StepReads {
+        match self {
+            Self::Source(node) => StepReads::Source(node.step_reads()),
+            Self::Package { node, .. } => model.package_clause_step_reads(node),
         }
     }
 

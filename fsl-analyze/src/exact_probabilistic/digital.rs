@@ -1465,7 +1465,12 @@ impl<'c> Form<'c> {
                 ],
             }),
             ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } => {
-                let (plan, reads) = super::plan::Plan::of(claim, 1).map_err(|_| shape())?;
+                let (plan, reads) = super::plan::Plan::of(
+                    claim,
+                    1,
+                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                )
+                .map_err(|_| shape())?;
                 drop(plan);
                 Ok(Self::Labels(reads))
             }
@@ -4087,12 +4092,12 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// FR-196 "Delay" then "Read a position": the residual `source` of the
-    /// state a move leaves, its obligation clocks moved by `elapsed` grid
-    /// ticks with expiry (a drawn delay, whole base units; a region delay
-    /// arrives in `race_residual` from `residual::successor`), then read at each position of `letters`, in normal
-    /// form. `reached` takes the residual, and its model clocks are packed
-    /// with the obligation clocks: each fraction moved to its rank among
-    /// them, so that grid and key agree on every class.
+    /// state a move leaves, aged by the drawn delay `elapsed` (grid ticks, a
+    /// whole number of base units) with expiry, then read at each position of
+    /// `letters`, in normal form. A region delay arrives in `race_residual`
+    /// from `residual::successor`. `reached` takes the residual, and its model
+    /// clocks are packed with the obligation clocks: each fraction moved to
+    /// its rank among them, so that grid and key agree on every class.
     #[implements("FR-204-AC-21", "FR-196-AC-19")]
     fn residual_after(
         &self,
@@ -4102,22 +4107,18 @@ impl<'c> Builder<'_, '_, 'c> {
         elapsed: u64,
     ) -> Step<()> {
         let formula = self.formula()?;
-        let parts = self.subdivisions;
         let mut places = self.tick_places(&reached.clocks);
         let mut residual = match &self.race_residual {
             Some(delayed) => residual::normalize(&mut places, delayed.clone()),
-            None => residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
-                let ticks = obligation
-                    .place
-                    .integer
-                    .saturating_mul(parts)
-                    .saturating_add(u64::from(obligation.place.class))
-                    .saturating_add(elapsed);
-                residual::Place {
-                    integer: ticks / parts,
-                    class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
-                }
-            }),
+            None => {
+                let units = self.drawn_units(elapsed)?;
+                residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
+                    residual::Place {
+                        integer: obligation.place.integer.saturating_add(units),
+                        class: obligation.place.class,
+                    }
+                })
+            }
         };
         for truths in letters {
             let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
@@ -4127,6 +4128,16 @@ impl<'c> Builder<'_, '_, 'c> {
         self.admit_clocks(&residual)?;
         reached.residual = Some(residual);
         Ok(())
+    }
+
+    /// The whole base units of a drawn delay of `elapsed` grid ticks. A drawn
+    /// delay is a whole number of base units, so it keeps every fraction class
+    /// and every tie among the clocks.
+    fn drawn_units(&self, elapsed: u64) -> Step<u64> {
+        if elapsed % self.subdivisions != 0 {
+            return Err(fault("a-drawn-window-delay-is-whole-base-units").into());
+        }
+        Ok(elapsed / self.subdivisions)
     }
 
     /// FR-922: a window form's state holds its model clocks and its

@@ -153,7 +153,7 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
     assert_eq!(spelled["over_binding"]["type"], "reference");
     assert!(spelled["interval"].is_null());
     let replay = subject(&world, ClauseLimits::default())
-        .replay_counterexample(&counterexample)
+        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -201,7 +201,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     };
     assert_eq!(evaluation.site.position, 0);
     let replay = subject(&world, ClauseLimits::default())
-        .replay_counterexample(&counterexample)
+        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -478,7 +478,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         panic!("the same counterexample exists")
     };
     subject
-        .replay_counterexample(&counterexample)
+        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
         .expect("the operation-built multi-unit request replays the native candidate");
     let records = analyze_items(
         &Engines::fsl().expect("the engines register"),
@@ -497,7 +497,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .and_then(|model| model.counterexample.as_ref())
         .expect("a real counterexample");
     let replayed = subject
-        .replay_counterexample(counterexample)
+        .replay_counterexample(counterexample, &filament_exact::Cancel::new())
         .expect("the supplied sources replay");
     assert!(matches!(
         replayed.settlement,
@@ -528,7 +528,7 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     let mut outside = counterexample.clone();
     outside.initial_state = 1;
     assert!(subject(&world, ClauseLimits::default())
-        .replay_counterexample(&outside)
+        .replay_counterexample(&outside, &filament_exact::Cancel::new())
         .is_err());
 
     let node = &world.package.graph().temporal_clauses()[0];
@@ -544,7 +544,9 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
         ClauseLimits::default(),
     )
     .expect("construction does not compare the bytes");
-    assert!(wrong.replay_counterexample(&counterexample).is_err());
+    assert!(wrong
+        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
+        .is_err());
 }
 
 /// FR-850-AC-2, FR-940-AC-5 (QSL-2406 bytes-only replay): over the package
@@ -1215,7 +1217,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     let source = |selected: bool| {
         subject_with_native_budget(&world, ClauseLimits::default())
             .configured(temporal(selected))
-            .replay_counterexample(&payload)
+            .replay_counterexample(&payload, &filament_exact::Cancel::new())
     };
     let package = |selected: bool| {
         let mut replayed = None;
@@ -1232,7 +1234,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
                 )
                 .expect("the package holds the clause")
                 .configured(temporal(selected))
-                .replay_counterexample(&payload),
+                .replay_counterexample(&payload, &filament_exact::Cancel::new()),
             );
         });
         replayed.expect("the package route ran")
@@ -1358,7 +1360,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
                 "the read-back lasso reproduces"
             );
         };
-    reproduces(source_subject.replay_counterexample(&read));
+    reproduces(source_subject.replay_counterexample(&read, &filament_exact::Cancel::new()));
 
     over_package_route(&world, |input, bytes, supply| {
         let package = PackageClauseSubject::new(
@@ -1374,7 +1376,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
         .configured(temporal());
         // The read-back lasso replays over the package bytes before the package
         // item settles, so a mismatch names its stage.
-        reproduces(package.replay_counterexample(&read));
+        reproduces(package.replay_counterexample(&read, &filament_exact::Cancel::new()));
         let record = settle(package.item(RequestIndex::new(0)));
         // A package item that fails after its engine refuted names where: the
         // engine's value and the `over` reference its wire is spelled with.
@@ -1431,7 +1433,7 @@ fn replay_under_work(
         ClauseLimits::default(),
     )
     .expect("the package holds the clause")
-    .replay_counterexample(cx)
+    .replay_counterexample(cx, &filament_exact::Cancel::new())
 }
 
 /// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
@@ -1504,6 +1506,44 @@ fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
     );
 }
 
+/// Whether `value` ends with the call `name`..`)`, whose parentheses balance
+/// at the value's last character, so no adapter follows the call.
+fn ends_with_call(value: &str, name: &str) -> bool {
+    let Some(start) = value.find(name) else {
+        return false;
+    };
+    let mut depth = 0_usize;
+    for (offset, character) in value[start + name.len() - 1..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return start + name.len() - 1 + offset + 1 == value.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// FR-255-AC-57: the call matcher of the site lint refuses a call followed by
+/// an adapter that could empty the map.
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_stage_limits_site_lint_refuses_a_call_with_a_trailing_adapter() {
+    let name = ".replay_stage_limits_with_zone_certificate(";
+    assert!(ends_with_call(
+        "read.limits.replay_stage_limits_with_zone_certificate(c.is_some())",
+        name
+    ));
+    assert!(!ends_with_call(
+        "read.limits.replay_stage_limits_with_zone_certificate(c).into_iter().filter(|_| false).collect()",
+        name
+    ));
+}
+
 /// FR-255-AC-57 at every site that builds a replay request: each
 /// `stage_limits` member of a replay request in these files is built by
 /// `replay_stage_limits()` of the run's limits, never an empty or default
@@ -1517,18 +1557,168 @@ fn every_replay_request_site_carries_the_runs_stage_limits() {
     let mut sites = 0;
     for file in ["clause_item.rs", "state_graph_item.rs", "hyper_route.rs"] {
         let source = std::fs::read_to_string(root.join(file)).expect("the site source");
-        for line in source.lines() {
-            let line = line.trim();
-            let Some(value) = line.strip_prefix("stage_limits:") else {
+        let mut lines = source.lines();
+        while let Some(line) = lines.next() {
+            let Some(first) = line.trim().strip_prefix("stage_limits:") else {
                 continue;
             };
             sites += 1;
-            let value = value.trim().trim_end_matches(',');
+            // A formatted member may continue over several lines, up to the
+            // comma that ends it.
+            let mut value = first.trim().to_owned();
+            while !value.ends_with(',') {
+                let Some(next) = lines.next() else { break };
+                value.push_str(next.trim());
+            }
+            let value = value.trim_end_matches(',');
+            // The run's helper, or its zone-certificate form, which extends
+            // the same `replay_stage_limits()` map with the check bounds. The
+            // call must end the value: nothing may follow its closing paren.
             assert!(
-                value.ends_with(".replay_stage_limits()"),
+                value.ends_with(".replay_stage_limits()")
+                    || ends_with_call(value, ".replay_stage_limits_with_zone_certificate("),
                 "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
             );
         }
     }
     assert!(sites > 0, "the scan found no replay request site");
+}
+
+/// Both public caller routes retain the original requested/deadline cause;
+/// an honest witness still reproduces under the corresponding live handle.
+#[trace("FR-128-AC-20")]
+#[test]
+fn source_and_package_model_replay_preserve_the_original_cancellation() {
+    let world = world();
+    let record = run_with_native_budget(&world, ClauseLimits::default());
+    let payload = record
+        .model_check
+        .as_ref()
+        .and_then(|model| model.counterexample.as_ref())
+        .expect("the actual violated clause carries its native witness");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let source = subject_with_native_budget(&world, ClauseLimits::default());
+    assert!(matches!(
+        source
+            .replay_counterexample(payload, &Cancel::new())
+            .expect("the uncancelled source witness replays")
+            .settlement,
+        ModelTraceSettlement::Reproduced { .. }
+    ));
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        assert!(matches!(source.replay_counterexample(payload, &cancel),
+            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+        assert_eq!(cancel.tripped(), Some(cause));
+    }
+    over_package_route(&world, |input, bytes, supply| {
+        let package = fsl_analyze::analyze::PackageClauseSubject::new(
+            input,
+            bytes,
+            supply,
+            world.binding(&["c"]),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &key,
+            ClauseLimits::default(),
+        )
+        .expect("the admitted package owns the actual clause");
+        assert!(matches!(
+            package
+                .replay_counterexample(payload, &Cancel::new())
+                .expect("the uncancelled package witness replays")
+                .settlement,
+            ModelTraceSettlement::Reproduced { .. }
+        ));
+        for cause in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            assert!(matches!(package.replay_counterexample(payload, &cancel),
+                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    });
+}
+
+/// Cancellation precedes real producer emission and package-byte admission;
+/// live calls still return their original typed factory denials.
+#[trace("FR-128-AC-20")]
+#[test]
+fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
+    let world = world();
+    let record = run_with_native_budget(&world, ClauseLimits::default());
+    let payload = record
+        .model_check
+        .as_ref()
+        .and_then(|model| model.counterexample.as_ref())
+        .expect("a genuine model counterexample");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    let source_limits = AnalyzeLimits {
+        emit: fsl_package::EmitLimits::new(0),
+        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+    };
+    let source = ClauseSubject::new(
+        &fsl_analyze::analyze::RunInput::source(&world.package),
+        world.binding(&["c"]),
+        source_limits,
+        &world.provision,
+        &key,
+        ClauseLimits::default(),
+    )
+    .expect("the checked source owns the clause before replay emission");
+    assert!(matches!(
+        source.replay_counterexample(payload, &Cancel::new()),
+        Err(fsl_replay::ReplayRefusal::Fault(_))
+    ));
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        assert!(matches!(source.replay_counterexample(payload, &cancel),
+            Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+        assert_eq!(cancel.tripped(), Some(cause));
+    }
+    over_package_route(&world, |input, bytes, supply| {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.replay.input_bytes = 0;
+        let package = fsl_analyze::analyze::PackageClauseSubject::new(
+            input,
+            bytes,
+            supply,
+            world.binding(&["c"]),
+            limits,
+            &key,
+            ClauseLimits::default(),
+        )
+        .expect("the native package owns the clause before replay byte admission");
+        assert!(matches!(
+            package.replay_counterexample(payload, &Cancel::new()),
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::BoundExceeded(fsl_replay::BoundExceeded {
+                    bound: 0,
+                    ..
+                })
+            ))
+        ));
+        for cause in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            assert!(matches!(package.replay_counterexample(payload, &cancel),
+                Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    });
 }

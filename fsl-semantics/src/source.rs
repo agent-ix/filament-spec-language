@@ -8,6 +8,7 @@
 pub use crate::check::footprint;
 pub use crate::check::ir::CheckedBody;
 pub use crate::check::ir::{CheckedChildren, NodeChildIds};
+pub use crate::check::step_read::identity_equality_operand;
 pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{AbstractionKey, NodeId};
 pub use crate::check::{Activation, ClockOp, TemporalProfile};
@@ -20,14 +21,14 @@ pub use crate::check::{
     CheckedOutstanding, CheckedPlan, CheckedPredicateBody, CheckedProbabilisticModel,
     CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement, CheckedRow, CheckedScheduling,
     CheckedStateClause, CheckedStateGraphClaim, CheckedStatePredicate, CheckedTemporalClause,
-    CheckedTerminalMember, CheckedTerminalPredicate, CheckedTimedPredicate, ClockConstraint,
-    ClockId, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding, EnumBinding,
-    FormulaNode, FormulaNodeId, ModelTimeSource, Operator, PackageStateGraphForm, PlaceStep, Port,
-    PredicateRole, ProbForm, ProtocolNodeId, QuantifiedFamily, ReachTarget, ReadReward,
-    RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative, StateGraphForm,
-    StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode, TerminalKeys,
-    TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm, UnaryTemporal, Urgency,
-    VariantTypeDeclaration, Written,
+    CheckedTerminalMember, CheckedTerminalPredicate, CheckedTimedPredicate, ClauseStepReads,
+    ClockConstraint, ClockId, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
+    EnumBinding, FormulaNode, FormulaNodeId, ModelTimeBinding, ModelTimeSource, Operator,
+    PackageStateGraphForm, PlaceStep, Port, PredicateRole, ProbForm, ProtocolNodeId,
+    QuantifiedFamily, ReachTarget, ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef,
+    StateAlternative, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget,
+    TemporalClauseNode, TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm,
+    UnaryTemporal, Urgency, VariantTypeDeclaration, Written,
 };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};

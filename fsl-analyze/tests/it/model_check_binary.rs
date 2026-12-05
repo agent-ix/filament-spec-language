@@ -38,6 +38,7 @@ mod object_sets;
 mod package_forms;
 mod package_protocol_forms;
 mod prob_world;
+mod protocol_read_back;
 mod probabilistic_request_support;
 mod protocol_analysis_differential;
 mod protocol_analysis_vectors;
@@ -133,6 +134,7 @@ mod stack_safe_certificate_routes;
 )]
 mod stack_safe_support;
 mod stack_safe_zone_live;
+mod step_identity_reads;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;

@@ -39,7 +39,6 @@ impl ReferenceOutputError {
     /// The shared run boundary's existing code and cause for this refusal.
     #[implements("FR-531-AC-69")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
-        use crate::spine;
         if let Self::UseSource(cause) = self {
             return cause.catalog_code();
         }
@@ -67,12 +66,12 @@ impl ReferenceOutputError {
                 Some("invocation-ledger-unavailable"),
             ),
             Self::Catalog(cause) => (
-                spine::catalog_error_code(cause),
-                spine::catalog_error_cause(cause),
+                super::refusal::catalog_error_code(cause),
+                super::refusal::catalog_error_cause(cause),
             ),
             Self::Codec(cause) => (
-                spine::reference_error_code(cause),
-                spine::reference_error_cause(cause),
+                super::refusal::reference_error_code(cause),
+                super::refusal::reference_error_cause(cause),
             ),
             Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => (
                 fsl_foundation::Code::InvalidRuntimeInput,
@@ -89,7 +88,7 @@ impl ReferenceOutputError {
             Self::Catalog(_) | Self::BudgetUnavailable => "",
             Self::UseForm(_) => "/checked_term_data/use_locations",
             Self::UseSource(_) => "/checked_term_data/use_locations",
-            Self::Codec(cause) => crate::spine::reference_error_pointer(cause),
+            Self::Codec(cause) => super::refusal::reference_error_pointer(cause),
             Self::ZoneWire(crate::ZoneCertificateWireError::Shape(cause))
             | Self::TaskShape(cause) => &cause.pointer,
             Self::ZoneWire(_) | Self::TaskWire(_) => "",
@@ -103,7 +102,7 @@ impl ReferenceOutputError {
             Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable => {
                 None
             }
-            Self::Codec(cause) => crate::spine::reference_cancel_cause(cause),
+            Self::Codec(cause) => super::refusal::reference_cancel_cause(cause),
             Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
         }
     }

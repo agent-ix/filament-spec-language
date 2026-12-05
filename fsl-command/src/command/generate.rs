@@ -22,6 +22,10 @@ use serde_json::{json, Value};
 
 use super::RunLimits;
 
+#[cfg(test)]
+#[path = "../../../tests/support/refinement_cas.rs"]
+mod refinement_mapping_fixture;
+
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
@@ -1861,6 +1865,28 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         row_index,
                         field: "admitted package model input for refinement selection",
                     })?;
+                let identities = self.identity_rows.ok_or(
+                    GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "admitted identity rows for refinement selection",
+                    },
+                )?;
+                let package = package
+                    .with_supply(
+                        fsl_package::BareSupply {
+                            identities,
+                            equality: self.equality_rows,
+                        },
+                        budget,
+                    )
+                    .map_err(|failure| {
+                        GeneratePackageItemError::native_join(
+                            row_index,
+                            "refinement identity supply",
+                            failure,
+                            budget,
+                        )
+                    })?;
                 let view = package.refinement_with_fairness(&row.claim).map_err(|_| {
                     GeneratePackageItemError::RouteContextRefused {
                         row_index,
@@ -1882,7 +1908,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     })
                     .collect::<Vec<_>>();
                 let liveness = !view.ensure().is_empty();
-                fsl_replay::PackageRefinement::read(
+                fsl_analyze::read_package_refinement(
                     view,
                     &package,
                     input,
@@ -3757,6 +3783,159 @@ mod tests {
             ..Default::default()
         };
         assert!(!subject_is_model(&protocol));
+    }
+
+    #[test]
+    #[trace("FR-280-AC-12")]
+    fn generate_refinement_context_keeps_real_mapping_admission_and_typed_refusals() {
+        use super::refinement_mapping_fixture as fixture;
+        use fsl_package::AnalysisView;
+        let kind = fsl_semantics::check::Capability::TemporalSatisfaction;
+        for open in [false, true] {
+            let text = if open {
+                fixture::cas_refines_counter_add()
+            } else {
+                fixture::cas_refines_counter()
+            };
+            let variant = if open {
+                fixture::Variant::ADD
+            } else {
+                fixture::Variant::CAS
+            };
+            let world = fixture::World::with(variant, &text);
+            let emitted =
+                fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
+                    .unwrap();
+            let read = fsl_package::read_evaluation_emission(
+                world.package(),
+                &emitted,
+                fsl_semantics::library::LibraryName::new(emitted.package().name()).unwrap(),
+                world.package_provision(),
+                fsl_package::V2ReadLimits::fixture(),
+                fsl_package::EmitLimits::fixture(),
+                fsl_package::SourceWitnessSupplier::new(&emitted),
+            )
+            .unwrap();
+            let admitted = read.admitted();
+            let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+            let identities = emitted.identity_rows(admitted, &mut budget).unwrap();
+            let equality = emitted.equality_witness(admitted, &mut budget).unwrap();
+            let bare = fsl_package::BarePackage::new(admitted)
+                .with_supply(
+                    fsl_package::BareSupply {
+                        identities: &identities,
+                        equality: Some(&equality),
+                    },
+                    &mut budget,
+                )
+                .unwrap();
+            let input = fsl_eval::simulation::model::PackageModelInput::of(
+                &bare,
+                world.package_provision(),
+                fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            )
+            .unwrap();
+            let rows =
+                GeneratePackageRequirementRows::with_supply(admitted, &identities, Some(&equality));
+            let row_index = rows.row_index_for_claim("CasRefinesCounter", kind).unwrap();
+            let subject = fsl_analyze::analyze::document::SubjectSelection::default();
+            let unsupplied = GeneratePackageRequirementRows::new(admitted);
+            assert!(
+                matches!(unsupplied.candidate_context(row_index, &subject, Some(&input), None, &mut budget, 1_048_576),
+                Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
+                    field: "admitted identity rows for refinement selection" }) if at == row_index)
+            );
+            assert!(
+                matches!(rows.candidate_context(row_index, &subject, None, None, &mut budget, 1_048_576),
+                Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
+                    field: "admitted package model input for refinement selection" }) if at == row_index)
+            );
+            let result = rows.candidate_context(
+                row_index,
+                &subject,
+                Some(&input),
+                None,
+                &mut budget,
+                1_048_576,
+            );
+            if open {
+                assert!(
+                    matches!(result, Err(GeneratePackageItemError::RouteContextRefused { row_index: at,
+                    field: "refinement model mapping" }) if at == row_index)
+                );
+                let row = rows.rows().nth(row_index).unwrap().1;
+                let view = bare.refinement_with_fairness(&row.claim).unwrap();
+                assert!(
+                    fsl_analyze::read_package_refinement(
+                        view,
+                        &bare,
+                        &input,
+                        fsl_replay::OpenArgumentRows::Admit
+                    )
+                    .is_ok(),
+                    "the authored open mapping is otherwise admitted"
+                );
+                let view = bare.refinement_with_fairness(&row.claim).unwrap();
+                assert!(matches!(
+                    fsl_analyze::read_package_refinement(
+                        view,
+                        &bare,
+                        &input,
+                        fsl_replay::OpenArgumentRows::Refuse
+                    ),
+                    Err(fsl_replay::PackageRefinementRefusal::Unsupported(
+                        "open step arguments"
+                    ))
+                ));
+            } else {
+                let context = result.expect("the supplied producer mapping is admitted");
+                assert_eq!(context.requirements().kind(), kind);
+                assert!(context.requirements().model_subject());
+                assert!(matches!(
+                    context.requirements().property_form(),
+                    Some(
+                        filament_semantic_value::fairness::PropertyForm::Refinement {
+                            liveness: true
+                        }
+                    )
+                ));
+                let mut denied = filament_contract_model::NativeJoinBudget::new(7, 1_048_576);
+                denied
+                    .accounted_charge(
+                        filament_contract_model::NativeJoinChargeKind::Work,
+                        7,
+                        filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::AdapterRow(
+                                row_index,
+                            ),
+                            form: "generate-refinement-prefix",
+                        },
+                    )
+                    .unwrap();
+                let error = rows
+                    .candidate_context(
+                        row_index,
+                        &subject,
+                        Some(&input),
+                        None,
+                        &mut denied,
+                        1_048_576,
+                    )
+                    .err()
+                    .expect("the original native join allowance is exhausted");
+                assert!(
+                    matches!(error, GeneratePackageItemError::NativeJoin { row_index: at,
+                    field: "refinement identity supply", ref failure } if at == row_index && failure.limit().is_some()),
+                    "{error:?}"
+                );
+                assert_eq!(denied.work_limit(), 7);
+                assert_eq!(denied.consumed().work, 7);
+                assert_eq!(
+                    denied.first_unpaid().unwrap().kind,
+                    filament_contract_model::NativeJoinChargeKind::Work
+                );
+            }
+        }
     }
 
     #[test]

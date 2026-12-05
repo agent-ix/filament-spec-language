@@ -1248,6 +1248,9 @@ pub fn checked_subject<'a>(
         binding: subject_binding(simulation),
         limits: subject_run_limits(simulation),
         proof_bounds,
+        reference_budget: input
+            .reference_budget()
+            .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
     })
 }
 

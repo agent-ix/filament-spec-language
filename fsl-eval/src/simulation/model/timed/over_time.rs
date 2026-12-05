@@ -256,6 +256,11 @@ pub enum TimedTerminalClass {
     Quiescent(TerminalClass),
 }
 
+/// Whether `interval` ends at an instant it includes.
+fn upper_included(interval: &DelayInterval) -> bool {
+    interval.upper.as_ref().is_some_and(|(_, included)| *included)
+}
+
 impl TimedSystem<'_, '_> {
     /// Every enabled concrete transition with its exact delay window at
     /// `state` (FR-253, SD-2). Each guard part remains a separate interval,
@@ -386,6 +391,65 @@ impl TimedSystem<'_, '_> {
         Ok(TimedTerminalClass::Quiescent(
             self.system.terminal_class(&state.discrete, false)?,
         ))
+    }
+
+    /// Whether `state` is a time-lock, and if so whether its delay bound is
+    /// attained. `None` when a step is enabled at some admissible delay or the
+    /// state is quiescent. `Some(true)` when no step is enabled and time can
+    /// flow to the last admissible instant: a locked terminal. `Some(false)`
+    /// when no step is enabled and the bound is strict, so time only
+    /// approaches it: FR-204 "Time-locks" never makes such a boundary a
+    /// terminal state, whether or not the model has operations elsewhere.
+    /// Every site that classifies a physical lock reads this one rule.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::terminal_class`].
+    #[implements("FR-204-AC-44")]
+    pub fn time_lock_attained(&self, state: &TimedState) -> Result<Option<bool>, TimedStop> {
+        if !matches!(self.terminal_class(state)?, TimedTerminalClass::TimeLock) {
+            return Ok(None);
+        }
+        Ok(Some(upper_included(&self.admissible_delays(state)?)))
+    }
+
+    /// Whether the tightest upper bound that `constraints` set on clock
+    /// `place` is attained (a closed bound); `false` for a strict bound or no
+    /// upper bound. The rule of [`Self::time_lock_attained`] for a clock whose
+    /// value is not fixed.
+    #[implements("FR-204-AC-44")]
+    #[must_use]
+    pub fn upper_bound_attained(constraints: &[PlaceConstraint], place: usize) -> bool {
+        let tightest = constraints
+            .iter()
+            .filter(|constraint| constraint.place == place)
+            .fold(DelayInterval::all(), |interval, constraint| {
+                interval.meet(&DelayInterval::of(
+                    &zero(),
+                    constraint.op,
+                    &constraint.bound,
+                ))
+            });
+        upper_included(&tightest)
+    }
+
+    /// Whether every clock that `constraints` bound from above has its
+    /// tightest upper bound attained. A state with no step whose clocks are
+    /// all closed above can reach an attained end of time; one strict bound
+    /// on any clock only approaches it, so no lock is attained (FR-204-AC-44).
+    /// A clock with no upper bound is not constrained here.
+    #[implements("FR-204-AC-44")]
+    #[must_use]
+    pub fn upper_bounds_attained(constraints: &[PlaceConstraint]) -> bool {
+        constraints
+            .iter()
+            .filter(|constraint| {
+                matches!(
+                    constraint.op,
+                    ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+                )
+            })
+            .all(|constraint| Self::upper_bound_attained(constraints, constraint.place))
     }
 
     /// FR-124's `deadlocked` over time: `state` is terminal after every
@@ -1144,6 +1208,58 @@ fn same_place<A: SourceFunding>(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
+        PlaceConstraint::new(place, op, Rational::from_integer(Integer::from(value)))
+    }
+
+    /// FR-204 "Time-locks": the tightest upper bound decides whether time
+    /// attains its end; a looser closed bound never rescues a strict one.
+    #[trace("FR-204-AC-44")]
+    #[test]
+    fn the_tightest_upper_bound_decides_whether_it_is_attained() {
+        let strict = bound(0, ClockOp::Less, 3);
+        let closed = bound(0, ClockOp::LessOrEqual, 3);
+        let loose = bound(0, ClockOp::LessOrEqual, 5);
+        let other = bound(1, ClockOp::LessOrEqual, 1);
+        assert!(!TimedSystem::upper_bound_attained(&[strict.clone()], 0));
+        assert!(!TimedSystem::upper_bound_attained(&[strict.clone(), loose.clone()], 0));
+        assert!(!TimedSystem::upper_bound_attained(&[loose.clone(), strict.clone()], 0));
+        assert!(TimedSystem::upper_bound_attained(&[closed.clone()], 0));
+        assert!(TimedSystem::upper_bound_attained(&[loose.clone()], 0));
+        // The same instant bounded both ways stops time at the strict one.
+        assert!(!TimedSystem::upper_bound_attained(&[closed, strict], 0));
+        assert!(TimedSystem::upper_bound_attained(
+            &[bound(0, ClockOp::Equal, 3), loose],
+            0
+        ));
+        // Every clock must be closed above: one strict clock is only approached.
+        let strict_other = bound(1, ClockOp::Less, 1);
+        let closed_five = bound(0, ClockOp::LessOrEqual, 5);
+        assert!(!TimedSystem::upper_bounds_attained(&[
+            closed_five.clone(),
+            strict_other.clone()
+        ]));
+        assert!(TimedSystem::upper_bounds_attained(&[
+            closed_five.clone(),
+            bound(1, ClockOp::LessOrEqual, 1)
+        ]));
+        assert!(!TimedSystem::upper_bounds_attained(&[
+            bound(0, ClockOp::Less, 3),
+            bound(0, ClockOp::LessOrEqual, 5)
+        ]));
+        assert!(TimedSystem::upper_bounds_attained(&[
+            closed_five,
+            bound(1, ClockOp::GreaterOrEqual, 1)
+        ]));
+        // Another place's bound, or no upper bound, attains nothing.
+        assert!(!TimedSystem::upper_bound_attained(&[other], 0));
+        assert!(!TimedSystem::upper_bound_attained(&[], 0));
+        assert!(!TimedSystem::upper_bound_attained(
+            &[bound(0, ClockOp::GreaterOrEqual, 1)],
+            0
+        ));
+    }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Denial {

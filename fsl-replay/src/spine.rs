@@ -264,10 +264,6 @@ pub(crate) use run_value::unit_bound_defect;
 pub use run_value::{
     admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
 };
-pub(crate) use run_value::{
-    catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
-    reference_error_code, reference_error_pointer,
-};
 
 pub(crate) mod clause;
 pub use clause::{
@@ -292,22 +288,22 @@ pub use clause::{
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
     ContradictedDimension, CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile,
     EvidenceLedgerReadError, FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport,
-    FiniteWindowSupport, LateEntry, LateInputs, LedgerBinding, LedgerReadError, ObservedPosition,
-    OperationName, OverObject, PackageAtomAttributionFailure, PackageAuthentication,
-    PackageBehaviours, PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
-    PackageStateClauseRequest, PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage,
-    ProgramBatchCallOutcome, ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal,
-    ProgramBatchSelection, ProgramCompilationRequest, ProgressAssertion, ProgressClosure,
-    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, ProgressValue,
-    RenderedClauseAtom, RunBinding, RunRelation, TemporalAuthentication,
-    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
-    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, TraceRefusal,
-    TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
-    ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
-    EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
+    FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs, LedgerBinding,
+    LedgerReadError, NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
+    PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
+    PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
+    PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
+    ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection,
+    ProgramCompilationRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+    ProgressContradiction, ProgressLedger, ProgressLedgerEntry, ProgressLimitReached,
+    ProgressLowerBoundary, ProgressRefusal, ProgressValue, RenderedClauseAtom, RunBinding,
+    RunRelation, TemporalAuthentication, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation, TemporalVerdict,
+    TemporalWindowRefusal, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
+    DEFAULT_MODEL_MAX_CANDIDATES, EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
 mod refinement;
 pub use refinement::{
@@ -1739,7 +1735,21 @@ fn checked_diagnostic(
     )
 }
 
+/// The one-line message of a check refusal: the code and cause head, then
+/// each stage adds the detail of the cause kinds it owns. The stages own
+/// disjoint cause kinds, so a stage leaves the message untouched for the rest.
 fn check_message_one(first: &SemanticCheckRefusal) -> String {
+    let cause = &*first.cause;
+    let message = check_message_head(first);
+    let message = check_message_general(message, cause);
+    let message = check_message_protocol_anchor(message, cause);
+    let message = check_message_checks(message, cause);
+    let message = check_message_probabilistic(message, cause);
+    check_message_temporal(message, cause)
+}
+
+/// Stage 1: the code, the cause and the type-invariant locus.
+fn check_message_head(first: &SemanticCheckRefusal) -> String {
     let mut message = first.cause.code().as_str().to_owned();
     if let Some(cause) = first.cause.cause() {
         message = format!("{message} ({cause})");
@@ -1751,7 +1761,13 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
             refusal.member()
         );
     }
-    match &*first.cause {
+    message
+}
+
+/// Stage 2: names, fields, layers, clocks and plan causes.
+fn check_message_general(message: String, cause: &CheckCause) -> String {
+    let mut message = message;
+    match cause {
         CheckCause::NullExpression => {
             message = format!(
                 "{message}: `null` is only a record field's explicit-null state; \
@@ -1900,10 +1916,18 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
                 None => format!("{message}: {clause}"),
             };
         }
-        // FR-113: name the anchor's failing segment or ambiguous/mismatched
-        // name so a protocol refusal reads like a state clause's.
-        CheckCause::ProtocolAnchor(cause) => {
-            message = match cause.as_ref() {
+        _ => {}
+    }
+    message
+}
+
+/// Stage 3: FR-113: name the anchor's failing segment or ambiguous/mismatched
+/// name so a protocol refusal reads like a state clause's.
+fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String {
+    let CheckCause::ProtocolAnchor(cause) = cause else {
+        return message;
+    };
+    match cause.as_ref() {
                 ProtocolAnchorCause::ObserveOnlyAction {
                     action, boundary, ..
                 } => format!(
@@ -2286,8 +2310,13 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
                 } => format!(
                     "{message}: `requires temporal {temporal}` reaches `protocol {protocol}` again"
                 ),
-            };
-        }
+    }
+}
+
+/// Stage 4: range, extension, abstraction, hybrid, refinement and timed causes.
+fn check_message_checks(message: String, cause: &CheckCause) -> String {
+    let mut message = message;
+    match cause {
         CheckCause::Unproved(Obligation::Range {
             required,
             proved,
@@ -2375,583 +2404,573 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
         CheckCause::TimedNotChecked { construct, .. } => {
             message = format!("{message}: {} is not checked yet", construct.description());
         }
-        // FR-185, FR-186: name what the `Probabilistic` check refused.
-        CheckCause::Probabilistic(cause) => {
-            message = match cause.as_ref() {
-                ProbabilisticCause::InvalidWeight { owner, .. } => {
-                    format!(
-                        "{message}: {owner:?} has a weight that is not a positive exact rational"
-                    )
-                }
-                ProbabilisticCause::ZeroDenominator { .. } => {
-                    format!("{message}: a rational has the denominator 0")
-                }
-                ProbabilisticCause::RepeatedSupportValue {
-                    operation,
-                    parameter,
-                    ..
-                } => format!(
-                    "{message}: `{operation}({parameter})` lists a value twice in its distribution"
-                ),
-                ProbabilisticCause::DuplicateDistribution {
-                    operation,
-                    parameter,
-                    ..
-                } => format!("{message}: `{operation}({parameter})` already has a distribution"),
-                ProbabilisticCause::DuplicateWeight {
-                    workload,
-                    operation,
-                    ..
-                } => format!("{message}: workload `{workload}` weights `{operation}` twice"),
-                ProbabilisticCause::DuplicateReward {
-                    reward, operation, ..
-                } => format!("{message}: reward `{reward}` is already declared on `{operation}`"),
-                ProbabilisticCause::InvalidDelay {
-                    operation, fault, ..
-                } => format!("{message}: the delay of `{operation}` is malformed ({fault:?})"),
-                ProbabilisticCause::DelayOnUntimedModel { operation, .. } => format!(
-                    "{message}: `{operation}` has a delay, but its model is not `time dense`"
-                ),
-                ProbabilisticCause::QuantileOverFraction { claim, .. } => format!(
-                    "{message}: claim `{claim}` takes a quantile of a fraction, which has none"
-                ),
-                ProbabilisticCause::StateReadInReward {
-                    reward, operation, ..
-                } => format!(
-                    "{message}: reward `{reward}` on `{operation}` reads state or an ambient value"
-                ),
-                ProbabilisticCause::NegativeReward {
-                    reward,
-                    operation,
-                    arguments,
-                } => format!(
-                    "{message}: reward `{reward}` on `{operation}` is negative for arguments {arguments:?}"
-                ),
-                ProbabilisticCause::QualitativeThreshold {
-                    claim,
-                    qualitative_form,
-                    ..
-                } => {
-                    let form = match qualitative_form {
-                        Some(fsl_semantics::check::QualitativeForm::Possible) => {
-                            "; a threshold of 0 is equivalent to a `possible` property"
-                        }
-                        Some(fsl_semantics::check::QualitativeForm::Always) => {
-                            "; a threshold of 1 is equivalent to an `always` claim"
-                        }
-                        None => "",
-                    };
-                    format!(
-                        "{message}: the probability threshold or level of claim `{claim}` must be \
-                         strictly between 0 and 1 (for example, `0.99`, not `99`){form}"
-                    )
-                }
-                ProbabilisticCause::PartialConfidence { claim, fault, .. } => format!(
-                    "{message}: the confidence of claim `{claim}` must state alpha, beta and \
-                     indifference once each ({fault:?})"
-                ),
-                ProbabilisticCause::InvalidConfidence {
-                    claim, parameter, ..
-                } => format!("{message}: `{parameter}` of claim `{claim}` is out of range"),
-                ProbabilisticCause::UnresolvedOperation { name, .. } => {
-                    format!("{message}: `{name}` names no operation of a selected model")
-                }
-                ProbabilisticCause::AmbiguousOperation { name, .. } => {
-                    format!("{message}: `{name}` names more than one operation")
-                }
-                ProbabilisticCause::UnresolvedParameter {
-                    operation,
-                    parameter,
-                    ..
-                } => format!("{message}: `{operation}` has no parameter `{parameter}`"),
-                ProbabilisticCause::UnresolvedModel {
-                    workload, model, ..
-                } => format!("{message}: workload `{workload}` names no model `{model}`"),
-                ProbabilisticCause::ValueOutsideType {
-                    operation,
-                    parameter,
-                    ..
-                } => format!(
-                    "{message}: a value of `{operation}({parameter})` is not a literal of its type"
-                ),
-                ProbabilisticCause::RandomReadInPrecondition {
-                    operation,
-                    parameter,
-                    precondition,
-                } => format!(
-                    "{message}: precondition {precondition:?} of `{operation}` reads its random \
-                     parameter `{parameter}`"
-                ),
-                ProbabilisticCause::IncompleteWorkload {
-                    workload,
-                    operation,
-                    ..
-                } => format!("{message}: workload `{workload}` gives `{operation}` no weight"),
-                ProbabilisticCause::UnknownOperation {
-                    workload,
-                    operation,
-                    ..
-                } => format!(
-                    "{message}: workload `{workload}` weights `{operation}`, which is not in its model"
-                ),
-                ProbabilisticCause::RewardType {
-                    reward, operation, ..
-                } => format!(
-                    "{message}: reward `{reward}` on `{operation}` is neither an integer nor a quantity"
-                ),
-                ProbabilisticCause::DuplicateWorkload { workload, .. } => {
-                    format!("{message}: a workload `{workload}` is already declared")
-                }
-                ProbabilisticCause::UnresolvedSubject { claim, subject, .. } => {
-                    format!("{message}: claim `{claim}` is over `{subject}`, which names no model")
-                }
-                ProbabilisticCause::TraceSubject { claim, subject, .. } => format!(
-                    "{message}: claim `{claim}` is over the trace subject `{subject}`; a \
-                     probabilistic claim has a model subject, and observed statistics of a trace \
-                     are window aggregates (FR-194)"
-                ),
-                ProbabilisticCause::TimeTypeMismatch {
-                    claim,
-                    reason: TimeTypeMismatchReason::MissingTimeBinding,
-                    ..
-                } => format!(
-                    "{message}: claim `{claim}` has a time-valued position, but its subject's \
-                     model declares no time binding"
-                ),
-                ProbabilisticCause::TimeTypeMismatch {
-                    claim,
-                    reason: TimeTypeMismatchReason::IncompatiblePosition,
-                    ..
-                } => format!(
-                    "{message}: the time-valued position of claim `{claim}` does not match its \
-                     model's time type"
-                ),
-                ProbabilisticCause::UnresolvedProfile { claim, alias, .. } => {
-                    format!("{message}: claim `{claim}` uses `{alias}`, which names no profile")
-                }
-                ProbabilisticCause::NotTemporalProfile { claim, profile, .. } => format!(
-                    "{message}: claim `{claim}` is checked under `{profile}`, which is not a \
-                     temporal profile"
-                ),
-                ProbabilisticCause::UnboundedEvent { claim, .. } => format!(
-                    "{message}: the event of claim `{claim}` needs a finite window: every \
-                     operator takes a closed interval under a bounded profile"
-                ),
-                ProbabilisticCause::UnresolvedWorkload {
-                    claim, workload, ..
-                } => format!(
-                    "{message}: claim `{claim}` is under `{workload}`, which names no workload"
-                ),
-                ProbabilisticCause::ForeignWorkload {
-                    claim,
-                    workload,
-                    model,
-                    ..
-                } => format!(
-                    "{message}: claim `{claim}` is under workload `{workload}`, which is declared \
-                     on model `{model}`, not on the claim's subject"
-                ),
-                ProbabilisticCause::UnresolvedReward { claim, reward, .. } => format!(
-                    "{message}: claim `{claim}` names reward `{reward}`, which no operation of its \
-                     model declares"
-                ),
-                ProbabilisticCause::AmbiguousReward { claim, reward, .. } => format!(
-                    "{message}: claim `{claim}` names reward `{reward}`, which its model declares \
-                     with different value types"
-                ),
-                ProbabilisticCause::UnitMismatch {
-                    claim,
-                    threshold,
-                    reward,
-                    ..
-                } => format!(
-                    "{message}: a threshold of claim `{claim}` has dimension `{threshold}`, not \
-                     the reward's `{reward}`"
-                ),
-                ProbabilisticCause::FractionBound { claim, .. } => format!(
-                    "{message}: a fraction compared in an event of claim `{claim}` must be an \
-                     exact rational strictly between 0 and 1"
-                ),
-                ProbabilisticCause::ThresholdNotLiteral { claim, .. } => format!(
-                    "{message}: a threshold of claim `{claim}` must be a literal of the type of \
-                     the measure it bounds"
-                ),
-                ProbabilisticCause::OverNotObjectType {
-                    claim, parameter, ..
-                } => format!(
-                    "{message}: the `over` parameter `{parameter}` of claim `{claim}` must have \
-                     an object type of the claim's model"
-                ),
-                ProbabilisticCause::NotStatePredicate { claim, .. } => format!(
-                    "{message}: an operand of the reachability event of claim `{claim}` must be a \
-                     `holds(..)` state predicate"
-                ),
-            };
-        }
-        // FR-326: name what the `TemporalTrace` check refused.
-        CheckCause::Temporal(cause) => {
-            message = match cause.as_ref() {
-                TemporalCause::ProfileSelection {
-                    alias,
-                    selected,
-                    found,
-                    ..
-                } if found.is_empty() => {
-                    let selection = if selected.is_empty() {
-                        "no profile".to_owned()
-                    } else {
-                        format!("`{}`", selected.join("`, `"))
-                    };
-                    format!(
-                        "{message}: the clause's `using` alias `{alias}` selects {selection}, \
-                         which is no temporal profile"
-                    )
-                }
-                TemporalCause::ProfileSelection { alias, found, .. } => format!(
-                    "{message}: the clause's `using` alias `{alias}` selects {} temporal profiles: {}",
-                    found.len(),
-                    found.join(", ")
-                ),
-                TemporalCause::MissingInterval { .. } => {
-                    format!("{message}: the operator needs a closed interval under this profile")
-                }
-                TemporalCause::OpenInterval { .. } => {
-                    format!("{message}: this profile admits no `[a,*]` interval")
-                }
-                TemporalCause::Multiple { causes } => format!(
-                    "{message}: multiple temporal faults in source order ({})",
-                    causes.len()
-                ),
-                TemporalCause::InvertedInterval { lower, upper, .. } => {
-                    format!("{message}: the interval [{lower},{upper}] has a > b")
-                }
-                TemporalCause::ParameterType { parameter, .. } => {
-                    format!("{message}: the type of `{parameter}` does not resolve")
-                }
-                TemporalCause::TriggerType { parameter, .. } => format!(
-                    "{message}: the type of `on each` parameter `{parameter}` is not the type of \
-                     the `over` parameter"
-                ),
-                TemporalCause::DuplicateTrigger { name, .. } => format!(
-                    "{message}: the `on each` parameter `{name}` repeats the `over` parameter's name"
-                ),
-                TemporalCause::DuplicateCapture { name, .. } => format!(
-                    "{message}: the capture `{name}` repeats the name of the `over` parameter, \
-                     the `on each` parameter or an earlier capture"
-                ),
-                TemporalCause::UnknownReleaseTaskSet {
-                    name, operation, ..
-                } => format!("{message}: the release on `{operation}` names no task set `{name}`"),
-                TemporalCause::UnknownReleaseTask { task_set, task, .. } => format!(
-                    "{message}: the release names no task `{task}` of task set `{task_set}`"
-                ),
-                TemporalCause::UnresolvedReleaseOperation { name, .. } => {
-                    format!("{message}: the release operation `{name}` names no model operation")
-                }
-                TemporalCause::AmbiguousReleaseOperation { name, .. } => format!(
-                    "{message}: the release operation `{name}` names operations of several types"
-                ),
-                TemporalCause::DuplicateRelease {
-                    task_set,
-                    task,
-                    operation,
-                    ..
-                } => format!(
-                    "{message}: `{operation}` already releases task `{task}` of task set `{task_set}`"
-                ),
-                TemporalCause::UnknownModeSwitchTaskSet {
-                    name, operation, ..
-                } => format!(
-                    "{message}: the mode switch on `{operation}` names no task set `{name}`"
-                ),
-                TemporalCause::UnresolvedModeSwitchOperation { name, .. } => format!(
-                    "{message}: the mode switch operation `{name}` names no model operation"
-                ),
-                TemporalCause::AmbiguousModeSwitchOperation { name, .. } => format!(
-                    "{message}: the mode switch operation `{name}` names operations of several types"
-                ),
-                TemporalCause::DuplicateModeSwitch {
-                    task_set,
-                    operation,
-                    ..
-                } => format!(
-                    "{message}: `{operation}` already switches task set `{task_set}` to `hi` mode"
-                ),
-                TemporalCause::UnresolvedFairnessOperation { name, .. } => {
-                    format!("{message}: the fairness operation `{name}` names no model operation")
-                }
-                TemporalCause::AmbiguousFairnessOperation { name, .. } => format!(
-                    "{message}: the fairness operation `{name}` names operations of several types"
-                ),
-                TemporalCause::FairnessUnderBoundedProfile { .. } => {
-                    format!("{message}: this profile admits no fairness constraint")
-                }
-                TemporalCause::AggregateModelSubject { .. } => {
-                    format!("{message}: aggregate terms require a trace subject")
-                }
-                TemporalCause::InvalidAggregateValue { .. } => {
-                    format!("{message}: an aggregate literal is outside its admitted range")
-                }
-                TemporalCause::InvalidAggregateWindow { .. } => {
-                    format!("{message}: the aggregate window has a > b")
-                }
-                TemporalCause::AggregateWindowKindMismatch { .. } => {
-                    format!(
-                        "{message}: the aggregate window bound has the wrong kind for this profile"
-                    )
-                }
-                TemporalCause::AggregateProfileUnsupported { .. } => {
-                    format!("{message}: this temporal profile admits no aggregate window")
-                }
-                TemporalCause::NotEmitted { name, .. } => {
-                    format!("{message}: `temporal {name}` checks but is not emitted yet")
-                }
-                TemporalCause::TimedIntervalNotChecked { .. } => {
-                    format!("{message}: a timed interval in a hyper clause is not checked yet")
-                }
-                TemporalCause::TimedIntervalUnderStepCount { .. } => {
-                    format!("{message}: a timed interval where the clause counts steps or ticks")
-                }
-                TemporalCause::ProtocolFairnessNotEmitted { constraint, .. } => format!(
-                    "{message}: the fairness constraint names a target of protocol `{}`, \
-                     which is not emitted yet",
-                    constraint.protocol
-                ),
-                TemporalCause::InvalidTimedInterval { reason, .. } => {
-                    format!("{message}: the timed interval is invalid: {reason}")
-                }
-                TemporalCause::ModelTimeOnUntimedModel { model, .. } => {
-                    format!(
-                        "{message}: `model-time` under `filament.temporal.timed/v1` over \
-                         `{model}`, which has no time member; a step-counted claim over this \
-                         model is written under a step profile"
-                    )
-                }
-                TemporalCause::UnitlessTimedBound { .. } => {
-                    format!("{message}: a `model-time` interval bound needs a time unit")
-                }
-                TemporalCause::ZeroDenominator { .. } => {
-                    format!("{message}: an interval bound has a zero denominator")
-                }
-                TemporalCause::TimeQuantity { cause, .. } => match &**cause {
-                    TimeUnitCause::NoTimeDimension { .. } => {
-                        format!("{message}: the unit graph has no base dimension `Time`")
-                    }
-                    TimeUnitCause::UnknownUnit { name } => {
-                        format!("{message}: the unit graph has no unit `{name}`")
-                    }
-                    TimeUnitCause::NotTimeDimension { name } => {
-                        format!("{message}: `{name}` is not a unit of the dimension `Time`")
-                    }
-                    TimeUnitCause::AffineUnit { name, offset } => {
-                        format!("{message}: the time unit `{name}` has the offset {offset}")
-                    }
-                    TimeUnitCause::OtherTimeDimension { name } => format!(
-                        "{message}: `{name}` is a unit of another `Time` dimension than the model's"
-                    ),
-                },
-                TemporalCause::TimedProfileModelSteps { .. } => format!(
-                    "{message}: the timed profile counts time units of the model's time source, \
-                     not steps; a step-counted claim over this model is written under the \
-                     event-position or infinite-trace profile with `clock \"model-steps\"`"
-                ),
-                TemporalCause::ModelClockName { clock, .. } => format!(
-                    "{message}: `clock \"{clock}\"` over a model subject; the clock of a model \
-                     claim is `model-steps` or `model-time`"
-                ),
-                TemporalCause::ClockRoleSpellsTick { role, profile, .. } => format!(
-                    "{message}: the clock role `{role}` spells a time unit or a model binding \
-                     name, but under `{}` one tick is {}; name the role otherwise",
-                    profile.identity(),
-                    profile.tick()
-                ),
-                TemporalCause::TimedTraceSubject { .. } => {
-                    format!("{message}: a timed clause over snapshots is not checked yet")
-                }
-                TemporalCause::ModelTimeOnTraceSubject { .. } => format!(
-                    "{message}: `model-time` over a record trace subject, which has no model \
-                     time source"
-                ),
-                TemporalCause::ClockSelection {
-                    fault,
-                    clock,
-                    declaration,
-                    profile,
-                    ..
-                } => {
-                    let profile = profile.identity();
-                    match fault {
-                        ClockSelectionFault::MissingClockSelection => format!(
-                            "{message}: clock \"{clock}\" used by {declaration} under {profile} \
-                             has no configuration; add \"{clock}\" to the request's clocks member"
-                        ),
-                        ClockSelectionFault::ClockKindMismatch { supplied } => format!(
-                            "{message}: clock \"{clock}\" is a {supplied} configuration but \
-                             {declaration} uses {profile}, which needs timed"
-                        ),
-                        ClockSelectionFault::UnknownClockUnit { unit } => format!(
-                            "{message}: clock \"{clock}\" used by {declaration} under {profile} \
-                             names the unit \"{unit}\", which the program unit does not declare"
-                        ),
-                        ClockSelectionFault::ClockUnitDimension { unit } => format!(
-                            "{message}: clock \"{clock}\" used by {declaration} under {profile} \
-                             names the unit \"{unit}\", which is not a unit of the dimension Time"
-                        ),
-                    }
-                }
-                TemporalCause::TimedFacetRequired { owner, .. } => format!(
-                    "{message}: `{owner}` is a timed declaration, which needs the \
-                     `filament.temporal.complete/v1` layer"
-                ),
-                TemporalCause::DuplicateTimeSource { model, .. } => {
-                    format!("{message}: model `{model}` already has a time source")
-                }
-                TemporalCause::MissingTimedModel { name, .. } => {
-                    format!("{message}: the time source names no admitted model `{name}`")
-                }
-                TemporalCause::AmbiguousTimedModel { name, .. } => {
-                    format!(
-                        "{message}: the time source names more than one admitted model `{name}`"
-                    )
-                }
-                TemporalCause::UrgencyWithoutTimeSource { .. } => {
-                    format!("{message}: `urgent when` needs a model with a time source")
-                }
-                TemporalCause::TimeInvariantWithoutTimeSource { .. } => {
-                    format!("{message}: a time invariant needs a model with a time source")
-                }
-                TemporalCause::AmbiguousTimedDeclaration { .. } => format!(
-                    "{message}: the unit has several time sources, so a time invariant or \
-                     `urgent` declaration names no one model"
-                ),
-                TemporalCause::TimedStateObject { ambiguous, .. } => {
-                    if *ambiguous {
-                        format!(
-                            "{message}: the timed model's populations range over several object types"
-                        )
-                    } else {
-                        format!(
-                            "{message}: the timed model's populations range over no object type"
-                        )
-                    }
-                }
-                TemporalCause::ClockWithoutDenseTime { field, .. } => {
-                    format!("{message}: the clock `{field}` needs a `dense` time source")
-                }
-                TemporalCause::ClockReadOutsideConstraint { .. } => format!(
-                    "{message}: a clock is read only as the clock of an atomic clock constraint"
-                ),
-                TemporalCause::ClockReadingCycle { cycle, .. } => format!(
-                    "{message}: the unfolding of {} reaches a value that is not a constant",
-                    cycle.join(" -> ")
-                ),
-                TemporalCause::ClockComparison { .. } => {
-                    format!("{message}: a clock constraint compares a clock with a constant")
-                }
-                TemporalCause::NegativeClockConstant { .. } => {
-                    format!("{message}: a clock constant is non-negative")
-                }
-                TemporalCause::ClockBoundNotConstant { .. } => {
-                    format!("{message}: a clock is compared with a time quantity literal")
-                }
-                TemporalCause::NotAPlaceExpression { .. } => format!(
-                    "{message}: a `Clock` argument or result is a place expression, not a value"
-                ),
-                TemporalCause::ClockWrite { .. } => format!(
-                    "{message}: the one write to a clock is a reset of a clock of the frame \
-                     to a constant"
-                ),
-                TemporalCause::TimeInvariantShape { .. } => format!(
-                    "{message}: a `min` constraint on clocks is no upper bound a time \
-                     invariant states"
-                ),
-                TemporalCause::ConflictingClockWrite { .. } => format!(
-                    "{message}: a postcondition writes a clock place or clock collection \
-                     at most once"
-                ),
-                TemporalCause::ClockPresenceUnwritten { .. } => format!(
-                    "{message}: a postcondition requires a clock place present that it \
-                     does not write, though the precondition establishes it absent"
-                ),
-                TemporalCause::UnprovedPresence { .. } => format!(
-                    "{message}: `value(p)` of a guarded clock place is read only where \
-                     `present(p)` holds"
-                ),
-                TemporalCause::PresenceNotChecked { .. } => format!(
-                    "{message}: `present(p)` of a guarded clock place is not checked in \
-                     this position yet"
-                ),
-                TemporalCause::SelectionNotChecked { .. } => format!(
-                    "{message}: a selector `p[s]` of a clock place is checked only inside `ref` \
-                     yet"
-                ),
-                TemporalCause::UnknownClock { .. } => {
-                    format!("{message}: a time invariant bounds a clock of `self`")
-                }
-                TemporalCause::UrgentOperation {
-                    name, ambiguous, ..
-                } => {
-                    if *ambiguous {
-                        format!("{message}: the urgent operation `{name}` resolves more than once")
-                    } else {
-                        format!("{message}: the urgent operation `{name}` names no operation")
-                    }
-                }
-                TemporalCause::UrgentGuardReadsClock { clock, .. } => {
-                    format!("{message}: the urgent operation's guard reads the clock `{clock}`")
-                }
-                TemporalCause::TimedPredicate { .. } => {
-                    format!("{message}: a timed model's predicate does not check")
-                }
-                TemporalCause::TimedModelNotEmitted { model, member, .. } => format!(
-                    "{message}: timed model `{model}` is not written to the checked package \
-                     yet: {}",
-                    member.description()
-                ),
-                TemporalCause::ExcludedClauseForm { model, form, .. } => format!(
-                    "{message}: timed model `{model}` has a clause form the checked package \
-                     excludes: {}",
-                    form.description()
-                ),
-                TemporalCause::MalformedTimeUnit { name, .. } => {
-                    format!("{message}: the time unit `{name}` has a zero scale")
-                }
-                TemporalCause::InvalidTickPeriod { .. } => {
-                    format!("{message}: a tick period must be positive")
-                }
-                TemporalCause::MissingTickOperation { name, .. } => {
-                    format!(
-                        "{message}: the tick operation `{name}` names no operation of the model"
-                    )
-                }
-                TemporalCause::AmbiguousTickOperation { name, .. } => {
-                    format!("{message}: the tick operation `{name}` resolves more than once")
-                }
-                TemporalCause::InvalidTaskSet { task_set, .. } => {
-                    format!("{message}: task set `{task_set}` breaks a rule of the task model")
-                }
-                TemporalCause::DuplicateTask { task_set, task, .. } => {
-                    format!("{message}: task set `{task_set}` already declares a task `{task}`")
-                }
-                TemporalCause::DuplicateTaskSet { name, .. } => {
-                    format!("{message}: the unit already declares a task set `{name}`")
-                }
-                TemporalCause::MissingTaskSet { claim, name, .. } => {
-                    format!("{message}: claim `{claim}` names no task set `{name}`")
-                }
-                TemporalCause::UnknownResponseTask {
-                    claim,
-                    task_set,
-                    task,
-                    ..
-                } => format!(
-                    "{message}: claim `{claim}` names no task `{task}` of task set `{task_set}`"
-                ),
-            };
-        }
         _ => {}
     }
     message
+}
+
+/// Stage 5: FR-185, FR-186: name what the `Probabilistic` check refused.
+fn check_message_probabilistic(message: String, cause: &CheckCause) -> String {
+    let CheckCause::Probabilistic(cause) = cause else {
+        return message;
+    };
+    match cause.as_ref() {
+        ProbabilisticCause::InvalidWeight { owner, .. } => {
+            format!("{message}: {owner:?} has a weight that is not a positive exact rational")
+        }
+        ProbabilisticCause::ZeroDenominator { .. } => {
+            format!("{message}: a rational has the denominator 0")
+        }
+        ProbabilisticCause::RepeatedSupportValue {
+            operation,
+            parameter,
+            ..
+        } => {
+            format!("{message}: `{operation}({parameter})` lists a value twice in its distribution")
+        }
+        ProbabilisticCause::DuplicateDistribution {
+            operation,
+            parameter,
+            ..
+        } => format!("{message}: `{operation}({parameter})` already has a distribution"),
+        ProbabilisticCause::DuplicateWeight {
+            workload,
+            operation,
+            ..
+        } => format!("{message}: workload `{workload}` weights `{operation}` twice"),
+        ProbabilisticCause::DuplicateReward {
+            reward, operation, ..
+        } => format!("{message}: reward `{reward}` is already declared on `{operation}`"),
+        ProbabilisticCause::InvalidDelay {
+            operation, fault, ..
+        } => format!("{message}: the delay of `{operation}` is malformed ({fault:?})"),
+        ProbabilisticCause::DelayOnUntimedModel { operation, .. } => {
+            format!("{message}: `{operation}` has a delay, but its model is not `time dense`")
+        }
+        ProbabilisticCause::QuantileOverFraction { claim, .. } => {
+            format!("{message}: claim `{claim}` takes a quantile of a fraction, which has none")
+        }
+        ProbabilisticCause::StateReadInReward {
+            reward, operation, ..
+        } => {
+            format!("{message}: reward `{reward}` on `{operation}` reads state or an ambient value")
+        }
+        ProbabilisticCause::NegativeReward {
+            reward,
+            operation,
+            arguments,
+        } => format!(
+            "{message}: reward `{reward}` on `{operation}` is negative for arguments {arguments:?}"
+        ),
+        ProbabilisticCause::QualitativeThreshold {
+            claim,
+            qualitative_form,
+            ..
+        } => {
+            let form = match qualitative_form {
+                Some(fsl_semantics::check::QualitativeForm::Possible) => {
+                    "; a threshold of 0 is equivalent to a `possible` property"
+                }
+                Some(fsl_semantics::check::QualitativeForm::Always) => {
+                    "; a threshold of 1 is equivalent to an `always` claim"
+                }
+                None => "",
+            };
+            format!(
+                "{message}: the probability threshold or level of claim `{claim}` must be \
+                         strictly between 0 and 1 (for example, `0.99`, not `99`){form}"
+            )
+        }
+        ProbabilisticCause::PartialConfidence { claim, fault, .. } => format!(
+            "{message}: the confidence of claim `{claim}` must state alpha, beta and \
+                     indifference once each ({fault:?})"
+        ),
+        ProbabilisticCause::InvalidConfidence {
+            claim, parameter, ..
+        } => format!("{message}: `{parameter}` of claim `{claim}` is out of range"),
+        ProbabilisticCause::UnresolvedOperation { name, .. } => {
+            format!("{message}: `{name}` names no operation of a selected model")
+        }
+        ProbabilisticCause::AmbiguousOperation { name, .. } => {
+            format!("{message}: `{name}` names more than one operation")
+        }
+        ProbabilisticCause::UnresolvedParameter {
+            operation,
+            parameter,
+            ..
+        } => format!("{message}: `{operation}` has no parameter `{parameter}`"),
+        ProbabilisticCause::UnresolvedModel {
+            workload, model, ..
+        } => format!("{message}: workload `{workload}` names no model `{model}`"),
+        ProbabilisticCause::ValueOutsideType {
+            operation,
+            parameter,
+            ..
+        } => {
+            format!("{message}: a value of `{operation}({parameter})` is not a literal of its type")
+        }
+        ProbabilisticCause::RandomReadInPrecondition {
+            operation,
+            parameter,
+            precondition,
+        } => format!(
+            "{message}: precondition {precondition:?} of `{operation}` reads its random \
+                     parameter `{parameter}`"
+        ),
+        ProbabilisticCause::IncompleteWorkload {
+            workload,
+            operation,
+            ..
+        } => format!("{message}: workload `{workload}` gives `{operation}` no weight"),
+        ProbabilisticCause::UnknownOperation {
+            workload,
+            operation,
+            ..
+        } => format!(
+            "{message}: workload `{workload}` weights `{operation}`, which is not in its model"
+        ),
+        ProbabilisticCause::RewardType {
+            reward, operation, ..
+        } => format!(
+            "{message}: reward `{reward}` on `{operation}` is neither an integer nor a quantity"
+        ),
+        ProbabilisticCause::DuplicateWorkload { workload, .. } => {
+            format!("{message}: a workload `{workload}` is already declared")
+        }
+        ProbabilisticCause::UnresolvedSubject { claim, subject, .. } => {
+            format!("{message}: claim `{claim}` is over `{subject}`, which names no model")
+        }
+        ProbabilisticCause::TraceSubject { claim, subject, .. } => format!(
+            "{message}: claim `{claim}` is over the trace subject `{subject}`; a \
+                     probabilistic claim has a model subject, and observed statistics of a trace \
+                     are window aggregates (FR-194)"
+        ),
+        ProbabilisticCause::TimeTypeMismatch {
+            claim,
+            reason: TimeTypeMismatchReason::MissingTimeBinding,
+            ..
+        } => format!(
+            "{message}: claim `{claim}` has a time-valued position, but its subject's \
+                     model declares no time binding"
+        ),
+        ProbabilisticCause::TimeTypeMismatch {
+            claim,
+            reason: TimeTypeMismatchReason::IncompatiblePosition,
+            ..
+        } => format!(
+            "{message}: the time-valued position of claim `{claim}` does not match its \
+                     model's time type"
+        ),
+        ProbabilisticCause::UnresolvedProfile { claim, alias, .. } => {
+            format!("{message}: claim `{claim}` uses `{alias}`, which names no profile")
+        }
+        ProbabilisticCause::NotTemporalProfile { claim, profile, .. } => format!(
+            "{message}: claim `{claim}` is checked under `{profile}`, which is not a \
+                     temporal profile"
+        ),
+        ProbabilisticCause::UnboundedEvent { claim, .. } => format!(
+            "{message}: the event of claim `{claim}` needs a finite window: every \
+                     operator takes a closed interval under a bounded profile"
+        ),
+        ProbabilisticCause::UnresolvedWorkload {
+            claim, workload, ..
+        } => format!("{message}: claim `{claim}` is under `{workload}`, which names no workload"),
+        ProbabilisticCause::ForeignWorkload {
+            claim,
+            workload,
+            model,
+            ..
+        } => format!(
+            "{message}: claim `{claim}` is under workload `{workload}`, which is declared \
+                     on model `{model}`, not on the claim's subject"
+        ),
+        ProbabilisticCause::UnresolvedReward { claim, reward, .. } => format!(
+            "{message}: claim `{claim}` names reward `{reward}`, which no operation of its \
+                     model declares"
+        ),
+        ProbabilisticCause::AmbiguousReward { claim, reward, .. } => format!(
+            "{message}: claim `{claim}` names reward `{reward}`, which its model declares \
+                     with different value types"
+        ),
+        ProbabilisticCause::UnitMismatch {
+            claim,
+            threshold,
+            reward,
+            ..
+        } => format!(
+            "{message}: a threshold of claim `{claim}` has dimension `{threshold}`, not \
+                     the reward's `{reward}`"
+        ),
+        ProbabilisticCause::FractionBound { claim, .. } => format!(
+            "{message}: a fraction compared in an event of claim `{claim}` must be an \
+                     exact rational strictly between 0 and 1"
+        ),
+        ProbabilisticCause::ThresholdNotLiteral { claim, .. } => format!(
+            "{message}: a threshold of claim `{claim}` must be a literal of the type of \
+                     the measure it bounds"
+        ),
+        ProbabilisticCause::OverNotObjectType {
+            claim, parameter, ..
+        } => format!(
+            "{message}: the `over` parameter `{parameter}` of claim `{claim}` must have \
+                     an object type of the claim's model"
+        ),
+        ProbabilisticCause::NotStatePredicate { claim, .. } => format!(
+            "{message}: an operand of the reachability event of claim `{claim}` must be a \
+                     `holds(..)` state predicate"
+        ),
+    }
+}
+
+/// Stage 6: FR-326: name what the `TemporalTrace` check refused.
+fn check_message_temporal(message: String, cause: &CheckCause) -> String {
+    let CheckCause::Temporal(cause) = cause else {
+        return message;
+    };
+    match cause.as_ref() {
+        TemporalCause::ProfileSelection {
+            alias,
+            selected,
+            found,
+            ..
+        } if found.is_empty() => {
+            let selection = if selected.is_empty() {
+                "no profile".to_owned()
+            } else {
+                format!("`{}`", selected.join("`, `"))
+            };
+            format!(
+                "{message}: the clause's `using` alias `{alias}` selects {selection}, \
+                         which is no temporal profile"
+            )
+        }
+        TemporalCause::ProfileSelection { alias, found, .. } => format!(
+            "{message}: the clause's `using` alias `{alias}` selects {} temporal profiles: {}",
+            found.len(),
+            found.join(", ")
+        ),
+        TemporalCause::MissingInterval { .. } => {
+            format!("{message}: the operator needs a closed interval under this profile")
+        }
+        TemporalCause::OpenInterval { .. } => {
+            format!("{message}: this profile admits no `[a,*]` interval")
+        }
+        TemporalCause::Multiple { causes } => format!(
+            "{message}: multiple temporal faults in source order ({})",
+            causes.len()
+        ),
+        TemporalCause::InvertedInterval { lower, upper, .. } => {
+            format!("{message}: the interval [{lower},{upper}] has a > b")
+        }
+        TemporalCause::ParameterType { parameter, .. } => {
+            format!("{message}: the type of `{parameter}` does not resolve")
+        }
+        TemporalCause::TriggerType { parameter, .. } => format!(
+            "{message}: the type of `on each` parameter `{parameter}` is not the type of \
+                     the `over` parameter"
+        ),
+        TemporalCause::DuplicateTrigger { name, .. } => format!(
+            "{message}: the `on each` parameter `{name}` repeats the `over` parameter's name"
+        ),
+        TemporalCause::DuplicateCapture { name, .. } => format!(
+            "{message}: the capture `{name}` repeats the name of the `over` parameter, \
+                     the `on each` parameter or an earlier capture"
+        ),
+        TemporalCause::UnknownReleaseTaskSet {
+            name, operation, ..
+        } => format!("{message}: the release on `{operation}` names no task set `{name}`"),
+        TemporalCause::UnknownReleaseTask { task_set, task, .. } => {
+            format!("{message}: the release names no task `{task}` of task set `{task_set}`")
+        }
+        TemporalCause::UnresolvedReleaseOperation { name, .. } => {
+            format!("{message}: the release operation `{name}` names no model operation")
+        }
+        TemporalCause::AmbiguousReleaseOperation { name, .. } => {
+            format!("{message}: the release operation `{name}` names operations of several types")
+        }
+        TemporalCause::DuplicateRelease {
+            task_set,
+            task,
+            operation,
+            ..
+        } => format!(
+            "{message}: `{operation}` already releases task `{task}` of task set `{task_set}`"
+        ),
+        TemporalCause::UnknownModeSwitchTaskSet {
+            name, operation, ..
+        } => format!("{message}: the mode switch on `{operation}` names no task set `{name}`"),
+        TemporalCause::UnresolvedModeSwitchOperation { name, .. } => {
+            format!("{message}: the mode switch operation `{name}` names no model operation")
+        }
+        TemporalCause::AmbiguousModeSwitchOperation { name, .. } => format!(
+            "{message}: the mode switch operation `{name}` names operations of several types"
+        ),
+        TemporalCause::DuplicateModeSwitch {
+            task_set,
+            operation,
+            ..
+        } => {
+            format!("{message}: `{operation}` already switches task set `{task_set}` to `hi` mode")
+        }
+        TemporalCause::UnresolvedFairnessOperation { name, .. } => {
+            format!("{message}: the fairness operation `{name}` names no model operation")
+        }
+        TemporalCause::AmbiguousFairnessOperation { name, .. } => {
+            format!("{message}: the fairness operation `{name}` names operations of several types")
+        }
+        TemporalCause::FairnessUnderBoundedProfile { .. } => {
+            format!("{message}: this profile admits no fairness constraint")
+        }
+        TemporalCause::AggregateModelSubject { .. } => {
+            format!("{message}: aggregate terms require a trace subject")
+        }
+        TemporalCause::InvalidAggregateValue { .. } => {
+            format!("{message}: an aggregate literal is outside its admitted range")
+        }
+        TemporalCause::InvalidAggregateWindow { .. } => {
+            format!("{message}: the aggregate window has a > b")
+        }
+        TemporalCause::AggregateWindowKindMismatch { .. } => {
+            format!("{message}: the aggregate window bound has the wrong kind for this profile")
+        }
+        TemporalCause::AggregateProfileUnsupported { .. } => {
+            format!("{message}: this temporal profile admits no aggregate window")
+        }
+        TemporalCause::NotEmitted { name, .. } => {
+            format!("{message}: `temporal {name}` checks but is not emitted yet")
+        }
+        TemporalCause::TimedIntervalNotChecked { .. } => {
+            format!("{message}: a timed interval in a hyper clause is not checked yet")
+        }
+        TemporalCause::TimedIntervalUnderStepCount { .. } => {
+            format!("{message}: a timed interval where the clause counts steps or ticks")
+        }
+        TemporalCause::ProtocolFairnessNotEmitted { constraint, .. } => format!(
+            "{message}: the fairness constraint names a target of protocol `{}`, \
+                     which is not emitted yet",
+            constraint.protocol
+        ),
+        TemporalCause::InvalidTimedInterval { reason, .. } => {
+            format!("{message}: the timed interval is invalid: {reason}")
+        }
+        TemporalCause::ModelTimeOnUntimedModel { model, .. } => {
+            format!(
+                "{message}: `model-time` under `filament.temporal.timed/v1` over \
+                         `{model}`, which has no time member; a step-counted claim over this \
+                         model is written under a step profile"
+            )
+        }
+        TemporalCause::UnitlessTimedBound { .. } => {
+            format!("{message}: a `model-time` interval bound needs a time unit")
+        }
+        TemporalCause::ZeroDenominator { .. } => {
+            format!("{message}: an interval bound has a zero denominator")
+        }
+        TemporalCause::TimeQuantity { cause, .. } => match &**cause {
+            TimeUnitCause::NoTimeDimension { .. } => {
+                format!("{message}: the unit graph has no base dimension `Time`")
+            }
+            TimeUnitCause::UnknownUnit { name } => {
+                format!("{message}: the unit graph has no unit `{name}`")
+            }
+            TimeUnitCause::NotTimeDimension { name } => {
+                format!("{message}: `{name}` is not a unit of the dimension `Time`")
+            }
+            TimeUnitCause::AffineUnit { name, offset } => {
+                format!("{message}: the time unit `{name}` has the offset {offset}")
+            }
+            TimeUnitCause::OtherTimeDimension { name } => format!(
+                "{message}: `{name}` is a unit of another `Time` dimension than the model's"
+            ),
+        },
+        TemporalCause::TimedProfileModelSteps { .. } => format!(
+            "{message}: the timed profile counts time units of the model's time source, \
+                     not steps; a step-counted claim over this model is written under the \
+                     event-position or infinite-trace profile with `clock \"model-steps\"`"
+        ),
+        TemporalCause::ModelClockName { clock, .. } => format!(
+            "{message}: `clock \"{clock}\"` over a model subject; the clock of a model \
+                     claim is `model-steps` or `model-time`"
+        ),
+        TemporalCause::ClockRoleSpellsTick { role, profile, .. } => format!(
+            "{message}: the clock role `{role}` spells a time unit or a model binding \
+                     name, but under `{}` one tick is {}; name the role otherwise",
+            profile.identity(),
+            profile.tick()
+        ),
+        TemporalCause::TimedTraceSubject { .. } => {
+            format!("{message}: a timed clause over snapshots is not checked yet")
+        }
+        TemporalCause::ModelTimeOnTraceSubject { .. } => format!(
+            "{message}: `model-time` over a record trace subject, which has no model \
+                     time source"
+        ),
+        TemporalCause::ClockSelection {
+            fault,
+            clock,
+            declaration,
+            profile,
+            ..
+        } => {
+            let profile = profile.identity();
+            match fault {
+                ClockSelectionFault::MissingClockSelection => format!(
+                    "{message}: clock \"{clock}\" used by {declaration} under {profile} \
+                             has no configuration; add \"{clock}\" to the request's clocks member"
+                ),
+                ClockSelectionFault::ClockKindMismatch { supplied } => format!(
+                    "{message}: clock \"{clock}\" is a {supplied} configuration but \
+                             {declaration} uses {profile}, which needs timed"
+                ),
+                ClockSelectionFault::UnknownClockUnit { unit } => format!(
+                    "{message}: clock \"{clock}\" used by {declaration} under {profile} \
+                             names the unit \"{unit}\", which the program unit does not declare"
+                ),
+                ClockSelectionFault::ClockUnitDimension { unit } => format!(
+                    "{message}: clock \"{clock}\" used by {declaration} under {profile} \
+                             names the unit \"{unit}\", which is not a unit of the dimension Time"
+                ),
+            }
+        }
+        TemporalCause::TimedFacetRequired { owner, .. } => format!(
+            "{message}: `{owner}` is a timed declaration, which needs the \
+                     `filament.temporal.complete/v1` layer"
+        ),
+        TemporalCause::DuplicateTimeSource { model, .. } => {
+            format!("{message}: model `{model}` already has a time source")
+        }
+        TemporalCause::MissingTimedModel { name, .. } => {
+            format!("{message}: the time source names no admitted model `{name}`")
+        }
+        TemporalCause::AmbiguousTimedModel { name, .. } => {
+            format!("{message}: the time source names more than one admitted model `{name}`")
+        }
+        TemporalCause::UrgencyWithoutTimeSource { .. } => {
+            format!("{message}: `urgent when` needs a model with a time source")
+        }
+        TemporalCause::TimeInvariantWithoutTimeSource { .. } => {
+            format!("{message}: a time invariant needs a model with a time source")
+        }
+        TemporalCause::AmbiguousTimedDeclaration { .. } => format!(
+            "{message}: the unit has several time sources, so a time invariant or \
+                     `urgent` declaration names no one model"
+        ),
+        TemporalCause::TimedStateObject { ambiguous, .. } => {
+            if *ambiguous {
+                format!("{message}: the timed model's populations range over several object types")
+            } else {
+                format!("{message}: the timed model's populations range over no object type")
+            }
+        }
+        TemporalCause::ClockWithoutDenseTime { field, .. } => {
+            format!("{message}: the clock `{field}` needs a `dense` time source")
+        }
+        TemporalCause::ClockReadOutsideConstraint { .. } => {
+            format!("{message}: a clock is read only as the clock of an atomic clock constraint")
+        }
+        TemporalCause::ClockReadingCycle { cycle, .. } => format!(
+            "{message}: the unfolding of {} reaches a value that is not a constant",
+            cycle.join(" -> ")
+        ),
+        TemporalCause::ClockComparison { .. } => {
+            format!("{message}: a clock constraint compares a clock with a constant")
+        }
+        TemporalCause::NegativeClockConstant { .. } => {
+            format!("{message}: a clock constant is non-negative")
+        }
+        TemporalCause::ClockBoundNotConstant { .. } => {
+            format!("{message}: a clock is compared with a time quantity literal")
+        }
+        TemporalCause::NotAPlaceExpression { .. } => {
+            format!("{message}: a `Clock` argument or result is a place expression, not a value")
+        }
+        TemporalCause::ClockWrite { .. } => format!(
+            "{message}: the one write to a clock is a reset of a clock of the frame \
+                     to a constant"
+        ),
+        TemporalCause::TimeInvariantShape { .. } => format!(
+            "{message}: a `min` constraint on clocks is no upper bound a time \
+                     invariant states"
+        ),
+        TemporalCause::ConflictingClockWrite { .. } => format!(
+            "{message}: a postcondition writes a clock place or clock collection \
+                     at most once"
+        ),
+        TemporalCause::ClockPresenceUnwritten { .. } => format!(
+            "{message}: a postcondition requires a clock place present that it \
+                     does not write, though the precondition establishes it absent"
+        ),
+        TemporalCause::UnprovedPresence { .. } => format!(
+            "{message}: `value(p)` of a guarded clock place is read only where \
+                     `present(p)` holds"
+        ),
+        TemporalCause::PresenceNotChecked { .. } => format!(
+            "{message}: `present(p)` of a guarded clock place is not checked in \
+                     this position yet"
+        ),
+        TemporalCause::SelectionNotChecked { .. } => format!(
+            "{message}: a selector `p[s]` of a clock place is checked only inside `ref` \
+                     yet"
+        ),
+        TemporalCause::UnknownClock { .. } => {
+            format!("{message}: a time invariant bounds a clock of `self`")
+        }
+        TemporalCause::UrgentOperation {
+            name, ambiguous, ..
+        } => {
+            if *ambiguous {
+                format!("{message}: the urgent operation `{name}` resolves more than once")
+            } else {
+                format!("{message}: the urgent operation `{name}` names no operation")
+            }
+        }
+        TemporalCause::UrgentGuardReadsClock { clock, .. } => {
+            format!("{message}: the urgent operation's guard reads the clock `{clock}`")
+        }
+        TemporalCause::TimedPredicate { .. } => {
+            format!("{message}: a timed model's predicate does not check")
+        }
+        TemporalCause::TimedModelNotEmitted { model, member, .. } => format!(
+            "{message}: timed model `{model}` is not written to the checked package \
+                     yet: {}",
+            member.description()
+        ),
+        TemporalCause::ExcludedClauseForm { model, form, .. } => format!(
+            "{message}: timed model `{model}` has a clause form the checked package \
+                     excludes: {}",
+            form.description()
+        ),
+        TemporalCause::MalformedTimeUnit { name, .. } => {
+            format!("{message}: the time unit `{name}` has a zero scale")
+        }
+        TemporalCause::InvalidTickPeriod { .. } => {
+            format!("{message}: a tick period must be positive")
+        }
+        TemporalCause::MissingTickOperation { name, .. } => {
+            format!("{message}: the tick operation `{name}` names no operation of the model")
+        }
+        TemporalCause::AmbiguousTickOperation { name, .. } => {
+            format!("{message}: the tick operation `{name}` resolves more than once")
+        }
+        TemporalCause::InvalidTaskSet { task_set, .. } => {
+            format!("{message}: task set `{task_set}` breaks a rule of the task model")
+        }
+        TemporalCause::DuplicateTask { task_set, task, .. } => {
+            format!("{message}: task set `{task_set}` already declares a task `{task}`")
+        }
+        TemporalCause::DuplicateTaskSet { name, .. } => {
+            format!("{message}: the unit already declares a task set `{name}`")
+        }
+        TemporalCause::MissingTaskSet { claim, name, .. } => {
+            format!("{message}: claim `{claim}` names no task set `{name}`")
+        }
+        TemporalCause::UnknownResponseTask {
+            claim,
+            task_set,
+            task,
+            ..
+        } => format!("{message}: claim `{claim}` names no task `{task}` of task set `{task_set}`"),
+    }
 }
 
 fn source_diagnostics_message(diagnostics: &[CompleteDiagnostic]) -> String {

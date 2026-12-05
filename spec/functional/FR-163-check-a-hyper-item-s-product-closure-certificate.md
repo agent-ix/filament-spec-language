@@ -68,6 +68,8 @@ search.
 - FR-098's request, with each alias's subject: initial snapshots in the
   byte provision and the alias's universes; the request's
   `ModelCheckLimits`.
+- The effective caller `IdentityLimits`, one borrowed stage `Meter` and the
+  invocation's original `Cancel`, for model/product keys and reconstruction.
 - The certificate, serialized with RFC 8785 JCS:
 
 ```rust
@@ -302,6 +304,35 @@ spellings").
   HP-5 item, SHALL settle `proved`, `Certified` only on `Accepted`, V-6
   `CertificateRejected{rule, at}` on `Rejected`, and V-7 on `Stopped`.
 
+### Key and reconstruction resource scope
+
+The independent check SHALL borrow one live caller meter throughout all
+component, product and witness key construction and retained-state restoration.
+It SHALL retain any accounting already consumed on entry. The same scope SHALL
+adapt that meter to the model key and restore budgets, charge work before
+performing it, admit actual reservations before allocation, and admit integer
+representations before conversion or copying. Exact scalar operations used by
+key or reconstruction work SHALL use that meter. The invocation's original
+cancel token SHALL be polled at the existing work and reservation boundaries;
+its requested or deadline cause SHALL be retained, with no proof on denial.
+
+An automatic analysis caller SHALL create one declared independent check-stage
+meter from the original scalar configuration, separate from producer search,
+and retain it across the complete check. A standalone caller SHALL lend its
+existing meter. Neither route SHALL clone or reset the meter or cancellation
+handle. The original optional reference-budget handle SHALL retain its identity
+and membership accounting; it SHALL NOT substitute for the key/restore budget.
+Effective identity limits, including nondefaults, SHALL be passed unchanged.
+An omitted identity setting is selected once at the admitted caller boundary;
+a checker key or restore helper SHALL NOT select a fresh default.
+
+Cold model keys and canonical restoration SHALL use the accounted B6 entry
+points. A stored-key read or pure packed-data unpack SHALL NOT fall back to a
+fresh meter, cancellation handle or default identity limit. This scope does
+not replace the existing per-atom and match evaluation scopes of FR-184.
+Accounting, cancellation, identity and allocation denials SHALL retain their
+native typed causes and settle no certificate verdict or proof.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -319,6 +350,7 @@ spellings").
 | FR-163-AC-11 | Over two secure-vault model aliases declared `V` then `N` and execution bindings `(y: N::Vault::step, x: V::Vault::step, z: V::Vault::step)`, a relation with body `true` has exactly the subject-closure alias sequence `[V, N]`, with execution entries `[x, z]` and `[y]` respectively, retaining both alias entries even for equal state keys. Each execution contains its complete typed applicable edges and the certificate is accepted. Omitting `N`, duplicating `V`, adding a third alias, reversing the alias entries or removing or altering a supplied execution edge refuses the certificate request with no certificate verdict or proof. | Test |
 | FR-163-AC-12 | FR-163-AC-6's false and undefined tuple rejections serialize the complete labelled edges in execution-binding order. Edges with equal pre-state and arguments but unequal post-states remain distinguishable; edges with equal pre-state, transition and post-state but unequal typed results remain distinguishable. A no-result edge serializes `result: null`, while an edge returning a typed null retains that typed value. Neither tuple acquires an automaton key. | Test |
 | FR-163-AC-13 | Checking FR-179-AC-1's certificate independently with `max_relation_tuples` 63 stops before evaluating tuple 64, naming `MaxRelationTuples`, value 63, count 64 and the complete labelled tuple 64 as its first unpaid tuple; settlement is incomplete with setting `model_check.max_relation_tuples`, no counterexample and the unchanged limit-cause shape, never `CertificateUnchecked` or proved. With 64 it accepts, including when the engine already evaluated its 64 tuples under the same request setting. A second independent check with 64 also accepts. | Test |
+| FR-163-AC-14 | An honest product certificate accepts with sufficient caller key/restore resources. Checking it with an already-consumed meter retains that prefix across components, witness keys and canonical restoration; a denial at a later key or restore retains its exact native accounting cause and produces no proof. A nondefault identity byte bound is unchanged on both cold-key and canonical-restore paths. An already-cancelled caller and cancellation during either path retain the original cause and mint no accepted certificate. | Test |
 
 ## Dependencies
 

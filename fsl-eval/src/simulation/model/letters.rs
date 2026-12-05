@@ -19,6 +19,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -26,6 +27,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
@@ -37,6 +39,7 @@ use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use crate::simulation::protocol::StepReads;
 use crate::simulation::StateKey;
 use crate::temporal::{AtomReading, CaptureReading};
 use crate::value::{
@@ -159,7 +162,10 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
 pub struct ClauseLetters<'s, 'a> {
     preparation: Preparation<'s, 'a>,
     /// The last state observed, by its canonical key.
-    observed: RefCell<Option<(StateKey, Rc<Observed>)>>,
+    observed: RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>,
+    /// The protocol position the readings are taken at (FSpec FR-828), set by
+    /// the protocol check before it reads a clause that reads step identities.
+    step: RefCell<Option<Arc<StepPosition>>>,
     /// How many states have been observed (not read from `observed`).
     observations: Cell<u64>,
     /// Original package call stop, retained beyond the letter engine boundary.
@@ -201,9 +207,11 @@ pub struct DecisiveObservation {
 
 /// One state as the letters read it: its synthesized observation and its
 /// objects.
-pub(super) struct Observed {
-    pub(super) observation: Observation,
-    pub(super) rows: Vec<Row>,
+pub struct Observed {
+    /// The model state's synthesized observation.
+    pub observation: Observation,
+    /// Its ordered, deduplicated native object rows.
+    pub rows: Vec<Row>,
 }
 
 impl<'a> ModelSystem<'a> {
@@ -393,6 +401,33 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
+    /// The step identities the package clause at `key` reads (FSpec FR-828),
+    /// read from the admitted package. A package or clause node the system
+    /// cannot resolve reads every step.
+    #[must_use]
+    #[implements("FR-205-AC-17")]
+    pub fn package_clause_step_reads(&self, key: &NodeKey) -> StepReads {
+        let Some(package) = self.input().admitted_package() else {
+            return StepReads::Unknown;
+        };
+        let bare = fsl_package::BarePackage::new(package);
+        let Some(clause) = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| bare.node_key(&node.node_id).as_ref() == Some(key))
+        else {
+            return StepReads::Unknown;
+        };
+        let reads = package.step_reads_of_clause(&clause.node_id);
+        StepReads::Package {
+            message: reads.message_targets().clone(),
+            delivery: reads.delivery_targets().clone(),
+            effect: reads.effect_targets().clone(),
+            exact: reads.is_exact(),
+        }
+    }
+
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
@@ -482,6 +517,7 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
         Self {
             preparation,
             observed: RefCell::new(None),
+            step: RefCell::new(None),
             observations: Cell::new(0),
             call_failure: RefCell::new(None),
             use_failure: RefCell::new(None),
@@ -882,27 +918,33 @@ impl ClauseLetters<'_, '_> {
             .system
             .canonical_state_key_ref_with_identity(state, self.preparation.identity)
             .map_err(AtomStop::Encoding)?;
+        let step = self.step.borrow().clone();
         let known = self
             .observed
             .borrow()
             .as_ref()
-            .filter(|(known, _)| known == key)
-            .map(|(_, observed)| Rc::clone(observed));
+            .filter(|(known, position, _)| known == key && *position == step)
+            .map(|(_, _, observed)| Rc::clone(observed));
         match known {
             Some(observed) => Ok(observed),
             None => {
-                let observation = self
+                let mut observation = self
                     .preparation
                     .system
                     .model
                     .observation(state.state(), state_document())
                     .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
+                if let Some(position) = &step {
+                    observation.environment = observation
+                        .environment
+                        .with_step_position(Arc::clone(position));
+                }
                 let rows = rows_of(self.preparation.system, state.state())
                     .map_err(AtomStop::Unobservable)?;
                 let observed = Rc::new(Observed { observation, rows });
                 self.observations
                     .set(self.observations.get().saturating_add(1));
-                *self.observed.borrow_mut() = Some((key.clone(), Rc::clone(&observed)));
+                *self.observed.borrow_mut() = Some((key.clone(), step, Rc::clone(&observed)));
                 Ok(observed)
             }
         }
@@ -938,6 +980,24 @@ fn reading(
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
+    /// Fix the protocol position the following readings are taken at.
+    #[implements("FR-205-AC-17")]
+    fn at_step(&self, position: Option<StepPosition>) {
+        *self.step.borrow_mut() = position.map(Arc::new);
+    }
+
+    /// The step identities the clause reads: the source clause's checked
+    /// reads, or the package's reads of the clause node.
+    #[implements("FR-205-AC-17")]
+    fn step_reads(&self) -> StepReads {
+        match self.preparation.node {
+            ClauseSource::Source(node) => StepReads::Source(node.step_reads()),
+            ClauseSource::Package { key, .. } => {
+                self.preparation.system.package_clause_step_reads(key)
+            }
+        }
+    }
+
     /// # Errors
     ///
     /// [`AtomStop::Incomplete`] when the meter runs out in the evaluation; [`AtomStop::Refused`] when the

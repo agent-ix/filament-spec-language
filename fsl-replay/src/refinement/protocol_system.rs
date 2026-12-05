@@ -10,7 +10,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, Ra, Sc, SubjectMemory, Tso,
+    ProtocolSystem, ProtocolTransition, Ra, ResolvedMemory, Sc, SubjectMemory, Tso,
 };
 use fsl_eval::simulation::{
     Cut, EncodingRefusal, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
@@ -20,6 +20,7 @@ use fsl_foundation::{Setting, SettingLimits};
 use fsl_semantics::check::CheckedProtocol;
 use ix_trace_rs::implements;
 
+use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 
 /// One operation-class fairness row selected through a protocol's admitted
@@ -56,14 +57,21 @@ pub enum ProtocolCandidate {
 
 /// The abstract protocol transition system used by refinement.
 pub struct AbstractProtocolSystem<'a> {
-    inner: ProtocolSystemKind<'a>,
-    required_temporal_fairness: Vec<RequiredTemporalFairness>,
-    replay_transitions: ReplayTransitions,
+    /// The admitted concrete protocol execution variant.
+    pub inner: ProtocolSystemKind<'a>,
+    /// The admitted operation fairness rows and their source identities.
+    pub required_temporal_fairness: Vec<RequiredTemporalFairness>,
+    /// The original transition and retained-byte ledgers.
+    pub replay_transitions: ReplayTransitions,
+    /// The protocol the fairness set is rebuilt for.
+    pub protocol: String,
+    /// The resolved memory that governs the protocol's `parallel`s.
+    pub memory: ResolvedMemory,
 }
 
 /// Why a replay charge was not made.
 #[derive(Debug)]
-pub(crate) enum ReplayStop {
+pub enum ReplayStop {
     /// A limit of the replay's allowance was reached.
     Limit(ReachedLimit),
     /// The run was cancelled; it decides nothing.
@@ -79,10 +87,13 @@ pub(crate) enum ReplayStop {
 /// `analysis.retained_bytes` (FR-255), so a direct caller of
 /// `check_protocol_initial` and `check_protocol_step` is limited too.
 #[derive(Debug)]
-struct ReplayTransitions {
-    max: std::cell::Cell<u64>,
-    consumed: std::cell::Cell<u64>,
-    retained: std::cell::RefCell<Budget>,
+pub struct ReplayTransitions {
+    /// The original transition ceiling.
+    pub max: std::cell::Cell<u64>,
+    /// Transitions already charged to this ledger.
+    pub consumed: std::cell::Cell<u64>,
+    /// The original retained-byte ledger.
+    pub retained: std::cell::RefCell<Budget>,
 }
 
 /// At most one caller value, for `analysis.retained_bytes`: every other row,
@@ -129,9 +140,13 @@ impl Default for ReplayTransitions {
     }
 }
 
-enum ProtocolSystemKind<'a> {
+/// The admitted protocol system's selected memory model.
+pub enum ProtocolSystemKind<'a> {
+    /// Sequential consistency.
     Sc(ProtocolSystem<'a, Sc>),
+    /// Total store order.
     Tso(ProtocolSystem<'a, Tso>),
+    /// Release-acquire.
     Ra(ProtocolSystem<'a, Ra>),
 }
 
@@ -197,6 +212,8 @@ impl<'a> AbstractProtocolSystem<'a> {
             inner,
             required_temporal_fairness,
             replay_transitions: ReplayTransitions::default(),
+            protocol: subject.protocol.clone(),
+            memory: subject.memory.clone(),
         })
     }
 
@@ -378,15 +395,28 @@ impl<'a> AbstractProtocolSystem<'a> {
             .collect()
     }
 
+    /// The fairness set of the protocol with the authored operation rows
+    /// `authored`, rebuilt from the checker's own subject (FSpec FR-430).
+    fn inputs(&self) -> FairnessInputs {
+        FairnessInputs::new(self.protocol.clone(), self.memory.clone())
+    }
+
+    fn authored_fairness_set(
+        &self,
+        authored: &[FairnessConstraint],
+    ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+        match &self.inner {
+            ProtocolSystemKind::Sc(system) => fairness_set(system, &self.inputs(), authored, &[]),
+            ProtocolSystemKind::Tso(system) => fairness_set(system, &self.inputs(), authored, &[]),
+            ProtocolSystemKind::Ra(system) => fairness_set(system, &self.inputs(), authored, &[]),
+        }
+    }
+
     /// FR-148's specification environment assumptions: the protocol's
     /// derived scheduler and memory fairness members. Authored protocol
     /// constraints are supplied by the checked request when present.
     pub fn environment_fairness(&self) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
-        match &self.inner {
-            ProtocolSystemKind::Sc(system) => system.fairness_set(&[]),
-            ProtocolSystemKind::Tso(system) => system.fairness_set(&[]),
-            ProtocolSystemKind::Ra(system) => system.fairness_set(&[]),
-        }
+        self.authored_fairness_set(&[])
     }
 
     /// FR-148's specification assumptions, including only operation-class
@@ -403,17 +433,7 @@ impl<'a> AbstractProtocolSystem<'a> {
             })
             .collect();
         for source in &self.required_temporal_fairness {
-            let authored = match &self.inner {
-                ProtocolSystemKind::Sc(system) => {
-                    system.fairness_set(std::slice::from_ref(&source.constraint))?
-                }
-                ProtocolSystemKind::Tso(system) => {
-                    system.fairness_set(std::slice::from_ref(&source.constraint))?
-                }
-                ProtocolSystemKind::Ra(system) => {
-                    system.fairness_set(std::slice::from_ref(&source.constraint))?
-                }
-            };
+            let authored = self.authored_fairness_set(std::slice::from_ref(&source.constraint))?;
             let Some(fairness) = authored.into_iter().find(|fairness| {
                 fairness.origin() == fsl_eval::simulation::protocol::FairnessOrigin::Authored
             }) else {

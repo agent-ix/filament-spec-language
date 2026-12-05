@@ -50,6 +50,9 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::model_check::refinement_kernel::{
+    check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
+};
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::catalog::InternalFault;
@@ -60,10 +63,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::BOUND_POSITIONS;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    check_initial, check_step, open_systems, CandidateStep, CertifiedPosition, ConcreteStep,
-    CounterexampleKind, ReachedLimit, RefinementFailure, RefinementPart, RefinementPosition,
-    RefinementSystems, SilentMove, StepVerdict, SubjectRefusal, Taken, TemporalCounterexample,
-    UndefinedEvaluation, Undetermined, ZoneCertificate,
+    CandidateStep, CertifiedPosition, ConcreteStep, CounterexampleKind, ReachedLimit,
+    RefinementFailure, RefinementPart, RefinementPosition, SilentMove, StepVerdict, SubjectRefusal,
+    Taken, TemporalCounterexample, UndefinedEvaluation, Undetermined, ZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::check::CheckedRefinement;
@@ -1179,7 +1181,7 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("candidate-clock-layout"))?;
             let invariants = Self::candidate_invariants_at(run, timed, block, candidate)?;
             let mut point =
-                Dbm::zero(run.dim_with_auxiliary_blocks(position.candidate_clock_block_count()));
+                Dbm::zero(run.dim_with_auxiliary_blocks(physical_clock_block_count(&position)));
             run.constrain(&mut point, &invariants)?;
             if !point.is_empty() {
                 alive.push(candidate.clone());
@@ -1200,7 +1202,7 @@ impl Product<'_, '_> {
                 zone,
                 run.timed.places().len(),
                 timed.places().len(),
-                position.candidate_clock_block_count(),
+                physical_clock_block_count(&position),
             ),
         )?;
         let mut pruned = position;
@@ -1570,7 +1572,7 @@ impl Product<'_, '_> {
                 &zone,
                 concrete_clocks,
                 abstract_clocks,
-                self.positions[source].candidate_clock_block_count(),
+                physical_clock_block_count(&self.positions[source]),
             );
             zone = project_blocks(
                 &zone,
@@ -1894,7 +1896,7 @@ impl Product<'_, '_> {
                         &dead,
                         run.timed.places().len(),
                         timed.places().len(),
-                        position.candidate_clock_block_count(),
+                        physical_clock_block_count(&position),
                     ),
                 )?;
                 self.store(
@@ -1929,7 +1931,7 @@ impl Product<'_, '_> {
                     &piece.zone,
                     run.timed.places().len(),
                     timed.places().len(),
-                    position.candidate_clock_block_count(),
+                    physical_clock_block_count(&position),
                 ),
             )?;
             self.store(

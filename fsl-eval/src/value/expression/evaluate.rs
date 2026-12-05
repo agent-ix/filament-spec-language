@@ -46,7 +46,7 @@ use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
 use filament_eval::{
     LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
-    SessionLimits, StateModelUndefined,
+    SessionLimits, StateModelUndefined, StepReadNoProtocolPosition,
 };
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
@@ -2914,6 +2914,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FSpec-FR-015-AC-11")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
@@ -3748,10 +3749,44 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             // FR-308: the value of a protocol reference is the value of its
             // protocol clause, which nothing evaluates.
-            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
+            NodeKind::ProtocolReference { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
                 ))));
+            }
+            // FSpec FR-828 "Values at a position": `some(identity)` when the
+            // position's step carries the read's identity, `none` otherwise.
+            // An evaluation at no protocol position has no step to read.
+            NodeKind::StepRead {
+                field,
+                protocol,
+                node: read_node,
+            } => {
+                let ValueType::Option(payload_type) = node.value_type() else {
+                    return Err(invariant("step-read-result-type-invalid"));
+                };
+                let ValueType::Composite(identity_type) = &**payload_type else {
+                    return Err(invariant("step-read-payload-type-invalid"));
+                };
+                // A read of another protocol's node has no step at this
+                // position (FSpec FR-828-AC-6).
+                let Some(position) = self
+                    .objects
+                    .step_position()
+                    .filter(|position| position.protocol() == *protocol)
+                else {
+                    return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                        StepReadNoProtocolPosition,
+                    ))));
+                };
+                let payload = position.identity(*field, read_node.index()).map(|bytes| {
+                    filament_exact::from_admitted_slots(
+                        identity_type.clone(),
+                        Box::new([FieldValue::Present(Value::Bytes(bytes.to_vec()))]),
+                    )
+                });
+                let value = OptionValue::from_admitted((**payload_type).clone(), payload);
+                outcome_into_stop(retain_composite(value, self.meter))?
             }
             #[cfg(seam_probe_eval_downstream)]
             NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
@@ -4345,10 +4380,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     {
                         (l == r) == (*operator == EqualityOperator::Equal)
                     }
+                    // FSpec FR-828 "Identities and types": a step identity compares as
+                    // its `Bytes` encoding, the type the checker gave it.
                     _ => outcome_into_stop(checked.evaluate(
                         self.world.types(),
-                        &left,
-                        &right,
+                        &fsl_semantics::source::identity_equality_operand(&left),
+                        &fsl_semantics::source::identity_equality_operand(&right),
                         self.meter,
                     ))?,
                 };

@@ -13,9 +13,10 @@
 use filament_exact::ScalarLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
+use fsl_replay::refinement::{check_step, initial_history, open_systems};
 use fsl_replay::{
-    check_step, initial_history, open_systems, ConcreteStep, HistoryValues, MappingRowRef,
-    RefinementPosition, RefinementSystems, StepArgument, StepVerdict, Undetermined,
+    ConcreteStep, HistoryValues, MappingRowRef, RefinementPosition, RefinementSystems,
+    StepArgument, StepVerdict, Undetermined,
 };
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
@@ -66,7 +67,7 @@ fn budget() -> u64 {
         .expect("the subjects open");
         let state = ring_state(&systems.concrete, 2 % 2, 2, [0, 1]);
         if systems.concrete.expand_state(&state).is_ok()
-            && fsl_replay::map_state(
+            && fsl_replay::refinement::map_state(
                 light.refinement(),
                 &systems.concrete,
                 &systems.abstract_system,

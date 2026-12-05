@@ -240,7 +240,7 @@ pub(super) fn clause(
 
 #[implements("FR-940-AC-61")]
 pub(super) fn refinement(
-    systems: &fsl_replay::RefinementSystems<'_>,
+    systems: &crate::model_check::refinement_kernel::RefinementSystems<'_>,
     payload: &fsl_replay::TemporalCounterexample,
     mapped: Option<&serde_json::Value>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,

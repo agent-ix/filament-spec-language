@@ -1236,20 +1236,25 @@ pub(super) fn project_reference<S: StructuralSink>(
 
 /// Both an admitted reference and a borrowed model-universe view use these
 /// fields; the sink owns admission and emission of the universe itself.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 pub(super) fn project_reference_parts<S: StructuralSink>(
     sink: &mut S,
     universe: impl FnOnce(&mut S) -> Result<(), S::Error>,
     object_type: &EffectiveId,
     identity: &str,
 ) -> Result<(), S::Error> {
-    tagged(sink, "reference", |sink| {
-        sink.name("universe")?;
-        universe(sink)?;
-        sink.name("object_type")?;
-        sink.effective(object_type)?;
-        sink.name("identity")?;
-        sink.text(identity)
-    })
+    // RFC 8785 member order (`identity`, `object_type`, `type`, `universe`): the
+    // streaming certificate writer is in-order, so the tag cannot trail.
+    sink.begin_object()?;
+    sink.name("identity")?;
+    sink.text(identity)?;
+    sink.name("object_type")?;
+    sink.effective(object_type)?;
+    sink.name("type")?;
+    sink.text("reference")?;
+    sink.name("universe")?;
+    universe(sink)?;
+    sink.end_object()
 }
 
 #[implements("FR-120-AC-16")]

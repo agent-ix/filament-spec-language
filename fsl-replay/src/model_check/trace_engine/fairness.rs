@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Producer closure and fairness of a reconstructed model loop.
+
+use super::prefix::{expand, Position};
+use super::{fault, refused};
+use crate::execute::ReplayRefusal;
+use crate::model_check::counterexample::{Lasso, TemporalCounterexample};
+use crate::model_check::replay::ModelTraceRefusal;
+use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::fairness::{
+    check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
+};
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::{ExpansionStop, SubjectSystem};
+use std::collections::BTreeMap;
+
+pub(super) fn close_loop<S: SubjectSystem>(
+    system: &S,
+    positions: &[Position<S::State>],
+    lasso: Lasso,
+) -> Result<(), ReplayRefusal> {
+    let steps = positions
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| fault("a-position-exists"))?;
+    let open = || {
+        refused(ModelTraceRefusal::LoopOpen {
+            entry: lasso.entry,
+            steps,
+        })
+    };
+    if lasso.terminal_stutter {
+        if lasso.entry != steps {
+            return Err(open());
+        }
+        let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
+        // An expansion that stops is not a terminal state.
+        let terminal = matches!(expand(system, &last.state)?, Ok(e) if e.successors.is_empty());
+        return if terminal {
+            Ok(())
+        } else {
+            Err(refused(ModelTraceRefusal::StutterNotTerminal {
+                position: steps,
+            }))
+        };
+    }
+    let entry = positions.get(lasso.entry).ok_or_else(open)?;
+    let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
+    if lasso.entry >= steps
+        || system
+            .loop_state_key(&entry.state)
+            .map_err(|_| fault("a-loop-key-encodes"))?
+            != system
+                .loop_state_key(&last.state)
+                .map_err(|_| fault("a-loop-key-encodes"))?
+    {
+        return Err(open());
+    }
+    Ok(())
+}
+
+pub(super) struct LoopState<T = ModelTransition> {
+    pub(super) enabled: Vec<T>,
+    /// The identity the step takes.
+    pub(super) taken: Option<T>,
+}
+
+/// A lasso's loop steps with their enabled identities.
+pub(super) type LoopStates<T> = Vec<LoopState<T>>;
+
+#[allow(
+    clippy::type_complexity,
+    reason = "the loop states or the stop of an expansion, or a refusal"
+)]
+pub(super) fn loop_states_stopped<S: SubjectSystem>(
+    system: &S,
+    payload: &TemporalCounterexample<S::TransitionId>,
+    positions: &[Position<S::State>],
+    lasso: Lasso,
+) -> Result<Result<LoopStates<S::TransitionId>, ExpansionStop>, ReplayRefusal> {
+    let mut states = Vec::new();
+    if lasso.terminal_stutter {
+        return Ok(Ok(states));
+    }
+    for (position, step) in positions.iter().zip(&payload.prefix).skip(lasso.entry) {
+        let expansion = match expand(system, &position.state)? {
+            Ok(expansion) => expansion,
+            Err(stop) => return Ok(Err(stop)),
+        };
+        states.push(LoopState {
+            enabled: expansion
+                .successors
+                .into_iter()
+                .map(|(transition, _)| transition)
+                .collect(),
+            taken: Some(step.transition.clone()),
+        });
+    }
+    Ok(Ok(states))
+}
+
+pub(super) fn unfair_constraint(
+    system: &ModelSystem<'_>,
+    states: &[LoopState],
+    lasso: Lasso,
+    fairness: &[FairnessConstraint],
+) -> Result<Option<FairnessConstraint>, ReplayRefusal> {
+    let mut numbered: BTreeMap<ModelTransition, Identity> = BTreeMap::new();
+    let mut number = |transition: &ModelTransition| {
+        let next = u64::try_from(numbered.len()).unwrap_or(u64::MAX);
+        *numbered
+            .entry(transition.clone())
+            .or_insert_with(|| Identity::new(next))
+    };
+    let mut steps = Vec::new();
+    if lasso.terminal_stutter {
+        steps.push(LoopStep::new([], EdgeLabel::Stutter));
+    }
+    for state in states {
+        let enabled: Vec<Identity> = state.enabled.iter().map(&mut number).collect();
+        let label = match &state.taken {
+            Some(taken) => EdgeLabel::Transition(number(taken)),
+            None => EdgeLabel::Stutter,
+        };
+        steps.push(LoopStep::new(enabled, label));
+    }
+    // The constraints, each remembering the authored constraint it came from.
+    let mut constraints = Vec::new();
+    let mut authored = Vec::new();
+    for constraint in fairness {
+        let strength = Strength::from(constraint.kind());
+        let operation = constraint.operation();
+        let text = system
+            .operation_text(operation.declaring_type(), operation.name())
+            .ok_or_else(|| fault("a-recompiled-fairness-names-a-declared-operation"))?;
+        let covered: Vec<Identity> = numbered
+            .iter()
+            .filter(|(transition, _)| transition.operation() == text)
+            .map(|(_, identity)| *identity)
+            .collect();
+        match constraint.granularity() {
+            FairnessGranularity::Whole => {
+                constraints.push(Constraint::new(strength, covered));
+                authored.push(constraint);
+            }
+            FairnessGranularity::Each => {
+                for identity in covered {
+                    constraints.push(Constraint::new(strength, [identity]));
+                    authored.push(constraint);
+                }
+            }
+        }
+    }
+    match check_loop(&steps, &constraints) {
+        Ok(LassoFairness::Fair) => Ok(None),
+        Ok(LassoFairness::Unfair { constraint }) => authored
+            .get(constraint)
+            .map(|constraint| Some((*constraint).clone()))
+            .ok_or_else(|| fault("an-unfair-constraint-is-one-of-the-set")),
+        Err(_) => Err(fault("a-lasso-loop-has-a-step")),
+    }
+}

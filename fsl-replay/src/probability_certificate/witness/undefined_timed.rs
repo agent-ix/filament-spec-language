@@ -69,6 +69,7 @@ pub(super) fn replay(
     if binding.as_ref().map(|binding| &binding.reference) != evidence.binding.as_ref() {
         return Err(ProbabilityWitnessError::Refused);
     }
+    let activation = activation_instance(system, claim, evidence.instance.as_ref())?;
     let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
     let initial = timed.initial()?;
@@ -118,9 +119,19 @@ pub(super) fn replay(
             replay => return Ok(replay),
         }
     }
+    let mut guard = activation_reading(
+        system,
+        claim,
+        activation,
+        binding.as_ref().map(|binding| &binding.reference),
+        current.discrete(),
+        cancel,
+    )?;
+    let mut activated = matches!(guard, PredicateReading::True);
     if !key_matches_timed_state(
         system,
         claim,
+        activation.map(|reference| (reference, activated)),
         &evidence.initial_key,
         current,
         crate::DigitalTail::Running,
@@ -196,6 +207,11 @@ pub(super) fn replay(
     )?;
     for (position, supplied) in path.steps.iter().enumerate() {
         bounded::visit(&mut meter, cancel)?;
+        // An undefined activation guard read is a stop locus (FR-875-AC-9): a
+        // run does not continue past it.
+        if matches!(guard, PredicateReading::Undefined { .. }) {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
         let source_key = if position == 0 {
             &evidence.initial_key
         } else {
@@ -212,7 +228,9 @@ pub(super) fn replay(
             || path.steps.get(position - 1).is_some_and(|previous| {
                 previous.action.is_some() || matches!(previous.choice, ProductAction::IdleObserve)
             });
+        // Claim predicates are read only once the instance has activated.
         if actual_source
+            && activated
             && !source_claim_undecided(
                 &timed,
                 claim,
@@ -307,6 +325,17 @@ pub(super) fn replay(
             current_tail = crate::DigitalTail::Running;
             probability
         };
+        if !activated {
+            guard = activation_reading(
+                system,
+                claim,
+                activation,
+                binding.as_ref().map(|binding| &binding.reference),
+                current.discrete(),
+                cancel,
+            )?;
+            activated = matches!(guard, PredicateReading::True);
+        }
         bounded::admit_state(&supplied.post_key, &mut seen_product, &mut storage, limits)?;
         if matches!(claim.scheduler, ProbScheduler::Every) && used.contains(&supplied.post_key) {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -334,6 +363,7 @@ pub(super) fn replay(
         if !key_matches_timed_state(
             system,
             claim,
+            activation.map(|reference| (reference, activated)),
             &supplied.post_key,
             &current,
             current_tail,
@@ -385,6 +415,7 @@ pub(super) fn replay(
         || !key_matches_timed_state(
             system,
             claim,
+            activation.map(|reference| (reference, activated)),
             &witness.product_state,
             &current,
             current_tail,
@@ -402,7 +433,7 @@ pub(super) fn replay(
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )?
-        || !undefined_read_matches(&timed, claim, &current, witness, cancel)?
+        || !locus_matches(&timed, claim, &current, witness, &guard, cancel)?
         || !final_control_undecided(claim, witness, &elapsed_total, elapsed_phase.as_deref())?
         || witness
             .evaluation
@@ -426,6 +457,110 @@ pub(super) fn replay(
             undefined: Some(Box::new(witness.clone())),
         },
     )))
+}
+
+/// The `on each` object the witness names, when the claim is `on each`; an
+/// origin claim names none. An object the claim does not range over is refused.
+#[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
+fn activation_instance<'a>(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    named: Option<&'a filament_exact::ObjectReference>,
+) -> Result<Option<&'a filament_exact::ObjectReference>, ProbabilityWitnessError> {
+    match (&claim.activation, named) {
+        (fsl_semantics::check::ClaimActivation::Origin, None) => Ok(None),
+        (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(named)) => {
+            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+                return Err(ProbabilityWitnessError::Refused);
+            };
+            let instances = system
+                .claim_instances(value_type)
+                .map_err(|_| ProbabilityWitnessError::Refused)?;
+            for instance in instances.as_slice() {
+                if system.written_reference(object.clone(), instance).as_ref() == Ok(named) {
+                    return Ok(Some(named));
+                }
+            }
+            Err(ProbabilityWitnessError::Refused)
+        }
+        (fsl_semantics::check::ClaimActivation::Origin, Some(_))
+        | (fsl_semantics::check::ClaimActivation::Each { .. }, None) => {
+            Err(ProbabilityWitnessError::Refused)
+        }
+    }
+}
+
+/// The `on each` guard's reading at `state` for `instance`. An origin claim and
+/// an unguarded `on each` claim are always active, so read `True`.
+#[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
+fn activation_reading(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    instance: Option<&filament_exact::ObjectReference>,
+    over: Option<&filament_exact::ObjectReference>,
+    state: &fsl_eval::simulation::model::ModelSimState,
+    cancel: &Cancel,
+) -> Result<PredicateReading, ProbabilityWitnessError> {
+    let (Some(instance), Some(guard)) = (instance, claim.activation.guard()) else {
+        return Ok(PredicateReading::True);
+    };
+    let mut readings = system
+        .state_predicates_bound_with_cancel(
+            state,
+            &[(
+                &guard,
+                over,
+                vec![filament_exact::Value::Reference(instance.clone())],
+            )],
+            cancel,
+        )
+        .map_err(|_| ProbabilityWitnessError::Refused)?;
+    match (readings.pop(), readings.is_empty()) {
+        (Some(PredicateReading::Refused(_)) | None, _) | (Some(_), false) => {
+            Err(ProbabilityWitnessError::Refused)
+        }
+        (Some(reading), true) => Ok(reading),
+    }
+}
+
+/// Whether the witness names the stop locus the replayed run reaches.
+#[implements("FR-875-AC-9")]
+fn locus_matches(
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    state: &TimedState,
+    witness: &ProbabilityUndefinedWitness,
+    guard: &PredicateReading,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityWitnessError> {
+    stop_locus(
+        guard,
+        matches!(
+            witness.evaluation.site.locus,
+            crate::UndefinedLocus::Activation
+        ),
+        &witness.evaluation.cause,
+        || undefined_read_matches(timed, claim, state, witness, cancel),
+    )
+}
+
+/// The stop locus is an undefined activation guard while the instance waits
+/// (FR-875-AC-9), and the claim predicate's own undefined read once it has
+/// activated; naming the other one is wrong. `claim_read` decides the second.
+#[implements("FR-875-AC-9")]
+fn stop_locus(
+    guard: &PredicateReading,
+    names_activation: bool,
+    cause: &fsl_eval::temporal::UndefinedCause,
+    claim_read: impl FnOnce() -> Result<bool, ProbabilityWitnessError>,
+) -> Result<bool, ProbabilityWitnessError> {
+    match guard {
+        PredicateReading::True if !names_activation => claim_read(),
+        PredicateReading::Undefined {
+            cause: undefined, ..
+        } => Ok(names_activation && undefined == cause),
+        PredicateReading::True | PredicateReading::False | PredicateReading::Refused(_) => Ok(false),
+    }
 }
 
 fn final_control_undecided(
@@ -901,6 +1036,7 @@ fn same_model_state(
 fn key_matches_timed_state(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    activation: Option<(&filament_exact::ObjectReference, bool)>,
     key: &ProbabilityProductKey,
     state: &TimedState,
     tail: crate::DigitalTail,
@@ -934,12 +1070,24 @@ fn key_matches_timed_state(
         })
         .transpose()?
         .unwrap_or(serde_json::Value::Null);
+    let (activation_key, activation_phase) = match activation {
+        Some((reference, active)) => super::super::document::activation_members(
+            reference,
+            if active {
+                crate::ActivationPhase::Active
+            } else {
+                crate::ActivationPhase::Waiting
+            },
+        )
+        .map_err(|_| ProbabilityWitnessError::Refused)?,
+        None => (serde_json::Value::Null, serde_json::Value::Null),
+    };
     let elapsed_measure = elapsed_quantile_predicates(claim).is_some();
     if root.get(0).and_then(serde_json::Value::as_str)
         != Some("filament.probability-product-key/v1")
         || root.get(1) != Some(&binding)
-        || root.get(2).is_none_or(|value| !value.is_null())
-        || root.get(3).is_none_or(|value| !value.is_null())
+        || root.get(2) != Some(&activation_key)
+        || root.get(3) != Some(&activation_phase)
         || root
             .get(4)
             .and_then(|model| model.get(1))
@@ -964,7 +1112,7 @@ fn key_matches_timed_state(
     {
         return Ok(false);
     }
-    if let Some(clocks) = crate::digital_key_clocks(system, claim, key) {
+    if let Some(clocks) = crate::probability_certificate::digital_key_clocks(system, claim, key) {
         if clocks.values() != state.clocks().values() {
             return Ok(false);
         }
@@ -1290,5 +1438,56 @@ fn undefined_read_matches(
         PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
             crate::ExactProbBuildIssue::Predicate(outcome),
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_eval::temporal::UndefinedCause;
+    use ix_trace_rs::trace;
+
+    fn division() -> UndefinedCause {
+        UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    }
+
+    fn undefined() -> PredicateReading {
+        PredicateReading::Undefined {
+            cause: division(),
+            location: None,
+        }
+    }
+
+    fn claim_read_is_never_asked() -> Result<bool, ProbabilityWitnessError> {
+        panic!("the claim predicate is read only after activation")
+    }
+
+    /// An undefined activation guard is the stop locus of a waiting instance:
+    /// a witness naming it with the guard's cause is the one that replays.
+    #[trace("FR-875-AC-9")]
+    #[test]
+    fn a_waiting_instance_stops_at_its_undefined_guard_read() {
+        assert!(stop_locus(&undefined(), true, &division(), claim_read_is_never_asked).unwrap());
+        // A claim-predicate locus names the wrong read for a waiting instance.
+        assert!(!stop_locus(&undefined(), false, &division(), claim_read_is_never_asked).unwrap());
+        // The cause is part of the locus.
+        let other = UndefinedCause::Kernel(filament_exact::Undefined::IeeeNotFinite);
+        assert!(!stop_locus(&undefined(), true, &other, claim_read_is_never_asked).unwrap());
+    }
+
+    /// A witness that reaches the run's end with an instance that did activate
+    /// names the claim predicate; naming the guard there is wrong, and a
+    /// waiting instance whose guard is defined has no undefined read at all.
+    #[trace("FR-875-AC-9")]
+    #[test]
+    fn an_activated_instance_stops_only_at_its_claim_predicate() {
+        assert!(stop_locus(&PredicateReading::True, false, &division(), || Ok(true)).unwrap());
+        assert!(!stop_locus(&PredicateReading::True, false, &division(), || Ok(false)).unwrap());
+        assert!(!stop_locus(&PredicateReading::True, true, &division(), claim_read_is_never_asked)
+            .unwrap());
+        assert!(
+            !stop_locus(&PredicateReading::False, true, &division(), claim_read_is_never_asked)
+                .unwrap()
+        );
     }
 }

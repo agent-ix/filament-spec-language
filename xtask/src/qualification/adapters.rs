@@ -24,9 +24,10 @@ mod decided_contracts;
 mod export;
 mod library_subjects;
 mod native_analyze;
+mod native_monitor;
 mod native_run;
-mod read_result;
 mod qualify_corpus;
+mod read_result;
 mod refinement_gate;
 mod replay;
 mod runtime_authority;
@@ -574,7 +575,16 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     })
 }
 
-#[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27")]
+#[implements(
+    "FR-350-AC-26",
+    "FR-350-AC-8",
+    "FR-350-AC-27",
+    "FR-350-AC-32",
+    "FR-350-AC-33",
+    "FR-350-AC-34",
+    "FR-350-AC-35",
+    "FR-350-AC-36"
+)]
 fn execute(
     vector: &Vector,
     root: &Path,
@@ -590,6 +600,9 @@ fn execute(
             replay::execute(inputs, root, limits, overrides, &schemas.replay)
         }
         (ConsumerType::Runtime, Operation::Run) => {
+            if let Some((file, bytes)) = native_monitor::request(inputs)? {
+                return native_monitor::execute(inputs, file, bytes, overrides, analysis);
+            }
             if let Some((file, bytes)) =
                 native_run::request(inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
             {

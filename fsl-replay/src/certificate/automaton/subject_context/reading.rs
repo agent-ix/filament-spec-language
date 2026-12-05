@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checker-owned retained-clause lookup before temporal instancing.
+
+use filament_exact::{Cancel, NodeKey};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::model::ModelSimulationRequest;
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_package::{
+    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
+    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
+};
+use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
+
+use crate::certificate::subject::{OwnClause, SubjectPackage};
+use crate::model_check::identity::ClauseRootRefusal;
+use crate::model_check::replay::identity::emit_owned_for_analysis;
+
+/// Resolve the original checked occurrence's raw `over` member, preserving
+/// the held-read, pending-reference and emission/read admission paths.
+#[implements("FR-621-AC-31", "FR-338-AC-4", "FR-338-AC-5")]
+pub(crate) fn over_for_run(
+    simulation: &ModelSimulationRequest<'_>,
+    package: &SubjectPackage<'_>,
+    clause: &OwnClause<'_>,
+    claim: &OccurrenceKey,
+    selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+) -> Result<Option<NodeKey>, ClauseRootRefusal> {
+    let package = match package {
+        SubjectPackage::Source { package, .. } => package,
+        SubjectPackage::Package(owner) => {
+            return resolve_clause_root(owner.package().package(), claim)
+                .map(|root| root.over().cloned())
+                .map_err(Into::into);
+        }
+    };
+    let OwnClause::Source(node) = clause else {
+        return Err(ClauseRootRefusal::Undeclared {
+            name: clause.clause().name().to_owned(),
+        });
+    };
+    if has_reference_literal(package.graph(), node) {
+        return Ok(Some(node.over()));
+    }
+    if let Some(held) = simulation.input.source_read.and_then(|read| {
+        read.admitted_for(package, simulation.packages, selections, simulation.emit)
+    }) {
+        if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
+            return Err(ClauseRootRefusal::Cancelled(cause));
+        }
+        return resolve_clause_root(held, claim)
+            .map(|root| root.over().cloned())
+            .map_err(Into::into);
+    }
+    let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
+        AnalysisEmission::Complete(emission) => emission,
+        AnalysisEmission::GraphOnly { graph, .. } => {
+            let identity = graph
+                .identity(EmissionIdentityKind::Temporal, claim)
+                .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
+                .ok_or_else(|| fsl_package::ClauseRootUnresolved {
+                    root: claim.clone(),
+                })?;
+            return Ok(identity.over().cloned());
+        }
+        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
+            return Err(ClauseRootRefusal::Cancelled(cause));
+        }
+        AnalysisEmission::Refused(other) => {
+            return Err(ClauseRootRefusal::Package(other.to_string()));
+        }
+    };
+    let library = LibraryName::new(emission.package().name())
+        .map_err(|error| ClauseRootRefusal::Package(format!("{error:?}")))?;
+    let mut admitted = AdmittedPackages::default();
+    read_import_view(
+        package,
+        &emission,
+        library.clone(),
+        simulation.packages,
+        &mut admitted,
+        V2ReadLimits {
+            storage: 0,
+            ..simulation.emit.read_limits()
+        },
+        simulation.emit,
+    )
+    .map_err(|error| match error {
+        ImportViewRefusal::Read { refusal, .. } => match *refusal {
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+                ClauseRootRefusal::Limit(limit)
+            }
+            other => ClauseRootRefusal::Package(format!("{other:?}")),
+        },
+        other => ClauseRootRefusal::Package(format!("{other:?}")),
+    })?;
+    let admitted = admitted
+        .package(&library)
+        .ok_or_else(|| ClauseRootRefusal::Package("the read recorded no package".to_owned()))?;
+    resolve_clause_root(admitted, claim)
+        .map(|root| root.over().cloned())
+        .map_err(Into::into)
+}
+
+fn node_has_reference_literal(
+    graph: &fsl_semantics::CheckedGraph,
+    root: fsl_semantics::check::CheckedNode<'_>,
+) -> bool {
+    let mut visited = std::collections::BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
+            if visited.insert(*function) {
+                if let Some(function) = graph.function_state(*function) {
+                    pending.push(function.body);
+                }
+            }
+        }
+        if matches!(
+            node.kind(),
+            filament_checked::NodeKind::ReferenceLiteral { .. }
+        ) {
+            return true;
+        }
+        pending.extend(node.children());
+    }
+    false
+}
+
+fn has_reference_literal(
+    graph: &fsl_semantics::CheckedGraph,
+    node: &fsl_semantics::check::TemporalClauseNode,
+) -> bool {
+    let clause = node.clause();
+    let formula = clause.formula();
+    (0..formula.nodes().len()).any(|index| {
+        let Some(atom) = formula.node_id(index) else {
+            return false;
+        };
+        node.condition(atom)
+            .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+            || node.aggregate_conditions(atom).is_some_and(|conditions| {
+                [conditions.value, conditions.filter, conditions.predicate]
+                    .into_iter()
+                    .flatten()
+                    .chain([conditions.threshold])
+                    .any(|(root, _)| node_has_reference_literal(graph, root))
+            })
+    }) || node
+        .guard()
+        .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+        || (0..clause.captures().len()).any(|index| {
+            node.capture(index)
+                .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
+        })
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-4233: every primary capability requires a `positive` and a `refusal`
 //! vector; a missing class settles `unexecuted` with gap code
-//! `missing-required-vector` (FR-311-AC-5, FR-336-AC-18, FR-350-AC-48).
+//! `missing-required-vector` (FSpec-FR-311-AC-5, FSpec-FR-336-AC-18, FR-350-AC-48).
 
 use std::ffi::OsString;
 use std::fs;
@@ -136,7 +136,7 @@ fn row<'a>(report: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
-#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-336-AC-18")]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn published_tool_010_reports_its_missing_refusal_vector() {
     let (fspec, corpus) = published_corpus();
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
@@ -148,7 +148,7 @@ fn published_tool_010_reports_its_missing_refusal_vector() {
 }
 
 #[test]
-#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-336-AC-18")]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
     let (fspec, corpus) = published_corpus();
     let mut value: Value = serde_json::from_slice(
@@ -189,7 +189,7 @@ fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
 }
 
 #[test]
-#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-311-AC-6")]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-311-AC-6")]
 fn a_primary_row_with_no_vectors_reports_both_class_gaps() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
@@ -201,7 +201,7 @@ fn a_primary_row_with_no_vectors_reports_both_class_gaps() {
 }
 
 #[test]
-#[trace("FR-350-AC-48", "FR-311-AC-6")]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-6")]
 fn text_output_prints_the_gap() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
@@ -238,7 +238,7 @@ fn text_output_prints_the_gap() {
 }
 
 #[test]
-#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-336-AC-18")]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn missing_positive_vector_settles_the_gap_not_passed() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
@@ -258,7 +258,7 @@ fn missing_positive_vector_settles_the_gap_not_passed() {
 }
 
 #[test]
-#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-336-AC-18")]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn missing_refusal_vector_settles_the_gap_not_passed() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-refusal");

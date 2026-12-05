@@ -192,6 +192,9 @@ member forms; the member `lu_bounds` is written `bounds`.
 - The checker SHALL check the `Malformed` members first, then the initial
   coverage, then the nodes in node order, and SHALL return `Rejected` with
   the rule and locus the table above gives the first failure.
+- The checker SHALL reject `Malformed` at its node a node zone that is not
+  its own shortest-path closure, after the obligation refusal and the certificate
+  budgets are applied. The edge budget counts edges only (AC-14, AC-15).
 - The checker SHALL run under `CertificateCheckLimits` and FR-276's
   `Cancel` handle; reaching a limit SHALL return `Stopped` naming the
   limit, its value and its setting.
@@ -223,6 +226,8 @@ member forms; the member `lu_bounds` is written `bounds`.
 | FR-245-AC-11 | FR-244-AC-7's `Replied` and `BackToIdle` certificates over the Zeno-only `Rpc` variant, whose reachable graph holds no quiescent node and no cycle of positive total delay, are each `Accepted`, and the items settle `certified`; either certificate given an `admitted` member is `Rejected` `Malformed` at `CertificateMember("admitted")`; FR-244-AC-1's `NoLateReply` certificate with `admitted` removed is `Rejected` `Malformed` at `CertificateMember("admitted")`. | Test (TC-3030) |
 | FR-245-AC-12 | The refinement certificate of FR-430-AC-6 with the `taken` of the edge into the locked entry node changed from `Taken::Failing` to `None` is `Rejected` `PostDiffers` at that `ZoneEdge`; the same edge restored and an edge inside the locked region given `Taken::Failing` is `Rejected` `PostDiffers` at that edge; a `Taken::Failing` on a passing edge is `Rejected` `PostDiffers`; the unmodified certificate is `Accepted`. Over a timed abstract model, the certificate with `candidate_blocks` removed, of another length, or unsorted is `Rejected` `Malformed` at `CertificateMember("positions")`, and the same member over an untimed abstract model is `Rejected` the same way. | Test (TC-700) |
 | FR-245-AC-13 | A `ZoneCertificate` over FR-239-AC-11's subject whose `phase = 1` node is not marked `locked` is rejected `BadState` at that node (ADR-018 UE-6). With that node `locked` and no time-divergent continuation from it, the checker reads it as AC-7's time-locked variant does and accepts it. | Test (TC-710) |
+| FR-245-AC-14 | A stored zone is canonical exactly when it is its own shortest-path closure: a hand-closed matrix is, the same matrix with an implied bound missing or loosened is not, and a matrix of the wrong cell count is not. A certificate whose last node zone is stored unclosed is `Rejected` `Malformed` at that node. Checked for another item's obligation it is refused as that item's stale obligation, and with `max_certificate_edges` 1 or `max_certificate_bytes` 1 it stops at that limit, not as malformed. | Test |
+| FR-245-AC-15 | An honest certificate checked with `max_certificate_edges` equal to exactly its edge count is `Accepted`. | Test |
 
 ## Dependencies
 

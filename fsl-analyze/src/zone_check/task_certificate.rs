@@ -8,6 +8,8 @@
 //! `task_product` member and the TD-6 `admitted` witness, which is built
 //! here from the engine's own graph.
 
+use ix_trace_rs::implements;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
@@ -17,11 +19,12 @@ use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_replay::{
     CertEdge, CertNode, DivergenceWitness, DivergentTarget, TaskClockCeiling,
-    TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskQueueBound,
-    TaskSubtraction, Zone, ZoneCertificate,
+    TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskSubtraction, Zone,
+    ZoneCertificate,
 };
 use num_bigint::BigInt;
 
+use super::certificate::stored_zone;
 use super::dbm::Bound;
 use super::task_symbolic::{SymbolicGraph, SymbolicIdentity};
 
@@ -93,10 +96,10 @@ pub fn no_release_task_product_certificate(
             }
         }
     }
-    let rows = TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
+    let rows = crate::task_admission::product::queue_bounds(product.plan().task_set)
         .ok_or(super::ZoneCheckRefusal::Fault("source-closure-queues"))?;
     let mut certificate = proof.proving(obligation);
-    certificate.task_product = TaskProductCertificate::closed_no_release_product(rows);
+    certificate.task_product = crate::task_admission::product::closed_no_release_product(rows);
     if certificate.task_product.is_none() {
         return Err(super::ZoneCheckRefusal::Fault("source-closure-member"));
     }
@@ -144,12 +147,16 @@ fn looser(left: &Cell, right: &Cell) -> Cell {
     }
 }
 
+/// The all-zero zone a node holds until its hull replaces it.
+fn placeholder_zone(dim: usize) -> Option<Zone> {
+    stored_zone(
+        dim,
+        vec![Some((BigInt::from(0), false)); dim.checked_mul(dim)?],
+    )
+}
+
 fn core_zone(dim: usize, cells: Vec<Cell>) -> Option<Zone> {
-    let cells: Vec<_> = cells
-        .into_iter()
-        .map(|cell| cell.map(|(value, strict)| (Integer::from_big(value), strict)))
-        .collect();
-    Zone::from_matrix(dim, cells).ok()
+    stored_zone(dim, cells)
 }
 
 /// Whether a cycle's effects advance time by a fixed positive amount: some
@@ -178,11 +185,12 @@ fn advances(effects: &[&super::task_symbolic::SymbolicEffect]) -> bool {
 }
 
 /// The `task_product` member the engine states for the closed quotient.
+#[implements("FR-249-AC-7")]
 fn member(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &SymbolicGraph,
 ) -> Option<TaskProductCertificate> {
-    let rows = TaskQueueBound::from_evaluator_task_set(automaton.product().plan().task_set)?;
+    let rows = crate::task_admission::product::queue_bounds(automaton.product().plan().task_set)?;
     let clocks = automaton.clocks();
     let mut ceilings = Vec::new();
     for (index, clock) in clocks.iter().enumerate() {
@@ -221,7 +229,7 @@ fn member(
             constant: Integer::from_big(row.constant.clone()),
         })
         .collect();
-    TaskProductCertificate::closed_finite_product(rows, ceilings, diagonals, subtractions)
+    crate::task_admission::product::closed_finite_product(rows, ceilings, diagonals, subtractions)
 }
 
 /// Builds the certificate of the closed quotient `graph` of `automaton` for
@@ -258,7 +266,7 @@ pub fn task_product_certificate(
             nodes.push(CertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
-                zone: Zone::zero(dim),
+                zone: placeholder_zone(dim).ok_or(Refusal::Shape)?,
                 locked: false,
                 product: None,
             });

@@ -80,8 +80,23 @@ fn with_case_routes(
         &[fsl_package::TemporalClockSelection],
     ),
 ) {
-    let source = case.subject(protocol);
-    let graph = case.checked.graph();
+    with_routes(&case.checked, || case.subject(protocol), protocol, inspect);
+}
+
+/// The source and package routes of `protocol` over `checked`, each given
+/// its own subject by `subject`.
+pub(crate) fn with_routes<'c>(
+    checked: &'c fsl_package::CheckedPackage,
+    subject: impl Fn() -> fsl_eval::model_subject::ProtocolSubject<'c>,
+    protocol: &str,
+    inspect: impl FnOnce(
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &[fsl_package::TemporalClockSelection],
+    ),
+) {
+    let source = subject();
+    let graph = checked.graph();
     let clocks = graph
         .protocols()
         .iter()
@@ -94,12 +109,9 @@ fn with_case_routes(
             )
         })
         .collect::<Vec<_>>();
-    let emission = fsl_package::emit_checked_with_temporal_selections(
-        &case.checked,
-        &clocks,
-        EmitLimits::fixture(),
-    )
-    .expect("the checked protocol emits");
+    let emission =
+        fsl_package::emit_checked_with_temporal_selections(checked, &clocks, EmitLimits::fixture())
+            .expect("the checked protocol emits");
     let mut evidence = emission.evidence().clone();
     for (identity, document) in source.model.simulation.packages {
         evidence
@@ -138,7 +150,7 @@ fn with_case_routes(
         source.model.simulation.normalization,
     )
     .expect("package model input");
-    let mut package = case.subject(protocol);
+    let mut package = subject();
     package.model.simulation.input = input.input();
     package.memory = ResolvedMemory::resolve_package(
         &bare
@@ -152,7 +164,7 @@ fn with_case_routes(
     inspect(&source, &package, &clocks);
 }
 
-fn copied_subject<'a>(
+pub(crate) fn copied_subject<'a>(
     route: &fsl_eval::model_subject::ProtocolSubject<'a>,
 ) -> fsl_eval::model_subject::ProtocolSubject<'a> {
     fsl_eval::model_subject::ProtocolSubject {
@@ -1192,4 +1204,166 @@ fn predicate_join_retains_its_typed_package_capability_boundary() {
         "{item}"
     );
     assert!(item.get("exploration").is_none(), "{item}");
+}
+
+/// FR-1051-AC-20, FSpec FR-430 "Scheduler constraints" (ADR-027 PA-3): the
+/// fairness set of a protocol with a compensation template holds one
+/// `scheduler` member for the template on both routes, and the two routes
+/// build the same set. The package route once built none for the template.
+#[test]
+#[trace("FR-1051-AC-20")]
+fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
+    use fsl_eval::simulation::protocol::{FairnessOrigin, ProtocolTarget};
+    let body = crate::protocol_compensation::pay("true");
+    let case = crate::protocol_system::Case::new(&body, &[0]);
+    with_case_routes(&case, "Pay", |source, package, _| {
+        let from_source = ProtocolSystem::new(
+            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            source,
+            Sc,
+        )
+        .expect("source protocol")
+        .fairness_set(&[])
+        .expect("the source set builds");
+        let from_package = ProtocolSystem::new_package(
+            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            package,
+            Sc,
+        )
+        .expect("package protocol")
+        .fairness_set(&[])
+        .expect("the package set builds");
+        let templates = |set: &[fsl_eval::simulation::protocol::ProtocolFairness]| {
+            set.iter()
+                .filter(|member| {
+                    member.origin() == FairnessOrigin::Scheduler
+                        && matches!(member.target(), ProtocolTarget::CompensationTemplate { .. })
+                })
+                .map(|member| member.target().clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            templates(&from_source),
+            [ProtocolTarget::CompensationTemplate {
+                template: "Pay::Refund".to_owned()
+            }]
+        );
+        assert_eq!(from_package, from_source);
+    });
+}
+
+/// The package route refuses an authored protocol target as
+/// `UnknownProtocolTarget`, from the producer,
+/// where the source route resolves the same target (QSL-4214 records the
+/// package-target gap).
+#[test]
+#[trace("FR-212-AC-3")]
+fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
+    use fsl_eval::simulation::protocol::ProtocolFairnessError;
+    let (body, target) =
+        crate::scheduler_fairness::chatter_without_clause_and_its_authored_target();
+    let case = crate::protocol_system::Case::new(&body, &[0]);
+    with_case_routes(&case, "Chatter", |source, package, _| {
+        let source_system = ProtocolSystem::new(
+            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            source,
+            Sc,
+        )
+        .expect("source protocol");
+        let from_source = source_system
+            .fairness_set_with_targets(&[], std::slice::from_ref(&target))
+            .expect("the source route resolves the target");
+        assert!(from_source.iter().any(|member| matches!(
+            member.target(),
+            fsl_eval::simulation::protocol::ProtocolTarget::Branch { branch, .. } if branch == "s"
+        )));
+        let package_system = ProtocolSystem::new_package(
+            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            package,
+            Sc,
+        )
+        .expect("package protocol");
+        let producer = package_system
+            .fairness_set_with_targets(&[], std::slice::from_ref(&target))
+            .expect_err("the package route refuses the target");
+        assert!(
+            matches!(
+                producer,
+                ProtocolFairnessError::UnknownProtocolTarget { .. }
+            ),
+            "{producer:?}"
+        );
+    });
+}
+
+/// FR-1051-AC-20, FR-1051-AC-21: the closure checker admits a protocol's
+/// symbolic capacities by one rule on both routes. A subject that leaves a
+/// capacity its channel names unbound is refused by the source route and by
+/// the package route with the same refusal; a subject that binds it is not
+/// refused by either, and the two routes agree.
+#[test]
+#[trace("FR-1051-AC-20", "FR-1051-AC-21")]
+fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
+    use filament_exact::Cancel;
+    use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
+    use fsl_replay::{
+        check_protocol_closure, ClosureCertificate, ModelCheckItem, ModelCheckLimits,
+    };
+
+    let members = "channel Order from w to w carries Boolean ordering unordered
+                   delivery exactly-once-premise capacity symbolic(Bound) overflow block;";
+    let run = "sequence Main {
+        send First via Order as (txone: Boolean) { txone };
+        receive GotFirst via Order of First as (gotfirst: Boolean) { gotfirst };
+    }";
+    let body = crate::fill::protocol("P", members, run, "true");
+    let outcomes = |bindings: &[(&str, u64)]| {
+        let case = crate::protocol_system::Case::new(&body, &[0]).bound(bindings);
+        let mut seen = Vec::new();
+        with_case_routes(&case, "P", |source, package, clocks| {
+            for route in [source, package] {
+                let request = fsl_analyze::model_check::protocol_certificate_request(
+                    copied_subject(route),
+                    if route.model.simulation.source_package().is_some() {
+                        clocks
+                    } else {
+                        &[]
+                    },
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package");
+                let result = check_protocol_closure(
+                    &request,
+                    &ClosureCertificate { states: Vec::new() },
+                    &ModelCheckLimits::default(),
+                    &Cancel::new(),
+                );
+                seen.push(match result {
+                    Err(fsl_replay::ClosureRefusal::Protocol(ProtocolRefusal::Capacity(
+                        CapacityRefusal::Missing { name },
+                    ))) => format!("missing:{name}"),
+                    Ok(check) => format!("accepted:{check:?}"),
+                    Err(other) => format!("other:{other:?}"),
+                });
+            }
+        });
+        seen
+    };
+    // Outside the rule: both routes refuse the unbound capacity by name.
+    assert_eq!(
+        outcomes(&[]),
+        ["missing:Bound", "missing:Bound"],
+        "both routes refuse the unbound capacity with the same refusal"
+    );
+    // Inside the rule: both routes admit the honest binding, and agree.
+    let bound = outcomes(&[("Bound", 2)]);
+    assert!(
+        bound.iter().all(|seen| seen.starts_with("accepted:")),
+        "an honest binding is admitted on both routes: {bound:?}"
+    );
+    assert_eq!(bound[1], bound[0], "the two routes agree");
 }

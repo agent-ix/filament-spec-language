@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Producer evaluation of the original source or package mapping row.
+
+use filament_exact::Value;
+use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
+use fsl_eval::simulation::ExpansionStop;
+use fsl_replay::refinement_data::MappingExpressionView;
+use fsl_replay::MappingExpression;
+
+pub(super) fn read_expression(
+    expression: &dyn MappingExpression,
+    system: &ModelSystem<'_>,
+    observed: &StateObservation,
+    bindings: Vec<Value>,
+) -> Result<RowReading, ExpansionStop> {
+    match expression.member_view() {
+        MappingExpressionView::Source(row) => {
+            system.read_row(&row.evaluator_view(), observed, bindings)
+        }
+        MappingExpressionView::Package(row) => {
+            system.read_package_refinement_row(row.world, &row.projection, observed, bindings)
+        }
+    }
+}

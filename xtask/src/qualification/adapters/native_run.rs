@@ -11,16 +11,20 @@ use serde_json::Value;
 
 use super::{Execution, Failure, InputFile, InputKind, Inputs};
 
-/// Whether `label` names a native run or analyze request, whichever mode a
-/// vector selects.
+/// Whether `label` names a native run, analyze or monitor request mode.
+#[implements("FR-350-AC-34")]
 pub(super) fn is_native_request_label(label: &str) -> bool {
     use fsl_foundation::wire_format::WireFormat;
-    [WireFormat::RunRequest, WireFormat::AnalyzeRequest]
-        .iter()
-        .any(|mode| mode.as_str() == label)
+    [
+        WireFormat::RunRequest,
+        WireFormat::AnalyzeRequest,
+        WireFormat::MonitorRequest,
+    ]
+    .iter()
+    .any(|mode| mode.as_str() == label)
 }
 
-#[implements("FR-350-AC-26", "FR-350-AC-27")]
+#[implements("FR-350-AC-26", "FR-350-AC-27", "FR-350-AC-34")]
 #[ix_trace_rs::string_edge]
 pub(super) fn request<'a>(
     inputs: &'a Inputs<'_>,

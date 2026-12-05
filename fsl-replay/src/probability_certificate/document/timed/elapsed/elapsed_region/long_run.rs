@@ -1171,14 +1171,11 @@ impl SourceGraph {
         }
         let point = original.frame.physical(timed, scale, budget)?;
         budget.work(1)?;
-        let terminal = timed
-            .terminal_class(&point)
+        let lock = timed
+            .time_lock_attained(&point)
             .map_err(reset_long_run::timed_stop);
         budget.work(0)?;
-        if !matches!(
-            terminal?,
-            fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-        ) {
+        if lock? != Some(true) {
             return Ok(false);
         }
         // Only a fully enumerated Free source position can end a finite
@@ -1895,7 +1892,7 @@ fn enumerate_every(
     budget: &mut Budget<'_>,
 ) -> Result<SourceGraph, Error> {
     let mut graph = enumerate_stages(timed_system, claim, scale, caps, budget)?;
-    free::qualify(&mut graph, timed_system, scale, budget)?;
+    free::qualify_every(&mut graph, timed_system, claim, scale, caps, budget)?;
     graph.zero_time_locks = zero_source::derive(&graph, timed_system, scale, budget)?;
     graph.source_locks = source_locks::derive(&graph, timed_system, claim, scale, caps, budget)?;
     let competing_end =

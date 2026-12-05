@@ -4,6 +4,8 @@
 //! the admitted `claim`/`schedulability` rows (FSpec FR-482) and runs the
 //! item the source route runs over the same closed-form subject.
 
+use crate::task_admission::schedule as admission;
+
 use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralValue, CheckedSchedulabilityKind, CheckedSchedulingPolicy,
     CheckedTaskArrival, CheckedTaskCriticality,
@@ -14,7 +16,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
 use fsl_replay::{
     Arrival, Criticality, QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task,
-    TaskSet, TaskSetRefusal, Wcet,
+    TaskSetRefusal, Wcet,
 };
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::check::Capability;
@@ -70,6 +72,7 @@ fn identifier(name: &str) -> Result<Identifier, Unread> {
 type ScheduleSubjectRead = Result<(ScheduleSubject, String), TaskSetRefusal>;
 type ScheduleSubjectResult = Result<(OccurrenceKey, bool, ScheduleSubjectRead), Unread>;
 
+#[implements("FR-246-AC-4")]
 fn read(
     package: &BarePackage<'_>,
     declaration: &CheckedNodeId,
@@ -144,8 +147,8 @@ fn read(
     // The task set's name is not a decision fact: no engine, record or
     // counterexample reads it.
     let name = QualifiedName::new(vec![identifier("TaskSet")?]).map_err(|_| Unread::Malformed)?;
-    let subject = TaskSet::new(name, tasks)
-        .and_then(|set| ScheduleSubject::new(set, schedule))
+    let subject = admission::task_set(name, tasks)
+        .and_then(|set| admission::subject(set, schedule))
         .map(|subject| (subject, unit));
     Ok((root.occurrence().clone(), release_backed, subject))
 }

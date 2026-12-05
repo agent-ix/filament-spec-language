@@ -4,36 +4,30 @@
 //!
 //! The counterexamples are the engine's own (FR-176, FR-177) or built from
 //! their traces by changing one thing, and each refusal is the one thing
-//! changed. The facade entry `replay_model_trace_tuple`, the `StepTuple` arm
-//! and the recompile that resolves the clause are not built (S4 does not yet
-//! emit a hyper clause), so FR-183-AC-2 and AC-5 are not claimed.
+//! changed. Replay resolves the authored claim from its checked owner and
+//! reconstructs its systems, atoms, matches and selected instance.
 
-use filament_exact::{Cancel, Meter, Undefined};
-use fsl_eval::hyper::ParameterBinding;
-use fsl_eval::model_subject::ModelInstance;
+use filament_exact::{Cancel, Undefined};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     check_match_witness, replay_hyper_trace_tuple, settle_hyper_check, DisagreementCause,
-    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperReplay, HyperStep,
-    HyperTrace, InconclusiveCause, MatchWitness, MatchWitnessCheck, ModelCheckLimit,
-    ModelCheckLimits, ModelStep, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
-    ReachedLimit, ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
-    DEFAULT_MAX_WITNESS_SET,
+    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, HyperTrace,
+    InconclusiveCause, MatchWitness, MatchWitnessCheck, ModelCheckLimit, ModelCheckLimits,
+    ModelStep, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, ReachedLimit,
+    ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
 };
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_projected_support::{aligned, IDLE, MID_OPERATION};
 use crate::hyper_support::positions;
 use crate::hyper_witness::{
-    members, ExhaustedExistential, GUARDED_CLAUSE, KERNEL_DIV_FUNCTION, KERNEL_GUARDED,
-    KERNEL_MOD_FUNCTION,
+    members, GUARDED_CLAUSE, KERNEL_DIV_FUNCTION, KERNEL_GUARDED, KERNEL_MOD_FUNCTION,
 };
 use crate::hyper_world::{
-    busy_of, high, key, low, non_interference, opaque, Vault, World, EQUAL_INPUTS, STARTS,
+    busy_of, high, low, non_interference, opaque, Vault, World, EQUAL_INPUTS, STARTS,
 };
 
 mod certificate_boundary_cases;
@@ -222,6 +216,32 @@ fn a_loop_that_is_unfair_under_its_own_fairness_set_is_refused() {
     ));
 }
 
+/// The checker reads the package-authored `holds` atom itself: the honest
+/// leaky counterexample is Reproduced, and the same witness with trace `b`
+/// forged to equal trace `a` (so the atom `v.l @ a = v.l @ b` holds) is not.
+#[trace("FR-487-AC-3", "FR-487-AC-9")]
+#[test]
+fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
+    let world = leaky();
+    let honest = refuted(&world);
+    assert!(matches!(
+        world.replay(&honest),
+        Ok(ModelTraceSettlement::Reproduced { .. })
+    ));
+    let mut forged = honest.clone();
+    forged.traces[1] = forged.traces[0].clone();
+    forged.traces[1].variable = "b".to_owned();
+    assert!(
+        matches!(
+            world.replay(&forged),
+            Ok(ModelTraceSettlement::Inconclusive(
+                DisagreementCause::Verdicts { .. }
+            ))
+        ),
+        "the body holds on the forged witness, so the verdicts disagree"
+    );
+}
+
 /// A hand-built `Lockstep` counterexample over the leaky vault with `a` and
 /// `b` both from `(0, 0)` taking `step(0)`, loop entry 1, on which `l` stays
 /// equal, settles `inconclusive`.
@@ -298,13 +318,8 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
         "hyper NonInterference using inf over behaviours (v: V::Vault) \
          forall trace a of V forall trace b of V {matched} {{ {body} }}"
     );
-    let world = World::new_with_kernel_function(
-        Vault::Leaky,
-        false,
-        &STARTS,
-        &clause,
-        KERNEL_MOD_FUNCTION,
-    );
+    let world =
+        World::new_with_kernel_function(Vault::Leaky, false, &STARTS, &clause, KERNEL_MOD_FUNCTION);
     assert!(
         !world.clause.copy_group().classes.is_empty(),
         "the clause admits copy-swap"
@@ -312,12 +327,18 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
 
     let counterexample = refuted(&world);
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
-        panic!("expected an undefined-evaluation counterexample, got {:?}", counterexample.kind);
+        panic!(
+            "expected an undefined-evaluation counterexample, got {:?}",
+            counterexample.kind
+        );
     };
     assert_eq!(counterexample.trace_position, 1);
     assert_eq!(undefined.position, 1);
     assert_eq!(undefined.locus, HyperLocus::Match { conjunct: 2 });
-    assert_eq!(undefined.cause, UndefinedCause::Kernel(Undefined::DivisionByZero));
+    assert_eq!(
+        undefined.cause,
+        UndefinedCause::Kernel(Undefined::DivisionByZero)
+    );
     assert_eq!(
         world.replay(&counterexample).expect("the replay settles"),
         ModelTraceSettlement::Reproduced {
@@ -697,21 +718,19 @@ fn no_value_settlement(result: Result<ModelTraceSettlement, ReplayRefusal>) {
 
 /// FR-183 "WitnessExhausted": a set emptied by a member the replay could not
 /// keep is not an empty set. §8.2's leaky counterexample replayed over the
-/// secure vault, with a `match` whose existential conjunct exhausts its
-/// meter, has every member refused, so `X_1` is empty; the engine over those
-/// inputs is `Undecided(MatchUndetermined)`, and the replay completes no value
-/// and the item settles `inconclusive`, never `refuted`.
+/// secure vault with a caller allowance admitting no scalar work completes
+/// no value. Settlement retains that resource disagreement and never treats
+/// the unfinished witness-set calculation as a reproduced empty set.
 #[trace("TC-608")]
 #[test]
 fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
     let secure = opaque_over(Vault::Secure);
     let counterexample = exhausted();
-    let replayed = secure.replay_through(
-        &counterexample,
-        &secure.seams(),
-        &ExhaustedExistential(secure.seams()),
-        65_536,
-    );
+    let cancel = Cancel::new();
+    let mut request = secure.replay_request(&cancel);
+    request.meter = crate::counter::ZERO;
+    request.max_witness_set = 65_536;
+    let replayed = replay_hyper_trace_tuple(&request, &counterexample);
     no_value_settlement(replayed);
 
     let record = settle_hyper_check(
@@ -723,16 +742,102 @@ fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
         &[],
         None,
         &Cancel::new(),
-        |counterexample| {
-            secure.replay_through(
-                counterexample,
-                &secure.seams(),
-                &ExhaustedExistential(secure.seams()),
-                65_536,
-            )
-        },
+        |counterexample| replay_hyper_trace_tuple(&request, counterexample),
     )
     .expect("settles");
+    assert!(matches!(
+        record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+            DisagreementCause::NoValue { .. }
+        ))
+    ));
+    assert_eq!(record.counterexample, None);
+}
+
+/// Only the authored existential match exceeds this request's scalar bound;
+/// the universal match and body letter complete under that same bound.
+#[trace("TC-608", "FR-183-AC-1", "FR-183-AC-4")]
+#[test]
+fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
+    use filament_exact::Meter;
+    use fsl_eval::hyper::{HyperLetters, MatchReading, StepLabel, StepMatch};
+
+    let sum = std::iter::repeat_n("x", 256)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let function = format!("function q using v(x: Integer): Integer pure {{ {sum} }}");
+    let conjunct = " and (if present(b.step.Vault::step.i) then \
+        q(value(b.step.Vault::step.i)) = q(value(b.step.Vault::step.i)) else true)";
+    let world = World::new_with_kernel_function(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &opaque(conjunct),
+        &function,
+    );
+    let allowance = filament_exact::ScalarLimits {
+        work_units: 128,
+        ..crate::counter::UNLIMITED
+    };
+    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let initials = system
+        .try_initial()
+        .expect("the fixture initial domain constructs");
+    let (a, _) = take(&world, &initials[0], 0);
+    let (b, _) = take(&world, &initials[1], 0);
+    let labels = [
+        StepLabel::Operation(&a.transition),
+        StepLabel::Operation(&b.transition),
+    ];
+    let seams = world.seams();
+    let instance = crate::hyper_world::instance();
+    assert!(matches!(
+        seams.universal(&instance, &labels[..1], &mut Meter::new(allowance)),
+        Ok(MatchReading::Holds)
+    ));
+    let atom = fsl_eval::automaton::translate_negation(
+        world.evaluator_clause.formula(),
+        world.evaluator_clause.profile(),
+        u64::MAX,
+        None,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+    )
+    .expect("the body translates")
+    .atoms()[0];
+    assert!(matches!(
+        seams.atom(
+            atom,
+            &instance,
+            &[&initials[0], &initials[1]],
+            &mut Meter::new(allowance)
+        ),
+        Ok(fsl_eval::temporal::AtomReading::True)
+    ));
+    assert!(
+        seams
+            .existential(&instance, &labels, &mut Meter::new(allowance))
+            .is_err(),
+        "the real authored q body reaches this request's scalar bound"
+    );
+
+    let cancel = Cancel::new();
+    let mut request = world.replay_request(&cancel);
+    request.meter = allowance;
+    let mut counterexample = exhausted();
+    counterexample.traces[0].steps = vec![HyperStep::Model(a)];
+    no_value_settlement(replay_hyper_trace_tuple(&request, &counterexample));
+    let record = settle_hyper_check(
+        &HyperOutcome::Violated {
+            counterexample: Box::new(counterexample),
+            stats: RunStats::default(),
+        },
+        &ModelCheckLimits::default(),
+        &[],
+        None,
+        &cancel,
+        |payload| replay_hyper_trace_tuple(&request, payload),
+    )
+    .expect("the unfinished replay settles");
     assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
@@ -793,31 +898,6 @@ fn a_witness_set_that_lost_a_member_to_an_undefined_contract_reproduces_nothing(
     no_value_settlement(world.replay(&counterexample));
 }
 
-/// A `μ_U` that asserts it is read the universal variables' steps alone.
-struct UniversalOnly<'w>(crate::hyper_world::Seams<'w>);
-
-impl fsl_eval::hyper::StepMatch for UniversalOnly<'_> {
-    fn universal(
-        &self,
-        instance: &[fsl_eval::hyper::ParameterBinding],
-        steps: &[fsl_eval::hyper::StepLabel<'_>],
-        meter: &mut Meter,
-    ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        assert_eq!(steps.len(), 1, "μ_U reads the universal variable `a` alone");
-        self.0.universal(instance, steps, meter)
-    }
-
-    fn existential(
-        &self,
-        instance: &[fsl_eval::hyper::ParameterBinding],
-        steps: &[fsl_eval::hyper::StepLabel<'_>],
-        meter: &mut Meter,
-    ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        assert_eq!(steps.len(), 2, "μ_E reads both variables");
-        self.0.existential(instance, steps, meter)
-    }
-}
-
 /// The `Opaque` whose `match` has a universal conjunct, `a` takes only
 /// `step(0)`, and an existential one that divides by `b`'s input.
 fn divided_over_a_universal_match() -> World {
@@ -846,10 +926,7 @@ fn an_undefined_witness_counterexample_reads_each_match_over_its_own_variables()
         counterexample.kind,
         HyperCounterexampleKind::Undefined(_)
     ));
-    let seams = UniversalOnly(world.seams());
-    let replayed = world
-        .replay_through(&counterexample, &world.seams(), &seams, 65_536)
-        .expect("the replay settles");
+    let replayed = world.replay(&counterexample).expect("the replay settles");
     assert!(
         matches!(replayed, ModelTraceSettlement::Reproduced { .. }),
         "{replayed:?}"
@@ -864,9 +941,7 @@ fn an_undefined_witness_counterexample_reads_each_match_over_its_own_variables()
     let (other, _) = take(&world, &initial, 1);
     let mut rejected = counterexample;
     rejected.traces[1].steps = vec![HyperStep::Model(other)];
-    let replayed = world
-        .replay_through(&rejected, &world.seams(), &seams, 65_536)
-        .expect("the replay settles");
+    let replayed = world.replay(&rejected).expect("the replay settles");
     assert!(
         matches!(
             replayed,
@@ -1030,27 +1105,6 @@ fn a_position_past_a_longer_or_late_loop_reads_the_state_it_goes_around_to() {
     }
 }
 
-/// A letter with no value where `b`'s `l` is 1, read as the vault world reads
-/// every other.
-struct UndefinedWhereBIsHigh<'w>(crate::hyper_world::Seams<'w>);
-
-impl fsl_eval::hyper::HyperLetters for UndefinedWhereBIsHigh<'_> {
-    fn atom(
-        &self,
-        atom: filament_checked::model::temporal::FormulaNodeId,
-        instance: &[fsl_eval::hyper::ParameterBinding],
-        states: &[&ModelSimState],
-        meter: &mut Meter,
-    ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
-        if low(states[1]) == 1 {
-            return Ok(fsl_eval::temporal::AtomReading::Undefined(
-                UndefinedCause::Kernel(Undefined::DivisionByZero),
-            ));
-        }
-        self.0.atom(atom, instance, states, meter)
-    }
-}
-
 /// FR-183 "Undefined evaluation": a step `μ_E` rejects is not one the
 /// existential path took, so the path is not the engine's even when a later
 /// expression on it has no value. `b` takes `step(1)` against `a`'s `step(0)`,
@@ -1060,7 +1114,17 @@ impl fsl_eval::hyper::HyperLetters for UndefinedWhereBIsHigh<'_> {
 #[trace("TC-608")]
 #[test]
 fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduced() {
-    let world = World::new(Vault::Secure, false, &STARTS, &opaque(""));
+    let clause = opaque("").replace(
+        "holds(v.h @ a != v.h @ b) and always holds(v.l @ a = v.l @ b)",
+        "always holds(q(1 - v.l @ b) = 0)",
+    );
+    let world = World::new_with_kernel_function(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &clause,
+        KERNEL_MOD_FUNCTION,
+    );
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let (a_step, _) = take(
         &world,
@@ -1082,6 +1146,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         evaluator_clause.profile(),
         u64::MAX,
         None,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
     )
     .expect("the body translates")
     .atoms()[0];
@@ -1105,10 +1170,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         transition: None,
         cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
     });
-    let letters = UndefinedWhereBIsHigh(world.seams());
-    let replayed = world
-        .replay_through(&counterexample, &letters, &world.seams(), 65_536)
-        .expect("the replay settles");
+    let replayed = world.replay(&counterexample).expect("the replay settles");
     assert!(
         matches!(
             replayed,
@@ -1151,36 +1213,6 @@ fn a_witness_set_computed_past_a_universal_contract_with_no_value_reproduces_not
     no_value_settlement(world.replay(&counterexample));
 }
 
-/// A `μ_U` with no value on every `step(1)` and the vault world's reading of
-/// every other joint step.
-struct UndefinedOnStepOne<'w>(crate::hyper_world::Seams<'w>);
-
-impl fsl_eval::hyper::StepMatch for UndefinedOnStepOne<'_> {
-    fn universal(
-        &self,
-        instance: &[fsl_eval::hyper::ParameterBinding],
-        steps: &[fsl_eval::hyper::StepLabel<'_>],
-        meter: &mut Meter,
-    ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        if crate::hyper_world::input_of(&steps[0]) == Some(1) {
-            return Ok(fsl_eval::hyper::MatchReading::Undefined {
-                conjunct: 0,
-                cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
-            });
-        }
-        self.0.universal(instance, steps, meter)
-    }
-
-    fn existential(
-        &self,
-        instance: &[fsl_eval::hyper::ParameterBinding],
-        steps: &[fsl_eval::hyper::StepLabel<'_>],
-        meter: &mut Meter,
-    ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.existential(instance, steps, meter)
-    }
-}
-
 /// A sibling step whose `μ_U` has no value is a step the expansion left out
 /// without saying whether the path's witness set kept a member through it:
 /// the set that follows is not the one the engine computed, so the replay
@@ -1204,12 +1236,15 @@ fn a_witness_set_beside_a_step_whose_universal_match_is_undefined_reproduces_not
             trace_position: Some(counterexample.trace_position),
         }
     );
-    no_value_settlement(world.replay_through(
-        &counterexample,
-        &world.seams(),
-        &UndefinedOnStepOne(world.seams()),
-        65_536,
-    ));
+    let partial_match = " and (if present(a.step.Vault::step.i) then q(1 - value(a.step.Vault::step.i)) else 0) = 0";
+    let partial = World::new_with_kernel_function(
+        Vault::Leaky,
+        false,
+        &STARTS,
+        &opaque(partial_match),
+        KERNEL_MOD_FUNCTION,
+    );
+    no_value_settlement(partial.replay(&counterexample));
 }
 
 /// The vault of [`crate::hyper_witness::GUARDED`] whose guard is refused rather than undefined where
@@ -1504,51 +1539,13 @@ fn every_listed_refusal_settles_no_result() {
     a_loop_that_is_unfair_under_its_own_fairness_set_is_refused();
 }
 
-/// Letters a match-witness check must not call: it does not read the body.
-struct NoBody;
-
-impl fsl_eval::hyper::HyperLetters for NoBody {
-    fn atom(
-        &self,
-        _: filament_checked::model::temporal::FormulaNodeId,
-        _: &[ParameterBinding],
-        _: &[&ModelSimState],
-        _: &mut Meter,
-    ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
-        panic!("the match-witness check read the body");
-    }
-}
-
 /// `check_match_witness` of `witness` over `world`'s systems, twice, with the
 /// request binding `v` to `bound`; both checks answer alike.
 fn checked_witness(world: &World, bound: &str, witness: &MatchWitness) -> MatchWitnessCheck {
-    let seams = world.seams();
-    let instance = [ParameterBinding {
-        parameter: "v".to_owned(),
-        instance: ModelInstance {
-            population: key("vaults"),
-            key: bound.to_owned(),
-        },
-    }];
-    let check = || {
-        check_match_witness(
-            &HyperReplay {
-                clause: &world.clause,
-                evaluator_clause: world.clause.evaluator_view(),
-                systems: seams.per_trace(),
-                instance: &instance,
-                letters: &NoBody,
-                matcher: &seams,
-                meter: UNLIMITED,
-                max_witness_set: DEFAULT_MAX_WITNESS_SET,
-                max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
-                    .unwrap_or(u64::MAX),
-                cancel: &Cancel::new(),
-            },
-            witness,
-            ReplayLimits::default(),
-        )
-    };
+    let cancel = Cancel::new();
+    let mut request = world.replay_request(&cancel);
+    request.instance = vec![("v".to_owned(), bound.to_owned())];
+    let check = || check_match_witness(&request, witness, ReplayLimits::default());
     let first = check();
     assert_eq!(format!("{first:?}"), format!("{:?}", check()));
     first
@@ -1614,6 +1611,27 @@ fn a_match_witness_is_checked_without_the_body_against_its_instance_and_match() 
         checked_witness(&world, "v", &matched),
         MatchWitnessCheck::Accepted
     ));
+
+    let partial_body =
+        non_interference(EQUAL_INPUTS).replace("v.l @ a = v.l @ b", "q(v.l @ a) = q(v.l @ b)");
+    let partial = World::new_with_kernel_function(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &partial_body,
+        KERNEL_MOD_FUNCTION,
+    );
+    assert!(matches!(
+        refuted(&partial).kind,
+        HyperCounterexampleKind::Undefined(_)
+    ));
+    assert!(
+        matches!(
+            checked_witness(&partial, "v", &matched),
+            MatchWitnessCheck::Accepted
+        ),
+        "an undefined body does not prevent checking the actual match"
+    );
 
     let unmatched = witness("v", vec![a, witness_trace(&world, "b", [1, 0])]);
     let refused = witness_refusal(checked_witness(&world, "v", &unmatched));
@@ -1699,30 +1717,10 @@ fn an_instance_no_initial_state_admits_is_refused_before_replay() {
     for trace in &mut at_w.traces {
         trace.initial = 7;
     }
-    let seams = world.seams();
-    let instance = [ParameterBinding {
-        parameter: "v".to_owned(),
-        instance: ModelInstance {
-            population: key("vaults"),
-            key: "w".to_owned(),
-        },
-    }];
-    let result = replay_hyper_trace_tuple(
-        &HyperReplay {
-            clause: &world.clause,
-            evaluator_clause: world.clause.evaluator_view(),
-            systems: seams.per_trace(),
-            instance: &instance,
-            letters: &seams,
-            matcher: &seams,
-            meter: UNLIMITED,
-            max_witness_set: DEFAULT_MAX_WITNESS_SET,
-            max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
-                .unwrap_or(u64::MAX),
-            cancel: &Cancel::new(),
-        },
-        &at_w,
-    );
+    let cancel = Cancel::new();
+    let mut request = world.replay_request(&cancel);
+    request.instance = vec![("v".to_owned(), "w".to_owned())];
+    let result = replay_hyper_trace_tuple(&request, &at_w);
     let refused = refusal(result);
     assert!(not_an_instance(&refused), "{refused:?}");
 }

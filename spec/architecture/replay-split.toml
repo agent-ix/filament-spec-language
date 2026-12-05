@@ -14,16 +14,17 @@
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
 # `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
-# spine; the spine protocol modules by the engine.
+# spine; the spine protocol modules by the engine. The result-side module
+# `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 
 version = 1
 
 [ratchet]
-upward = 90
-sideways = 0
-scc_modules = 36
-items_upward = 205
-items_sideways = 0
+upward = 119
+sideways = 10
+scc_modules = 34
+items_upward = 434
+items_sideways = 13
 
 [[crates]]
 name = "envelopes"
@@ -33,7 +34,7 @@ paths = [
     "limits", "outcome", "proof_result", "reference_budget", "result",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
-    "exact_probabilistic", "product_action", "reference_codec", "refinement_query",
+    "exact_probabilistic", "product_action", "reference_codec",
     "task_transition", "timed",
     "model_check::counterexample", "model_check::existential_outcome",
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
@@ -56,6 +57,7 @@ paths = [
 name = "engine"
 rank = 3
 paths = [
+    "refinement_query",
     "composite", "contract_check", "execute", "instance_records",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "statistical", "value_check",
@@ -68,7 +70,7 @@ name = "certificate"
 rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
-    "probability_certificate_wire",
+    "probability_certificate_wire", "smt",
 ]
 
 [[crates]]

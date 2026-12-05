@@ -243,3 +243,382 @@ fn a_required_clause_that_reads_its_protocol_is_a_definition_cycle() {
     );
     assert_eq!(refusals(&drain), Vec::new());
 }
+
+/// A clause `name` that captures `Option<Delivery>` as `d` and the message of
+/// `Snd` as `o`, then asserts `body`.
+fn with_captures(name: &str, body: &str) -> String {
+    format!(
+        "{}temporal {name} using t over (c: M::Node) on origin {{\n\
+         capture d: Option<filament::protocol::Delivery> = filament::protocol::delivery(P::Rcv);\n\
+         capture o: Option<filament::protocol::Message> = filament::protocol::message(P::Snd);\n\
+         always holds({body}) }}\n",
+        protocol("P", "")
+    )
+}
+
+/// FSpec FR-828 "Identities and types" (TC-2068): an identity is compared with an
+/// identity of the same kind, `Option` kept, and with `none`.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn identities_of_one_kind_compare_with_equality() {
+    for body in [
+        "filament::protocol::delivery(P::Rcv) = d",
+        "filament::protocol::delivery(P::Rcv) != d",
+        "filament::protocol::message(P::Snd) = o",
+        "filament::protocol::delivery(P::Rcv) = none",
+        "filament::protocol::delivery(P::Rcv) != none",
+        "present(d) and filament::protocol::delivery(P::Rcv) = d",
+    ] {
+        assert_eq!(refusals(&with_captures("Eq", body)), Vec::new(), "{body}");
+    }
+}
+
+/// FSpec FR-828 "Identities and types": identities of two kinds, or an identity and a
+/// value that is not one, are not comparable; no order and no member apply.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn identities_of_different_kinds_or_a_non_identity_refuse() {
+    for body in [
+        "filament::protocol::delivery(P::Rcv) = o",
+        "filament::protocol::message(P::Snd) = d",
+        "filament::protocol::message(P::Snd) = filament::protocol::delivery(P::Rcv)",
+        "filament::protocol::delivery(P::Rcv) = true",
+        "filament::protocol::delivery(P::Rcv) = 1",
+        "present(d) = filament::protocol::delivery(P::Rcv)",
+    ] {
+        let found = refusals(&with_captures("Bad", body));
+        assert!(
+            found.iter().any(|(code, _)| code == "ill_typed"),
+            "{body}: {found:?}"
+        );
+    }
+}
+
+/// FSpec FR-828 "Identities and types" (TC-2068): an identity is never comparable with
+/// `Bytes`, though its evaluator value is bytes. Without the same-kind guard
+/// `read = n` with `n: Option<Bytes>` would type as `Option<Bytes>` against
+/// `Option<Bytes>` and be admitted.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn an_identity_is_not_comparable_with_bytes() {
+    for read in [
+        "filament::protocol::message(P::Snd)",
+        "filament::protocol::delivery(P::Rcv)",
+    ] {
+        for body in [
+            format!("{read} = n"),
+            format!("n = {read}"),
+            format!("{read} != n"),
+        ] {
+            let text = with_captures("Bad", &body).replace(
+                "always holds",
+                "capture n: Option<Bytes> = none;\n always holds",
+            );
+            let found = refusals(&text);
+            assert!(
+                found.iter().any(|(code, _)| code == "ill_typed"),
+                "{body}: {found:?}"
+            );
+        }
+    }
+}
+
+/// The causes of every refusal of checking `declarations`.
+fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    )
+    .ok()
+    .expect("assembles");
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|refusal| *refusal.cause)
+        .collect()
+}
+
+/// FSpec FR-828-AC-2: the refusal of a read that names a node of a kind the
+/// read does not admit carries that node's kind.
+#[trace("FSpec-FR-828-AC-2")]
+#[test]
+fn a_read_of_the_wrong_node_kind_names_the_kind() {
+    let unit = format!(
+        "{}{}",
+        protocol("P", ""),
+        temporal(
+            "Bad",
+            "always holds(present(filament::protocol::delivery(P::Snd)))"
+        )
+    );
+    let kinds: Vec<_> = causes(&unit)
+        .into_iter()
+        .filter_map(|cause| match cause {
+            crate::check::CheckCause::StepReadTargetKind { node_kind } => Some(node_kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, vec!["send"]);
+}
+
+/// FSpec FR-828-AC-2: a read in a state clause, in a protocol `check` block
+/// and by a protocol name this unit does not declare is refused.
+#[trace("FSpec-FR-828-AC-2")]
+#[test]
+fn reads_outside_a_temporal_clause_or_of_an_undeclared_protocol_refuse() {
+    let state = format!(
+        "{}invariant Inv using v on M::Node at current {{ present(filament::protocol::message(P::Snd)) }}\n",
+        protocol("P", "")
+    );
+    refused_with(&state, "ill_typed", "operator-ineligible");
+    let block = protocol("P", "").replace(
+        "send Snd via",
+        "check Stop using v { present(filament::protocol::message(P::Snd)) };\nsend Snd via",
+    );
+    refused_with(&block, "ill_typed", "operator-ineligible");
+    // `Imported` is a protocol of another unit: this unit declares no node
+    // of it, so the read names nothing.
+    let imported = temporal(
+        "Imp",
+        "always holds(present(filament::protocol::message(Imported::Snd)))",
+    );
+    refused_with(&imported, "missing_declaration", "missing-name");
+}
+
+/// The names the `missing-name` refusals of checking `declarations` spell,
+/// in the order the checker reports them.
+fn missing_names(declarations: &str) -> Vec<String> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|refusal| match *refusal.cause {
+            crate::check::CheckCause::MissingName(spelled) => Some(spelled),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reading(body: &str) -> Vec<String> {
+    missing_names(&format!(
+        "{}{}",
+        protocol("P", ""),
+        temporal("Reads", &format!("always holds({body})"))
+    ))
+}
+
+/// FSpec FR-828-AC-10: a read of a missing protocol alone is one refusal.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_read_of_a_missing_protocol_refuses_once() {
+    assert_eq!(
+        reading("present(filament::protocol::message(Nope::Snd))"),
+        ["Nope::Snd"]
+    );
+}
+
+/// FSpec FR-828-AC-10: a read of a missing node of a declared protocol is
+/// one refusal.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_read_of_a_missing_node_refuses_once() {
+    assert_eq!(
+        reading("present(filament::protocol::message(P::Missing))"),
+        ["P::Missing"]
+    );
+}
+
+/// FSpec FR-828-AC-10: a read naming a missing protocol and a missing node
+/// is one refusal, the protocol checked first, so the node is not reported
+/// separately.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_read_missing_both_protocol_and_node_refuses_once_for_the_protocol() {
+    assert_eq!(
+        reading("present(filament::protocol::message(Nope::Missing))"),
+        ["Nope::Missing"]
+    );
+}
+
+/// FSpec FR-828-AC-10: several missing reads are each refused once, in
+/// source order, whichever of the protocol or the node misses.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn several_missing_reads_refuse_each_once_in_source_order() {
+    assert_eq!(
+        reading(
+            "present(filament::protocol::message(P::Gone)) \
+             and present(filament::protocol::delivery(Nope::Rcv)) \
+             and present(filament::protocol::message(P::Snd)) \
+             and present(filament::protocol::effect(Nope::Missing)) \
+             and present(filament::protocol::message(P::Gone))"
+        ),
+        ["P::Gone", "Nope::Rcv", "Nope::Missing", "P::Gone"]
+    );
+}
+
+/// The `missing-name` and kind refusals of checking `declarations`, in the
+/// order reported: `missing:<spelled>`, `kind`, or the catalog cause.
+fn step_causes(declarations: &str) -> Vec<String> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|refusal| match *refusal.cause {
+            crate::check::CheckCause::MissingName(spelled) => format!("missing:{spelled}"),
+            crate::check::CheckCause::StepReadTargetKind { .. } => "kind".to_owned(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// A clause over `P` with the given activation guard, capture initialiser
+/// and `holds` condition, each a boolean or identity read expression.
+fn guarded(guard: &str, capture: &str, holds: &str) -> String {
+    format!(
+        "{}temporal Order using t over (c: M::Node) on each (q: M::Node) when ({guard}) {{\n\
+         capture d: Option<filament::protocol::Message> = {capture};\n\
+         always holds({holds}) }}\n",
+        protocol("P", "")
+    )
+}
+
+const GUARD_READ_ONLY: &str = "present(filament::protocol::message(P::Snd))";
+
+/// FSpec FR-828-AC-10: the misses of the `when` guard are all reported, in
+/// order, once each.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn missing_reads_in_a_when_guard_are_all_reported_in_order() {
+    let unit = guarded(
+        "present(filament::protocol::message(Nope::Snd)) \
+         and present(filament::protocol::delivery(P::Gone))",
+        "filament::protocol::message(P::Snd)",
+        GUARD_READ_ONLY,
+    );
+    assert_eq!(step_causes(&unit), ["missing:Nope::Snd", "missing:P::Gone"]);
+}
+
+/// FSpec FR-828-AC-10: across one clause the order is the guard, then the
+/// captures, then the `holds` atoms.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn missing_reads_across_a_clause_are_reported_guard_captures_holds() {
+    let unit = guarded(
+        "present(filament::protocol::message(P::GuardGone))",
+        "filament::protocol::message(P::CaptureGone)",
+        "present(filament::protocol::message(P::HoldsGone))",
+    );
+    assert_eq!(
+        step_causes(&unit),
+        [
+            "missing:P::GuardGone",
+            "missing:P::CaptureGone",
+            "missing:P::HoldsGone"
+        ]
+    );
+}
+
+/// FSpec FR-828-AC-10: a miss followed by a read of the wrong node kind
+/// reports the miss, then the kind refusal, and stops: a later miss in the
+/// `holds` atom is not reported.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_miss_then_a_wrong_kind_read_reports_both_and_stops() {
+    let unit = guarded(
+        "present(filament::protocol::message(P::Gone)) \
+         and present(filament::protocol::delivery(P::Snd))",
+        "filament::protocol::message(P::Snd)",
+        "present(filament::protocol::message(P::LaterGone))",
+    );
+    assert_eq!(step_causes(&unit), ["missing:P::Gone", "kind"]);
+}
+
+/// FSpec FR-337 "`on each` activation at S3" and FR-828-AC-10: a guard
+/// holding only missing reads, over a body the clause check refuses, reports
+/// the guard's misses and not the body refusal (the activation wins).
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_guard_miss_precedes_and_hides_a_body_refusal() {
+    let unit = format!(
+        "{}temporal Order using t over (c: M::Node) on each (q: M::Node) \
+         when (present(filament::protocol::message(P::Gone))) {{\n\
+         eventually[2, 1] holds(true) }}\n",
+        protocol("P", "")
+    );
+    let control = unit.replace("present(filament::protocol::message(P::Gone))", "true");
+    let body = step_causes(&control);
+    assert!(
+        !body.is_empty() && body.iter().all(|cause| !cause.starts_with("missing:")),
+        "{body:?}"
+    );
+    assert_eq!(step_causes(&unit), ["missing:P::Gone"]);
+}

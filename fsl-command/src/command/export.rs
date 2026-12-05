@@ -863,6 +863,7 @@ fn compile_and_map(
             )?;
             Ok(ReplayDerivation {
                 checked,
+                cancel,
                 packages,
                 initial,
                 limits: spine_limits,
@@ -884,6 +885,7 @@ struct InitialSnapshot {
 
 /// Native replay inputs retained from the export's existing compile pass.
 struct ReplayDerivation {
+    cancel: filament_exact::Cancel,
     checked: fsl_replay::spine::CheckedUnit,
     packages: fsl_semantics::model::intake::PackageInput,
     initial: Option<InitialSnapshot>,
@@ -904,14 +906,14 @@ impl ReplayDerivation {
     /// The checked unit and selected source packages remain those retained by
     /// the original re-derivation; only its initial observation changes.
     #[implements("FR-1022-AC-18")]
-    fn model_system_for<'a>(
+    fn simulation_for<'a>(
         &'a self,
         reference: &fsl_semantics::model::observation::DocumentRef,
         snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    ) -> Option<fsl_eval::simulation::model::ModelSystem<'a>> {
+    ) -> Option<fsl_eval::simulation::model::ModelSimulationRequest<'a>> {
         use fsl_analyze::analyze::document::DocumentSelection;
         use fsl_eval::simulation::model::{
-            ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
+            ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
         };
         use fsl_replay::spine::DEFAULT_MODEL_MAX_CANDIDATES;
 
@@ -934,7 +936,7 @@ impl ReplayDerivation {
                 package.graph().source_packages(),
             )
             .ok()?;
-        ModelSystem::new(ModelSimulationRequest {
+        Some(ModelSimulationRequest {
             input: ModelCheckInput::source(package),
             packages: binding.packages,
             normalization: self.limits.model,
@@ -948,7 +950,27 @@ impl ReplayDerivation {
             meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
             emit: self.limits.package.emit(),
         })
+    }
+    #[implements("FR-1022-AC-18", "FR-128-AC-20")]
+    fn model_system_for<'a>(
+        &'a self,
+        reference: &fsl_semantics::model::observation::DocumentRef,
+        snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
+    ) -> Option<fsl_eval::simulation::model::ModelSystem<'a>> {
+        fsl_eval::simulation::model::ModelSystem::new_with_cancel(
+            self.simulation_for(reference, snapshots)?,
+            &self.cancel,
+        )
         .ok()
+    }
+
+    #[implements("FR-1022-AC-18")]
+    fn checked_subject(&self) -> Option<fsl_replay::CheckedSubject<'_>> {
+        let initial = self.initial.as_ref()?;
+        fsl_replay::checked_subject(
+            &self.simulation_for(&initial.reference, &initial.snapshots)?,
+            Vec::new(),
+        )
     }
 }
 

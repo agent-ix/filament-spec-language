@@ -3029,8 +3029,26 @@ pub struct PackageClauseForm {
     /// The admitted model-operation fairness constraints, in first-occurrence
     /// order, with their authenticated effective declaring identities.
     pub fairness: Vec<FairnessConstraint>,
+    /// Admitted protocol fairness targets, in first-occurrence order.
+    pub protocol_fairness: Vec<(CheckedProtocolFairness, Span)>,
+    /// Unified authored order of operation and protocol fairness members.
+    pub fairness_order: Vec<PackageFairnessMember>,
     /// The populations of the `over` type with no authored maximum.
     pub populations: Vec<PopulationDomain>,
+}
+
+/// A first-occurrence entry in [`PackageClauseForm`]'s fairness sets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageFairnessMember {
+    /// An index into `PackageClauseForm::fairness`.
+    Operation(usize),
+    /// A protocol fairness index and its source member index.
+    Protocol {
+        /// An index into `PackageClauseForm::protocol_fairness`.
+        member: usize,
+        /// The first written occurrence's index in the clause fairness set.
+        source: usize,
+    },
 }
 
 /// Why no package form of a temporal clause was built (FR-940): a fact the
@@ -3510,7 +3528,7 @@ impl CheckedTemporalClause {
     /// # Errors
     ///
     /// Returns the same malformed-arena and domain refusals as [`Self::of_package_form`].
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-76", "FR-212-AC-3")]
     pub fn of_package_run_form(
         form: PackageClauseForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -3581,12 +3599,21 @@ impl CheckedTemporalClause {
             activation: form.activation,
             trigger: form.trigger,
             captures: form.captures,
-            fairness_order: (0..form.fairness.len())
-                .map(CheckedFairnessMember::Operation)
+            fairness_order: form
+                .fairness_order
+                .into_iter()
+                .map(|member| match member {
+                    PackageFairnessMember::Operation(member) => {
+                        CheckedFairnessMember::Operation(member)
+                    }
+                    PackageFairnessMember::Protocol { member, source } => {
+                        CheckedFairnessMember::Protocol { member, source }
+                    }
+                })
                 .collect(),
             fairness: form.fairness,
             fairness_sources: Vec::new(),
-            protocol_fairness: Vec::new(),
+            protocol_fairness: form.protocol_fairness,
             aggregates,
             property_form,
             time_binding: None,
@@ -3627,6 +3654,8 @@ mod package_property_budget_tests {
             formula,
             temporal_intervals: vec![],
             fairness: vec![],
+            protocol_fairness: vec![],
+            fairness_order: vec![],
             populations: vec![],
         }
     }

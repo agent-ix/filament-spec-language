@@ -162,6 +162,7 @@ mod temporal_clock_names;
 #[cfg(feature = "test-support")]
 mod temporal_fairness;
 #[cfg(feature = "test-support")]
+mod induction_declarations;
 mod terminal_declarations;
 mod text_to_number;
 #[cfg(feature = "test-support")]

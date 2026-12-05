@@ -9,8 +9,9 @@ use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
+use fsl_replay::refinement::open_systems;
 use fsl_replay::{
-    check_simulation_certificate, open_systems, replay_refinement_trace, settle_refinement_safety,
+    check_simulation_certificate, replay_refinement_trace, settle_refinement_safety,
     CounterexampleKind, InconclusiveCause, MappingRowRef, MappingSite, ModelCheckLimits,
     ModelCheckRecord, ObjectKey, RefinementFailure, RefinementOutcome, RefinementTraceSettlement,
     ResultLabel, SafetyOutcome, SafetyUndecided, SettlementBasis, SimulationCertificateRequest,
@@ -58,18 +59,23 @@ fn replay(
     world: &World<'_>,
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
-    let systems = open_systems(
-        world.refinement(),
-        &world.concrete_request(UNLIMITED),
-        world.package(),
-        vec![world.abstract_initial()],
-    )
-    .expect("the subjects open");
     replay_refinement_trace(
-        world.refinement(),
-        &systems,
+        &fsl_replay::RefinementReplayRequest {
+            cancel: &filament_exact::Cancel::new(),
+            subject: SimulationCertificateRequest {
+                concrete: fsl_analyze::analyze::checked_subject(
+                    &world.concrete_request(UNLIMITED),
+                    Vec::new(),
+                )
+                .expect("the native concrete subject"),
+                refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+                abstract_initial: vec![world.abstract_initial()].into(),
+            },
+            abstract_protocol_binding: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
         payload,
-        &fsl_replay::ModelCheckLimits::default(),
     )
 }
 

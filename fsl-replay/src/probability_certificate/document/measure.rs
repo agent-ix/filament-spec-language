@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 pub(super) const PROFILE: &str = "filament.probability-objective/finite-horizon-measure/v1";
 pub(in crate::probability_certificate) mod bounds;
+pub(in crate::probability_certificate) mod independent;
 mod owned_operations;
 mod wire;
 #[cfg(test)]
@@ -520,14 +521,16 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 budget: &scope,
                 max_bytes: identity.input_bytes,
             };
-            key.validate().map_err(ModelKeyError::Unsupported)?;
-            writer::encode_admitted(&key, identity.input_bytes, &mut Reserve(&scope))
-                .map(ProbabilityProductKey::from_canonical_bytes)
-                .map_err(|error| {
-                    ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
-                        &error, identity,
-                    ))
-                })
+            independent::key::validate(&key).map_err(ModelKeyError::Unsupported)?;
+            writer::encode_admitted(
+                &independent::key::Encoding { source: &key },
+                identity.input_bytes,
+                &mut Reserve(&scope),
+            )
+            .map(ProbabilityProductKey::from_canonical_bytes)
+            .map_err(|error| {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(&error, identity))
+            })
         })()
     };
     result.map_err(|error| admission.refusal(error))
@@ -647,10 +650,14 @@ fn restore_named(
     let model = system
         .restore_state_key_with_budget(&raw, identity, &mut admission, cancel)
         .map_err(|error| restore_error(error, &mut admission, cancel))?;
-    let (control, accumulator) = plan
-        .control
-        .restore_fraction_control(parts[5], parts[6], &mut admission)
-        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    let (control, accumulator) = independent::restore::fraction_control(
+        &plan.control,
+        parts[5],
+        parts[6],
+        limits.bytes,
+        &mut admission,
+    )
+    .map_err(|error| restore_error(error, &mut admission, cancel))?;
     let pending = if matches!(parts[7].node(), Node::Null) {
         None
     } else {
@@ -680,7 +687,9 @@ fn restore_named(
         return Err(malformed());
     }
     let resolution = if let Some(pending) = pending {
-        if control.is_decided() || plan.objective.optimization == ProbabilityObjective::Workload {
+        if independent::control::is_decided(control)
+            || plan.objective.optimization == ProbabilityObjective::Workload
+        {
             return Err(malformed());
         }
         let mut admission =
@@ -922,9 +931,7 @@ fn enumerate(
     for (index, initial) in initial.iter().enumerate() {
         poll(cancel)?;
         let truths = read(initial)?;
-        let (control, accumulator) = plan
-            .control
-            .start(&truths, meter)
+        let (control, accumulator) = independent::control::start(&plan.control, &truths, meter)
             .map_err(ProbabilityDocumentError::from)?;
         let control = control.ok_or(ProbabilityDocumentError::Malformed)?;
         let accumulator = accumulator.ok_or(ProbabilityDocumentError::Malformed)?;
@@ -974,7 +981,7 @@ fn enumerate(
             }
             let (model, control, accumulator, resolution) =
                 restore_named(system, plan, binding, key, limits, cancel, meter, storage)?;
-            let truths = if control.is_decided() {
+            let truths = if independent::control::is_decided(control) {
                 Vec::new()
             } else {
                 read(&model)?
@@ -1026,18 +1033,20 @@ fn enumerate(
             );
             continue;
         }
-        let terminal = plan
-            .payoff
-            .terminal(control, &accumulator, meter)
+        let terminal = independent::payoff::terminal(&plan.payoff, control, &accumulator, meter)
             .map_err(ProbabilityDocumentError::from)?;
         let activation_terminal = if terminal.is_some()
             && matches!(
                 plan.payoff,
                 MeasurePayoff::Satisfied(_, _) | MeasurePayoff::Activated
             ) {
-            let value = MeasurePayoff::Activated
-                .terminal(control, &accumulator, meter)
-                .map_err(ProbabilityDocumentError::from)?;
+            let value = independent::payoff::terminal(
+                &MeasurePayoff::Activated,
+                control,
+                &accumulator,
+                meter,
+            )
+            .map_err(ProbabilityDocumentError::from)?;
             charge(
                 storage,
                 limits.storage_bytes,
@@ -1047,7 +1056,7 @@ fn enumerate(
         } else {
             None
         };
-        let rank = if control.is_decided() {
+        let rank = if independent::control::is_decided(control) {
             0
         } else {
             match control {
@@ -1352,22 +1361,22 @@ fn enumerate(
                             u64::try_from(edges).unwrap_or(u64::MAX),
                         ));
                     }
-                    let post_truths = if plan.control.reads_post(Some(control)) {
-                        read(post)?
-                    } else {
-                        Vec::new()
-                    };
-                    let (next, sums) = plan
-                        .control
-                        .step(
-                            Some(control),
-                            Some(&accumulator),
-                            &truths,
-                            &post_truths,
-                            rewards,
-                            meter,
-                        )
-                        .map_err(ProbabilityDocumentError::from)?;
+                    let post_truths =
+                        if independent::control::reads_post(&plan.control, Some(control)) {
+                            read(post)?
+                        } else {
+                            Vec::new()
+                        };
+                    let (next, sums) = independent::control::step(
+                        &plan.control,
+                        Some(control),
+                        Some(&accumulator),
+                        &truths,
+                        &post_truths,
+                        rewards,
+                        meter,
+                    )
+                    .map_err(ProbabilityDocumentError::from)?;
                     let next = next.ok_or(ProbabilityDocumentError::Malformed)?;
                     let sums = sums.ok_or(ProbabilityDocumentError::Malformed)?;
                     let cached_raw =
@@ -1467,10 +1476,13 @@ fn distribution_error(
     }
 }
 
+#[implements("FR-196-AC-9")]
 fn decode_state(
     text: &str,
+    objective: &MeasureObjective,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -1524,10 +1536,81 @@ fn decode_state(
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    independent::restore::preflight(
+        objective,
+        None,
+        parts[5],
+        parts[6],
+        limits.bytes,
+        &mut admission,
+    )
+    .map_err(|error| restore_error(error, &mut admission, cancel))?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
+/// Check claim-relative controls after the objective join, before graph lookup.
+#[implements("FR-196-AC-9")]
+pub(super) fn preflight_document(
+    document: &MeasureProbabilityDocument,
+    plan: &Plan<'_>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<(), ProbabilityDocumentError> {
+    for key in document
+        .values
+        .iter()
+        .map(|row| &row.state)
+        .chain(document.ranking.iter().map(|row| &row.0))
+    {
+        poll(cancel)?;
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        let parsed =
+            filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, &mut admission)
+                .map_err(|error| match error {
+                    filament_canonical::ReadError::Allocation { requested } => {
+                        admission.refusal(ModelKeyError::Encoding(
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        ))
+                    }
+                    filament_canonical::ReadError::ReservationDenied { .. } => {
+                        admission.refusal(ModelKeyError::Denied)
+                    }
+                    filament_canonical::ReadError::Limit(limit) => {
+                        exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+                    }
+                    _ => ProbabilityDocumentError::MalformedMember("values"),
+                })?;
+        let Node::Array(mut parts) = parsed.root().node() else {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        };
+        if parts.len() != 8 {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        let control = parts
+            .nth(5)
+            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        let accumulator = parts
+            .next()
+            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        independent::restore::preflight(
+            &plan.objective,
+            Some(&plan.control),
+            control,
+            accumulator,
+            limits.bytes,
+            &mut admission,
+        )
+        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    }
+    Ok(())
+}
+
 #[ix_trace_rs::string_edge]
+#[implements("FR-196-AC-9")]
 fn read_wire(
     wire: ReadBody,
     limits: ProbabilityDocumentLimits,
@@ -1634,7 +1717,7 @@ fn read_wire(
     }
     let mut values = Vec::new();
     for row in wire.values {
-        let state = decode_state(&row.state, limits, cancel, storage)?;
+        let state = decode_state(&row.state, &objective, limits, cancel, meter, storage)?;
         let value = parse_rational(row.value, meter)?;
         if values
             .last()
@@ -1654,7 +1737,7 @@ fn read_wire(
     }
     let mut ranking = Vec::new();
     for row in wire.ranking {
-        let state = decode_state(&row.state, limits, cancel, storage)?;
+        let state = decode_state(&row.state, &objective, limits, cancel, meter, storage)?;
         if row.rank > MAX_COUNT
             || ranking
                 .last()
@@ -1903,6 +1986,13 @@ pub fn conditional_measure_probability_certificate(
             Box::new(denominator),
         ))),
     })
+}
+
+fn malformed_values() -> ProbabilityCertificateRejection {
+    ProbabilityCertificateRejection {
+        rule: ProbabilityCertificateRule::Malformed,
+        at: ProbabilityCertificateLocus::Member("values"),
+    }
 }
 
 fn checked_values(
@@ -2196,6 +2286,7 @@ pub(super) fn acceptance(
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]
 #[implements("FR-1042-AC-27", "FR-1043-AC-10")]
+#[implements("FR-196-AC-9")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2256,6 +2347,7 @@ pub(super) fn check(
     if plan.objective != document.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(&document, &plan, limits, cancel, &mut meter, &mut storage)?;
     if document.conditional.is_none() && bound_side.is_none() {
         if let Err(error) = validate_ranges(&document, cancel, &mut meter) {
             return document_admission_error(error);
@@ -2310,19 +2402,33 @@ pub(super) fn check(
         }
         let mut graph = None;
         let mut checked_parts = Vec::new();
-        for (part, part_name) in [
-            (numerator, ProbabilityCertificatePart::Numerator),
-            (denominator, ProbabilityCertificatePart::Denominator),
-        ] {
-            let part_plan = plan_for_part(
+        let plans = [
+            plan_for_part(
                 system,
                 claim,
-                part,
+                numerator,
                 limits,
                 cancel,
                 &mut meter,
                 &mut storage,
-            )?;
+            )?,
+            plan_for_part(
+                system,
+                claim,
+                denominator,
+                limits,
+                cancel,
+                &mut meter,
+                &mut storage,
+            )?,
+        ];
+        for ((part, part_name), part_plan) in [
+            (numerator, ProbabilityCertificatePart::Numerator),
+            (denominator, ProbabilityCertificatePart::Denominator),
+        ]
+        .into_iter()
+        .zip(&plans)
+        {
             if let Err(error) = validate_ranges(part, cancel, &mut meter) {
                 return document_admission_error(error);
             }
@@ -2330,13 +2436,33 @@ pub(super) fn check(
                 graph = Some(enumerate(
                     system,
                     claim,
-                    &part_plan,
+                    part_plan,
                     limits,
                     cancel,
                     &mut meter,
                     &mut storage,
                     Scope::Whole,
                 )?);
+                if !super::timed::pending_keys_admitted(
+                    graph
+                        .as_ref()
+                        .ok_or(ProbabilityDocumentError::Malformed)?
+                        .states
+                        .keys(),
+                    numerator
+                        .values
+                        .iter()
+                        .chain(&denominator.values)
+                        .map(|row| &row.state),
+                    limits,
+                    cancel,
+                    &mut meter,
+                    &mut storage,
+                )? {
+                    return Ok(ExactProbabilityCertificateCheck::Rejected(
+                        malformed_values(),
+                    ));
+                }
             } else {
                 // Both independently checked objectives name the same measure and
                 // therefore the same stopped control, transitions and complete keys.
@@ -2522,6 +2648,18 @@ pub(super) fn check(
     )?;
     let partial_lower =
         partial_lower || (claim_lower && document.values.len() < graph.states.len());
+    if !super::timed::pending_keys_admitted(
+        graph.states.keys(),
+        document.values.iter().map(|row| &row.state),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            malformed_values(),
+        ));
+    }
     // These rules are the claim's, so they hold for an exact document and for
     // either bound alike: a threshold is read at one initial key, and no
     // numeric document stands where activation is unreachable.
@@ -2792,6 +2930,7 @@ fn check_value_bounds(
     Ok(acceptance(document, initial.clone(), accepted_side, bytes))
 }
 
+#[implements("FR-196-AC-9")]
 fn plan_for_part<'a>(
     system: &ModelSystem<'_>,
     claim: &'a CheckedProbabilisticClaim,
@@ -2813,6 +2952,7 @@ fn plan_for_part<'a>(
     if plan.objective != document.objective || document.conditional.is_some() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(document, &plan, limits, cancel, meter, storage)?;
     Ok(plan)
 }
 
@@ -2875,9 +3015,7 @@ impl MeasurePayoffKind {
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), ProbabilityDocumentError> {
         let selected = replay_control(system, claim, self, limits, cancel, meter, storage)?;
         if unread {
-            return selected
-                .control
-                .initial_control(meter)
+            return independent::control::initial_control(&selected.control, meter)
                 .map_err(ProbabilityDocumentError::from);
         }
         let binding = claim_binding(system, claim)?;
@@ -2910,9 +3048,7 @@ impl MeasurePayoffKind {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        selected
-            .control
-            .start(&truths, meter)
+        independent::control::start(&selected.control, &truths, meter)
             .map_err(ProbabilityDocumentError::from)
     }
 }
@@ -2950,6 +3086,7 @@ pub(in crate::probability_certificate) enum MeanRefutationCheck {
 }
 #[implements("FR-203-AC-32")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-9")]
 pub(in crate::probability_certificate) fn check_mean_refutation(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -2993,6 +3130,14 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     if selected.objective != document.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(
+        &document,
+        &selected,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )?;
     validate_ranges(&document, cancel, &mut meter)?;
     let graph = enumerate(
         system,
@@ -3004,6 +3149,16 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
         &mut storage,
         Scope::Whole,
     )?;
+    if !super::timed::pending_keys_admitted(
+        graph.states.keys(),
+        document.values.iter().map(|row| &row.state),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(MeanRefutationCheck::Rejected(malformed_values()));
+    }
     let values = match checked_values(&document, &graph, limits, cancel, &mut meter, None)? {
         Ok(values) => values,
         Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {

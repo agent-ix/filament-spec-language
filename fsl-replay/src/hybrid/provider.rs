@@ -146,6 +146,7 @@ impl HybridPlanAnswer {
     /// model, goal and schedule. A `Validated` result without this proof is
     /// never accepted by FSL.
     #[implements("FR-1021-AC-3")]
+    #[implements("FR-1021-AC-4")]
     pub fn check_exact_certificate(
         &self,
         request: &HybridPlanSolveRequest<'_>,
@@ -153,7 +154,10 @@ impl HybridPlanAnswer {
         let certificate = self
             .exact_certificate
             .as_ref()
-            .ok_or_else(|| trace_refusal("/certificate".to_owned(), RefusalCode::MissingMember))?;
+            .ok_or_else(|| CertificateRefusal {
+                pointer: "/certificate".to_owned(),
+                code: RefusalCode::MissingMember,
+            })?;
         check_exact_hybrid_plan_certificate(
             request.graph,
             request.model,
@@ -169,7 +173,8 @@ impl HybridPlanAnswer {
 /// The choice is admitted only when the independent model reader confirms the
 /// point satisfies the entry and its invariant.
 #[implements("FR-1021-AC-3")]
-pub fn exact_hybrid_plan_initial_state(
+#[implements("FR-1021-AC-4")]
+fn exact_hybrid_plan_initial_state(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,
     entry: usize,
@@ -302,10 +307,15 @@ fn check_plan_trace_bounds(trace: &Value) -> Result<(), CertificateRefusal> {
     Ok(())
 }
 
+#[implements("FR-1021-AC-4")]
 fn certificate_refusal(pointer: &str) -> CertificateRefusal {
-    trace_refusal(pointer.to_owned(), RefusalCode::InvalidValue)
+    CertificateRefusal {
+        pointer: pointer.to_owned(),
+        code: RefusalCode::InvalidValue,
+    }
 }
 
+#[implements("FR-1021-AC-4")]
 fn point(value: &crate::hybrid_replay::Interval) -> Option<&Rational> {
     match (&value.lower, &value.upper) {
         (Some(lower), Some(upper)) if lower == upper => Some(lower),
@@ -313,7 +323,7 @@ fn point(value: &crate::hybrid_replay::Interval) -> Option<&Rational> {
     }
 }
 
-#[implements("FR-1021-AC-3")]
+#[implements("FR-1021-AC-3", "FR-1021-AC-4")]
 fn mode_at_boundary(
     guard: &HybridTerm,
     before: &crate::hybrid_replay::HybridBox,
@@ -434,6 +444,7 @@ fn comparison_at_boundary(
 /// Unlike [`HybridPlanAnswer::check_exact_certificate`], this entry point
 /// accepts the certificate's checked inputs directly and does not require a
 /// provider request or synthesis node identity.
+#[implements("FR-1021-AC-4")]
 pub fn check_exact_hybrid_plan_certificate(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,
@@ -447,7 +458,10 @@ pub fn check_exact_hybrid_plan_certificate(
 
     if schedule.dwells.len() != schedule.target_modes.len()
         || schedule.dwells.len() != certificate.transitions.len()
-        || schedule.elapsed().is_none()
+        || schedule
+            .dwells
+            .iter()
+            .any(|dwell| dwell.numerator().is_negative())
     {
         return Err(certificate_refusal("/certificate/schedule"));
     }
@@ -474,7 +488,7 @@ pub fn check_exact_hybrid_plan_certificate(
         .enumerate()
     {
         let target = schedule.target_modes[step].get();
-        if reader.target(mode, transition) != target {
+        if transition >= reader.transitions(mode) || reader.target(mode, transition) != target {
             return Err(certificate_refusal(&format!(
                 "/certificate/transitions/{step}"
             )));
@@ -724,6 +738,169 @@ mod plan_schedule_tests {
         let refusal = answer.check_trace_bounds().unwrap_err();
         assert_eq!(refusal.pointer, "/trace/start/time/lower");
         assert_eq!(refusal.code, RefusalCode::WrongValueKind);
+    }
+
+    fn checked_plan(initial: &str) -> crate::spine::CheckedUnit {
+        let identity = fsl_foundation::SourceIdentity::new("plan-checker", "tank");
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.temporal.infinite-trace/v1\";\n\
+             hybrid Tank using p {{\n\
+               initial {{ mode Fill when {{ {initial} }}; }}\n\
+               mode Fill invariant {{ h <= 10 }} flow {{ h' = 1; }}\n\
+                 transition to Drain when {{ h >= 8 }} reset {{ h = h }};\n\
+               mode Drain invariant {{ h >= 0 }} flow {{ h' = -2; }}\n\
+             }}\n\
+             type Lengths = Int[0, 1];\n\
+             synthesis Reach using p grammar Tank domain Lengths\n\
+               satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
+        );
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::spine::SpineLimits::default();
+        let parsed = crate::spine::parse(
+            &crate::spine::ParseRequest {
+                source: &identity,
+                path: "tank.native",
+                bytes: source.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        )
+        .expect("the genuine plan source parses")
+        .into_value();
+        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let selected = crate::spine::select(&parsed, &packages, limits.model, &cancel)
+            .expect("the plan needs no external model")
+            .into_value();
+        crate::spine::check(
+            &parsed,
+            "plan-checker".to_owned(),
+            &selected,
+            &crate::spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        )
+        .expect("the actual hybrid and synthesis declarations check")
+        .into_value()
+    }
+
+    fn check_plan(
+        checked: &crate::spine::CheckedUnit,
+        schedule: &HybridPlanSchedule,
+        certificate: &super::HybridPlanCertificate,
+    ) -> Result<(), super::CertificateRefusal> {
+        let graph = checked.package().graph();
+        let synthesis = &graph.hybrid_syntheses()[0];
+        let model = &graph.hybrid_models()[synthesis.model().get()];
+        let fsl_semantics::check::HybridPlanGoal::FinalMode { mode, equal: true } =
+            synthesis.goal()
+        else {
+            panic!("the genuine authored synthesis requires its declared final mode");
+        };
+        super::check_exact_hybrid_plan_certificate(graph, model, schedule, *mode, certificate)
+    }
+
+    fn exact(n: i64) -> Rational {
+        Rational::from_integer(Integer::from(n))
+    }
+
+    #[test]
+    #[trace("FR-1021-AC-4")]
+    fn exact_plan_checker_rejects_each_forged_schedule_member() {
+        let checked = checked_plan("h = 0");
+        let schedule = HybridPlanSchedule {
+            dwells: vec![exact(8)],
+            target_modes: vec![ModeIndex::new(1)],
+        };
+        let certificate = super::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: vec![0],
+        };
+        let check = |schedule: &HybridPlanSchedule, certificate: &super::HybridPlanCertificate| {
+            check_plan(&checked, schedule, certificate)
+        };
+        assert_eq!(check(&schedule, &certificate), Ok(()));
+        let mut wrong_initial = certificate.clone();
+        wrong_initial.initial_entry = 1;
+        let mut foreign_transition = certificate.clone();
+        foreign_transition.transitions[0] = usize::MAX;
+        let mut missing_transition = certificate.clone();
+        missing_transition.transitions.clear();
+        for (forged, pointer) in [
+            (wrong_initial, "/certificate/initial_entry"),
+            (foreign_transition, "/certificate/transitions/0"),
+            (missing_transition, "/certificate/schedule"),
+        ] {
+            let refused = check(&schedule, &forged).expect_err("a forged proof is refused");
+            assert_eq!(refused.pointer, pointer);
+            assert_eq!(refused.code, RefusalCode::InvalidValue);
+        }
+        for dwell in [-1, 0, 7, 9] {
+            let forged = HybridPlanSchedule {
+                dwells: vec![exact(dwell)],
+                ..schedule.clone()
+            };
+            let refused = check(&forged, &certificate)
+                .expect_err("the original exact crossing and dwell rules are checked");
+            assert_eq!(
+                refused.pointer,
+                if dwell < 0 {
+                    "/certificate/schedule"
+                } else {
+                    "/certificate/transitions/0"
+                }
+            );
+            assert_eq!(refused.code, RefusalCode::InvalidValue);
+        }
+        let wrong_target = HybridPlanSchedule {
+            target_modes: vec![ModeIndex::new(0)],
+            ..schedule.clone()
+        };
+        assert_eq!(
+            check(&wrong_target, &certificate).unwrap_err().pointer,
+            "/certificate/transitions/0"
+        );
+        let wrong_length = HybridPlanSchedule {
+            target_modes: Vec::new(),
+            ..schedule.clone()
+        };
+        assert_eq!(
+            check(&wrong_length, &certificate).unwrap_err().pointer,
+            "/certificate/schedule"
+        );
+        let empty = HybridPlanSchedule {
+            dwells: Vec::new(),
+            target_modes: Vec::new(),
+        };
+        let empty_proof = super::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: Vec::new(),
+        };
+        assert_eq!(
+            check(&empty, &empty_proof).unwrap_err().pointer,
+            "/certificate/final_mode"
+        );
+    }
+
+    #[test]
+    #[trace("FR-1021-AC-4")]
+    fn exact_plan_checker_rederives_the_original_initial_point_and_guard() {
+        let checked = checked_plan("h = 2");
+        let proof = super::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: vec![0],
+        };
+        for (dwell, expected) in [(6, true), (8, false)] {
+            let schedule = HybridPlanSchedule {
+                dwells: vec![exact(dwell)],
+                target_modes: vec![ModeIndex::new(1)],
+            };
+            let result = check_plan(&checked, &schedule, &proof);
+            assert_eq!(result.is_ok(), expected, "{result:?}");
+            if !expected {
+                assert_eq!(result.unwrap_err().pointer, "/certificate/transitions/0");
+            }
+        }
     }
 }
 

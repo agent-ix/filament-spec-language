@@ -11,7 +11,12 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 # FR-031 and FR-662: command requests can carry Markdown extraction records.
 default = ["filament-extraction"]
 filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
-test-support = ["fsl-package/test-support", "fsl-replay/test-support", "fsl-analyze/test-support"]
+test-support = [
+    "fsl-package/test-support",
+    "fsl-replay/test-support",
+    "fsl-analyze/test-support",
+    "fsl-semantics/test-support",
+]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
@@ -20,6 +25,7 @@ tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
+fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
 fsl-eval = { path = "../fsl-eval" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }

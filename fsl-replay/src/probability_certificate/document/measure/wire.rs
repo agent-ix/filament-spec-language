@@ -36,13 +36,13 @@ impl<Str: Emit, Rw: Emit, U: Emit, Rat: Emit> Emit for WireMeasure<Str, Rw, U, R
             level,
         } = self;
         writer.begin_object()?;
-        member(writer, "kind", kind)?;
-        member(writer, "window", window)?;
-        member(writer, "reward", reward)?;
-        member(writer, "unit", unit)?;
         member(writer, "comparison", comparison)?;
-        member(writer, "threshold", threshold)?;
+        member(writer, "kind", kind)?;
         member(writer, "level", level)?;
+        member(writer, "reward", reward)?;
+        member(writer, "threshold", threshold)?;
+        member(writer, "unit", unit)?;
+        member(writer, "window", window)?;
         writer.end_object()
     }
 }
@@ -69,11 +69,11 @@ impl<Str: Emit, M: Emit, F: Emit, T: Emit> Emit for WireObjective<Str, M, F, T> 
             timed,
         } = self;
         writer.begin_object()?;
-        member(writer, "profile", profile)?;
-        member(writer, "payoff", payoff)?;
+        member(writer, "fairness", fairness)?;
         member(writer, "measure", measure)?;
         member(writer, "optimization", optimization)?;
-        member(writer, "fairness", fairness)?;
+        member(writer, "payoff", payoff)?;
+        member(writer, "profile", profile)?;
         if let Some(timed) = timed {
             member(writer, "timed", timed)?;
         }
@@ -93,10 +93,10 @@ pub(super) struct WireTimed<Str, U> {
 impl<Str: Emit, U: Emit> Emit for WireTimed<Str, U> {
     fn emit<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         writer.begin_object()?;
-        member(writer, "route", &self.route)?;
-        member(writer, "unit", &self.unit)?;
-        member(writer, "scale", &self.scale)?;
         member(writer, "form", &self.form)?;
+        member(writer, "route", &self.route)?;
+        member(writer, "scale", &self.scale)?;
+        member(writer, "unit", &self.unit)?;
         writer.end_object()
     }
 }
@@ -117,12 +117,12 @@ impl<Str: Emit, D: Emit> Emit for WireConditional<Str, D> {
             denominator,
         } = self;
         writer.begin_object()?;
+        if let Some(denominator) = denominator {
+            member(writer, "denominator", denominator)?;
+        }
         member(writer, "mode", mode)?;
         if let Some(numerator) = numerator {
             member(writer, "numerator", numerator)?;
-        }
-        if let Some(denominator) = denominator {
-            member(writer, "denominator", denominator)?;
         }
         writer.end_object()
     }
@@ -153,14 +153,14 @@ impl<Str: Emit, I: Emit, O: Emit, V: Emit, R: Emit, C: Emit> Emit
             conditional,
         } = self;
         writer.begin_object()?;
-        member(writer, "identity", identity)?;
-        member(writer, "objective", objective)?;
-        member(writer, "kind", kind)?;
-        member(writer, "values", values)?;
-        member(writer, "ranking", ranking)?;
         if let Some(conditional) = conditional {
             member(writer, "conditional", conditional)?;
         }
+        member(writer, "identity", identity)?;
+        member(writer, "kind", kind)?;
+        member(writer, "objective", objective)?;
+        member(writer, "ranking", ranking)?;
+        member(writer, "values", values)?;
         writer.end_object()
     }
 }

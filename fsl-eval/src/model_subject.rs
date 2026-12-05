@@ -26,7 +26,7 @@ use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 use ix_trace_rs::implements;
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
-use crate::simulation::protocol::ResolvedMemory;
+use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionStop;
 use crate::temporal::{AtomReading, CaptureReading, LetterStop};
 
@@ -265,6 +265,20 @@ pub trait ModelLetters {
     fn captured_read(&self) -> Option<usize> {
         None
     }
+
+    /// FR-205-AC-17: the protocol step identities (FSpec FR-828) the clause
+    /// reads, which a protocol check keeps apart in its cycle key. The
+    /// default is for letters that read no step identity; letters of a
+    /// checked clause report the reads of the clause.
+    fn step_reads(&self) -> StepReads {
+        StepReads::Unread
+    }
+
+    /// FSpec FR-828: fix the protocol position the next readings are taken
+    /// at, `None` for a position with no step to read. The engine calls it
+    /// before it reads a clause that reports step reads; the default is for
+    /// letters that read none.
+    fn at_step(&self, _position: Option<fsl_semantics::model::object_environment::StepPosition>) {}
 
     /// FR-156 "Atom footprints" for the activation: the locations the guarded
     /// activation's condition and the clause's capture initializers read,

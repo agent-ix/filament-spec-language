@@ -35,9 +35,8 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     Certification, ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause,
     InconclusiveCause, LassoWitness, ModelCheckLimit, ModelCheckLimits, ModelLasso, ModelPath,
-    OpenCause, ProductClosure, ProductClosureClause, ProductClosureRequest, ProofBasis,
-    ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphMethod, TerminalValue,
-    WitnessSource,
+    OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ReachedLimit, ResultLabel,
+    RunEnd, SettlementBasis, StateGraphMethod, TerminalValue, WitnessSource,
 };
 use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
@@ -69,10 +68,20 @@ fn settle_at_depth(
 ) -> fsl_replay::ExistentialRecord {
     let subjects = [world.subject()];
     let request = ProductClosureRequest {
-        package: &world.package,
-        clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&world.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     fsl_replay::settle_existential(
@@ -1787,10 +1796,23 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
             outcome.instance = instance;
             let subjects = [world.subject()];
             let request = ProductClosureRequest {
-                package: &world.package,
-                clause: ProductClosureClause::Hyper(&world.clause),
-                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: subjects
+                        .iter()
+                        .map(|subject| {
+                            fsl_replay::checked_subject(
+                                &subject.simulation,
+                                subject.proof_bounds.clone(),
+                            )
+                            .expect("native checked owner")
+                        })
+                        .collect(),
+                    claim: (&world.clause)
+                        .assembled_occurrence()
+                        .expect("authored claim occurrence")
+                        .clone(),
+                    position_limit: u64::MAX,
+                },
                 meter: UNLIMITED,
             };
             let method = StateGraphMethod {

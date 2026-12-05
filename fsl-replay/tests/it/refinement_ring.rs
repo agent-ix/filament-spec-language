@@ -10,10 +10,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_replay::refinement::{check_step, map_state};
 use fsl_replay::{
-    check_step, map_state, ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef,
-    RefinementFailure, RefinementPosition, StepArgument, StepRejection, StepVerdict, Taken,
-    Undetermined,
+    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, RefinementFailure,
+    RefinementPosition, StepArgument, StepRejection, StepVerdict, Taken, Undetermined,
 };
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;

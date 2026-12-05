@@ -244,6 +244,7 @@ fn build_configured(
     let limits_all = limits;
     let limits = limits_all.model;
     let probabilistic = subject.simulation.input.probabilistic;
+    let automaton_meter = work.meter().with_cancel(cancel.clone());
     let system = admit_in_scope(subject.simulation, work, cancel)?;
     match TimedSystem::for_subject(&system, &claim.subject) {
         Ok(timed) => {
@@ -287,7 +288,7 @@ fn build_configured(
         }
         fsl_semantics::check::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
-    let (plan, reads) = Plan::of(claim, limits.max_automaton_states)
+    let (plan, reads) = Plan::of(claim, limits.max_automaton_states, automaton_meter)
         .map_err(|fault| plan_refusal(fault, claim.occurrence(), claim.timed_form_member_path()))?;
     let bindings = match &claim.over {
         None => vec![(None, None)],
@@ -413,6 +414,13 @@ pub(crate) fn automaton_refusal(error: AutomatonError) -> ProductRefusal {
     match error {
         AutomatonError::StateLimit { limit } => ProductRefusal::Stopped(ProductStop::Limit {
             limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
+            value: limit,
+        }),
+        AutomatonError::Cancelled(cause) => ProductRefusal::Stopped(ProductStop::Cancelled(cause)),
+        AutomatonError::Work { limit_kind, limit } => ProductRefusal::Stopped(ProductStop::Limit {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: limit_kind,
+            },
             value: limit,
         }),
         other => ProductRefusal::Translation(other),

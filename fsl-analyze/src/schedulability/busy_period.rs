@@ -2,6 +2,10 @@
 //! The fixed-priority recurrence over the jobs of a task's level-`i` busy
 //! period (ADR-026 RT-4), shared by fixed priority and both AMC modes.
 
+use ix_trace_rs::implements;
+
+use crate::task_admission::schedule as admission;
+
 use filament_exact::Rational;
 use fsl_replay::{JobIterates, Task};
 
@@ -51,13 +55,14 @@ pub(super) enum Jobs {
 
 /// Iterate each job of `task`'s busy period until the busy period closes or
 /// a job's response time `w + J - q * T` passes `bound`.
+#[implements("FR-247-AC-5", "FR-247-AC-9")]
 pub(super) fn jobs(
     task: &Task,
     level: &Level<'_>,
     bound: &Rational,
     pace: &mut Pace<'_>,
 ) -> Analysed<Jobs> {
-    let period = task.arrival.interval();
+    let period = admission::interval(&task.arrival);
     let mut met = Vec::new();
     for job in 0_u64.. {
         let shift = task.jitter.sub(&int(job).mul(period));
@@ -104,15 +109,15 @@ mod tests {
         let tasks = burns_table_one();
         let (own, others) = tasks.split_last().expect("ten literal tasks");
         let level = Level {
-            own: own.wcet.hi(),
+            own: admission::high_budget(&own.wcet),
             blocking: &own.blocking,
             constant: n(0),
             terms: others
                 .iter()
                 .map(|other| Term {
-                    period: other.arrival.interval(),
+                    period: admission::interval(&other.arrival),
                     jitter: &other.jitter,
-                    budget: other.wcet.hi(),
+                    budget: admission::high_budget(&other.wcet),
                 })
                 .collect(),
         };

@@ -2170,7 +2170,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let (claim, simulation) = input.into_parts();
         let claim = claim.map_err(|_| fault())?;
         if role == Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
-            && claim.refusal().is_none()
+            && crate::contract_check::refusal(&claim).is_none()
         {
             return Err(fault());
         }

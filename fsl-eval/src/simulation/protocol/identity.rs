@@ -317,7 +317,7 @@ impl BusinessEffectOccurrence {
     }
 
     #[implements("FR-1048-AC-2")]
-    fn enc(&self) -> Enc {
+    pub(crate) fn enc(&self) -> Enc {
         Enc::tagged(
             "business-effect-occurrence",
             vec![
@@ -939,10 +939,14 @@ pub struct ProtocolTransition {
 /// transition identity: visibility fairness resolves this execution detail
 /// into a Streett pair after transition identities have been assigned.
 #[derive(Clone, Debug)]
-pub(crate) struct VisibilityRead {
-    pub(crate) thread: Vec<u8>,
-    pub(crate) location: Vec<u8>,
-    pub(crate) fresh: bool,
+#[non_exhaustive]
+pub struct VisibilityRead {
+    /// The loading thread's canonical identity bytes.
+    pub thread: Vec<u8>,
+    /// The loaded location's canonical identity bytes.
+    pub location: Vec<u8>,
+    /// Whether the load read the location's mo-last message (depth 0).
+    pub fresh: bool,
 }
 
 impl ProtocolTransition {
@@ -1131,7 +1135,8 @@ impl ProtocolTransition {
         self
     }
 
-    pub(crate) fn visibility_reads(&self) -> &[VisibilityRead] {
+    /// The shared RA loads this step observed, read-only (ADR-025 MF-2).
+    pub fn visibility_reads(&self) -> &[VisibilityRead] {
         &self.visibility_reads
     }
 

@@ -28,7 +28,7 @@ use crate::limit_literals::production_files;
 pub const MAX_LINES: usize = 1_000;
 
 /// The crates scanned when the command names none.
-pub const DEFAULT_CRATES: &[&str] = &["fsl-semantics", "fsl-conformance"];
+pub const DEFAULT_CRATES: &[&str] = &["fsl-semantics", "fsl-conformance", "fsl-replay"];
 
 /// One function and the lines it spans.
 #[derive(Clone, Debug, Eq, PartialEq)]

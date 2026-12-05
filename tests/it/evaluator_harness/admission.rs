@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-402 "Admission refusals": FSL's `CaseAdmission` for the std reference.
+//!
+//! A case is compiled once through `fsl_replay::compile_package` (the compile
+//! refusal and the `package_id`) and once through the spine's check, which
+//! hands back the in-process `CheckedPackage` both evaluators run. Nothing
+//! here evaluates.
+
+use std::collections::BTreeMap;
+
+use filament_checked::model::function::CheckedFunctions;
+use filament_eval_corpus::{
+    AdmissionCode, AdmissionRefusal, CaseAdmission, CaseRecord, Dependency, PackageId, Source,
+    SourceLabels, SourceRef,
+};
+use filament_exact::{Cancel, Integer, LimitKind, NodeKey, ScalarLimits, Value};
+use fsl_replay::spine::{
+    self, default_accounting, CheckedUnit, DependencyInput, ParseRequest, SpineLimits,
+    SuppliedLibrary, DEFAULT_WORK_UNITS,
+};
+use fsl_replay::WitnessValue;
+use fsl_replay::{compile_package, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
+
+/// The manifest name every corpus unit compiles under.
+const PACKAGE_NAME: &str = "evaluator-corpus";
+
+/// A case admitted for both evaluators: the same checked package, callable and
+/// completed arguments, and the same limits.
+pub(crate) struct Admitted {
+    unit: CheckedUnit,
+    name: String,
+    identity: NodeKey,
+    arguments: Vec<Value>,
+    limits: ScalarLimits,
+}
+
+impl Admitted {
+    /// The checked package both evaluators run.
+    pub(crate) fn package(&self) -> &fsl_package::CheckedPackage {
+        self.unit.package()
+    }
+
+    /// The called function's declared name.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The called function's minted identity.
+    pub(crate) fn identity(&self) -> &NodeKey {
+        &self.identity
+    }
+
+    /// The completed arguments.
+    pub(crate) fn arguments(&self) -> &[Value] {
+        &self.arguments
+    }
+
+    /// The case's scalar limits: FR-100's defaults, with the case's overrides.
+    pub(crate) fn limits(&self) -> ScalarLimits {
+        self.limits
+    }
+}
+
+/// The compile of one case's inputs: its `package_id`.
+pub(crate) struct Compiled {
+    pub(crate) package_id: PackageId,
+}
+
+fn source_identity(source: &Source) -> SourceIdentity {
+    SourceIdentity::new(
+        source.identity.authority.clone(),
+        source.identity.identity.clone(),
+    )
+}
+
+fn dependency_input(dependencies: &[Dependency]) -> Result<DependencyInput, String> {
+    DependencyInput::new(dependencies.iter().map(|dependency| SuppliedLibrary {
+        identity: dependency.identity.clone(),
+        source: source_identity(&dependency.source),
+        path: dependency.source.path.clone(),
+        bytes: dependency.source.text.clone().into_bytes(),
+    }))
+    .map_err(|refusal| format!("{refusal:?}"))
+}
+
+/// The compile `compile_package` makes of `source` with `dependencies`, as
+/// the `package_id` it declares, or the catalog code of its refusal.
+pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Compiled, String> {
+    let input = dependency_input(dependencies)?;
+    let compiled = compile_package(
+        CompileUnit {
+            source: source_identity(source),
+            package_name: PACKAGE_NAME.to_owned(),
+            path: &source.path,
+            bytes: source.text.as_bytes(),
+        },
+        [],
+        &input,
+        StageLimits::default(),
+        ReplayLimits::default(),
+    )
+    .map_err(|refusal| refusal.code().as_str().to_owned())?;
+    let package_id = compiled.package_id();
+    let document: serde_json::Value = serde_json::from_slice(compiled.bytes())
+        .map_err(|error| format!("emitted package is not JSON: {error}"))?;
+    let mut sources: Vec<SourceRef> = document["lock"]["sources"]
+        .as_array()
+        .ok_or_else(|| "emitted package has no lock.sources".to_owned())?
+        .iter()
+        .map(|entry| SourceRef {
+            authority: entry["authority"].as_str().unwrap_or_default().to_owned(),
+            identity: entry["identity"].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect();
+    sources.sort_by(|a, b| (&a.authority, &a.identity).cmp(&(&b.authority, &b.identity)));
+    Ok(Compiled {
+        package_id: PackageId {
+            identity: package_id.identity().to_owned(),
+            version: package_id.version().to_owned(),
+            sources,
+        },
+    })
+}
+
+fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, String> {
+    let input = dependency_input(dependencies)?;
+    let identity = source_identity(source);
+    let limits = SpineLimits::default();
+    let cancel = Cancel::new();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: &source.path,
+            bytes: source.text.as_bytes(),
+        },
+        limits.source,
+        &cancel,
+    )
+    .map_err(|_| "parse refused".to_owned())?
+    .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .map_err(|_| "select refused".to_owned())?
+    .into_value();
+    spine::check(
+        &parsed,
+        PACKAGE_NAME.to_owned(),
+        &models,
+        &input,
+        limits,
+        &cancel,
+    )
+    .map(|staged| staged.into_value())
+    .map_err(|_| "check refused".to_owned())
+}
+
+/// One FR-071 `WitnessValue` argument as a kernel value. Version 1 of the
+/// corpus carries `Boolean` and `Integer` arguments only.
+fn argument(wire: &serde_json::Value) -> Option<Value> {
+    let bytes = serde_json::to_vec(wire).ok()?;
+    let decoded = WitnessValue::from_wire_bytes(&bytes).ok()?;
+    match &decoded {
+        WitnessValue::Boolean(value) => Some(Value::Boolean(*value)),
+        WitnessValue::Integer(value) => Some(Value::Integer(Integer::from(*value))),
+        WitnessValue::ExactInteger(value) => Some(Value::Integer(value.clone())),
+        _ => None,
+    }
+}
+
+/// The wire form of an `Integer` argument, produced by the witness encoder.
+pub(crate) fn integer_argument(value: i128) -> serde_json::Value {
+    wire(&WitnessValue::Integer(value))
+}
+
+/// The wire form of a `Boolean` argument, produced by the witness encoder.
+pub(crate) fn boolean_argument(value: bool) -> serde_json::Value {
+    wire(&WitnessValue::Boolean(value))
+}
+
+fn wire(value: &WitnessValue) -> serde_json::Value {
+    let text = value
+        .to_value_text()
+        .expect("an integer or boolean encodes");
+    serde_json::from_str(&text).expect("the witness text is JSON")
+}
+
+/// The limits of a case: FR-100's defaults for every counter, with the
+/// case's own entries applied.
+pub(crate) fn scalar_limits(case: &BTreeMap<LimitKind, u64>) -> ScalarLimits {
+    let mut limits = default_accounting(DEFAULT_WORK_UNITS);
+    for (kind, amount) in case {
+        let slot = match kind {
+            LimitKind::IntegerBits => &mut limits.integer_bits,
+            LimitKind::DecimalDigits => &mut limits.decimal_digits,
+            LimitKind::ScaleExpansion => &mut limits.scale_expansion,
+            LimitKind::TextInputBytes => &mut limits.text_input_bytes,
+            LimitKind::TextScalars => &mut limits.text_scalars,
+            LimitKind::NormalizedScalars => &mut limits.normalized_scalars,
+            LimitKind::UnitEdges => &mut limits.unit_edges,
+            LimitKind::ValueOccurrences => &mut limits.value_occurrences,
+            LimitKind::WorkUnits => &mut limits.work_units,
+            LimitKind::ResultUnits => &mut limits.result_units,
+            // `load` refuses it: it is no `filament.value.accounting/v1` counter.
+            LimitKind::LiveOccurrences => continue,
+        };
+        *slot = *amount;
+    }
+    limits
+}
+
+fn refusal(
+    bundle: &str,
+    case: &CaseRecord,
+    code: AdmissionCode,
+    pointer: String,
+    catalog_code: Option<String>,
+) -> AdmissionRefusal {
+    AdmissionRefusal {
+        bundle: bundle.to_owned(),
+        case_id: case.case_id().to_owned(),
+        code,
+        pointer,
+        catalog_code,
+    }
+}
+
+/// FSL's std admission (FR-402 "Admission refusals").
+pub(crate) struct StdAdmission;
+
+impl CaseAdmission for StdAdmission {
+    type Checked = Admitted;
+
+    fn admit(&self, bundle: &str, case: &CaseRecord) -> Result<Admitted, AdmissionRefusal> {
+        let members = case.members();
+        let compiled = compile(&members.source, &members.dependencies).map_err(|code| {
+            refusal(
+                bundle,
+                case,
+                AdmissionCode::CompileRefused,
+                "/source".to_owned(),
+                Some(code),
+            )
+        })?;
+        if compiled.package_id != members.package_id {
+            return Err(refusal(
+                bundle,
+                case,
+                AdmissionCode::PackageMismatch,
+                "/package_id".to_owned(),
+                None,
+            ));
+        }
+        let unit = check(&members.source, &members.dependencies).map_err(|code| {
+            refusal(
+                bundle,
+                case,
+                AdmissionCode::CompileRefused,
+                "/source".to_owned(),
+                Some(code),
+            )
+        })?;
+        let functions: &CheckedFunctions = unit.package().graph().evaluator_functions();
+        let identity = functions
+            .callable(&members.function)
+            .map(|callable| callable.identity().clone())
+            .ok_or_else(|| {
+                refusal(
+                    bundle,
+                    case,
+                    AdmissionCode::UnknownFunction,
+                    "/function".to_owned(),
+                    None,
+                )
+            })?;
+        for (index, name) in members.generated_bodies.iter().enumerate() {
+            if functions.function_identity(name).is_none() {
+                return Err(refusal(
+                    bundle,
+                    case,
+                    AdmissionCode::UnknownGeneratedBody,
+                    format!("/generated_bodies/{index}"),
+                    None,
+                ));
+            }
+        }
+        let mut arguments = Vec::with_capacity(members.arguments.len());
+        for (index, wire) in members.arguments.iter().enumerate() {
+            arguments.push(argument(wire).ok_or_else(|| {
+                refusal(
+                    bundle,
+                    case,
+                    AdmissionCode::MalformedArgument,
+                    format!("/arguments/{index}"),
+                    None,
+                )
+            })?);
+        }
+        Ok(Admitted {
+            unit,
+            name: members.function.clone(),
+            identity,
+            arguments,
+            limits: scalar_limits(&members.limits),
+        })
+    }
+}
+
+/// A source object with FSL's FR-001 labels written as the corpus writes them.
+pub(crate) fn source(authority: &str, identity: &str, path: &str, text: &str) -> Source {
+    Source {
+        identity: SourceLabels {
+            authority: authority.to_owned(),
+            identity: identity.to_owned(),
+            revision_namespace: "none".to_owned(),
+            revision: "0".to_owned(),
+        },
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }
+}

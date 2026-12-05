@@ -10,13 +10,13 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
+use fsl_replay::refinement::{check_step, map_state, open_systems};
 use fsl_replay::{
-    check_simulation_certificate, check_step, map_state, open_systems, replay_refinement_trace,
-    settle_refinement_safety, ConcreteStep, CounterexampleKind, Execution, HistoryValues,
-    IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit, RefinementFailure,
-    RefinementPosition, RefinementSystems, RefinementTraceSettlement, SafetyOutcome,
-    SimulationCertificateRequest, StepRejection, StepVerdict, TemporalCertificateCheck,
-    TemporalCounterexample, TerminalValue,
+    check_simulation_certificate, replay_refinement_trace, settle_refinement_safety, ConcreteStep,
+    CounterexampleKind, Execution, HistoryValues, IncompleteCause, ModelCheckLimit,
+    ModelCheckLimits, ModelStep, ReachedLimit, RefinementFailure, RefinementPosition,
+    RefinementSystems, RefinementTraceSettlement, SafetyOutcome, SimulationCertificateRequest,
+    StepRejection, StepVerdict, TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -364,13 +364,14 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    let settlement = replay_refinement_trace(
-        world.refinement(),
-        &systems,
-        &payload,
-        &fsl_replay::ModelCheckLimits::default(),
-    )
-    .expect("the trace replays");
+    let replay_request = fsl_replay::RefinementReplayRequest {
+        cancel: &filament_exact::Cancel::new(),
+        subject: certified(&world, b),
+        abstract_protocol_binding: None,
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
+    let settlement = replay_refinement_trace(&replay_request, &payload).expect("the trace replays");
     let RefinementTraceSettlement::Stopped(limit) = settlement else {
         panic!("the replay stops: {settlement:?}");
     };
@@ -389,14 +390,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         &ModelCheckLimits::default(),
         &certified(&world, b),
         &Cancel::new(),
-        |payload| {
-            replay_refinement_trace(
-                world.refinement(),
-                &systems,
-                payload,
-                &fsl_replay::ModelCheckLimits::default(),
-            )
-        },
+        |payload| replay_refinement_trace(&replay_request, payload),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(

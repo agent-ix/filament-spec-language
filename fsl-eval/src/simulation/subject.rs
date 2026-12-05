@@ -14,7 +14,6 @@ use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
-use crate::simulation::progress::ZeroProgressError;
 use crate::simulation::protocol::{
     AccessRecord, BlockedThread, DataRace, ProtocolFairness, ProtocolFairnessError,
     ProtocolLoopProofViolation, ProtocolTransition,
@@ -280,26 +279,6 @@ pub trait SubjectSystem:
         true
     }
 
-    /// The kernels' fairness constraints over `transitions`, the transitions
-    /// of a zero-progress graph numbered by `identity` (ADR-027 PB-3, FR-338
-    /// "Protocol non-progress acceptance"): the `authored` constraints and the
-    /// subject's own scheduler constraints (FR-212). Every step of a model
-    /// subject counts, so it has no loop of steps that do not and none to
-    /// constrain.
-    ///
-    /// # Errors
-    ///
-    /// [`ZeroProgressError`] when a constraint names an operation the subject
-    /// does not admit, or a transition cannot be numbered.
-    fn progress_constraints(
-        &self,
-        _authored: &[FairnessConstraint],
-        _transitions: &[Self::TransitionId],
-        _identity: &dyn Fn(&Self::TransitionId) -> Result<Identity, ZeroProgressError>,
-    ) -> Result<Vec<Constraint>, ZeroProgressError> {
-        Ok(Vec::new())
-    }
-
     /// FR-339: the kernels' resolved constraints of a TP-4 clause's
     /// `authored` fairness over `transitions`, the transitions of the checked
     /// graph (its edge labels and every state's enabled set), ascending by
@@ -327,6 +306,17 @@ pub trait SubjectSystem:
     /// The model state a temporal atom reads at `state` (ADR-027 PB-2, SE-1
     /// g): the state itself for a model subject.
     fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState>;
+
+    /// The protocol step a temporal atom reads at the position `transition`
+    /// reaches, `None` for the initial position (FSpec FR-828 "Values at a
+    /// position"). A model subject has no protocol step and gives `None`, so a
+    /// step identity read at its positions stays refused.
+    fn step_position(
+        &self,
+        _transition: Option<&Self::TransitionId>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        None
+    }
 
     /// ADR-027 PD-4: the waiting threads of `state`, a deadlock
     /// counterexample's last state, reached by the steps `prefix`, from

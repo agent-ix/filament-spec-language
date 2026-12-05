@@ -97,7 +97,7 @@ trace-ids:
 
 # QSL-4184: fails when a non-test function in the named crates (default:
 # fsl-semantics and fsl-conformance) spans more than 1,000 lines. No allow-list.
-# In no gate and no test until the last split.
+# In CI_CHECKS and covered by the xtask function_size test.
 function-size:
 	cargo run --package xtask -- function-size
 
@@ -150,9 +150,11 @@ refinement-layering:
 	cargo run --package xtask -- refinement layering-check "$$corpus"
 
 # FR-353: run complete-V1 conformance qualification against the published corpus.
+# Without CORPUS it runs the corpus the standard publishes. The command line
+# has no analysis host (FR-353-AC-6), so that run refuses until the
+# Driver-hosted assembly supplies one.
 qualify:
-	@test -n "$(CORPUS)" || { echo "usage: make qualify CORPUS=<dir>" >&2; exit 2; }
-	cargo run --package xtask -- qualify --corpus "$(CORPUS)"
+	cargo run --package xtask -- qualify $(if $(CORPUS),--corpus "$(CORPUS)")
 
 # This standalone check needs the caller-selected orchestrating driver.
 # It is intentionally absent from ci and all conformance lanes.
@@ -506,7 +508,7 @@ fuzz-protocol_source:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals function-size checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.

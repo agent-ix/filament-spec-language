@@ -225,8 +225,8 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14", "FR-643-AC-12")]
     fn native_construction_extraction_keeps_the_leaf_through_consuming_slots() {
+        use crate::spine::clause::NativeConstructionFailure as ClauseOutcome;
         use crate::spine::clause::TemporalTraceRefusal;
-        use fsl_eval::simulation::model::ClauseOutcome;
 
         for depth in [0, 1, 4] {
             let mut disposition = ClauseDisposition::TemporalRefusal(

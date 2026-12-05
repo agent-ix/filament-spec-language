@@ -227,10 +227,7 @@ pub struct ModelCheckInput<'a> {
     /// such read.
     pub source_read: Option<fsl_package::SourceRead<'a>>,
     normalized_models: Option<std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>>,
-    reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    )>,
+    reference_budget: Option<ReferenceBudget>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
     #[cfg(feature = "engine-probe")]
@@ -246,6 +243,13 @@ pub enum ProtocolDefinition<'a> {
     /// The package route's typed protocol-node form.
     Package(Box<fsl_package::protocol_view::ProtocolExecutionView<'a>>),
 }
+
+/// The original invocation's native-join ledger and identity ceiling.
+/// Cloning its shared handle does not clone or reset the ledger.
+pub type ReferenceBudget = (
+    std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+    filament_semantic_value::identity_limits::IdentityLimits,
+);
 
 impl<'a> ModelCheckInput<'a> {
     /// The original checked identity of a selectable current-state constraint.
@@ -665,13 +669,15 @@ struct ProbabilisticParts {
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
+    clock_declarations:
+        Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
 impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16")]
+    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -707,13 +713,15 @@ impl ProbabilisticParts {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let mut model = StateModel::new_retaining(
-            ModelSelections::new(&selections, &source.packages),
-            world.types(),
-            packages,
-            normalization,
-        )
-        .map_err(PendingPackageForm::Model)?;
+        let clock_table = clock_table_of(package.clock_declaration_table())?;
+        let model_inputs = ModelSelections::new(&selections, &source.packages);
+        let model_inputs = match clock_table.as_ref() {
+            Some(table) => model_inputs.with_clock_declaration_table(table),
+            None => model_inputs,
+        };
+        let mut model =
+            StateModel::new_retaining(model_inputs, world.types(), packages, normalization)
+                .map_err(PendingPackageForm::Model)?;
         let declared = package
             .supply()
             .and_then(|supply| supply.equality)
@@ -779,7 +787,88 @@ impl ProbabilisticParts {
             operations,
             probabilistic,
             unit_names,
+            clock_declarations: clock_table,
         })
+    }
+}
+
+/// The package's clock declaration table, or `None` when the package does not
+/// represent one (`missing-type-representation`). Every other refusal or fault
+/// is the real cause and propagates unchanged.
+#[implements("FR-106-AC-72")]
+fn clock_table_of(
+    table: Result<
+        fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        fsl_semantics::model::observation::AdmissionFailure,
+    >,
+) -> Result<
+    Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
+    PendingPackageForm,
+> {
+    match table {
+        Ok(table) => Ok(Some(table)),
+        Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record))
+            if record.catalog.code() == "unknown_required_feature"
+                && record.catalog.cause() == "unsupported-feature"
+                && record.fields.get("reason").map(String::as_str)
+                    == Some("missing-type-representation") =>
+        {
+            Ok(None)
+        }
+        Err(failure) => Err(PendingPackageForm::Model(failure)),
+    }
+}
+
+#[cfg(test)]
+mod clock_table_tests {
+    use super::*;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+
+    fn refused(code: &'static str, cause: &'static str, reason: Option<&str>) -> AdmissionFailure {
+        AdmissionFailure::Refused(Box::new(AdmissionRecord {
+            catalog: filament_semantic_value::catalog::CatalogCode::new(code, cause),
+            fields: reason
+                .map(|reason| ("reason", reason.to_owned()))
+                .into_iter()
+                .collect(),
+            path: Vec::new(),
+            kernel: None,
+        }))
+    }
+
+    /// FR-106-AC-72: only the unmet type representation means "no table"; a
+    /// conflicting declaration or a fault reaches the caller with its cause.
+    #[ix_trace_rs::trace("FR-106-AC-72")]
+    #[test]
+    fn only_the_missing_representation_is_no_clock_table() {
+        assert!(matches!(
+            clock_table_of(Err(refused(
+                "unknown_required_feature",
+                "unsupported-feature",
+                Some("missing-type-representation")
+            ))),
+            Ok(None)
+        ));
+        let conflicting = refused("conflicting_declaration", "duplicate-declaration", None);
+        assert!(matches!(
+            clock_table_of(Err(conflicting)),
+            Err(PendingPackageForm::Model(AdmissionFailure::Refused(record)))
+                if record.catalog.code() == "conflicting_declaration"
+        ));
+        let other_unsupported = refused(
+            "unknown_required_feature",
+            "unsupported-feature",
+            Some("clock-owner-population-authority"),
+        );
+        assert!(matches!(
+            clock_table_of(Err(other_unsupported)),
+            Err(PendingPackageForm::Model(AdmissionFailure::Refused(_)))
+        ));
+        let fault = AdmissionFailure::Fault(InternalFault::new("clock-table", "fault"));
+        assert!(matches!(
+            clock_table_of(Err(fault)),
+            Err(PendingPackageForm::Model(AdmissionFailure::Fault(_)))
+        ));
     }
 }
 
@@ -839,10 +928,10 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<TimedModel>,
     time_sources: Vec<ModelTimeSource>,
-    reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    )>,
+    /// The package's original clock declaration table, when it reads one.
+    clock_declarations:
+        Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
+    reference_budget: Option<ReferenceBudget>,
 }
 
 impl<'p> PackageModelInput<'p> {
@@ -1037,7 +1126,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-1044-AC-16")]
+    #[implements("FR-1044-AC-16", "FR-106-AC-72")]
     fn of_trace_input(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -1067,6 +1156,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: mut source_probabilistic,
             unit_names,
+            clock_declarations,
         } = ProbabilisticParts::read(
             package,
             packages,
@@ -1161,6 +1251,7 @@ impl<'p> PackageModelInput<'p> {
             timed_models,
             time_sources,
             reference_budget: None,
+            clock_declarations,
         })
     }
 
@@ -1299,7 +1390,7 @@ impl<'p> PackageModelInput<'p> {
                     form,
                     self.model.type_environment(),
                     position_limit,
-                    fsl_semantics::check::ModelTimeBinding {
+                    fsl_semantics::source::ModelTimeBinding {
                         model: source.model.clone(),
                         source: source.source.clone(),
                         unit: source.unit.clone(),
@@ -1557,7 +1648,8 @@ impl<'p> PackageModelInput<'p> {
                 .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
             && input.source_packages.is_empty()
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
-            && input.clock_declarations.is_none()
+            && input.clock_declarations.map(std::ptr::from_ref)
+                == self.clock_declarations.as_ref().map(std::ptr::from_ref)
             && std::ptr::eq(input.time_sources, self.time_sources.as_slice())
             && std::ptr::eq(input.probabilistic, &self.probabilistic)
             && input
@@ -1592,7 +1684,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// The input this package lends.
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-940-AC-61", "FR-106-AC-72")]
     pub fn input(&self) -> ModelCheckInput<'_> {
         ModelCheckInput {
             types: self.world.types(),
@@ -1603,7 +1695,7 @@ impl<'p> PackageModelInput<'p> {
             model_selections: &self.model_selections,
             source_packages: &[],
             timed_models: &self.timed_models,
-            clock_declarations: None,
+            clock_declarations: self.clock_declarations.as_ref(),
             time_sources: &self.time_sources,
             probabilistic: &self.probabilistic,
             source_probabilistic: Some(&self.source_probabilistic),
@@ -3781,7 +3873,7 @@ impl ModelEvaluator for BarePackage<'_> {
         CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn hyper_reference_bindings(
         &self,
         clause: &CheckedHyperClause,
@@ -3799,7 +3891,7 @@ impl ModelEvaluator for BarePackage<'_> {
         .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
@@ -3834,7 +3926,7 @@ impl ModelEvaluator for BarePackage<'_> {
         Ok(literals.into_iter().collect())
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn evaluate_bound_hyper_holds(
         &self,
         clause: &CheckedHyperClause,

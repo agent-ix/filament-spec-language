@@ -10,7 +10,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request, label, request_members, request_over, Workspace,
+    analyze, analyze_with_unused_temporal, counter_request, label, request_members, request_over,
+    Workspace,
 };
 
 /// The two items' results, in request order.
@@ -1391,11 +1392,8 @@ fn a_hyper_clause_over_two_models_analyzes_and_replays_per_trace() {
 #[test]
 fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     use filament_exact::Cancel;
-    use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, ParameterBinding};
-    use fsl_eval::model_subject::ModelInstance;
     use fsl_replay::{
-        replay_hyper_trace_tuple, settle_hyper_check, HyperOutcome, HyperReplay, ModelCheckLimits,
-        TerminalValue,
+        replay_hyper_trace_tuple, settle_hyper_check, HyperOutcome, ModelCheckLimits, TerminalValue,
     };
 
     let declaration = "hyper Saves using ep over behaviours (v: V::Vault, w: N::Vault) \
@@ -1415,42 +1413,14 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         panic!("Saves is refuted by the initial model values: {outcome:?}");
     };
 
-    // One system per trace variable's own model.
-    let seams = world.seams();
-    let systems = seams.per_trace();
-    let letters =
-        CheckedHyperLetters::new(&world.package, &world.evaluator_clause, systems.clone())
-            .expect("the clause letters admit the subject");
-    let matcher = CheckedStepMatch::new(&world.package, &world.evaluator_clause);
-    let instance = [
-        ParameterBinding {
-            parameter: "v".to_owned(),
-            instance: ModelInstance {
-                population: crate::hyper_world::key("vaults"),
-                key: "saving".to_owned(),
-            },
-        },
-        ParameterBinding {
-            parameter: "w".to_owned(),
-            instance: ModelInstance {
-                population: crate::hyper_world::other_key("vaults"),
-                key: "normal".to_owned(),
-            },
-        },
-    ];
     let cancel = Cancel::new();
-    let replay = HyperReplay {
-        clause: &world.clause,
-        evaluator_clause: world.evaluator_clause.clone(),
-        systems,
-        instance: &instance,
-        letters: &letters,
-        matcher: &matcher,
-        meter: crate::counter::UNLIMITED,
-        max_witness_set: limits.max_witness_set,
-        max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
-        cancel: &cancel,
-    };
+    let mut replay = world.replay_request(&cancel);
+    replay.instance = vec![
+        ("v".to_owned(), "saving".to_owned()),
+        ("w".to_owned(), "normal".to_owned()),
+    ];
+    replay.max_witness_set = limits.max_witness_set;
+    replay.max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     assert!(matches!(
         replay_hyper_trace_tuple(&replay, counterexample),
         Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
@@ -1837,44 +1807,6 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
 }
 
-/// `unit` plus a temporal declaration no item uses, whose clock selection a
-/// request supplies or leaves out.
-fn with_unused_temporal(unit: &str) -> String {
-    let at = unit.find("profile ").expect("a unit with a profile header");
-    let end = at + unit[at..].find('\n').expect("a header line end") + 1;
-    format!(
-        "{}profile unused_ep = \"filament.temporal.event-position.false-extension/v1\";\n{}\n\
-         record Sample {{ ok: Boolean; }}\n\
-         temporal Unused using unused_ep over (s: Sample) clock \"events\" on origin \
-         {{ always[0, 1] holds(s.ok) }}\n",
-        &unit[..end],
-        &unit[end..],
-    )
-}
-
-/// `request` over the unit of `ws` with the unused temporal declaration,
-/// whose clock selection the request supplies only when `with_clock`; the run
-/// and the strict reads it started.
-fn analyze_with_unused_temporal(
-    ws: &Workspace,
-    request: &std::path::Path,
-    with_clock: bool,
-) -> (crate::analyze_cli_support::Run, usize) {
-    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("the program is written");
-    ws.write("program.fsl", with_unused_temporal(&unit).as_bytes());
-    let mut document: Value =
-        serde_json::from_slice(&std::fs::read(request).expect("the request is written"))
-            .expect("request JSON");
-    if with_clock {
-        document["request"]["clocks"] =
-            json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
-    }
-    ws.write("analyze.json", document.to_string().as_bytes());
-    let before = fsl_package::test_support::strict_read_count();
-    let run = analyze(request);
-    (run, fsl_package::test_support::strict_read_count() - before)
-}
-
 /// FR-940-AC-65, FR-940-AC-66: a program request that selects only relation,
 /// refinement and universal hyper claims settles over the one strict read-back
 /// of the program's own emission, through the package settlement a package
@@ -2162,5 +2094,69 @@ fn exact_probability_items_settle_over_the_program_read_back() {
             "{name}: {}",
             complete.document()
         );
+    }
+}
+
+/// FR-940-AC-65, FR-940-AC-66, FR-634: a claimless `simulation` item with only
+/// its settings (alone, or beside a relation claim) settles over the one strict
+/// read-back of the program's own emission, and its item document equals the
+/// source settlement's (the same program whose emission only its graph
+/// survives, which starts no strict read). A simulation item that states a
+/// member the gate does not carry (`temporal`) starts no strict read on the
+/// complete emission: it keeps the source settlement.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn simulation_items_settle_over_the_program_read_back() {
+    use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
+    use crate::relation_claims_support::DETERMINISTIC;
+    let (unit, model, snapshots) =
+        request_files_over_starts(Vault::Secure, false, &STARTS, DETERMINISTIC);
+    let enumerate = json!({"kind": "simulation", "simulation": {"mode": "enumerate"}});
+    let sample = json!({"kind": "simulation",
+        "simulation": {"mode": "sample", "seed": 7, "samples": 2, "max_steps": 3}});
+    // The strict-read counter includes readers beyond this gate, so the
+    // negative controls rely on the direct gate test for routing evidence.
+    let requests = [
+        ("enumerate", json!([enumerate]), Some(1)),
+        ("sample", json!([sample]), Some(1)),
+        (
+            "beside-relation",
+            json!([{"claim": "Det"}, sample]),
+            Some(1),
+        ),
+        (
+            "own-temporal",
+            json!([{"kind": "simulation", "temporal": {},
+                "simulation": {"mode": "enumerate"}}]),
+            None,
+        ),
+        (
+            "no-backend-option",
+            json!([{"kind": "simulation", "options": {"unrouted": "value"},
+                "simulation": {"mode": "enumerate"}}]),
+            None,
+        ),
+    ];
+    for (name, items, expected_strict_reads) in requests {
+        let run = |dir: &str, with_clock: bool| {
+            let ws = Workspace::new(&format!("simulation-read-back-{name}-{dir}"));
+            let path = request_over(&ws, &unit, &model, &snapshots, json!({"items": items}));
+            analyze_with_unused_temporal(&ws, &path, with_clock)
+        };
+        let (complete, reads) = run("complete", true);
+        let (graph_only, graph_reads) = run("graph-only", false);
+        assert_eq!(graph_reads, 0, "{name}: the source graph settles");
+        assert_eq!(complete.exit, graph_only.exit, "{name}");
+        assert_eq!(
+            complete.document()["items"],
+            graph_only.document()["items"],
+            "{name}: the program route equals the source settlement"
+        );
+        if let Some(expected) = expected_strict_reads {
+            assert_eq!(reads, expected, "{name}: strict read count");
+        }
+        if expected_strict_reads == Some(1) {
+            assert_eq!(complete.exit, 0, "{name}: {}", complete.document());
+        }
     }
 }

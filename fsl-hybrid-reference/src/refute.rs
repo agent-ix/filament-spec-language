@@ -6,6 +6,7 @@
 //! leaves a mode at the least rational instant a guard holds, applies the
 //! reset exactly and continues in the target mode.
 
+use ix_trace_rs::implements;
 use filament_exact::{Integer, Rational};
 use fsl_replay::{
     check_hybrid_certificate, exact_replay, read_hybrid_certificate, ExactCheck, ExactInterval,
@@ -57,7 +58,10 @@ fn point_box(point: &[Rational]) -> HybridBox {
     point
         .iter()
         .cloned()
-        .map(fsl_replay::HybridInterval::point)
+        .map(|value| fsl_replay::HybridInterval {
+            lower: Some(value.clone()),
+            upper: Some(value),
+        })
         .collect()
 }
 
@@ -215,6 +219,7 @@ impl Run<'_, '_> {
     }
 
     /// Whether the flowpipe of `bx` alone still gets a claim rejection.
+    #[implements("FR-1019-AC-2")]
     fn still_rejects(&mut self, mode: usize, bx: &HybridBox, cap: &Cap) -> Result<bool, Halt> {
         let start = Start {
             mode,
@@ -228,7 +233,7 @@ impl Run<'_, '_> {
         };
         let coverage = Self::coverage(&pipe, cap);
         let value = wire::flowpipe(self.req.model, &pipe.steps);
-        Ok(self.probe(&value, &coverage) == Some(fsl_replay::HybridProbeOutcome::ClaimRejected))
+        Ok(self.probe(&value, &coverage)? == Some(fsl_replay::HybridProbeOutcome::ClaimRejected))
     }
 
     /// Candidate points of `bx`, then the halves whose flowpipe still gets a
@@ -295,6 +300,7 @@ impl Run<'_, '_> {
     }
 
     /// One candidate point, tested only against the entry that owns the box.
+    #[implements("FR-1019-AC-2", "FR-1019-AC-10")]
     fn try_point(
         &mut self,
         entry: usize,
@@ -306,7 +312,7 @@ impl Run<'_, '_> {
         if !self.reader.satisfies_initial(entry, point)? {
             return Ok(None);
         }
-        match self.reader.polynomial_solution(mode, point) {
+        match self.reader.polynomial_solution(mode, point)? {
             Some(_) => self.by_replay(mode, point, ctx),
             None => self.by_witness(mode, point, ctx),
         }
@@ -329,6 +335,7 @@ impl Run<'_, '_> {
     /// `solution`. The guard's truth changes only at the zeros of its
     /// comparisons, so the instants tested are those, the points between
     /// them and one point after the last.
+    #[implements("FR-1019-AC-2")]
     fn next_jump(
         &mut self,
         mode: usize,
@@ -339,7 +346,7 @@ impl Run<'_, '_> {
         let mut best: Option<(Rational, usize)> = None;
         let mut doubtful: Option<Rational> = None;
         for t in 0..self.reader.transitions(mode) {
-            let Some(mut instants) = self.reader.guard_instants(mode, t, solution) else {
+            let Some(mut instants) = self.reader.guard_instants(mode, t, solution)? else {
                 return Ok(Next::Irrational);
             };
             if instants.first().is_none_or(|first| !first.is_zero()) {
@@ -387,6 +394,7 @@ impl Run<'_, '_> {
     /// each decided by exact replay; when none is, the dwell ends at the
     /// least instant a guard holds, the reset is applied exactly, and the
     /// search continues in the target mode.
+    #[implements("FR-1019-AC-2", "FR-1019-AC-10")]
     fn by_replay(
         &mut self,
         mode: usize,
@@ -399,7 +407,7 @@ impl Run<'_, '_> {
         let mut now = zero();
         let mut jumps: Vec<TraceJump> = Vec::new();
         loop {
-            let Some(solution) = self.reader.polynomial_solution(current, &state) else {
+            let Some(solution) = self.reader.polynomial_solution(current, &state)? else {
                 return Ok(None);
             };
             let next = if jumps.len() < ctx.jumps {
@@ -574,7 +582,7 @@ impl Run<'_, '_> {
                 _ => return Ok(None),
             }
             let rates = self.reader.rates(current, &ap)?;
-            let advanced = box_round(&fsl_replay::box_advance(&bx, &h, &rates), bits);
+            let advanced = box_round(&crate::box_arithmetic::box_advance(&bx, &h, &rates), bits);
             let mut taken = false;
             if jumps.len() < allowed {
                 for t in 0..self.reader.transitions(current) {

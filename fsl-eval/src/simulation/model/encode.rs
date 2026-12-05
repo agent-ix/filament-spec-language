@@ -980,9 +980,39 @@ impl Enc {
 
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
 pub struct ModelKey(
-    pub(super) Enc,
+    pub(super) ModelKeyValue,
     #[cfg(feature = "engine-probe")] pub(super) Option<Arc<dyn super::probe::ModelWorkObserver>>,
 );
+
+pub(super) enum ModelKeyValue {
+    Tree(Enc),
+    Canonical(Arc<filament_canonical::Document>),
+}
+
+impl Encode for ModelKeyValue {
+    #[implements("FR-120-AC-4")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        match self {
+            Self::Tree(tree) => tree.encode_into(writer),
+            Self::Canonical(document) => document.root().encode_into(writer),
+        }
+    }
+}
+
+impl ModelKey {
+    /// Retains a canonical document whose members the caller already computed.
+    ///
+    /// The caller owns its admission, accounting and model-state provenance.
+    /// This constructor stores the supplied handle without reading a model or
+    /// deriving, parsing or validating a key.
+    pub(crate) fn from_canonical_document(document: Arc<filament_canonical::Document>) -> Self {
+        Self(
+            ModelKeyValue::Canonical(document),
+            #[cfg(feature = "engine-probe")]
+            None,
+        )
+    }
+}
 
 impl Encode for ModelKey {
     #[implements("FR-120-AC-4")]
@@ -1905,12 +1935,18 @@ pub fn declaration_identity_text(key: &DeclarationKey) -> Option<String> {
 #[implements("FR-120-AC-4")]
 pub(super) fn model_key(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> ModelKey {
     ModelKey(
-        projection::model_state(model, state, typing),
+        ModelKeyValue::Tree(model_key_tree(model, state, typing)),
         #[cfg(feature = "engine-probe")]
         None,
     )
 }
 
+#[implements("FR-120-AC-4")]
+pub(super) fn model_key_tree(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> Enc {
+    projection::model_state(model, state, typing)
+}
+
+#[implements("FR-120-AC-4")]
 pub(super) fn initial_model_key(
     model: &StateModel,
     state: &ModelState,
@@ -1919,7 +1955,9 @@ pub(super) fn initial_model_key(
     renaming: &InitialRenaming,
 ) -> ModelKey {
     ModelKey(
-        projection::initial_model_state(model, state, typing, overrides, renaming),
+        ModelKeyValue::Tree(projection::initial_model_state(
+            model, state, typing, overrides, renaming,
+        )),
         #[cfg(feature = "engine-probe")]
         None,
     )
@@ -1934,6 +1972,25 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_supplied_model_key_document_keeps_its_members_and_byte_boundary() {
+        let bytes = br#"{"state":{"name":"a\\b"},"type":"simulation-state"}"#;
+        let document = Arc::new(
+            filament_canonical::read(bytes, bytes.len() as u64).expect("literal canonical key"),
+        );
+        let key = ModelKey::from_canonical_document(Arc::clone(&document));
+        let ModelKeyValue::Canonical(retained) = &key.0 else {
+            panic!("the supplied document remains the storage owner");
+        };
+        assert!(Arc::ptr_eq(retained, &document));
+        assert_eq!(
+            filament_canonical::to_vec(&key, Limits::new(bytes.len() as u64)).unwrap(),
+            bytes,
+        );
+        assert!(filament_canonical::to_vec(&key, Limits::new(bytes.len() as u64 - 1)).is_err());
+    }
 
     fn value_enc(value: &Value, typing: Typing<'_>) -> Enc {
         let retained = super::value_enc(value, typing);
@@ -2086,7 +2143,7 @@ mod tests {
         assert_eq!(parse_reference(&text), Some(reference));
     }
 
-    #[trace("FR-196-AC-6")]
+    #[trace("FR-196-AC-6", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn borrowed_reference_encoding_preserves_the_owner_schema() {
         let reference = ObjectReference::new(
@@ -2116,6 +2173,48 @@ mod tests {
             ),
             Err(Error::Limit(_))
         ));
+    }
+
+    /// The reference object streams in RFC 8785 member order: the in-order
+    /// writer refuses any other order, and the bytes equal the sorted text.
+    #[trace("FR-196-AC-6", "FR-201-AC-9")]
+    #[test]
+    fn borrowed_reference_encoding_is_in_rfc_8785_order() {
+        struct Unmetered;
+        impl filament_canonical::Reservation for Unmetered {
+            fn reserve(&mut self, _bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+                Ok(())
+            }
+        }
+        struct Borrowed<'a>(&'a ObjectReference);
+        impl Encode for Borrowed<'_> {
+            fn encode_into<S: Sink + ?Sized>(
+                &self,
+                writer: &mut Writer<'_, S>,
+            ) -> Result<(), Error> {
+                // As the on-each activation key does: the reference is a member of an array.
+                writer.begin_array()?;
+                encode_reference(self.0, writer)?;
+                writer.end_array()
+            }
+        }
+        let reference = ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            owned_chain(2),
+            filament_exact::ObjectId::new("object").unwrap(),
+        );
+        let mut streamed = Vec::new();
+        filament_canonical::encode_in_order_with_reservation(
+            &mut streamed,
+            &Borrowed(&reference),
+            Limits::new(u64::MAX),
+            &mut Unmetered,
+        )
+        .expect("members arrive in RFC 8785 order");
+        assert_eq!(
+            streamed,
+            format!("[{}]", reference_canonical_text(&reference).unwrap()).as_bytes()
+        );
     }
 
     /// FR-201: a reference text whose effective identity is malformed has no

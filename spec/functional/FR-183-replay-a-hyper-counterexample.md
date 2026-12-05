@@ -64,6 +64,8 @@ no matching partner run survives past the named position.
 
 - FR-098's request, with each alias's subject: initial snapshots in the
   byte provision and the alias's universes.
+- Effective caller `IdentityLimits`, a borrowed live key/reconstruction `Meter`
+  and the invocation's original `Cancel`, with FR-163's resource scope.
 - A `WitnessEnvelope<HyperCounterexample>` (FR-070):
 
 ```rust
@@ -282,6 +284,19 @@ pub fn check_match_witness(
   location, and SHALL give the same result for the same request and
   envelope, or the same request and match witness.
 
+### Key and reconstruction resource scope
+
+Replay SHALL retain FR-163's one borrowed key/reconstruction meter across all
+components, witness sets, positions and canonical restoration, including the
+caller's already-consumed prefix. The automatic readmission stage SHALL create
+that one independent stage meter from the original scalar configuration;
+standalone replay SHALL borrow its caller's existing meter. Original identity
+limits, reference-budget handles and cancellation causes SHALL be retained.
+No cold-key, restoration or witness path SHALL create a replacement meter,
+cancel token or identity default. A native resource denial SHALL produce no
+reproduced counterexample or accepted match witness. Existing per-atom and
+match evaluation scopes and semantic refusal precedence remain unchanged.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -289,7 +304,7 @@ pub fn check_match_witness(
 | FR-183-AC-1 | ADR-023 §8.1's leaky `Lockstep` counterexample replays to `reproduced-with-evaluated-witness` with `trace_position` 1. §8.2's leaky `WitnessExhausted{position: 1}` replays, recomputing `X_0 = {((1, 0), g)}` and an empty `X_1`. | Test (TC-608) |
 | FR-183-AC-2 | FR-178-AC-2's `Projected` counterexample and FR-179-AC-2's `StepTuple` counterexample each reproduce. | Test (TC-608) |
 | FR-183-AC-3 | Refusals settle no result: §8.1's counterexample with one trace one step shorter; with `b`'s inputs changed to 1 at both steps (`μ_U` false at joint step 1; changing only the first input leaves the loop open and refuses earlier); a `Projected` counterexample with a `step` marked skipped. An HP-2 counterexample under `fair { weak V::Vault::reset }` on `a` whose loop never takes or disables `reset` refuses as unfair. | Test (TC-608) |
-| FR-183-AC-4 | A hand-built `Lockstep` envelope over the leaky vault with `a` and `b` both from `(0, 0)` taking `step(0)`, loop entry 1, on which `l` stays equal, settles `inconclusive`, `Verdicts`; a hand-built `WitnessExhausted{position: 1}` envelope for `Opaque` over the secure vault, with `a`'s lasso `(0, 0) -step(0)-> (0, 0)`, recomputes a non-empty `X_1` and settles `inconclusive`, `Verdicts`; §8.2's leaky counterexample replayed with `max_witness_set` 0 returns the replay result stopped with `max_witness_set` and value 0. Replaying one envelope twice gives equal results. | Test (TC-608) |
+| FR-183-AC-4 | A hand-built `Lockstep` envelope over the leaky vault with `a` and `b` both from `(0, 0)` taking `step(0)`, loop entry 1, on which `l` stays equal, settles `inconclusive`, `Verdicts`; a hand-built `WitnessExhausted{position: 1}` envelope for `Opaque` over the secure vault, with `a`'s lasso `(0, 0) -step(0)-> (0, 0)`, recomputes a non-empty `X_1` and settles `inconclusive`, `Verdicts`; §8.2's leaky counterexample replayed with `max_witness_set` 0 returns the replay result stopped with `max_witness_set` and value 0. With an authored existential-match computation that exceeds the original scalar allowance while the universal match and body letter complete under that allowance, replay completes no value and settlement retains `ReplayParity(NoValue)`, never a refutation from an unfinished witness set. Replaying one envelope twice gives equal results. | Test (TC-608) |
 | FR-183-AC-5 | FR-179-AC-4's `Undefined` counterexample, with one path per execution variable, replays to `reproduced-with-evaluated-witness` with its `UndefinedEvaluation` as the value; the same payload with its cause changed to `precondition-false` settles `inconclusive`, `Verdicts`. | Test (TC-610) |
 | FR-183-AC-6 | FR-177-AC-5's `Undefined` counterexample, whose `match` body calls the Kernel-checked function `q` and whose traces include the existential variable's path to the state where `μ_E` has no value, replays to `reproduced-with-evaluated-witness`, the replay recording `check_mode: kernel` on `q`'s function node (FR-098-AC-34); with the existential trace removed the reader refuses it as `invalid_runtime_input`/`invalid-value` before replay. | Test (TC-602) |
 | FR-183-AC-7 | Under the infinite-trace profile, FR-178-AC-9's `Undefined` counterexample, whose paths each hold a skipped `mix` and a visible `step(0)`, is refused with `unsupported_construct`/`not-yet-implemented` and settles no result; it is not replayed as a lockstep counterexample. | Test (TC-608) |
@@ -299,6 +314,7 @@ pub fn check_match_witness(
 | FR-183-AC-11 | Contract conjunctions in quantifier order. Over the secure vault with AC-10's `G` and `NonInterference`'s body, a hand-built `Undefined` envelope with `a` and `b` from `(0, 0)`, one joint step `(step(1), step(1))` and `trace_position` 1, at which the letter holds and `G` has no value on both components, replays to `reproduced-with-evaluated-witness` when its locus is `G` with `a`'s transition and only `a` named; with `b`'s transition and only `b` named it settles `inconclusive`, `Verdicts`. | Test (TC-608) |
 | FR-183-AC-12 | `μ_U` before `μ_E`. Over the secure vault, `Opaque` with FR-176-AC-4's conjunct added to its `match`, which reads `a` alone and so is a `μ_U` conjunct, and FR-177-AC-5's conjunct, which reads `b` and so is a `μ_E` conjunct: a hand-built `Undefined` envelope with `a` and `b` from `(0, 0)`, each taking `step(0)`, and `trace_position` 1, at which both conjuncts have no value, settles `inconclusive`, `Verdicts` when its locus is the `μ_E` conjunct, since `μ_U` over the same joint step is read first. The envelope whose `b` path ends at `(0, 0)` before the step, as FR-177 shapes an undefined `μ_U`, with its locus the `μ_U` conjunct and cause `division-by-zero`, replays to `reproduced-with-evaluated-witness`. | Test (TC-602) |
 | FR-183-AC-13 | A match witness or a counterexample whose instance binds an object parameter to a key of its universe that no initial state of the alias's subject admits is `Refused`, `invalid_runtime_input`/`invalid-value`, before any trace is re-executed; the same traces under an admitted key are not refused for the instance. | Test (TC-3219) |
+| FR-183-AC-14 | An honest counterexample reproduces with sufficient caller key/restore resources. The same native trace under an already-consumed meter retains that prefix across positions, components, witness keys and restoration; later denial preserves the exact accounting cause and mints no replay evidence. Nondefault identity bounds are unchanged on cold-key and canonical-restore paths. Cancellation before or during those paths retains the original cause and produces neither replay evidence nor an accepted match witness. | Test |
 
 ## Dependencies
 

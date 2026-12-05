@@ -34,6 +34,7 @@ mod run;
 pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
+pub(in crate::probability_certificate) use window::activation_members;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
@@ -58,6 +59,7 @@ pub use admission::timed_certificate_route;
     "FR-201-AC-88",
     "FR-201-AC-89"
 )]
+#[implements("FR-196-AC-9")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -385,26 +387,20 @@ pub(super) fn check(
     if graph.states.len() != document.values.len() {
         return document_admission_error(ProbabilityDocumentError::MalformedMember("values"));
     }
-    let mut formula_monitors = BTreeSet::new();
-    for key in graph.states.keys() {
-        poll(cancel)?;
-        if let Some(monitor) = formula_monitor_identity(key, limits)? {
-            reserve_storage(&mut storage, monitor.len(), limits)?;
-            formula_monitors.insert(monitor);
-        }
-    }
-    for row in &document.values {
-        poll(cancel)?;
-        if formula_monitor_identity(&row.state, limits)?
-            .is_some_and(|monitor| !formula_monitors.contains(&monitor))
-        {
-            return Ok(ExactProbabilityCertificateCheck::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::Malformed,
-                    at: ProbabilityCertificateLocus::Member("values"),
-                },
-            ));
-        }
+    if !formula_keys_admitted(
+        &graph,
+        &document.values,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("values"),
+            },
+        ));
     }
     for row in &document.values {
         super::observe_product_key_membership_check();
@@ -432,33 +428,313 @@ pub(super) fn check(
     Ok(checked)
 }
 
-#[implements("FR-196-AC-9")]
-pub(super) fn formula_monitor_identity(
-    key: &ProbabilityProductKey,
-    limits: ProbabilityDocumentLimits,
-) -> Result<Option<Vec<u8>>, ProbabilityDocumentError> {
-    let parsed =
-        filament_canonical::read_bounded(key.as_bytes(), limits.bytes, limits.storage_bytes)
-            .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let filament_canonical::Node::Array(parts) = parsed.root().node() else {
-        return Err(ProbabilityDocumentError::Malformed);
-    };
-    let parts = parts.collect::<Vec<_>>();
-    let monitor = parts.get(5).ok_or(ProbabilityDocumentError::Malformed)?;
-    let filament_canonical::Node::Array(fields) = monitor.node() else {
-        return Ok(None);
-    };
-    let fields = fields.collect::<Vec<_>>();
-    if !matches!(
-        fields.first().map(|field| field.node()),
-        Some(filament_canonical::Node::String("formula"))
-    ) {
-        return Ok(None);
-    }
-    filament_canonical::to_vec(monitor, filament_canonical::Limits::new(limits.bytes))
-        .map(Some)
-        .map_err(|_| ProbabilityDocumentError::Malformed)
+#[derive(Clone, Copy)]
+enum KeyField {
+    Formula,
+    Pending,
 }
+
+#[implements("FR-196-AC-9")]
+fn key_fields<const N: usize>(
+    key: &ProbabilityProductKey,
+    positions: [usize; N],
+    kind: KeyField,
+    limits: ProbabilityDocumentLimits,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Option<[Vec<u8>; N]>, ProbabilityDocumentError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    let parsed = filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
+        .map_err(|error| match error {
+            filament_canonical::ReadError::ReservationDenied { .. } => {
+                admission.refusal(ModelKeyError::Denied)
+            }
+            filament_canonical::ReadError::Allocation { requested } => {
+                ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )
+            }
+            filament_canonical::ReadError::Limit(limit) => {
+                exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+            }
+            _ => ProbabilityDocumentError::MalformedMember("values"),
+        })?;
+    let filament_canonical::Node::Array(parts) = parsed.root().node() else {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    };
+    let mut selected = [None; N];
+    for (index, node) in parts.enumerate() {
+        for (slot, position) in selected.iter_mut().zip(positions) {
+            if index == position {
+                *slot = Some(node);
+            }
+        }
+    }
+    let last = selected
+        .last()
+        .copied()
+        .flatten()
+        .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+    match kind {
+        KeyField::Formula => {
+            let formula = match last.node() {
+                filament_canonical::Node::Array(mut fields) => matches!(
+                    fields.next().map(|field| field.node()),
+                    Some(filament_canonical::Node::String("formula"))
+                ),
+                _ => false,
+            };
+            if !formula {
+                return Ok(None);
+            }
+        }
+        KeyField::Pending if matches!(last.node(), filament_canonical::Node::Null) => {
+            return Ok(None)
+        }
+        KeyField::Pending => {}
+    }
+    let mut encoded = std::array::from_fn(|_| Vec::new());
+    for (output, field) in encoded.iter_mut().zip(selected) {
+        let field = field.ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        *output =
+            writer::encode_admitted(&field, limits.bytes, admission).map_err(
+                |error| match error {
+                    filament_canonical::Error::ReservationDenied { .. } => {
+                        admission.refusal(ModelKeyError::Denied)
+                    }
+                    filament_canonical::Error::Allocation { requested } => {
+                        ProbabilityDocumentError::KeyEncoding(
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        )
+                    }
+                    filament_canonical::Error::Limit(limit) => {
+                        exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+                    }
+                    _ => ProbabilityDocumentError::MalformedMember("values"),
+                },
+            )?;
+    }
+    Ok(Some(encoded))
+}
+
+/// Admit structural monitor identities before looking up complete product keys.
+#[implements("FR-196-AC-9")]
+pub(super) fn formula_keys_admitted(
+    graph: &CheckerGraph,
+    values: &[ExactProbabilityValue],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    fields_admitted(
+        graph.states.keys(),
+        values.iter().map(|row| &row.state),
+        [5],
+        KeyField::Formula,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )
+}
+
+/// Admit the source/binding/draw relation without testing full product membership.
+#[implements("FR-196-AC-9")]
+pub(super) fn pending_keys_admitted<'a, 'b>(
+    graph_keys: impl Iterator<Item = &'a ProbabilityProductKey>,
+    keys: impl Iterator<Item = &'b ProbabilityProductKey>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    fields_admitted(
+        graph_keys,
+        keys,
+        [1, 4, 7],
+        KeyField::Pending,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )
+}
+
+#[implements("FR-196-AC-9")]
+fn fields_admitted<'a, 'b, const N: usize>(
+    graph_keys: impl Iterator<Item = &'a ProbabilityProductKey>,
+    keys: impl Iterator<Item = &'b ProbabilityProductKey>,
+    positions: [usize; N],
+    kind: KeyField,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    use filament_exact::{IntegerDecimalBudget, Reservation};
+    use fsl_eval::simulation::model::ModelKeyError;
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    let mut identities: Vec<[Vec<u8>; N]> = Vec::new();
+    let mut plain = false;
+    for key in graph_keys {
+        poll(cancel)?;
+        let Some(fields) = key_fields(key, positions, kind, limits, &mut admission)? else {
+            plain = true;
+            continue;
+        };
+        let Err(index) = fields_index(&identities, &fields, &mut admission)? else {
+            continue;
+        };
+        if identities.len() == identities.capacity() {
+            let requested = identities
+                .len()
+                .checked_add(1)
+                .and_then(|length| length.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
+                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            Reservation::reserve(&mut admission, requested)
+                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            identities.try_reserve_exact(1).map_err(|_| {
+                ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )
+            })?;
+        }
+        let moved = identities
+            .len()
+            .saturating_sub(index)
+            .checked_mul(std::mem::size_of::<[Vec<u8>; N]>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        admission
+            .work(moved)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        identities.insert(index, fields);
+    }
+    for key in keys {
+        poll(cancel)?;
+        match key_fields(key, positions, kind, limits, &mut admission)? {
+            Some(fields) => {
+                if fields_index(&identities, &fields, &mut admission)?.is_err() {
+                    return Ok(false);
+                }
+            }
+            None if !plain => return Ok(false),
+            None => {}
+        }
+    }
+    Ok(true)
+}
+
+#[implements("FR-196-AC-9")]
+fn fields_index<const N: usize>(
+    identities: &[[Vec<u8>; N]],
+    key: &[Vec<u8>; N],
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Result<usize, usize>, ProbabilityDocumentError> {
+    use filament_exact::IntegerDecimalBudget;
+    use fsl_eval::simulation::model::ModelKeyError;
+    use std::cmp::Ordering;
+    let mut low = 0;
+    let mut high = identities.len();
+    while low < high {
+        admission
+            .work(1)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        let middle = low + (high - low) / 2;
+        let mut order = Ordering::Equal;
+        for (other, field) in identities[middle].iter().zip(key) {
+            for (left, right) in other.iter().zip(field) {
+                admission
+                    .work(1)
+                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                order = left.cmp(right);
+                if order != Ordering::Equal {
+                    break;
+                }
+            }
+            if order == Ordering::Equal {
+                admission
+                    .work(1)
+                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                order = other.len().cmp(&field.len());
+            }
+            if order != Ordering::Equal {
+                break;
+            }
+        }
+        match order {
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
+            Ordering::Equal => return Ok(Ok(middle)),
+        }
+    }
+    Ok(Err(low))
+}
+#[cfg(test)]
+mod formula_admission_tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, Incomplete, LimitKind, Meter};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-196-AC-9")]
+    #[test]
+    fn formula_key_search_keeps_the_original_meter_prefix_and_cancellation() {
+        let monitors = vec![[b"original formula".to_vec()]];
+        let key = [b"original formula".to_vec()];
+        let cancel = Cancel::new();
+        let mut limits = crate::AccountingLimits::default().0;
+        limits.work_units = 1;
+        let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+        meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)))
+            .expect("original caller prefix");
+        let mut storage = 0;
+        let result = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
+            fields_index(&monitors, &key, &mut admission)
+        };
+        let Err(ProbabilityDocumentError::Accounting(error)) = result else {
+            panic!("the exhausted original meter refuses the key search: {result:?}");
+        };
+        assert_eq!(
+            *error,
+            Incomplete {
+                limit_kind: LimitKind::WorkUnits,
+                limit: 1,
+                consumed: 1,
+                next_charge: Integer::from(1_u64),
+                charge_point: ChargePoint::GraphEdge,
+            }
+        );
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
+        assert_eq!(storage, 0);
+
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let mut meter =
+                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+            meter
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
+                .expect("original caller prefix");
+            cancel.cancel(cause);
+            let mut storage = 0;
+            let result = {
+                let mut admission =
+                    ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
+                fields_index(&monitors, &key, &mut admission)
+            };
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
+                "the same original cancellation refuses key search: {result:?}"
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
+            assert_eq!(storage, 0);
+        }
+    }
+}
+
 /// Check one inner FR-921 timed-window certificate from an activation root.
 #[implements("FR-204-AC-57")]
 #[allow(
@@ -3486,7 +3762,7 @@ impl Watch<'_> {
             // The window residual ages with the clocks it is placed with, which
             // a bare phase does not hold: [`next_window_delay`] and
             // [`window_state_after_delay`] move it.
-            Self::Residual { .. } => Err(ProbabilityDocumentError::Unsupported),
+            Self::Residual { .. } => Err(ProbabilityDocumentError::Malformed),
             Self::Steps(_) => {
                 let phase = match previous {
                     Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
@@ -10035,7 +10311,7 @@ pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<Json
 /// that names a clock twice or not at all, or a value that is not a whole
 /// number of ticks.
 #[ix_trace_rs::string_edge]
-pub fn digital_key_clocks(
+pub(crate) fn digital_key_clocks(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &ProbabilityProductKey,
@@ -10045,12 +10321,7 @@ pub fn digital_key_clocks(
     if keyed.get(0)?.as_str()? != "digital" {
         return None;
     }
-    let number = |value: &JsonValue| -> Option<u64> {
-        value
-            .as_u64()
-            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-    };
-    let scale = number(keyed.get(3)?)?;
+    let scale = whole_number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
     let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     if listed.len() != timed.places().len() {
@@ -10073,18 +10344,70 @@ pub fn digital_key_clocks(
             fsl_eval::simulation::model::reference_canonical_text(place.object()).ok()?;
         let receiver: JsonValue = serde_json::from_str(&receiver).ok()?;
         let identity = json!([declaring, field.name(), receiver]);
-        let mut matching = listed
-            .iter()
-            .filter(|clock| clock.get(0) == Some(&identity));
-        let clock = matching.next()?;
-        if matching.next().is_some() {
-            return None;
-        }
-        let whole = number(clock.get(1)?)?;
-        values
-            .push(Rational::from_integer(whole.into()).div(&Rational::from_integer(scale.into()))?);
+        values.push(listed_clock_value(listed, &identity, scale)?);
     }
     Some(fsl_eval::simulation::model::ClockValuation::new(values))
+}
+
+fn whole_number(value: &JsonValue) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+}
+
+/// The value of the one listed clock with `identity`, in time units: found by
+/// identity, never by position; `None` when none or several carry it.
+fn listed_clock_value(listed: &[JsonValue], identity: &JsonValue, scale: u64) -> Option<Rational> {
+    let mut matching = listed.iter().filter(|clock| clock.get(0) == Some(identity));
+    let clock = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let whole = whole_number(clock.get(1)?)?;
+    Rational::from_integer(whole.into()).div(&Rational::from_integer(scale.into()))
+}
+
+#[cfg(test)]
+mod digital_key_clock_tests {
+    use super::*;
+
+    fn identity(name: &str) -> JsonValue {
+        json!(["declaring", name, "receiver"])
+    }
+
+    fn clock(name: &str, ticks: &str) -> JsonValue {
+        json!([identity(name), ticks])
+    }
+
+    /// A clock is placed by its identity in the model's place order, never by
+    /// its position in the key, so a non-canonical (reversed) listing names the
+    /// same valuation. No owning AC: FR-921-AC-2 states the route, scale and cap
+    /// refusals and FR-196-AC-9 the retention of clocks, neither the lookup.
+    #[test]
+    fn a_listed_clock_is_found_by_identity_whatever_the_key_order() {
+        let straight = [clock("a", "1"), clock("x", "3")];
+        let reversed = [clock("x", "3"), clock("a", "1")];
+        for listed in [&straight, &reversed] {
+            let value = |name: &str| listed_clock_value(listed, &identity(name), 2);
+            assert_eq!(
+                value("a"),
+                Rational::new(Integer::from(1i64), Integer::from(2i64)).ok()
+            );
+            assert_eq!(
+                value("x"),
+                Rational::new(Integer::from(3i64), Integer::from(2i64)).ok()
+            );
+        }
+    }
+
+    /// No owning AC (see above).
+    #[test]
+    fn a_missing_duplicated_or_fractional_clock_names_no_value() {
+        let listed = [clock("a", "1"), clock("a", "2"), clock("b", "1.5")];
+        assert_eq!(listed_clock_value(&listed, &identity("a"), 1), None);
+        assert_eq!(listed_clock_value(&listed, &identity("b"), 1), None);
+        assert_eq!(listed_clock_value(&listed, &identity("c"), 1), None);
+    }
 }
 
 #[cfg(test)]

@@ -1299,7 +1299,7 @@ fn waiting_lock_world(
             "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit and self.x = 0 ms",
             "self.phase = 2 and self.x < 1 ms",
             "time invariant BranchTime when { self.phase = 0 } { self.x <= 1 ms }\n\
-             time invariant LockedTime when { self.phase >= 2 } { self.x < 1 ms }".to_owned(),
+             time invariant LockedTime when { self.phase >= 2 } { self.x <= 1 ms }".to_owned(),
             String::new(),
         )
     };

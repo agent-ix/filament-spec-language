@@ -14,16 +14,46 @@ use fsl_analyze::model_check::{
     FingerprintOptions, FingerprintSeed, ModelCheckRefusal, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal,
 };
-use fsl_eval::simulation::model::{ModelRelationDescriptor, ModelSystem};
+use fsl_eval::simulation::model::ModelRelationDescriptor;
 use fsl_eval::simulation::Limits;
 use fsl_replay::{
-    replay_model_relation_tuple, HyperCounterexampleKind, ModelCheckLimit, ModelCheckLimits,
-    ModelRelationReplay, ModelTraceSettlement, ModelTraceValue,
+    replay_model_relation_tuple, CheckedProductSubject, HyperCounterexampleKind,
+    HyperReplayRequest, ModelCheckLimit, ModelCheckLimits, ModelTraceSettlement, ModelTraceValue,
 };
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
 use crate::hyper_world::Vault;
+
+fn replay_request<'p, 'r>(
+    package: &'p fsl_package::CheckedPackage,
+    subjects: &[fsl_eval::model_subject::ModelSubject<'p>],
+    cancel: &'r Cancel,
+) -> HyperReplayRequest<'p, 'r> {
+    HyperReplayRequest {
+        subject: CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("the subject retains its checked owner")
+                })
+                .collect(),
+            claim: package.graph().step_relations()[0]
+                .occurrence()
+                .expect("the authored relation occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        instance: Vec::new(),
+        meter: UNLIMITED,
+        max_witness_set: fsl_replay::DEFAULT_MAX_WITNESS_SET,
+        identity: Default::default(),
+        max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
+            .unwrap_or(u64::MAX),
+        cancel,
+    }
+}
 
 /// FR-179: the explicit checker exhausts the reachable transition product and
 /// proves a relation that is invariant under the checked model's transitions.
@@ -145,6 +175,7 @@ fn state_budget_exhaustion_does_not_settle_holds() {
 #[trace("TC-604", "FR-179-AC-2")]
 #[test]
 fn a_violated_relation_returns_a_replayable_step_tuple() {
+    let cancel = Cancel::new();
     let nondeterministic = "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let (package, relation, document) =
         package_and_relation(Vault::Custom(nondeterministic), DETERMINISTIC);
@@ -160,7 +191,7 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
             max_depth: None,
             meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the relation check is admitted");
     let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
@@ -171,19 +202,8 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
         fsl_replay::HyperCounterexampleKind::StepTuple
     );
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
-    let subject = subject_values.first().expect("one alias subject");
-    let systems = [
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-    ];
     let replay = replay_model_relation_tuple(
-        &ModelRelationReplay {
-            relation: &relation,
-            package: &package,
-            systems: systems.iter().collect(),
-            meter: UNLIMITED,
-            cancel: &Cancel::new(),
-        },
+        &replay_request(&package, &subject_values, &cancel),
         &counterexample,
     )
     .expect("the step tuple replays");
@@ -200,6 +220,7 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
 #[trace("TC-604", "FR-179-AC-2")]
 #[test]
 fn relation_tuple_witness_preserves_coalesced_operation_results() {
+    let cancel = Cancel::new();
     let relation_text = "relation EqualResult using v over \
         (x: V::Vault::step, y: V::Vault::step) { x.result = y.result }";
     let (package, relation, document) = package_and_relation_with_document(
@@ -219,7 +240,7 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
             max_depth: None,
             meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the relation check is admitted");
     let ModelRelationOutcome::Refuted {
@@ -240,19 +261,8 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
     );
 
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
-    let subject = subject_values.first().expect("one alias subject");
-    let systems = [
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-    ];
     let replay = replay_model_relation_tuple(
-        &ModelRelationReplay {
-            relation: &relation,
-            package: &package,
-            systems: systems.iter().collect(),
-            meter: UNLIMITED,
-            cancel: &Cancel::new(),
-        },
+        &replay_request(&package, &subject_values, &cancel),
         &counterexample,
     )
     .expect("the result-specific transition tuple replays");
@@ -270,6 +280,7 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
 #[trace("TC-610", "FR-179-AC-4")]
 #[test]
 fn an_undefined_relation_tuple_is_replayed_as_undefined() {
+    let cancel = Cancel::new();
     let relation =
         "relation Div using v over (x: V::Vault::step, y: V::Vault::step) { 1 mod x.i >= y.i }";
     let (package, relation, document) = package_and_relation(Vault::Secure, relation);
@@ -285,7 +296,7 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
             max_depth: None,
             meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the relation check is admitted");
     let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
@@ -302,19 +313,8 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
     assert_eq!(counterexample.traces[0].steps.len(), 1);
 
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
-    let subject = subject_values.first().expect("one alias subject");
-    let systems = [
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-    ];
     let replay = replay_model_relation_tuple(
-        &ModelRelationReplay {
-            relation: &relation,
-            package: &package,
-            systems: systems.iter().collect(),
-            meter: UNLIMITED,
-            cancel: &Cancel::new(),
-        },
+        &replay_request(&package, &subject_values, &cancel),
         &counterexample,
     )
     .expect("the undefined tuple replays");
@@ -438,19 +438,8 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
                 .all(|key| !key.as_bytes().is_empty()));
         }
         let replay_subjects = subjects(&package, &packages, &snapshots, &initial);
-        let subject = replay_subjects.first().expect("one alias subject");
-        let systems = [
-            ModelSystem::new(subject.simulation.clone()).expect("model system"),
-            ModelSystem::new(subject.simulation.clone()).expect("model system"),
-        ];
         let replay = replay_model_relation_tuple(
-            &ModelRelationReplay {
-                relation: &relation,
-                package: &package,
-                systems: systems.iter().collect(),
-                meter: UNLIMITED,
-                cancel: &Cancel::new(),
-            },
+            &replay_request(&package, &replay_subjects, &Cancel::new()),
             &counterexample,
         )
         .expect("counterexample replays against exact model keys");
@@ -599,19 +588,8 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
                 .all(|key| !key.as_bytes().is_empty()));
         }
         let selected_subjects = subjects(&package, &packages, &snapshots, &initial);
-        let subject = selected_subjects.first().expect("one relation alias");
-        let systems = [
-            ModelSystem::new(subject.simulation.clone()).expect("model system"),
-            ModelSystem::new(subject.simulation.clone()).expect("model system"),
-        ];
         let replay = replay_model_relation_tuple(
-            &ModelRelationReplay {
-                relation: &checked_relation,
-                package: &package,
-                systems: systems.iter().collect(),
-                meter: UNLIMITED,
-                cancel: &Cancel::new(),
-            },
+            &replay_request(&package, &selected_subjects, &Cancel::new()),
             &counterexample,
         )
         .expect("admitted-route counterexample replays with exact keys");
@@ -640,6 +618,7 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
 #[trace("TC-611", "FR-179-AC-5")]
 #[test]
 fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
+    let cancel = Cancel::new();
     let relation = "relation Mod using v over (x: V::Vault::step, y: V::Vault::step) { 3 mod (2 - 2 * x.i) > y.i }";
     let (package, relation, document) = package_and_relation(Vault::Secure, relation);
     let (packages, snapshots, initial) = initial_world(&document);
@@ -654,7 +633,7 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
             max_depth: None,
             meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the relation check is admitted");
     let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
@@ -664,19 +643,8 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
     assert_eq!(counterexample.traces[0].steps.len(), 1);
 
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
-    let subject = subject_values.first().expect("one alias subject");
-    let systems = [
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-    ];
     let replay = replay_model_relation_tuple(
-        &ModelRelationReplay {
-            relation: &relation,
-            package: &package,
-            systems: systems.iter().collect(),
-            meter: UNLIMITED,
-            cancel: &Cancel::new(),
-        },
+        &replay_request(&package, &subject_values, &cancel),
         &counterexample,
     )
     .expect("the false tuple replays");

@@ -396,7 +396,7 @@ impl<'a> Run<'_, 'a, '_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Some(
-                    fsl_replay::product_certificate(fsl_replay::ProductEvidence {
+                    super::certificate::product_certificate(fsl_replay::ProductEvidence {
                         clause: self.request.clause,
                         systems: &[&self.system],
                         instance: binding,
@@ -777,6 +777,20 @@ impl<'a> Run<'_, 'a, '_> {
                 return Ok(Explored::Halted(
                     stopped(ModelCheckLimit::MaxAutomatonStates, limit).end(),
                 ))
+            }
+            Err(fsl_eval::automaton::AutomatonError::Work { limit_kind, limit }) => {
+                return Ok(Explored::Halted(
+                    stopped(
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: limit_kind,
+                        },
+                        limit,
+                    )
+                    .end(),
+                ))
+            }
+            Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
+                return Ok(Explored::Halted(self.cancelled_end()?))
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };

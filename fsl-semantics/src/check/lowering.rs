@@ -106,10 +106,11 @@ use use_capture::{CapturedLeaf, CapturedMember};
 pub(crate) use extension::ExtensionFormInput;
 pub(crate) use hybrid::{
     hybrid_location, hybrid_site, HybridClaimInput, HybridModelInput, HybridSite,
+    LoweredHybridClaim,
 };
 pub(crate) use hyper::{
-    finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredStepRelation,
-    StepRelationInput,
+    finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredFiniteHyperClause,
+    LoweredHyperClause, LoweredStepRelation, StepRelationInput,
 };
 pub(crate) use model::ParentSlotFailure;
 pub(crate) use model::{
@@ -125,8 +126,8 @@ pub use model::{
 };
 pub(crate) use model::{model_node_content, population_node_content};
 pub(crate) use protocol::{
-    compensation_origin, declaration_origin, protocol_location, AttemptNodes, CompensationNodes,
-    ProtocolInput,
+    compensation_origin, declaration_origin, protocol_location, AdmittedProtocolMembers,
+    AttemptNodes, CompensationNodes, ProtocolInput,
 };
 pub use protocol::{protocol_site, ProtocolSite, RelatedSide};
 pub(crate) use state::{
@@ -135,7 +136,7 @@ pub(crate) use state::{
     state_operation_site, AnchorInput, AttemptInput, LoweredAttempt, LoweredClause,
     OperationBinding, StateClauseInput,
 };
-pub(crate) use state_graph::StateGraphClaimInput;
+pub(crate) use state_graph::{LoweredStateGraphClaim, StateGraphClaimInput};
 pub(crate) use state_transition::TransitionClause;
 pub(crate) use synthesis::{
     synthesis_location, synthesis_objective_location, synthesis_satisfies_location,
@@ -2069,6 +2070,10 @@ impl<'w> LeafWalk<'w> {
                 segment: Some(WalkSegment::Inner),
                 value_type: map.values(),
             }),
+            // A step identity type (FSpec FR-828) is checker-local with no
+            // declaration and holds no text or float leaf.
+            ValueType::Composite(declaration)
+                if crate::check::step_read::identity_of_key(declaration).is_some() => {}
             ValueType::Composite(declaration) => {
                 // A composite from which no profile leaf is reachable adds no
                 // leaf, open or not, so the walk does not enter it (rules 3
@@ -2142,6 +2147,9 @@ impl<'w> LeafWalk<'w> {
         declaration: NodeKey,
         location: &Location,
     ) -> Result<bool, SemanticCheckRefusal> {
+        if crate::check::step_read::identity_of_key(&declaration).is_some() {
+            return Ok(false);
+        }
         if let Some(reaches) = self.reach.get(&declaration) {
             return Ok(*reaches);
         }
@@ -3222,9 +3230,9 @@ impl<'a> Lowering<'a> {
         // A step identity type (FSpec FR-322) is a node of its own, with no
         // declaration.
         if let ValueType::Composite(declaration) = value_type {
-            if let Some(kind) = crate::check::step_read::IdentityKind::of_key(declaration) {
+            if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
                 return self
-                    .step_identity_type(kind.field(), location)
+                    .step_identity_type(crate::check::step_read::identity_field(kind), location)
                     .map(TypeStep::Built);
             }
         }
@@ -8686,8 +8694,8 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             ],
             Some(NodeRef::Pending(_)) => Vec::new(),
             None => vec![PathSegment::Text(
-                crate::check::step_read::IdentityKind::of_field(term.field())
-                    .wire()
+                crate::check::step_read::identity_of_field(term.field())
+                    .as_wire()
                     .to_owned(),
             )],
         };

@@ -20,6 +20,7 @@ use super::*;
 mod activation_tests;
 mod certificate_tests;
 mod quantifier_tests;
+mod wire_read_tests;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
@@ -1075,7 +1076,9 @@ mod settlement {
             .remove("t");
         assert_eq!(
             read(&cause_json(missing_variable)),
-            Err(malformed("/cause/trace/start/enclosure"))
+            Err(PluginResultRefusal::MissingMember {
+                pointer: "/cause/trace/start/enclosure/t".to_owned()
+            })
         );
         let mut inverted = trace_json();
         inverted["start"]["time"] = json!({"lower": rational_json(3), "upper": rational_json(2)});
@@ -1791,7 +1794,8 @@ mod settlement {
     #[trace("FSpec-TC-2051", "FSpec-FR-193-AC-26")]
     #[test]
     fn the_four_undefined_causes_round_trip_through_wire_read_back() {
-        use crate::hybrid::{hybrid_locus_wire, hybrid_term_at_locus};
+        use crate::hybrid::hybrid_locus_wire;
+        use crate::hybrid_replay::locus::term_at_locus as hybrid_term_at_locus;
         use crate::proof_result::read_plugin_hybrid_counterexample_over;
 
         let claims = concat!(

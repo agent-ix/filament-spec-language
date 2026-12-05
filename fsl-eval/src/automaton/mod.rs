@@ -94,6 +94,7 @@ pub use timed_window::{
     bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowClaim,
     WindowFault, WindowRefusal, WindowState,
 };
+pub(crate) use translate::UNMETERED;
 pub use translate::{
     translate, translate_body, translate_counted, translate_itself, translate_negation,
     translate_position_clause, translate_position_negation, AtomSymmetry, AutomatonKind,

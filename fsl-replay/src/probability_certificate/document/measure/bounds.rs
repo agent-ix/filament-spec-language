@@ -147,7 +147,7 @@ fn policy_action(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-32")]
+#[implements("FR-196-AC-9", "FR-203-AC-32")]
 #[ix_trace_rs::string_edge]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -232,6 +232,14 @@ pub(super) fn check(
     if document.objective != selected.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(
+        &document,
+        &selected,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )?;
     validate_ranges(&document, cancel, &mut meter)?;
     let named = document
         .values
@@ -252,6 +260,16 @@ pub(super) fn check(
             Scope::Whole
         },
     )?;
+    if !super::super::timed::pending_keys_admitted(
+        graph.states.keys(),
+        document.values.iter().map(|row| &row.state),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(MeanRefutationCheck::Rejected(malformed_values()));
+    }
     if graph.initials.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -288,7 +306,14 @@ pub(super) fn check(
     }
     let mut policy = BTreeMap::new();
     for row in wire.policy.unwrap_or_default() {
-        let key = decode_state(&row.state, limits, cancel, &mut storage)?;
+        let key = decode_state(
+            &row.state,
+            &selected.objective,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        )?;
         if policy
             .last_key_value()
             .is_some_and(|(last, _)| last >= &key)

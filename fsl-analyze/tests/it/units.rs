@@ -327,8 +327,12 @@ pub(crate) struct Atoms<'w> {
 impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
-        let automaton =
-            translate(&world.clauses[0].evaluator_view(), 1 << 20).expect("the clause translates");
+        let automaton = translate(
+            &world.clauses[0].evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),

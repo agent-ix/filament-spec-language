@@ -164,6 +164,7 @@ pub(super) fn has_non_atomic_access(
 #[ix_trace_rs::string_edge]
 #[implements("FR-1051-AC-4")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-128-AC-20")]
 #[implements("FR-621-AC-37")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
@@ -327,6 +328,8 @@ pub(super) fn protocol_clause_item<'a>(
                     max_live_instances: form.max_live_instances,
                 };
                 let inputs = ReplayInputs {
+                    cancel,
+                    reference_budget: super::clause_item::replay_budget(&input),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &binding,
@@ -338,7 +341,7 @@ pub(super) fn protocol_clause_item<'a>(
                     invocation: invocation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
-                    replay_protocol(&inputs, &trace, node, &claim, payload, letters)
+                    replay_protocol(&inputs, &trace, node, &claim, payload)
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
                     certificate_subject,
@@ -400,7 +403,6 @@ fn replay_protocol(
     node: Option<&TemporalClauseNode>,
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample<ProtocolTransition>,
-    letters: &dyn ModelLetters,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let shape = match node {
@@ -434,7 +436,7 @@ fn replay_protocol(
         wire,
         trace,
         &envelope,
-        letters,
+        inputs.reference_budget.clone(),
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
     )

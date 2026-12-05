@@ -111,8 +111,8 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity}
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
-    translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId,
-    SubjectKind,
+    translate, translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton,
+    StateId, SubjectKind,
 };
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
@@ -736,6 +736,11 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         name: &str,
     ) -> Result<ConstraintValue, ExpansionStop>;
 
+    /// Whether the clause is translated with counted-step status: a protocol
+    /// subject marks the steps that do not count, and a model subject counts
+    /// every step, so its state keys carry no finite acceptance entry.
+    const COUNTED_STEPS: bool = false;
+
     /// Whether an edge advances counted interval distance. Model steps all
     /// count; protocol subjects may exclude scheduler and memory transitions.
     #[implements("FR-126-AC-35")]
@@ -1018,6 +1023,8 @@ where
     M::Component: Send + Sync,
 {
     type Reconstruction = Self::State;
+
+    const COUNTED_STEPS: bool = true;
 
     #[implements("FR-126-AC-35")]
     fn counts_step(&self, transition: &ProtocolTransition) -> bool {
@@ -2412,6 +2419,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .successors(from, letter)
             .map_err(|error| match error {
                 AutomatonError::StateLimit { limit } => self.record(Halt::Automaton(limit)),
+                AutomatonError::Cancelled(cause) => self.record(Halt::Cancelled(cause)),
+                AutomatonError::Work { limit_kind, .. } => self.record(Halt::Meter(limit_kind)),
                 other => self.record(Halt::Refusal(LivenessRefusal::Automaton(other).into())),
             })?;
         Ok(targets.into_iter().map(Property::After).collect())
@@ -2765,12 +2774,8 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 ProductTransition::Model(step) => LiveSubject::counts_step(self.system, step),
                 ProductTransition::TerminalStutter | ProductTransition::StutterClosure => true,
             };
-            let (model_key, reading) = self.reading_at_with_key(
-                &model,
-                false,
-                counted,
-                known_key.as_ref(),
-            )?;
+            let (model_key, reading) =
+                self.reading_at_with_key(&model, false, counted, known_key.as_ref())?;
             if matches!(transition, ProductTransition::Model(_)) {
                 observed_keys.push(model_key.clone());
             }
@@ -3933,8 +3938,40 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         })
     }
 
+    /// The end of a run whose automaton did not build or start: a state limit,
+    /// the work refusal and a cancellation stop the run with their own cause;
+    /// any other refusal is the clause's.
+    fn automaton_end(
+        &self,
+        error: AutomatonError,
+        totals: &mut Totals,
+    ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
+        let stats = totals.stats(self.system);
+        match error {
+            AutomatonError::StateLimit { limit } => Ok(Err(exhausted(
+                ModelCheckLimit::MaxAutomatonStates,
+                limit,
+                stats,
+            ))),
+            AutomatonError::Work { limit_kind, limit } => Ok(Err(exhausted(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                limit,
+                stats,
+            ))),
+            AutomatonError::Cancelled(source) => Ok(Err(stopped(
+                IncompleteCause::Cancelled { source },
+                None,
+                stats,
+            ))),
+            other => Err(LivenessRefusal::from(other).into()),
+        }
+    }
+
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
+    #[implements("FR-126-AC-35")]
     #[implements("FR-126-AC-26")]
     #[implements("FR-621-AC-37")]
     fn explore(
@@ -3944,9 +3981,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause.evaluator_view();
-        let mut automaton =
-            translate_counted(&evaluator_clause, self.request.limits.max_automaton_states)
-                .map_err(LivenessRefusal::from)?;
+        let max_automaton_states = self.request.limits.max_automaton_states;
+        let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let translated = if S::COUNTED_STEPS {
+            translate_counted(&evaluator_clause, max_automaton_states, meter)
+        } else {
+            translate(&evaluator_clause, max_automaton_states, meter)
+        };
+        let mut automaton = match translated {
+            Ok(automaton) => automaton,
+            Err(error) => return self.automaton_end(error, totals),
+        };
         if automaton.kind() != AutomatonKind::Liveness {
             return Err(fault(
                 "a-liveness-clause-translates-to-a-liveness-automaton",
@@ -3954,21 +3999,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         }
         let start = match automaton.initial() {
             Ok(start) => start,
-            Err(AutomatonError::StateLimit { limit }) => {
-                return Ok(Err(exhausted(
-                    ModelCheckLimit::MaxAutomatonStates,
-                    limit,
-                    totals.stats(self.system),
-                )));
-            }
-            Err(other) => return Err(LivenessRefusal::from(other).into()),
+            Err(error) => return self.automaton_end(error, totals),
         };
         let atoms = automaton.atoms().to_vec();
         let source_atoms: Vec<_> = atoms
             .iter()
             .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
             .collect();
-        let anchor_reads = super::check::protocol_anchor_reads(self.clause, &source_atoms);
+        let anchor_reads = super::check::protocol_anchor_reads(
+            self.clause,
+            &source_atoms,
+            &self.letters.step_reads(),
+        );
         let mut product = LassoSystem {
             identity: self.request.limits.identity,
             system: self.system,
@@ -4809,7 +4851,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// The outcome of an analysis that stopped: the meter settles V-7
     /// naming it (FR-153 "Limits").
-    #[implements("FR-259-AC-7")]
+    #[implements("FR-259-AC-7", "FR-259-AC-8")]
     fn quotient_stop(&self, stop: QuotientStop) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match stop {
             QuotientStop::Meter(counter) => Ok(Second::Stopped(

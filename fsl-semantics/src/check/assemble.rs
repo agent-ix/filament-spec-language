@@ -103,8 +103,8 @@ use crate::value::enumeration::{
 };
 use crate::value::environment_stage::stage_limit;
 use crate::value::layer::{HeaderLayer, LayerForm};
+use crate::value::member::TypeArgumentAlias;
 use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection};
-use crate::value::TypeArgumentAlias;
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     ExecutionPoint, SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
@@ -1026,6 +1026,8 @@ struct Unit {
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// Each `guarantee` declaration (FSpec FR-490), in source order.
     guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
+    /// Each `induction` declaration (FR-1064), in source order.
+    inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// Each `compose` declaration (FSpec FR-491), in source order.
     compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// Each `hyper` clause and `relation`, in source order, for
@@ -1116,6 +1118,7 @@ impl Unit {
             temporal_clauses: Vec::new(),
             abstractions: Vec::new(),
             guarantees: Vec::new(),
+            inductions: Vec::new(),
             compositions: Vec::new(),
             hyper_clauses: Vec::new(),
             probabilistic: Vec::new(),
@@ -1166,6 +1169,7 @@ impl Unit {
                 }
                 DeclarationForm::Abstraction(abstraction) => unit.abstractions.push(*abstraction),
                 DeclarationForm::Guarantee(guarantee) => unit.guarantees.push(*guarantee),
+                DeclarationForm::Induction(induction) => unit.inductions.push(*induction),
                 DeclarationForm::Composition(composition) => {
                     unit.compositions.push(*composition);
                 }
@@ -3586,7 +3590,7 @@ fn check_names(
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
                 // FSpec FR-828: a reserved step identity type is admitted only as a
                 // temporal clause's capture type, which this walk does not visit.
-                _ if super::step_read::IdentityKind::named(&name.name).is_some() => {
+                _ if super::step_read::identity_named(&name.name).is_some() => {
                     errors.push(AssemblyError {
                         cause: AssemblyCause::IllFormedBounds(
                             TypeFormFault::StepIdentityOutsideCapture,
@@ -5006,6 +5010,12 @@ impl PackageDeclarations {
                             source.clone(),
                         );
                     }
+                    fsl_forms::DeclarationForm::Induction(induction) => {
+                        source_owners.insert(
+                            super::induction::declaration_origin(&induction.name.name),
+                            source.clone(),
+                        );
+                    }
                     _ => {
                         if let Some(name) = form.declared_name() {
                             source_owners.insert(name.to_owned(), source.clone());
@@ -6378,6 +6388,12 @@ impl PackageDeclarations {
             .iter()
             .map(|enumeration| (enumeration.name.name.clone(), enumeration.name.span))
             .collect();
+        declared_type_spans.extend(stage_0.unit.inductions.iter().map(|induction| {
+            (
+                super::induction::declaration_origin(&induction.name.name),
+                induction.name.span,
+            )
+        }));
         declared_type_spans.extend(
             stage_0
                 .unit
@@ -7264,6 +7280,13 @@ impl PackageDeclarations {
             )
         }));
         package.guarantees = unit.guarantees;
+        declared_type_spans.extend(unit.inductions.iter().map(|induction| {
+            (
+                super::induction::declaration_origin(&induction.name.name),
+                induction.name.span,
+            )
+        }));
+        package.inductions = unit.inductions;
         declared_type_spans.extend(unit.compositions.iter().map(|composition| {
             (
                 super::composition::declaration_origin(&composition.name.name),

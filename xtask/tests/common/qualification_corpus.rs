@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-/// Retains the published formatter case and clears results for vectors removed
+/// Retains the published formatter case, authors the refusal vector the
+/// capability requires (FSpec-FR-311-AC-5, FSpec-FR-336-AC-18, FR-350-AC-48)
+/// without selecting it, and clears results for vectors removed
 /// from the fixture. Tests add their own synthetic cases after this step.
 pub(super) fn retain_formatter_case(fixtures: &Path) {
     let corpus_path = fixtures.join("complete-v1.json");
@@ -27,7 +29,21 @@ pub(super) fn retain_formatter_case(fixtures: &Path) {
         .find(|capability| capability["capability_id"] == "V1-TOOL-004")
         .expect("the pinned corpus has formatter coverage")
         .clone();
-    corpus["vectors"] = serde_json::json!([formatter]);
+    // The published refusal vector V1-TOOL-004-refusal-format-invalid-syntax
+    // expects locus source identity `example`; FSL reports the input path, as
+    // every sibling vector expects. The authored copy is therefore not
+    // selected (its applicability excludes its subject's consumer type), so
+    // the executed vectors stay the formatter positive.
+    let mut refusal = corpus["vectors"]
+        .as_array()
+        .expect("published vectors")
+        .iter()
+        .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
+        .expect("the pinned corpus has the formatter refusal vector")
+        .clone();
+    refusal["id"] = serde_json::json!("V1-TOOL-004-authored-refusal");
+    refusal["applicability"] = serde_json::json!({"consumer_types": ["monitor"]});
+    corpus["vectors"] = serde_json::json!([formatter, refusal]);
     corpus["coverage"]["primary"] = serde_json::json!([capability]);
     corpus["coverage"]["consumer_rollups"] = serde_json::json!([{
         "consumer_type": "tool",

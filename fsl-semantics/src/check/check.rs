@@ -582,6 +582,9 @@ pub struct PackageDeclarations {
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
     /// order, each as S2 built it, for `FslCheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
+    /// FR-1064: the unit's `induction` declarations in declaration order,
+    /// each as S2 built it, for `FslCheckedGraph::inductions`.
+    pub inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
     /// each as S2 built it, for `FslCheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
@@ -884,6 +887,7 @@ impl PackageDeclarations {
             temporal_clauses: Vec::new(),
             abstractions: Vec::new(),
             guarantees: Vec::new(),
+            inductions: Vec::new(),
             compositions: Vec::new(),
             probabilistic: Vec::new(),
             state_graph_claims: Vec::new(),
@@ -1312,10 +1316,6 @@ struct ScopeIndex {
     /// Each protocol declaration's name to its index in the unit's
     /// protocols (FR-218: a protocol reference binds a local protocol only).
     protocols: BTreeMap<String, usize>,
-    /// The control nodes of the unit's checked protocols, which a step
-    /// identity read (FSpec FR-828) resolves its node reference in; set once
-    /// the protocols are checked, before any temporal clause is.
-    step_targets: std::sync::OnceLock<super::step_read::StepReadTargets>,
     /// Each unit the unit declares, by its declared name (FR-091 "Dimension
     /// and unit declarations": a unit is used by name outside a type form).
     /// A quantity literal names its unit here (FR-185).
@@ -2093,24 +2093,6 @@ impl Scope {
                 .or_insert(position);
         }
         self
-    }
-
-    /// Record the control nodes of `protocols`, minting identity types in
-    /// `package`; a second call keeps the first.
-    pub(crate) fn set_step_targets(
-        &self,
-        package: &str,
-        protocols: &[super::protocol_clause::CheckedProtocol],
-    ) {
-        let targets = super::step_read::StepReadTargets::of(package, protocols, |name| {
-            self.protocol_named(name)
-        });
-        let _ = self.index.step_targets.set(targets);
-    }
-
-    /// The control nodes step identity reads resolve in, once set.
-    pub(crate) fn step_targets(&self) -> Option<&super::step_read::StepReadTargets> {
-        self.index.step_targets.get()
     }
 
     /// The index of the unit's protocol declaration written `name`.
@@ -2893,9 +2875,16 @@ pub(crate) struct Typer<'a> {
     /// The guarded clock places `present(r.f)` reads by the owner `r`
     /// (FR-230 "Presence is derived"); empty outside a timed predicate.
     pub(super) presence_places: Vec<super::timed_model::PresencePlace>,
+    /// The targets a step identity read resolves against, only in temporal
+    /// clause expressions.
+    step_targets: Option<&'a super::step_read::StepReadTargets>,
     /// Whether a step identity read (FSpec FR-828) is legal here: only in a
     /// temporal clause's `holds` atom, capture initialiser and `when` guard.
     step_reads: bool,
+    /// The reads of a step the unit does not hold, in the order they were met
+    /// (FSpec FR-828-AC-10): the typing continues past each so a clause reports
+    /// all of them.
+    step_misses: std::cell::RefCell<Vec<SemanticCheckRefusal>>,
 }
 
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
@@ -3631,7 +3620,9 @@ impl<'a> Typer<'a> {
             history: Vec::new(),
             hyper: None,
             presence_places: Vec::new(),
+            step_targets: None,
             step_reads: false,
+            step_misses: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -3722,9 +3713,18 @@ impl<'a> Typer<'a> {
     /// This pass typing a temporal clause's own expression, where a step
     /// identity read is legal (FSpec FR-828 "Where a read is legal").
     #[must_use]
-    pub(crate) fn with_step_reads(mut self) -> Self {
+    pub(crate) fn with_step_reads(
+        mut self,
+        targets: &'a super::step_read::StepReadTargets,
+    ) -> Self {
+        self.step_targets = Some(targets);
         self.step_reads = true;
         self
+    }
+
+    /// The refusals of the reads of a missing step met so far, taken.
+    pub(crate) fn take_step_misses(&self) -> Vec<SemanticCheckRefusal> {
+        std::mem::take(&mut *self.step_misses.borrow_mut())
     }
 
     /// This pass typing a population position (FR-391): `M::P` names a
@@ -4339,7 +4339,7 @@ impl<'a> Typer<'a> {
                 // A step identity type (FSpec FR-828) is checker-local: it names
                 // no declaration to admit.
                 ValueType::Composite(key)
-                    if crate::check::step_read::IdentityKind::of_key(key).is_some() => {}
+                    if crate::check::step_read::identity_of_key(key).is_some() => {}
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
                     self.scope
                         .types
@@ -4812,6 +4812,34 @@ impl<'a> Typer<'a> {
                 operand.checked = integer.clone();
                 operand.stored = integer;
             }
+        }
+        // FSpec FR-828 "Identities and types": a step identity (bare or `Option`) is
+        // compared only with an identity of the same kind. The identity type is
+        // checker-local with no declaration, so the checked and stored operands
+        // are compared as `Bytes` (the evaluator's identity encoding, injective
+        // and length-framed), keeping the `Option`. The source types and
+        // operand facts stay the identity types.
+        let identity_of = |operand: &TypedOperand| {
+            let value_type = match &operand.node.value_type {
+                ValueType::Option(payload) => payload.as_ref(),
+                other => other,
+            };
+            crate::check::step_read::identity_of_type(value_type)
+        };
+        match (identity_of(&left), identity_of(&right)) {
+            (None, None) => {}
+            (Some(left_kind), Some(right_kind))
+                if left_kind == right_kind
+                    && left.conversion_target.is_none()
+                    && right.conversion_target.is_none() =>
+            {
+                for operand in [&mut left, &mut right] {
+                    let bytes = EqualityOperand::typed(identity_as_bytes(&operand.node.value_type));
+                    operand.checked = bytes.clone();
+                    operand.stored = bytes;
+                }
+            }
+            _ => return Err(mismatch(location)),
         }
         let conversion_location = if left.conversion_target.is_some() {
             Some(left.node.location.clone())
@@ -7735,5 +7763,16 @@ mod source_scope_tests {
         assert_eq!(scope.alias_declaration("M::Total"), Some(model_alias));
         assert_eq!(scope.alias_declaration("M::Count"), None, "a model scalar");
         assert_eq!(scope.alias_declaration("Absent"), None);
+    }
+}
+
+/// `value_type` with its step identity leaf replaced by `Bytes`, the `Option`
+/// kept (FSpec FR-828 "Identities and types").
+fn identity_as_bytes(value_type: &ValueType) -> ValueType {
+    match value_type {
+        ValueType::Option(payload) => {
+            ValueType::Option(std::sync::Arc::new(identity_as_bytes(payload)))
+        }
+        _ => ValueType::Bytes,
     }
 }

@@ -443,6 +443,7 @@ fn solver_proof(horizon: &str, certification: &str) -> Value {
 /// (`trusted`); every other result an entry can spell is refuted after
 /// replay, `incomplete`, `failed` or refused `invalid_result`, never
 /// settled as the entry says.
+#[trace("TC-774", "FR-290-AC-3")]
 #[test]
 fn only_a_solver_basis_proof_settles_proved_and_it_is_trusted() {
     type SettlementRow = (

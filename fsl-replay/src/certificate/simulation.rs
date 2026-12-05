@@ -508,13 +508,14 @@ pub enum SimulationRefusal {
 
 /// The refinement the checked package declares under `name`, and the world
 /// that holds its abstract model.
-enum Declared<'a> {
+pub(crate) enum Declared<'a> {
     Source(&'a CheckedPackage, &'a CheckedRefinement),
     Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
 }
 
 /// The refinement of `package` named `name`, or `None`.
-fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
+#[implements("FR-149-AC-12", "FR-145-AC-1")]
+pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
     use filament_contract_model::CheckedTerm;
     use fsl_package::AnalysisView;
     let owner = match *package {

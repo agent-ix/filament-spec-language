@@ -8,8 +8,8 @@ mod key;
 mod wire;
 
 pub use key::{
-    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductKey,
-    TaskProductKeyRefusal, TaskSchedulerControl,
+    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductKeyRefusal,
+    TaskSchedulerControl,
 };
 pub(crate) use wire::{
     action_name, child, member, refuse, source_transition, source_transition_wire, WireResources,

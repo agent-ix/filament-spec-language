@@ -2173,6 +2173,7 @@ pub enum PositionAutomaton {
 pub fn position_automaton(
     clause: &CheckedTemporalClause,
     max_states: u64,
+    meter: filament_exact::Meter,
 ) -> Result<PositionAutomaton, AutomatonError> {
     if has_timed_interval(clause) {
         Ok(PositionAutomaton::Timed(Box::new(TimedClaim::new(
@@ -2180,7 +2181,7 @@ pub fn position_automaton(
         )?)))
     } else {
         Ok(PositionAutomaton::Untimed(Box::new(
-            translate_position_negation(clause, max_states)?,
+            translate_position_negation(clause, max_states, meter)?,
         )))
     }
 }

@@ -198,7 +198,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .expect("package subject");
             assert!(matches!(
                 subject
-                    .replay_counterexample(&counterexample)
+                    .replay_counterexample(&counterexample, &cancel)
                     .expect("native timed package replay")
                     .settlement,
                 fsl_replay::ModelTraceSettlement::Reproduced {
@@ -211,7 +211,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 filament_exact::Integer::zero(),
             ));
             let Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) =
-                subject.replay_counterexample(&altered)
+                subject.replay_counterexample(&altered, &cancel)
             else {
                 panic!("a formula witness cannot carry a final delay");
             };

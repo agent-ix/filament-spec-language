@@ -25,6 +25,7 @@ mod sum_case_forms;
 mod synthesis_verify_forms;
 mod task_set_forms;
 mod temporal_clause_forms;
+mod induction_declaration_forms;
 mod terminal_declaration_forms;
 mod time_forms;
 mod typed_size;

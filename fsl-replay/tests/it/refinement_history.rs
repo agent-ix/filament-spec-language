@@ -7,10 +7,10 @@ use filament_exact::{Undefined, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_foundation::Code;
+use fsl_replay::refinement::{check_initial, check_step, initial_history, map_state, step_history};
 use fsl_replay::{
-    check_initial, check_step, initial_history, map_state, step_history, ConcreteStep, EvalFailure,
-    HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey, RefinementPosition,
-    StepVerdict, Undetermined,
+    ConcreteStep, EvalFailure, HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey,
+    RefinementPosition, StepVerdict, Undetermined,
 };
 use fsl_semantics::model::state::ModelState;
 use fsl_semantics::CheckedGraph;
