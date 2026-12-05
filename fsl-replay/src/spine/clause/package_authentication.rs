@@ -6,7 +6,7 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::{
     emit_checked_with_temporal_selections_and_cancel, CheckedPackage, Emission, EmitRefusal,
-    TemporalClockSelection,
+    TemporalClockSelection, UseEmissionBudget,
 };
 use fsl_semantics::model::intake::PackageInput;
 
@@ -87,13 +87,20 @@ pub fn authenticate_emission(
     limits: &SpineLimits,
     cancel: &Cancel,
 ) -> Result<PackageAuthentication, AuthenticationFailure> {
-    let emission = emit_checked_with_temporal_selections_and_cancel(
-        package,
-        selections,
-        cancel,
-        limits.package.emit(),
-    )
-    .map_err(|refusal| match refusal {
+    let emit = limits.package.emit();
+    // A package linked from a prepared source owner emits through an explicit
+    // independent operation: raw emission refuses `SourceUseOwnerRequired`.
+    let emitted = if package.has_original_source_operation() {
+        let mut owner = UseEmissionBudget::new(emit, cancel);
+        package
+            .source_emission_operation(&mut owner)
+            .and_then(|mut operation| {
+                operation.emit_with_temporal_selections_and_cancel(selections, cancel, emit)
+            })
+    } else {
+        emit_checked_with_temporal_selections_and_cancel(package, selections, cancel, emit)
+    };
+    let emission = emitted.map_err(|refusal| match refusal {
         EmitRefusal::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),
         EmitRefusal::MissingTemporalClockSelection {
             source_ref, span, ..
