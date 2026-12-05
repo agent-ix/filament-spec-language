@@ -863,7 +863,7 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     )
 }
 
-#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6", "FR-350-AC-66", "FR-350-AC-67")]
 fn require_analysis_host(
     prepared: &PreparedCorpus,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
@@ -880,6 +880,8 @@ fn require_analysis_host(
                         vector.subject.consumer_type,
                         ConsumerType::Runtime | ConsumerType::Tool
                     )
+                    || (vector.subject.consumer_type == ConsumerType::Tool
+                        && vector.subject.operation.as_str() == "protocol-analysis")
                     || (vector.subject.consumer_type == ConsumerType::Runtime
                         && vector.subject.operation == Operation::Run
                         && adapters::requires_specialized_host(vector, &prepared.corpus_root)))
@@ -1241,7 +1243,7 @@ fn fsl_consumer(value: ConsumerType) -> bool {
         ConsumerType::Language | ConsumerType::Runtime | ConsumerType::Tool
     )
 }
-#[implements("FR-350-AC-27")]
+#[implements("FR-350-AC-27", "FR-350-AC-43")]
 fn is_fsl_subject(subject: &Subject) -> bool {
     matches!(
         (subject.consumer_type, &subject.operation),

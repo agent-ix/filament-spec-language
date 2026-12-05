@@ -26,6 +26,8 @@ mod library_subjects;
 mod native_analyze;
 mod native_monitor;
 mod native_run;
+mod parse_cst;
+mod protocol_analysis;
 mod qualify_corpus;
 mod read_result;
 mod refinement_gate;
@@ -583,7 +585,10 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     "FR-350-AC-33",
     "FR-350-AC-34",
     "FR-350-AC-35",
-    "FR-350-AC-36"
+    "FR-350-AC-36",
+    "FR-350-AC-66",
+    "FR-350-AC-67",
+    "FR-350-AC-68"
 )]
 fn execute(
     vector: &Vector,
@@ -681,15 +686,15 @@ fn execute(
                 Err(refusal) => diagnostic(&refusal),
             }
         }
-        (consumer, operation) => {
-            library_subjects::execute(inputs, consumer, operation, overrides, analysis, schemas)
-                .unwrap_or_else(|| {
-                    Err(Failure::decode(
-                        "/subject",
-                        "subject has no FSL public operation",
-                    ))
-                })
-        }
+        (consumer, operation) => library_subjects::execute(
+            inputs, consumer, operation, overrides, analysis, schemas, limits,
+        )
+        .unwrap_or_else(|| {
+            Err(Failure::decode(
+                "/subject",
+                "subject has no FSL public operation",
+            ))
+        }),
     }
 }
 

@@ -49,21 +49,46 @@ fn write_corpus(corpus: &Path, value: &Value) {
     .unwrap();
 }
 
-/// A host with the production analyze route and no negotiation: the fixture's
-/// analyze vectors carry no claim items.
-struct Host;
+/// The public FSL analysis route. Protocol vectors inject a test-only
+/// negotiation of their exact singleton candidate; this does not qualify the
+/// Driver's separate CG negotiation. Other subjects retain refusal.
+#[derive(Default)]
+struct Host {
+    analysis_calls: std::cell::Cell<usize>,
+}
 
 struct Refuse;
 
 impl fsl_analyze::analyze::document::Negotiate for Refuse {
     fn negotiate(
         &self,
-        _item: &fsl_analyze::analyze::ClaimItem,
-        _candidates: &fsl_route::CandidateOutcome,
+        item: &fsl_analyze::analyze::ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::Disposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
+        use fsl_semantics::check::Capability;
+        if matches!(
+            item.kind,
+            Capability::LocalProjection | Capability::Realizability
+        ) {
+            let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                panic!("protocol vector selects a known native analysis backend");
+            };
+            let [candidate] = set.candidates() else {
+                panic!("protocol vector selects exactly one native analysis candidate");
+            };
+            assert_eq!(
+                candidate.id().as_str(),
+                fsl_analyze::protocol_analysis::manifest::BACKEND_ID,
+                "the singleton is the public native protocol-analysis engine"
+            );
+            return (
+                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                None,
+            );
+        }
         (fsl_route::routing::Disposition::InvalidRequest, None)
     }
 }
@@ -84,6 +109,7 @@ impl xtask::qualify::NativeAnalysis for Host {
         caller: &fsl_command::command::CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        self.analysis_calls.set(self.analysis_calls.get() + 1);
         fsl_command::command::analyze_with_providers_and_limits(
             path,
             limits,
@@ -107,6 +133,10 @@ impl xtask::qualify::NativeAnalysis for Host {
 }
 
 fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
+    qualify_with_host(fspec, corpus, capabilities, &Host::default())
+}
+
+fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &Host) -> Value {
     let mut operands = vec![OsString::from("--corpus"), corpus.as_os_str().to_owned()];
     for capability in capabilities {
         operands.push("--capability".into());
@@ -120,7 +150,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
             parity: None,
             parity_count: Some(8),
         },
-        Some(&Host),
+        Some(host),
     )
     .expect("the pinned corpus is valid");
     serde_json::from_str(&execution.outcome.stdout).unwrap()
@@ -487,4 +517,190 @@ fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() 
     let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-wrong-wire");
     assert_eq!(vector["outcome"], "tool-failure", "{vector}");
     assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
+}
+
+#[test]
+#[trace("FR-350-AC-43", "FR-350-AC-66", "FR-350-AC-67", "FR-350-AC-68")]
+fn protocol_and_cst_vectors_execute_against_independent_oracles() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(
+        fspec.path(),
+        corpus.path(),
+        &["V1-PROT-027", "V1-PROT-028", "V1-TOOL-003"],
+    );
+    for capability in ["V1-PROT-027", "V1-PROT-028", "V1-TOOL-003"] {
+        assert_eq!(
+            capability_outcome(&report, capability),
+            "passed",
+            "{capability}: {report}"
+        );
+    }
+    for (capability, classes) in [
+        ("V1-PROT-027", &["positive", "refusal", "incomplete"][..]),
+        ("V1-PROT-028", &["positive", "refusal", "incomplete"][..]),
+        ("V1-TOOL-003", &["positive", "refusal"][..]),
+    ] {
+        for class in classes {
+            let id = format!("{capability}-{class}");
+            let row = report["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["capability_id"] == capability)
+                .expect("capability row");
+            assert_eq!(row["vector_counts"][class]["executed"], 1, "{id}: {row}");
+            assert_eq!(
+                row["vector_counts"][class]["outcomes"]["passed"], 1,
+                "{id}: {row}"
+            );
+            assert_eq!(
+                vector_outcome(&report, capability, &id),
+                "passed",
+                "{id}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-66", "FR-350-AC-67", "FR-350-AC-68")]
+fn protocol_and_recovery_oracle_mutations_fail_comparison() {
+    for (capability, pointer, replacement) in [
+        ("V1-PROT-027", "/expected/value/trace_position", json!("0")),
+        (
+            "V1-PROT-028",
+            "/expected/value/counterexample_kind",
+            json!("projection"),
+        ),
+        ("V1-TOOL-003", "/expected/value/recovered", json!(false)),
+        (
+            "V1-TOOL-003",
+            "/expected/value/recovery_loci_valid",
+            json!(false),
+        ),
+    ] {
+        let (fspec, corpus) = published_corpus();
+        let mut value = read_corpus(corpus.path());
+        let id = format!("{capability}-refusal");
+        only_vector(&mut value, &id);
+        *value["vectors"][0]
+            .pointer_mut(pointer)
+            .expect("authored mutation member") = replacement;
+        write_corpus(corpus.path(), &value);
+        let report = qualify(fspec.path(), corpus.path(), &[capability]);
+        assert_eq!(
+            vector_outcome(&report, capability, &id),
+            "failed",
+            "{id}: {report}"
+        );
+        assert_eq!(
+            capability_outcome(&report, capability),
+            "failed",
+            "{id}: {report}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-66", "FR-350-AC-67")]
+fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
+    for defect in [
+        "missing-request",
+        "two-items",
+        "wrong-kind",
+        "unlisted-model",
+        "duplicate-request",
+    ] {
+        let (fspec, corpus) = published_corpus();
+        let mut value = read_corpus(corpus.path());
+        let id = "V1-PROT-027-positive";
+        only_vector(&mut value, id);
+        let files = value["vectors"][0]["input"]["files"]
+            .as_array_mut()
+            .unwrap();
+        let request_file = files
+            .iter()
+            .find(|file| file["path"].as_str().unwrap().ends_with("-analyze.json"))
+            .expect("authored request")
+            .clone();
+        let request_path = corpus.path().join(request_file["path"].as_str().unwrap());
+        let mut request: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
+        match defect {
+            "missing-request" => files.retain(|file| file != &request_file),
+            "two-items" => {
+                let second = request["request"]["items"][0].clone();
+                request["request"]["items"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(second);
+            }
+            "wrong-kind" => request["request"]["items"][0]["kind"] = json!("deadlock-freedom"),
+            "unlisted-model" => files.retain(|file| file["kind"] != "model"),
+            "duplicate-request" => {
+                let mut duplicate = request_file.clone();
+                duplicate["path"] = json!("inputs/duplicate-protocol-analyze.json");
+                fs::write(
+                    corpus.path().join("inputs/duplicate-protocol-analyze.json"),
+                    serde_json::to_vec(&request).unwrap(),
+                )
+                .unwrap();
+                files.push(duplicate);
+            }
+            _ => unreachable!(),
+        }
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        write_corpus(corpus.path(), &value);
+        let host = Host::default();
+        let report = qualify_with_host(fspec.path(), corpus.path(), &["V1-PROT-027"], &host);
+        let vector = vector_report(&report, "V1-PROT-027", id);
+        assert_eq!(vector["outcome"], "tool-failure", "{defect}: {vector}");
+        assert_eq!(
+            vector["actual"]["cause"], "corpus-decode",
+            "{defect}: {vector}"
+        );
+        assert_eq!(
+            host.analysis_calls.get(),
+            1,
+            "{defect}: only the valid opposite-class partner invokes the host"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-66", "FR-350-AC-67", "FR-567-AC-10")]
+fn protocol_analysis_subject_requires_host_before_input_io() {
+    let (fspec, corpus) = published_corpus();
+    let value = read_corpus(corpus.path());
+    let vector = value["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "V1-PROT-027-positive")
+        .expect("published vector");
+    let source = vector["input"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["kind"] == "source")
+        .expect("source input");
+    fs::remove_file(corpus.path().join(source["path"].as_str().unwrap())).unwrap();
+    let result = xtask::qualification::execute_with_fspec(
+        fspec.path(),
+        &[
+            OsString::from("--corpus"),
+            corpus.path().as_os_str().to_owned(),
+            OsString::from("--capability"),
+            OsString::from("V1-PROT-027"),
+        ],
+    );
+    assert!(
+        matches!(
+            result,
+            Err(xtask::error::Error::QualificationHostRefusal {
+                cause: xtask::error::QualificationCause::MissingAnalysisHost,
+                locus: xtask::error::QualificationLocus::AnalysisHost,
+            })
+        ),
+        "missing host must refuse before the removed source is read"
+    );
 }
