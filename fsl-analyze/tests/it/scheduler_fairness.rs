@@ -1045,7 +1045,8 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             + &protocol("Pay", &templates, &run, "d");
         let body = protocol_body.clone() + &claim;
         let model = single_object_document();
-        let packages = package_input([model.as_slice()]).expect("the fixture model admits");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()]).expect("the fixture model admits");
         let checked = package_over(
             model,
             "package",
