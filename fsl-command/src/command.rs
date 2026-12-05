@@ -1565,6 +1565,7 @@ impl RunCause {
     /// is the command's exit status (FR-285): writing the outcome out is an
     /// internal failure, as is a broken S6a invariant (FR-100 "Internal
     /// failure at S6a"); every other cause takes its code's category.
+    #[implements("FSpec-FR-805-AC-13")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
             Self::Output(_)
