@@ -217,10 +217,10 @@ impl Events<'_> {
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
         writer.begin_object()?;
-        writer.name("numerator")?;
-        self.text.integer(value.numerator(), writer)?;
         writer.name("denominator")?;
         self.text.integer(value.denominator(), writer)?;
+        writer.name("numerator")?;
+        self.text.integer(value.numerator(), writer)?;
         writer.end_object()
     }
 
@@ -262,35 +262,35 @@ impl Events<'_> {
         writer.begin_object()?;
         writer.name("initial")?;
         writer.integer(i128::from(chain.initial))?;
-        writer.name("value")?;
-        self.rational(&chain.value, writer)?;
         writer.name("states")?;
         writer.begin_array()?;
         for state in &chain.states {
             self.text.poll()?;
             writer.begin_object()?;
-            writer.name("state")?;
-            self.text(&state.state, writer)?;
-            writer.name("delay")?;
-            self.rational(&state.delay, writer)?;
             writer.name("action")?;
             self.text(&state.action, writer)?;
             writer.name("branches")?;
             writer.begin_array()?;
             for branch in &state.branches {
                 writer.begin_object()?;
-                writer.name("target")?;
-                writer.integer(i128::from(branch.target))?;
                 writer.name("probability")?;
                 self.rational(&branch.probability, writer)?;
+                writer.name("target")?;
+                writer.integer(i128::from(branch.target))?;
                 writer.end_object()?;
             }
             writer.end_array()?;
+            writer.name("delay")?;
+            self.rational(&state.delay, writer)?;
             writer.name("goal")?;
             writer.bool(state.goal)?;
+            writer.name("state")?;
+            self.text(&state.state, writer)?;
             writer.end_object()?;
         }
         writer.end_array()?;
+        writer.name("value")?;
+        self.rational(&chain.value, writer)?;
         writer.end_object()
     }
 }
@@ -300,21 +300,86 @@ impl Encode for Events<'_> {
     #[implements("FR-877-AC-3", "FR-877-AC-18")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
+        let vacuous_elapsed_quantile = self.document.values.is_empty()
+            && self.document.ranking.is_empty()
+            && self.document.targets.is_empty()
+            && self
+                .document
+                .timed
+                .as_ref()
+                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile);
         writer.begin_object()?;
+        if vacuous_elapsed_quantile {
+            writer.name("conditional")?;
+            writer.begin_object()?;
+            writer.name("mode")?;
+            writer.string("vacuous")?;
+            writer.end_object()?;
+        }
         writer.name("identity")?;
         writer.begin_object()?;
-        writer.name("node_id")?;
-        fsl_foundation::node_wire::encode_node_key(self.document.identity.node(), writer)?;
         writer.name("model")?;
         match self.document.identity.model() {
             Some(model) => writer.string(model.as_str())?,
             None => writer.null()?,
         }
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.document.identity.node(), writer)?;
         writer.name("ordinal")?;
         writer.integer(i128::from(self.document.identity.ordinal()))?;
         writer.end_object()?;
+        writer.name("kind")?;
+        // FR-877: a `>=` quantile is decided by the transform's maximum and
+        // certified by an `upper` document.
+        writer.string(if vacuous_elapsed_quantile {
+            "conditional"
+        } else if self.role == CertificateRole::Claim
+            && matches!(
+                self.document.optimization,
+                ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum
+            )
+            && self
+                .document
+                .timed
+                .as_ref()
+                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
+        {
+            "upper"
+        } else {
+            "exact"
+        })?;
         writer.name("objective")?;
         writer.begin_object()?;
+        if let Some(event) = self.document.event {
+            writer.name("event")?;
+            writer.string(match event {
+                ProbabilityStateEvent::Until => "until",
+                ProbabilityStateEvent::Always => "always",
+            })?;
+            if !(self.cyclic_mdp || self.document.cyclic_dtmc) {
+                writer.name("failures")?;
+                writer.begin_array()?;
+                for (index, key) in self.document.failures.iter().enumerate() {
+                    self.text.key(key, writer, index != 0)?;
+                }
+                writer.end_array()?;
+            }
+        }
+        writer.name("fairness")?;
+        writer.begin_array()?;
+        for constraint in self.fairness {
+            self.text.poll()?;
+            constraint.encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.name("optimization")?;
+        writer.string(match self.document.optimization {
+            ProbabilityObjective::Minimum => "minimum",
+            ProbabilityObjective::Maximum => "maximum",
+            ProbabilityObjective::Workload => "workload",
+            ProbabilityObjective::WorkloadMinimum => "workload-minimum",
+            ProbabilityObjective::WorkloadMaximum => "workload-maximum",
+        })?;
         writer.name("profile")?;
         writer.string(if self.fair_mdp {
             FAIR_MDP_PROFILE
@@ -347,23 +412,6 @@ impl Encode for Events<'_> {
             fsl_foundation::node_wire::encode_node_key(&reward.model, writer)?;
             writer.string(reward.name.as_str())?;
             writer.end_array()?;
-            writer.name("unit")?;
-            self.text.unit(reward.unit.as_ref(), writer)?;
-        }
-        if let Some(event) = self.document.event {
-            writer.name("event")?;
-            writer.string(match event {
-                ProbabilityStateEvent::Until => "until",
-                ProbabilityStateEvent::Always => "always",
-            })?;
-            if !(self.cyclic_mdp || self.document.cyclic_dtmc) {
-                writer.name("failures")?;
-                writer.begin_array()?;
-                for (index, key) in self.document.failures.iter().enumerate() {
-                    self.text.key(key, writer, index != 0)?;
-                }
-                writer.end_array()?;
-            }
         }
         writer.name("targets")?;
         writer.begin_array()?;
@@ -371,36 +419,12 @@ impl Encode for Events<'_> {
             self.text.key(key, writer, index != 0)?;
         }
         writer.end_array()?;
-        writer.name("optimization")?;
-        writer.string(match self.document.optimization {
-            ProbabilityObjective::Minimum => "minimum",
-            ProbabilityObjective::Maximum => "maximum",
-            ProbabilityObjective::Workload => "workload",
-            ProbabilityObjective::WorkloadMinimum => "workload-minimum",
-            ProbabilityObjective::WorkloadMaximum => "workload-maximum",
-        })?;
-        writer.name("fairness")?;
-        writer.begin_array()?;
-        for constraint in self.fairness {
-            self.text.poll()?;
-            constraint.encode_into(writer)?;
-        }
-        writer.end_array()?;
         if let Some(timed) = &self.document.timed {
             writer.name("timed")?;
             writer.begin_object()?;
-            writer.name("route")?;
-            writer.string(match timed.route {
-                TimedProbabilityRoute::Digital => "digital",
-                TimedProbabilityRoute::Region => "region",
-            })?;
-            writer.name("unit")?;
-            writer.begin_array()?;
-            writer.string("declared")?;
-            fsl_foundation::node_wire::encode_node_key(&timed.unit, writer)?;
-            writer.end_array()?;
-            writer.name("scale")?;
-            writer.string(&timed.scale.to_string())?;
+            if let Some(chain) = &timed.chain {
+                self.chain(chain, writer)?;
+            }
             writer.name("form")?;
             writer.string(match timed.form {
                 TimedProbabilityForm::Reach => "reach",
@@ -413,47 +437,64 @@ impl Encode for Events<'_> {
                 TimedProbabilityForm::BoundedMeasure => "bounded-measure",
                 TimedProbabilityForm::TimeWindowMeasure => "time-window-measure",
             })?;
-            if let Some(chain) = &timed.chain {
-                self.chain(chain, writer)?;
-            }
+            writer.name("route")?;
+            writer.string(match timed.route {
+                TimedProbabilityRoute::Digital => "digital",
+                TimedProbabilityRoute::Region => "region",
+            })?;
+            writer.name("unit")?;
+            writer.begin_array()?;
+            writer.string("declared")?;
+            fsl_foundation::node_wire::encode_node_key(&timed.unit, writer)?;
+            writer.end_array()?;
+            writer.name("scale")?;
+            writer.string(&timed.scale.to_string())?;
+            writer.name("unit")?;
+            writer.begin_array()?;
+            writer.string("declared")?;
+            fsl_foundation::node_wire::encode_node_key(&timed.unit, writer)?;
+            writer.end_array()?;
             writer.end_object()?;
+        }
+        if let Some(reward) = &self.document.reward {
+            writer.name("unit")?;
+            self.text.unit(reward.unit.as_ref(), writer)?;
         }
         writer.end_object()?;
-        writer.name("kind")?;
-        // FR-877: a `>=` quantile is decided by the transform's maximum and
-        // certified by an `upper` document.
-        let vacuous_elapsed_quantile = self.document.values.is_empty()
-            && self.document.ranking.is_empty()
-            && self.document.targets.is_empty()
-            && self
-                .document
-                .timed
-                .as_ref()
-                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile);
-        writer.string(if vacuous_elapsed_quantile {
-            "conditional"
-        } else if self.role == CertificateRole::Claim
-            && matches!(
-                self.document.optimization,
-                ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum
-            )
-            && self
-                .document
-                .timed
-                .as_ref()
-                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
-        {
-            "upper"
-        } else {
-            "exact"
-        })?;
-        if vacuous_elapsed_quantile {
-            writer.name("conditional")?;
+        if let Some(policy) = &self.document.policy {
+            writer.name("policy")?;
+            writer.begin_array()?;
+            for (index, (key, choice)) in policy.iter().enumerate() {
+                self.text.poll()?;
+                writer.begin_object()?;
+                writer.name("choice")?;
+                let parsed = filament_canonical::read_bounded(
+                    choice,
+                    self.text.limits.bytes,
+                    self.text.limits.storage_bytes,
+                )
+                .map_err(|_| Error::ReservationDenied {
+                    requested: choice.len(),
+                })?;
+                parsed.encode_into(writer)?;
+                writer.name("state")?;
+                self.text.key(key, writer, index != 0)?;
+                writer.end_object()?;
+            }
+            writer.end_array()?;
+        }
+        writer.name("ranking")?;
+        writer.begin_array()?;
+        for (key, rank) in &self.document.ranking {
+            self.text.poll()?;
             writer.begin_object()?;
-            writer.name("mode")?;
-            writer.string("vacuous")?;
+            writer.name("rank")?;
+            writer.integer(i128::from(*rank))?;
+            writer.name("state")?;
+            self.text.key(key, writer, false)?;
             writer.end_object()?;
         }
+        writer.end_array()?;
         writer.name("values")?;
         writer.begin_array()?;
         if self
@@ -495,40 +536,6 @@ impl Encode for Events<'_> {
             }
         }
         writer.end_array()?;
-        writer.name("ranking")?;
-        writer.begin_array()?;
-        for (key, rank) in &self.document.ranking {
-            self.text.poll()?;
-            writer.begin_object()?;
-            writer.name("state")?;
-            self.text.key(key, writer, false)?;
-            writer.name("rank")?;
-            writer.integer(i128::from(*rank))?;
-            writer.end_object()?;
-        }
-        writer.end_array()?;
-        if let Some(policy) = &self.document.policy {
-            writer.name("policy")?;
-            writer.begin_array()?;
-            for (index, (key, choice)) in policy.iter().enumerate() {
-                self.text.poll()?;
-                writer.begin_object()?;
-                writer.name("state")?;
-                self.text.key(key, writer, index != 0)?;
-                writer.name("choice")?;
-                let parsed = filament_canonical::read_bounded(
-                    choice,
-                    self.text.limits.bytes,
-                    self.text.limits.storage_bytes,
-                )
-                .map_err(|_| Error::ReservationDenied {
-                    requested: choice.len(),
-                })?;
-                parsed.encode_into(writer)?;
-                writer.end_object()?;
-            }
-            writer.end_array()?;
-        }
         writer.end_object()
     }
 }
@@ -742,7 +749,7 @@ pub(super) fn encode_admitted(
         bytes: &mut output,
         reservation: &shared,
     };
-    filament_canonical::encode_with_reservation(
+    filament_canonical::encode_in_order_with_reservation(
         &mut sink,
         value,
         filament_canonical::Limits::new(bytes),
@@ -800,6 +807,56 @@ pub(super) fn write_elapsed_quantile_subsystem(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-201-AC-9", "FR-255-AC-1")]
+    #[test]
+    fn streamed_document_writer_preserves_canonical_bytes_with_bounded_working_storage() {
+        let mut document = super::super::tests::document();
+        let key = super::super::tests::large_key(65_536);
+        document.targets = vec![key.clone()];
+        document.values[0].state = key.clone();
+        document.ranking[0].0 = key.clone();
+
+        let cancel = Cancel::new();
+        let generous = super::super::tests::limits();
+        let expected_events = Events {
+            document: &document,
+            positive_infinity_values: &[],
+            role: CertificateRole::Claim,
+            cyclic_mdp: false,
+            fair_mdp: false,
+            fairness: &[],
+            text: Text::new(generous, &cancel),
+        };
+        let expected = filament_canonical::to_vec(
+            &expected_events,
+            filament_canonical::Limits::new(generous.bytes),
+        )
+        .unwrap();
+        let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
+        let storage_bytes = expected.len() as u64 + encoded_key + 64_000;
+        assert!(
+            storage_bytes < (expected.len() as u64).saturating_mul(2),
+            "the working budget leaves no room for a second document-sized staging buffer"
+        );
+
+        let limits = ProbabilityDocumentLimits {
+            storage_bytes,
+            ..generous
+        };
+        let streamed_events = Events {
+            document: &document,
+            positive_infinity_values: &[],
+            role: CertificateRole::Claim,
+            cyclic_mdp: false,
+            fair_mdp: false,
+            fairness: &[],
+            text: Text::new(limits, &cancel),
+        };
+        let actual = encode_events(&streamed_events).unwrap();
+
+        assert_eq!(actual, expected, "streaming preserves canonical bytes");
+    }
 
     #[trace("FR-201-AC-9", "FR-255-AC-1")]
     #[test]
