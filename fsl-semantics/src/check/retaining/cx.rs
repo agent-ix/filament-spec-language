@@ -8,7 +8,6 @@ use super::super::*;
 use crate::check::abstraction::ModelNames;
 use crate::check::check::{StagedTypes, UntypedMember};
 use crate::check::model_spelling::ModelSpellings;
-use crate::check::time_units::TimeUnits;
 use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::accounting::NormalizationMeter;
@@ -70,6 +69,19 @@ impl<T> Late<T> {
     }
 }
 
+/// The selected models, their spellings and the normalization meter.
+type ModelInputs = Option<(
+    Vec<SelectedModel>,
+    BTreeMap<String, String>,
+    NormalizationMeter,
+)>;
+
+/// A probabilistic claim's node, its over-node and its statement.
+type LoweredProbabilisticClaim = (NodeKey, Option<NodeKey>, probabilistic::Statement);
+
+/// A lowered terminal: its index, its model and package, and its node.
+type LoweredTerminal = (usize, (String, String), NodeKey);
+
 #[derive(Default)]
 pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) mode: Late<CheckMode>,
@@ -123,13 +135,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_imports: Late<BTreeMap<String, AdmittedImport>>,
     pub(in crate::check) self_integer_division: Late<Option<AdmittedIntegerDivision>>,
     pub(in crate::check) self_model_clauses: Late<BTreeMap<usize, ModelClause>>,
-    pub(in crate::check) self_model_inputs: Late<
-        Option<(
-            Vec<SelectedModel>,
-            BTreeMap<String, String>,
-            NormalizationMeter,
-        )>,
-    >,
+    pub(in crate::check) self_model_inputs: Late<ModelInputs>,
     pub(in crate::check) self_model_operations: Late<Vec<String>>,
     pub(in crate::check) self_model_records: Late<ModelRecords>,
     pub(in crate::check) self_model_spellings: Late<ModelSpellings>,
@@ -199,13 +205,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) function_parameter_spans: Late<Vec<Option<Vec<Span>>>>,
     pub(in crate::check) header_layers: Late<Vec<HeaderLayer>>,
     pub(in crate::check) model_clauses: Late<BTreeMap<usize, ModelClause>>,
-    pub(in crate::check) model_inputs: Late<
-        Option<(
-            Vec<SelectedModel>,
-            BTreeMap<String, String>,
-            NormalizationMeter,
-        )>,
-    >,
+    pub(in crate::check) model_inputs: Late<ModelInputs>,
     pub(in crate::check) model_names: Late<PackageTable<ModelNames>>,
     pub(in crate::check) model_non_owners: Late<PackageTable<BTreeSet<Identifier>>>,
     pub(in crate::check) model_objects: Late<ModelTypeTable>,
@@ -296,12 +296,11 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) lowered_finite_hyper: Late<Vec<lowering::LoweredFiniteHyperClause>>,
     pub(in crate::check) lowered_hybrid_claims: Late<Vec<(usize, lowering::LoweredHybridClaim)>>,
     pub(in crate::check) lowered_hyper: Late<Vec<lowering::LoweredHyperClause>>,
-    pub(in crate::check) lowered_probabilistic:
-        Late<Option<Vec<(NodeKey, Option<NodeKey>, probabilistic::Statement)>>>,
+    pub(in crate::check) lowered_probabilistic: Late<Option<Vec<LoweredProbabilisticClaim>>>,
     pub(in crate::check) lowered_rewards: Late<Vec<Option<lowering::LoweredReward>>>,
     pub(in crate::check) lowered_state_graph: Late<Vec<lowering::LoweredStateGraphClaim>>,
     pub(in crate::check) lowered_syntheses: Late<Vec<NodeKey>>,
-    pub(in crate::check) lowered_terminals: Late<Vec<(usize, (String, String), NodeKey)>>,
+    pub(in crate::check) lowered_terminals: Late<Vec<LoweredTerminal>>,
     pub(in crate::check) refinement_booleans: Late<BTreeMap<String, NodeKey>>,
     pub(in crate::check) attempt_locations: Late<Vec<Vec<Location>>>,
     pub(in crate::check) clause_locations: Late<Vec<Location>>,

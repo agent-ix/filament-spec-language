@@ -179,7 +179,7 @@ mod refusal;
 mod region;
 #[macro_use]
 mod retaining;
-use retaining::{lower_temporal, original_protocol_index, unlowered, Cx, Late};
+use retaining::{Cx, Late};
 mod reward_validation;
 pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]

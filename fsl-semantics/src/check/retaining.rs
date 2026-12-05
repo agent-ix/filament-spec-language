@@ -406,7 +406,7 @@ impl PackageDeclarations {
 pub(super) fn stage_names_and_task_sets(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
     checkout!(cx; limits,self_dimension_equivalences,self_embedding,self_execution_point_keys,self_functions,self_header_layers,self_models,self_nominal_spans,self_package_name,self_source,self_state_clauses,self_task_set_forms,self_units);
     let mut refusals = Vec::new();
-    let mut unit_refusals = Vec::new();
+    let unit_refusals = Vec::new();
     // FSL FR-246: the task sets and the claims over them. They are timed
     // forms, so FR-230's facet gate admits them; every defect is reported.
     let mut checked_task_sets = CheckedTaskSets::default();
@@ -950,7 +950,7 @@ pub(super) fn stage_signatures_and_models(
             type_spans.insert(time_operation_origin(index), span);
         }
     }
-    let mut site_spans = self_declared_site_spans;
+    let site_spans = self_declared_site_spans;
     let synthesized_spans = self_synthesized_spans;
     let clause_declaration_spans = self_clause_declaration_spans;
     let embedding = self_embedding;
@@ -994,7 +994,7 @@ pub(super) fn stage_signatures_and_models(
         .as_ref()
         .map(|(_, versions, _)| versions.clone())
         .unwrap_or_default();
-    let mut pending_types = self_pending_types.map(|staged| std::cell::RefCell::new(staged.0));
+    let pending_types = self_pending_types.map(|staged| std::cell::RefCell::new(staged.0));
     let (model_objects, object_types) = model_object_tables(&models);
     let (model_owners, owner_types) = model_owner_tables(&models);
     let model_non_owners = model_non_owner_tables(&models);
@@ -1142,7 +1142,7 @@ pub(super) fn stage_signatures_and_models(
     if !refusals.is_empty() {
         return Err(refusals);
     }
-    let mut drafts: Vec<(
+    let drafts: Vec<(
         Signature,
         family::CheckedDeclarationBody,
         fsl_forms::DeclarationKind,
@@ -1557,7 +1557,7 @@ pub(super) fn stage_state_clauses_and_contracts(
         .iter()
         .map(|clause| (clause.name.clone(), clause.name_span))
         .collect();
-    let mut state_clause_forms = self_state_clauses;
+    let state_clause_forms = self_state_clauses;
     let mut typed_clauses: Vec<(usize, state_clause::TypedStateClause)> =
         Vec::with_capacity(state_clause_forms.len());
     // FR-185: every read of an operation parameter by a checked
@@ -1717,7 +1717,7 @@ pub(super) fn stage_state_clauses_and_contracts(
         ));
     }
     typed_clauses.sort_by_key(|(index, _)| *index);
-    let mut typed_clauses: Vec<state_clause::TypedStateClause> =
+    let typed_clauses: Vec<state_clause::TypedStateClause> =
         typed_clauses.into_iter().map(|(_, typed)| typed).collect();
     let clause_stage = refusals.split_off(loop_start);
     refusals.extend(refusals_in_source_order(
@@ -2870,7 +2870,6 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
         &source,
         &package_name,
     );
-    let mut scope = scope;
     scope.set_step_targets(&package_name, &checked_protocols);
     let temporal_declarations = temporal_clause::TemporalDeclarations {
         scope: &scope,
@@ -3449,7 +3448,7 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
             (callees, protocols)
         })
         .collect();
-    let mut occurrences = family::OccurrenceMap::default();
+    let occurrences = family::OccurrenceMap::default();
     // FR-094: the package's units and every compound unit typing formed,
     // kept until lowering has keyed each one's type node.
     let mut units = scope.types().units().clone();
@@ -3514,8 +3513,8 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
 
 pub(super) fn stage_lower_in_order(
     cx: &mut Cx<'_>,
-    mut lowering: &mut lowering::Lowering<'_>,
-    models: &Vec<AdmittedModel>,
+    lowering: &mut lowering::Lowering<'_>,
+    models: &[AdmittedModel],
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     checkout!(cx; checked_protocols,checked_temporal,drafts,function_edges,function_parameter_spans,locations,model_clauses,population_targets,protocol_check_refusals,protocol_places,refusals,result_population_targets,self_emit_unwritten_protocols,self_protocols,signatures,site_spans,type_spans);
     // Relationship declarations are model graph roots. No existing
@@ -3845,7 +3844,7 @@ pub(super) fn stage_lower_in_order(
 /// Lower the temporal clause at dense position `dense`, recording its node key
 /// or its refusal.
 pub(super) fn lower_temporal(
-    mut lowering: &mut lowering::Lowering<'_>,
+    lowering: &mut lowering::Lowering<'_>,
     refusals: &mut Vec<SemanticCheckRefusal>,
     checked_temporal: &[(
         usize,
@@ -3878,9 +3877,9 @@ pub(super) fn lower_temporal(
 
 pub(super) fn stage_lower_clauses_and_attempts(
     cx: &mut Cx<'_>,
-    mut lowering: &mut lowering::Lowering<'_>,
+    lowering: &mut lowering::Lowering<'_>,
     scope: &Scope,
-    models: &Vec<AdmittedModel>,
+    models: &[AdmittedModel],
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
     let mut hooked: BTreeSet<usize> = BTreeSet::new();
@@ -4020,7 +4019,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
                 .zip(relation.execution_aliases())
                 .enumerate()
                 .filter_map(|(execution_index, ((_, operation), alias))| {
-                    let model = scope.declared_model(&models, relation.name(), alias.as_str())?;
+                    let model = scope.declared_model(models, relation.name(), alias.as_str())?;
                     let declaring = model.effective_id(&operation.declaring)?;
                     let declaration = scope
                         .operation_declaration(declaring.clone(), operation.operation.as_str())?
@@ -4414,7 +4413,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
             if !seen_aliases.insert(alias) {
                 continue;
             }
-            let Some(model) = scope.declared_model(&models, relation.name(), alias.as_str()) else {
+            let Some(model) = scope.declared_model(models, relation.name(), alias.as_str()) else {
                 refusals.push(SemanticCheckRefusal {
                     location: hyper_clause::lowering::hyper_location(
                         index,
@@ -4680,9 +4679,9 @@ pub(super) fn stage_lower_clauses_and_attempts(
 
 pub(super) fn stage_lower_remaining<'a>(
     cx: &mut Cx<'_>,
-    mut lowering: &mut lowering::Lowering<'a>,
+    lowering: &mut lowering::Lowering<'a>,
     scope: &Scope,
-    models: &Vec<AdmittedModel>,
+    models: &[AdmittedModel],
     checked_syntheses: &'a Vec<CheckedSynthesis>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
@@ -4698,7 +4697,7 @@ pub(super) fn stage_lower_remaining<'a>(
         let mut subject_roots = Vec::with_capacity(clause.aliases().len());
         for alias in clause.aliases() {
             let root = scope
-                .declared_model(&models, clause.name(), alias.as_str())
+                .declared_model(models, clause.name(), alias.as_str())
                 .and_then(|model| model_root_key(model.selection()).ok());
             match root {
                 Some(root) => subject_roots.push(root),
@@ -5143,7 +5142,7 @@ pub(super) fn stage_lower_remaining<'a>(
 
 pub(super) fn stage_finish_lowering(
     cx: &mut Cx<'_>,
-    mut lowering: lowering::Lowering<'_>,
+    lowering: lowering::Lowering<'_>,
     lowered_temporal: &[Option<lowering::LoweredTemporalClause>],
 ) -> Result<lowering::Lowered, Vec<SemanticCheckRefusal>> {
     checkout!(cx; lowered_clauses);
