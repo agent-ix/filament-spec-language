@@ -4,11 +4,23 @@
 
 ## Expected value (R6 package, counters pinned owner-observed)
 
-`expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with exactly two member values replaced (below). Its SHA256 is `f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c`. It was authored off-repo without running the product and is never a system input.
+`expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with exactly two member values replaced (below). Its SHA256 is `731d33454a2cb5729572bcecaf432b2cbd400c29a51496a6c2170a6e3fdb2f3c` (QSL-4284 re-pin below; the R6 file was `f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c`). It was authored off-repo without running the product and is never a system input.
 
-Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, 9,189,759 bytes with no trailing newline, SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`, byte-identical to `monitor-package.expected.r6.native.canonical-bytes.json`) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
+Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, 9,190,714 bytes with no trailing newline, SHA256 `d5936da6f922c785e5f0a0170ae9e4f0fbdc46dd76c5941007fb9894029ae1fe`; the R6 package of 9,189,759 bytes (SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`) plus the authored temporal interval retention below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
 
-`expected-observation.json` is 10.8 MB (10,838,242 B) because it carries the 9,189,759 B package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
+`expected-observation.json` is 10.8 MB (10,839,341 B) because it carries the 9,190,714 B package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
+
+## Re-pin after temporal interval retention (QSL-4284)
+
+FSL #4878 added the test against the R6 value on a base that lacked FSL #4901 (QSL-2794, IR-1652: temporal clauses emit `temporal_intervals` source-map pairs and `TemporalInterval` use rows, FR-322-AC-662) and the filament-contract-ir reader pin it moved to. The same observation is reproduced at each commit measured from the first commit after #4878 (9d11561470, f81ff7dad8, 8d69226288^) to now, so the R6 value is stale, not a later accounting change. Three members of `expected-observation.json` changed and nothing else:
+
+- `payload.package_bytes`: +955 bytes, exactly two additions to the R6 package. `source_map[11890]` (the `eventually[0 ms, 3 ms]` expression, region 561..610) gains `temporal_intervals` with `operator_region` 561..610, `region` 571..583 and `source_ordinal` 3; `checked_term_data.use_locations` gains the matching `temporal_interval` row (formula_ordinal 3, region 571..583). Bytes 561..610 and 571..583 of `monitor.native` are `eventually[0 ms, 3 ms] holds(c.versionNumber = 3)` and `[0 ms, 3 ms]`, the authored operator and interval. No other package member differs.
+- `budget.consumed.work`: 12,142,069 to 323,823.
+- `budget.read_storage_consumed`: 85,521,375 to 84,175,047.
+
+The two counters are owner-observed regression pins (see below), re-pinned to the owner's admitted run on these unchanged inputs; the independent-derivation columns below describe the R6 package and are not rederived. `consumed.storage` (6,079) and `last_success_delta` are unchanged.
+
+The counter drops (work 12,142,069 to 323,823; read storage 85,521,375 to 84,175,047) are caused by filament-contract-ir #1263 (commit 1fa65d39d, "Reuse paid source-occurrence tables in strict admission"; FR-038-AC-612 and FR-038-AC-663), not by the reader pin alone: with #1263 reverted the same package observes work 12,166,117 and read storage 85,927,175.
 
 ## Provenance
 
@@ -55,4 +67,4 @@ The narrow node's second path segment is the semantic_form `conversion`, not `co
 2. R4 to R5/R6: narrow-node `conversion` semantic_form; package rules through R6 (source_map region rule for all 905 multi-use nodes, literal-3 occurrence count); R6 package is byte-identical to the owner's package.
 3. R7 to R14: read-storage and work derivations (see the table); no change to the package.
 
-Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2; `expected-observation.json` SHA256 f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c.
+Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 d5936da6f922c785e5f0a0170ae9e4f0fbdc46dd76c5941007fb9894029ae1fe; `expected-observation.json` SHA256 731d33454a2cb5729572bcecaf432b2cbd400c29a51496a6c2170a6e3fdb2f3c.
