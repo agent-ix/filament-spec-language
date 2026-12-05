@@ -148,3 +148,20 @@ temporal Components using T over (view: M::OrderView) clock "model-steps" on ori
     assert!(with > rows_of("", false).0);
     assert_eq!(members, ["index", "message"]);
 }
+
+/// Keep the projection admission independent of bare identity equality.
+#[trace("FSpec-FR-322-AC-482")]
+#[test]
+fn delivery_components_are_admitted_with_option_message_equality() {
+    let clause = r#"
+temporal Components using T over (view: M::OrderView) clock "model-steps" on origin {
+  always[0,3] holds(let d = filament::protocol::delivery(OrderFlow::Received) in
+    let m = filament::protocol::message(OrderFlow::Received) in
+    if present(d) then value(d).index + 1 >= 1 and m = Some(value(d).message)
+    else true)
+}
+"#;
+    let (with, members) = rows_of(clause, true);
+    assert!(with > rows_of("", false).0);
+    assert_eq!(members, ["index", "message"]);
+}
