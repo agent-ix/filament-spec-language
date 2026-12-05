@@ -116,9 +116,9 @@ pub(super) fn execute(
         }
     };
     let models = fsl_semantics::model::intake::package_input(inputs.models())
-        .map_err(|error| Failure::decode("/request/models", error.to_string()))?;
+        .map_err(|error| Failure::decode("/request/models", format!("{error:?}")))?;
     let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
-        .map_err(|error| Failure::decode("/request/models", error.to_string()))?;
+        .map_err(|error| Failure::decode("/request/models", format!("{error:?}")))?;
     let limits = caller.spine.imports;
     let mut budget = limits
         .native_join_limits()
@@ -130,7 +130,7 @@ pub(super) fn execute(
         limits,
         &mut budget,
     )
-    .map_err(|error| Failure::decode("/package", error.to_string()))?;
+    .map_err(|error| Failure::decode("/package", format!("{error:?}")))?;
     let occurrences = fsl_package::protocol_occurrence_schemas_from_read(&package)
         .map_err(|error| Failure::decode("/package", error.to_string()))?;
     let mut roles = Vec::new();
@@ -193,7 +193,8 @@ mod tests {
 
     fn candidate(request: &str, reverse: bool) -> (Vec<InputFile>, Vec<Vec<u8>>) {
         let root = "proposals/conformance-corpus-v1/drafts/protocol-residuals/";
-        let files = filament_specification::published_files(&format!("{root}inputs/"));
+        let prefix = format!("{root}inputs/");
+        let files = filament_specification::published_files(&prefix);
         let mut names = Vec::new();
         let mut contents = Vec::new();
         for (path, bytes) in files {
