@@ -5,9 +5,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-/// Retains the published positive formatter case and clears results for
-/// vectors removed from the fixture. Tests add synthetic cases after this
-/// step.
+/// Retains the published formatter success and refusal cases and clears
+/// results for vectors removed from the fixture. Tests add synthetic cases
+/// after this step.
 pub(super) fn retain_formatter_case(fixtures: &Path) {
     let corpus_path = fixtures.join("complete-v1.json");
     let mut corpus: Value =
@@ -21,6 +21,13 @@ pub(super) fn retain_formatter_case(fixtures: &Path) {
         .find(|vector| vector["id"] == "V1-TOOL-004-positive-format")
         .expect("the pinned corpus has the positive formatter case")
         .clone();
+    let refusal = corpus["vectors"]
+        .as_array()
+        .expect("published vectors")
+        .iter()
+        .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
+        .expect("the pinned corpus has the formatter refusal case")
+        .clone();
     let capability = corpus["coverage"]["primary"]
         .as_array()
         .expect("primary coverage rows")
@@ -28,7 +35,7 @@ pub(super) fn retain_formatter_case(fixtures: &Path) {
         .find(|capability| capability["capability_id"] == "V1-TOOL-004")
         .expect("the pinned corpus has formatter coverage")
         .clone();
-    corpus["vectors"] = serde_json::json!([formatter]);
+    corpus["vectors"] = serde_json::json!([formatter, refusal]);
     corpus["coverage"]["primary"] = serde_json::json!([capability]);
     corpus["coverage"]["consumer_rollups"] = serde_json::json!([{
         "consumer_type": "tool",
