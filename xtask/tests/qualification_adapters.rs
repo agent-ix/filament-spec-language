@@ -195,9 +195,18 @@ impl Fixture {
     }
 
     fn write(&self) {
+        // The authored refusal belongs to whichever capability the test
+        // relabels the executed vector to.
+        let mut value = self.value.clone();
+        let capability = value["vectors"][0]["capability_id"].clone();
+        for vector in value["vectors"].as_array_mut().unwrap() {
+            if vector["id"] == "V1-TOOL-004-authored-refusal" {
+                vector["capability_id"] = capability.clone();
+            }
+        }
         fs::write(
             self.corpus.join("complete-v1.json"),
-            serde_json_canonicalizer::to_vec(&self.value).unwrap(),
+            serde_json_canonicalizer::to_vec(&value).unwrap(),
         )
         .unwrap();
     }
