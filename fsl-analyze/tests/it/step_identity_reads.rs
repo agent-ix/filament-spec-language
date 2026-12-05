@@ -7,14 +7,14 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
-use filament_exact::{Cancel, Meter, OptionValue, ValueType};
+use filament_exact::{Cancel, Meter};
 use fsl_analyze::model_check::{
     check_model, check_protocol, every_protocol_step_is_visible_for_test, ModelCheckRefusal,
     ModelCheckRequest, ProtocolCheckRequest, StepReadCause,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::protocol::{read_step_identity, StepReads};
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use fsl_semantics::source::ProtocolNodeId;
@@ -55,6 +55,7 @@ fn node_of(case: &Case, text: &str) -> usize {
 struct Reads {
     protocol: usize,
     watched: usize,
+    position: std::sync::Mutex<Option<fsl_semantics::model::object_environment::StepPosition>>,
 }
 
 impl ModelLetters for Reads {
@@ -76,6 +77,13 @@ impl ModelLetters for Reads {
         })
     }
 
+    fn at_step(
+        &self,
+        position: Option<fsl_semantics::model::object_environment::StepPosition>,
+    ) {
+        *self.position.lock().unwrap() = position;
+    }
+
     fn atom(
         &self,
         _atom: FormulaNodeId,
@@ -83,15 +91,17 @@ impl ModelLetters for Reads {
         _state: &ModelSimState,
         _meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let read = read_step_identity(StepIdentityField::Message, self.protocol, self.watched)
-            .expect("the position is in scope");
-        Ok(
-            if format!("{read:?}") == format!("{:?}", OptionValue::none(ValueType::Bytes)) {
-                AtomReading::True
-            } else {
-                AtomReading::False
-            },
-        )
+        let position = self.position.lock().unwrap();
+        let identity = position.as_ref().and_then(|position| {
+            (position.protocol() == self.protocol)
+                .then(|| position.identity(StepIdentityField::Message, self.watched))
+                .flatten()
+        });
+        Ok(if identity.is_none() {
+            AtomReading::True
+        } else {
+            AtomReading::False
+        })
     }
 }
 
@@ -137,6 +147,7 @@ fn a_read_of_another_protocol_is_refused_before_the_run() {
     let letters = Reads {
         protocol: 7,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run(&case, &letters).expect_err("the read names another protocol");
     assert!(
@@ -171,6 +182,7 @@ fn a_step_read_under_spill_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run_with(&case, &letters, Some(1 << 30)).expect_err("spill refuses");
     assert_eq!(cause_of(&refusal), StepReadCause::Engine("exact spill"));
@@ -190,6 +202,7 @@ fn a_step_read_in_a_liveness_clause_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run(&case, &letters).expect_err("liveness refuses");
     assert_eq!(cause_of(&refusal), StepReadCause::Engine("liveness"));
@@ -209,6 +222,7 @@ fn a_step_read_over_an_on_each_protocol_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run(&case, &letters).expect_err("on each refuses");
     assert_eq!(cause_of(&refusal), StepReadCause::InstanceScope);
@@ -223,6 +237,7 @@ fn a_step_read_over_a_model_subject_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = check_model(
         ModelCheckRequest {
@@ -286,6 +301,7 @@ fn a_step_reading_claim_sees_every_protocol_step() {
     let reading = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let item = |letters| ModelCheckItem::Clause {
         clause: case.clause(),
@@ -311,7 +327,7 @@ fn run_real(case: &Case) -> Checked {
         .clause_letters(node)
         .expect("the production letters build");
     assert!(
-        !letters.step_reads().is_empty(),
+        matches!(letters.step_reads(), StepReads::Source(reads) if !reads.targets.is_empty()),
         "the production letters report the clause's step reads"
     );
     run(case, &letters)
@@ -371,6 +387,7 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
 /// of the `Chat` fixture as bytes.
 struct Recorder {
     nodes: [usize; 2],
+    position: std::sync::Mutex<Option<fsl_semantics::model::object_environment::StepPosition>>,
     seen: std::sync::Mutex<BTreeSet<[Option<Vec<u8>>; 3]>>,
 }
 
@@ -402,6 +419,13 @@ impl ModelLetters for Recorder {
         })
     }
 
+    fn at_step(
+        &self,
+        position: Option<fsl_semantics::model::object_environment::StepPosition>,
+    ) {
+        *self.position.lock().unwrap() = position;
+    }
+
     fn atom(
         &self,
         _atom: FormulaNodeId,
@@ -409,14 +433,13 @@ impl ModelLetters for Recorder {
         _state: &ModelSimState,
         _meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let bytes = |field, node| match read_step_identity(field, 0, node).expect("in scope") {
-            filament_exact::Value::Option(option) => {
-                option.payload().map(|payload| match payload {
-                    filament_exact::Value::Bytes(bytes) => bytes.clone(),
-                    other => panic!("an identity is bytes: {other:?}"),
-                })
-            }
-            other => panic!("a read is an option: {other:?}"),
+        let position = self.position.lock().unwrap();
+        let bytes = |field, node| {
+            position
+                .as_ref()
+                .filter(|position| position.protocol() == 0)
+                .and_then(|position| position.identity(field, node))
+                .map(<[u8]>::to_vec)
         };
         self.seen.lock().unwrap().insert([
             bytes(StepIdentityField::Message, self.nodes[0]),
@@ -440,6 +463,7 @@ fn the_values_read_along_a_send_a_duplicate_and_a_receive_are_the_identities() {
     let case = case();
     let letters = Recorder {
         nodes: [node_of(&case, "Tx"), node_of(&case, "Rx")],
+        position: Default::default(),
         seen: Default::default(),
     };
     run(&case, &letters).expect("the check runs");
