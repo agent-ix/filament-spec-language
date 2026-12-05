@@ -4054,7 +4054,6 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 #[implements("FR-226-AC-13", "FR-276-AC-4")]
 #[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-621-AC-37")]
-#[implements("FR-941-AC-8")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
@@ -4292,6 +4291,7 @@ fn claim_terminal(
 /// the item.
 #[implements("FR-286-AC-43")]
 #[implements("FR-281-AC-27")]
+#[implements("FR-941-AC-8")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
