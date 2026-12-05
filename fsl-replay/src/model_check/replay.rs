@@ -31,6 +31,7 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
+use crate::model_check::trace_engine::letters::{replayed_letters, ReplayedLetters};
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
@@ -63,10 +64,8 @@ use fsl_eval::simulation::{
     TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::temporal::{
-    evaluate_open_prefix, evaluate_with_enabledness, LetterStop, TemporalLetters, TemporalOutcome,
-    TemporalPosition, TemporalTrace, UndefinedCause,
+    evaluate_open_prefix, evaluate_with_enabledness, TemporalOutcome, TemporalTrace, UndefinedCause,
 };
-use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
@@ -3329,11 +3328,7 @@ pub(super) fn fault(invariant: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(InternalFault::new("replay-model-trace", invariant))
 }
 
-/// One replayed position: its state and state key.
-pub(super) struct Position<State = ModelSimState> {
-    pub(super) state: State,
-    pub(super) state_key: fsl_eval::simulation::StateKey,
-}
+pub(super) use crate::model_check::trace_engine::prefix::Position;
 
 /// One expansion of a subject's state.
 type SubjectExpansion<S> = Expansion<
@@ -3803,130 +3798,6 @@ pub(super) fn close_loop<S: SubjectSystem>(
     Ok(())
 }
 
-/// The `holds` atoms of the clause at a replayed position, for the one
-/// instance the counterexample binds, as FR-125's temporal evaluator reads
-/// them (ADR-018 SM-8: a lasso's positions past the prefix read the loop's
-/// states).
-struct ReplayedLetters<'a, S: SubjectSystem> {
-    system: &'a S,
-    letters: &'a dyn ModelLetters,
-    instance: &'a ModelInstance,
-    positions: &'a [Position<S::State>],
-    /// The steps into the positions after the first.
-    prefix: &'a [crate::ModelStep<S::TransitionId>],
-    /// Whether the step that closes the lasso's loop counts: the last step
-    /// of the prefix, which returns to the loop entry, or the terminal
-    /// stutter step, which counts.
-    loop_edge_counts: bool,
-    /// Whether the clause reads protocol step identities, so each reading
-    /// is taken at the step into its position.
-    reads_steps: bool,
-    /// The first undefined reading of a letter, by position and locus.
-    undefined: Option<(u64, UndefinedLocus)>,
-}
-
-impl<S: SubjectSystem> ReplayedLetters<'_, S> {
-    /// Keep the first undefined reading, which the evaluator reports
-    /// without its locus.
-    fn note(&mut self, position: TemporalPosition, locus: impl FnOnce() -> UndefinedLocus) {
-        if self.undefined.is_none() {
-            self.undefined = Some((position.index(), locus()));
-        }
-    }
-
-    /// The replayed state at the represented `position`, with the letters
-    /// set to read protocol step identities at the step into it (FSpec
-    /// FR-828 "Values at a position"): the initial position has none, and
-    /// every later position is read at its prefix step.
-    fn state_at(&self, position: TemporalPosition) -> Result<&Position<S::State>, LetterStop> {
-        if self.reads_steps {
-            let index = usize::try_from(position.index()).ok();
-            let step = index
-                .and_then(|index| index.checked_sub(1))
-                .and_then(|index| self.prefix.get(index));
-            self.letters
-                .at_step(self.system.step_position(step.map(|step| &step.transition)));
-        }
-        usize::try_from(position.index())
-            .ok()
-            .and_then(|index| self.positions.get(index))
-            .ok_or_else(|| {
-                LetterStop::Fault(InternalFault::new(
-                    "replay-model-trace",
-                    "the-evaluator-reads-a-replayed-position",
-                ))
-            })
-    }
-}
-
-impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
-    fn counts_step(&self, position: TemporalPosition) -> bool {
-        usize::try_from(position.index())
-            .ok()
-            .and_then(|index| index.checked_sub(1))
-            .and_then(|index| self.prefix.get(index))
-            .is_none_or(|step| self.system.counts_step(&step.transition))
-    }
-
-    fn counts_loop_edge(&self) -> bool {
-        self.loop_edge_counts
-    }
-
-    fn atom(
-        &mut self,
-        atom: filament_checked::model::temporal::FormulaNodeId,
-        position: TemporalPosition,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, LetterStop> {
-        let state = self.state_at(position)?;
-        let reading = self.letters.atom(
-            atom,
-            self.instance,
-            &self.system.atom_state(&state.state),
-            meter,
-        )?;
-        if matches!(&reading, AtomReading::Undefined(cause) if !matches!(cause, UndefinedCause::InsufficientData(_)))
-        {
-            self.note(position, || {
-                UndefinedLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                    atom.index(),
-                ))
-            });
-        }
-        Ok(reading)
-    }
-
-    fn activation(
-        &mut self,
-        position: TemporalPosition,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, LetterStop> {
-        let state = self.state_at(position)?;
-        let reading =
-            self.letters
-                .activation(self.instance, &self.system.atom_state(&state.state), meter)?;
-        if matches!(reading, AtomReading::Undefined(_)) {
-            self.note(position, || UndefinedLocus::Activation);
-        }
-        Ok(reading)
-    }
-
-    fn captures(
-        &mut self,
-        position: TemporalPosition,
-        meter: &mut Meter,
-    ) -> Result<CaptureReading, LetterStop> {
-        let state = self.state_at(position)?;
-        let reading =
-            self.letters
-                .captures(self.instance, &self.system.atom_state(&state.state), meter)?;
-        if let CaptureReading::Undefined { capture, .. } = &reading {
-            self.note(position, || UndefinedLocus::Capture(capture.clone()));
-        }
-        Ok(reading)
-    }
-}
-
 /// FR-128 for `kind: Formula`: a lasso is checked against the fairness set,
 /// reading enabledness from `ModelSystem` at every loop state, and then both
 /// it and a finite prefix are evaluated by FR-125. The formula `false`
@@ -3958,7 +3829,7 @@ fn check_formula<S: SubjectSystem>(
                 Ok(states) => loop_states = states,
                 Err(settlement) => return Ok((settlement, Vec::new())),
             }
-            trace_of(
+            letters.trace_of(
                 lasso.clone(),
                 payload.closure_loop().is_some(),
                 positions.len(),
@@ -4153,50 +4024,6 @@ pub(crate) fn claim_instances_for_replay(
         })
 }
 
-/// The letters of a counterexample's replayed positions, for the instance
-/// its `over` binding names.
-fn replayed_letters<'a, S: SubjectSystem>(
-    system: &'a S,
-    payload: &'a TemporalCounterexample<S::TransitionId>,
-    positions: &'a [Position<S::State>],
-    letters: &'a dyn ModelLetters,
-) -> Result<ReplayedLetters<'a, S>, ReplayRefusal> {
-    let instance = payload
-        .over_binding
-        .as_ref()
-        .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
-    Ok(ReplayedLetters {
-        system,
-        letters,
-        instance,
-        positions,
-        prefix: &payload.prefix,
-        loop_edge_counts: match payload.lasso.as_ref() {
-            Some(lasso) if !lasso.terminal_stutter && payload.closure_loop().is_none() => payload
-                .prefix
-                .last()
-                .is_none_or(|step| system.counts_step(&step.transition)),
-            Some(_) | None => true,
-        },
-        reads_steps: letters.step_reads().reads_any(),
-        undefined: None,
-    })
-}
-
-/// The lasso `lasso` over a prefix of `positions` positions, as the
-/// evaluator reads it.
-fn trace_of(lasso: Lasso, closure: bool, positions: usize) -> TemporalTrace {
-    let steps = positions.saturating_sub(1);
-    TemporalTrace::Lasso {
-        prefix: position_of(lasso.entry),
-        loop_len: if lasso.terminal_stutter || closure {
-            1
-        } else {
-            position_of(steps.saturating_sub(lasso.entry))
-        },
-    }
-}
-
 /// FR-128 for `kind: UndefinedEvaluation` of an authored clause: read the
 /// clause's letters over the replayed trace as FR-125 reads them (no
 /// fairness is checked, ADR-018 UE-3, UE-5) and keep the first undefined
@@ -4212,7 +4039,7 @@ fn undefined_letter<S: SubjectSystem>(
     let mut letters = replayed_letters(system, payload, positions, formula.letters)?;
     let mut meter = Meter::new(formula.meter);
     let trace = match payload.lasso.as_ref() {
-        Some(lasso) => trace_of(
+        Some(lasso) => letters.trace_of(
             lasso.clone(),
             payload.closure_loop().is_some(),
             positions.len(),

@@ -10,9 +10,10 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::{Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 
-pub(super) struct Position<State = ModelSimState> {
-    pub(super) state: State,
-    pub(super) state_key: fsl_eval::simulation::StateKey,
+/// One replayed position: its state and state key.
+pub(crate) struct Position<State = ModelSimState> {
+    pub(crate) state: State,
+    pub(crate) state_key: fsl_eval::simulation::StateKey,
 }
 
 /// One expansion of a subject's state.
