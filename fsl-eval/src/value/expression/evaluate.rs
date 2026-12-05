@@ -6320,28 +6320,34 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Query { source, .. } | NodeKind::Fold { source, .. } => node.at(*source),
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        let population_origin = loop {
-            if let Some(declared) = declared_population(operand) {
-                let objects = self.objects_for(node)?;
-                break objects
-                    .population_node(declared)
-                    .filter(|key| objects.population_provenance(key).is_some())
-                    .map(|population| {
-                        ReferenceOrigins::from_occurrences(vec![
-                            fsl_semantics::model::object_environment::ReferenceOccurrence {
-                                path: Vec::new(),
-                                population: population.clone(),
-                            },
-                        ])
-                    });
-            }
-            match operand.kind() {
-                NodeKind::Query {
-                    visit: Visit::Filter,
-                    source,
-                    ..
-                } => operand = operand.at(*source),
-                _ => break None,
+        let population_origin = if self.enclosing_row.is_some() {
+            // FR-106's refinement-row boundary: a row cannot mint a clock
+            // place identity from the population it is currently iterating.
+            None
+        } else {
+            loop {
+                if let Some(declared) = declared_population(operand) {
+                    let objects = self.objects_for(node)?;
+                    break objects
+                        .population_node(declared)
+                        .filter(|key| objects.population_provenance(key).is_some())
+                        .map(|population| {
+                            ReferenceOrigins::from_occurrences(vec![
+                                fsl_semantics::model::object_environment::ReferenceOccurrence {
+                                    path: Vec::new(),
+                                    population: population.clone(),
+                                },
+                            ])
+                        });
+                }
+                match operand.kind() {
+                    NodeKind::Query {
+                        visit: Visit::Filter,
+                        source,
+                        ..
+                    } => operand = operand.at(*source),
+                    _ => break None,
+                }
             }
         };
         let source = self.pop_collection()?;
