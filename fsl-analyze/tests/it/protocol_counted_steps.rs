@@ -2777,6 +2777,11 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
             reads,
             fsl_semantics::source::ClauseStepReads {
                 effect: std::collections::BTreeSet::from([paid]),
+                targets: std::collections::BTreeSet::from([(
+                    filament_checked::node::StepIdentityField::Effect,
+                    0,
+                    paid,
+                )]),
                 ..Default::default()
             },
             "the {root} root reports its read"

@@ -5,7 +5,9 @@
 //! source identities and retained source-analysis data that remain owned by
 //! FSL.
 
-pub use crate::check::footprint;
+pub use ix_trace_rs::implements;
+
+use crate::check::footprint;
 pub use crate::check::ir::CheckedBody;
 pub use crate::check::ir::{CheckedChildren, NodeChildIds};
 pub use crate::check::{operation_text, OperationKey};
@@ -23,12 +25,11 @@ pub use crate::check::{
     CheckedTerminalMember, CheckedTerminalPredicate, CheckedTimedPredicate, ClauseStepReads,
     ClockConstraint, ClockId, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
     EnumBinding, FormulaNode, FormulaNodeId, ModelTimeBinding, ModelTimeSource, Operator,
-    PackageStateGraphForm,
-    PlaceStep, Port, PredicateRole, ProbForm, ProtocolNodeId, QuantifiedFamily, ReachTarget,
-    ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative,
-    StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode,
-    TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm, UnaryTemporal,
-    Urgency, VariantTypeDeclaration, Written,
+    PackageStateGraphForm, PlaceStep, Port, PredicateRole, ProbForm, ProtocolNodeId,
+    QuantifiedFamily, ReachTarget, ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef,
+    StateAlternative, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget,
+    TemporalClauseNode, TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm,
+    UnaryTemporal, Urgency, VariantTypeDeclaration, Written,
 };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
@@ -231,4 +232,17 @@ pub fn hyper_match_site(
         }
         _ => format!("hyper match {conjunct}"),
     })
+}
+
+/// The stable spelling used for a checked step identity field.
+#[must_use]
+#[implements("FSpec-FR-828-AC-6")]
+pub const fn step_identity_field_wire(
+    field: filament_checked::node::StepIdentityField,
+) -> &'static str {
+    match field {
+        filament_checked::node::StepIdentityField::Message => "message",
+        filament_checked::node::StepIdentityField::Delivery => "delivery",
+        filament_checked::node::StepIdentityField::Effect => "effect",
+    }
 }

@@ -979,7 +979,7 @@ pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelC
     })
 }
 
-/// Refuse a step identity read whose activation lifetime is not supported.
+/// Refuse a step identity read whose activation lifetime is unsupported.
 pub(super) fn refuse_instance_scoped_step_read(
     item: ModelCheckItem<'_>,
     on_each: bool,
@@ -995,62 +995,194 @@ pub(super) fn refuse_instance_scoped_step_read(
     Ok(())
 }
 
-/// Render the first checked step-read target as a refusal.
+type CheckedStepRead = (StepIdentityField, usize, fsl_semantics::source::ProtocolNodeId);
+
+#[implements("FSpec-FR-828-AC-6")]
+fn checked_step_reads(item: ModelCheckItem<'_>) -> Vec<CheckedStepRead> {
+    let ModelCheckItem::Clause { letters, .. } = item else {
+        return Vec::new();
+    };
+    match letters.step_reads() {
+        StepReads::Source(reads) => reads.targets.into_iter().collect(),
+        StepReads::Unread
+        | StepReads::Package { .. }
+        | StepReads::Unknown
+        | StepReads::Explicit(_) => Vec::new(),
+    }
+}
+
+#[implements("FSpec-FR-828-AC-3")]
+fn has_step_reads(reads: &StepReads) -> bool {
+    match reads {
+        StepReads::Unread => false,
+        StepReads::Source(reads) => !reads.targets.is_empty(),
+        StepReads::Package { message, delivery, effect, .. } => {
+            !(message.is_empty() && delivery.is_empty() && effect.is_empty())
+        }
+        StepReads::Unknown => true,
+        StepReads::Explicit(reads) => {
+            !reads.message.is_empty()
+                || !reads.delivery.is_empty()
+                || !matches!(&reads.effect, fsl_eval::simulation::protocol::EffectReads::Nodes(nodes) if nodes.is_empty())
+        }
+    }
+}
+
+#[implements("FSpec-FR-828-AC-6")]
 fn step_read_refusal(
     item: ModelCheckItem<'_>,
-    read: fsl_semantics::check::StepReadTarget,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    (field, protocol_index, node): CheckedStepRead,
     cause: StepReadCause,
 ) -> ModelCheckRefusal {
     let ModelCheckItem::Clause { clause, .. } = item else {
         return fault("only-a-clause-reads-steps");
     };
-    let field = match read.field {
-        StepIdentityField::Message => "message",
-        StepIdentityField::Delivery => "delivery",
-        StepIdentityField::Effect => "effect",
-    };
+    let field = fsl_semantics::source::step_identity_field_wire(field);
+    let read = input
+        .source
+        .and_then(|source| source.graph().protocols().get(protocol_index))
+        .map(|protocol| {
+            let node = protocol
+                .controls
+                .control(node)
+                .map(|control| control.name.clone())
+                .unwrap_or_else(|| format!("node {}", node.0));
+            format!("filament::protocol::{field}({}::{node})", protocol.name)
+        })
+        .unwrap_or_else(|| {
+            format!("filament::protocol::{field}(protocol {protocol_index} node {})", node.0)
+        });
     ModelCheckRefusal::StepRead {
         clause: clause.name().to_owned(),
-        read: format!("filament::protocol::{field}(protocol {} node {})", read.protocol, read.node.0),
+        read,
         cause,
     }
 }
 
+#[implements("FSpec-FR-828-AC-6")]
 pub(super) fn refuse_step_reads_over_model(
     item: ModelCheckItem<'_>,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
 ) -> Result<(), ModelCheckRefusal> {
-    let ModelCheckItem::Clause { letters, .. } = item else {
-        return Ok(());
-    };
-    match letters.step_reads().into_iter().next() {
-        Some(read) => Err(step_read_refusal(item, read, StepReadCause::ModelSubject)),
-        None => Ok(()),
+    if let Some(read) = checked_step_reads(item).into_iter().next() {
+        return Err(step_read_refusal(item, input, read, StepReadCause::ModelSubject));
     }
+    Ok(())
 }
 
+#[implements("FSpec-FR-828-AC-6")]
 fn refuse_step_reads_over_protocol(
     item: ModelCheckItem<'_>,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     protocol: Option<usize>,
     each_activated: bool,
     engine: Option<&'static str>,
 ) -> Result<(), ModelCheckRefusal> {
-    let ModelCheckItem::Clause { letters, .. } = item else {
+    let reads = checked_step_reads(item);
+    let Some(first) = reads.first().copied() else {
         return Ok(());
     };
-    let reads = letters.step_reads();
-    let Some(first) = reads.iter().next().copied() else {
+    if let Some(other) = reads
+        .iter()
+        .copied()
+        .find(|(_, target, _)| protocol.is_some_and(|own| own != *target))
+    {
+        return Err(step_read_refusal(item, input, other, StepReadCause::OtherProtocol));
+    }
+    let cause = if each_activated {
+        Some(StepReadCause::InstanceScope)
+    } else {
+        engine.map(StepReadCause::Engine)
+    };
+    if let Some(cause) = cause {
+        return Err(step_read_refusal(item, input, first, cause));
+    }
+    Ok(())
+}
+fn step_read_refusal(
+    item: ModelCheckItem<'_>,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    (field, protocol_index, node): CheckedStepRead,
+    cause: StepReadCause,
+) -> ModelCheckRefusal {
+    let ModelCheckItem::Clause { clause, .. } = item else {
+        return fault("only-a-clause-reads-steps");
+    };
+    let field = fsl_semantics::source::step_identity_field_wire(field);
+    let read = input
+        .source
+        .and_then(|source| source.graph().protocols().get(protocol_index))
+        .map(|protocol| {
+            let node = protocol
+                .controls
+                .control(node)
+                .map(|control| control.name.clone())
+                .unwrap_or_else(|| format!("node {}", node.0));
+            format!("filament::protocol::{field}({}::{node})", protocol.name)
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "filament::protocol::{field}(protocol {protocol_index} node {})",
+                node.0
+            )
+        });
+    ModelCheckRefusal::StepRead {
+        clause: clause.name().to_owned(),
+        read,
+        cause,
+    }
+}
+
+#[implements("FSpec-FR-828-AC-6")]
+pub(super) fn refuse_step_reads_over_model(
+    item: ModelCheckItem<'_>,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+) -> Result<(), ModelCheckRefusal> {
+    if let Some(read) = checked_step_reads(item).into_iter().next() {
+        return Err(step_read_refusal(
+            item,
+            input,
+            read,
+            StepReadCause::ModelSubject,
+        ));
+    }
+    Ok(())
+}
+
+#[implements("FSpec-FR-828-AC-6")]
+fn refuse_step_reads_over_protocol(
+    item: ModelCheckItem<'_>,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    protocol: Option<usize>,
+    each_activated: bool,
+    engine: Option<&'static str>,
+) -> Result<(), ModelCheckRefusal> {
+    let reads = checked_step_reads(item);
+    let Some(first) = reads.first().copied() else {
         return Ok(());
     };
-    if let Some(other) = reads.iter().find(|read| protocol.is_some_and(|own| own != read.protocol)) {
-        return Err(step_read_refusal(item, *other, StepReadCause::OtherProtocol));
+    if let Some(other) = reads
+        .iter()
+        .copied()
+        .find(|(_, target, _)| protocol.is_some_and(|own| own != *target))
+    {
+        return Err(step_read_refusal(
+            item,
+            input,
+            other,
+            StepReadCause::OtherProtocol,
+        ));
     }
-    if each_activated {
-        return Err(step_read_refusal(item, first, StepReadCause::InstanceScope));
+    let cause = if each_activated {
+        Some(StepReadCause::InstanceScope)
+    } else {
+        engine.map(StepReadCause::Engine)
+    };
+    if let Some(cause) = cause {
+        return Err(step_read_refusal(item, input, first, cause));
     }
-    match engine {
-        Some(engine) => Err(step_read_refusal(item, first, StepReadCause::Engine(engine))),
-        None => Ok(()),
-    }
+    Ok(())
 }
 }
 
@@ -1211,6 +1343,7 @@ fn check_model_with_probe<'a>(
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
+    refuse_step_reads_over_model(request.item, &request.subject.simulation.input)?;
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
             // FR-159 (a) reads the clause alone, so it settles before the
@@ -1864,6 +1997,7 @@ fn check_protocol_reading(
         let spilling = request.spill_memory_ceiling_bytes.is_some();
         refuse_step_reads_over_protocol(
             request.item,
+            input,
             input.evaluator.protocol_index(&subject.protocol),
             each_activated,
             if liveness {
@@ -2031,17 +2165,13 @@ fn check_protocol_reading(
                                 .max_messages
                                 .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
                         });
-                        let item_reads = match item_cycle_reads(&system, reads, request.item) {
-                            Ok(reads) => reads,
-                            Err(refusal) => return Err(refusal),
-                        };
                         protocol_run.decide(
                             &system
                                 .with_channel_message_bound(request.max_messages.unwrap_or(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-.with_step_reads(reads),
+                                .with_step_reads(reads),
                             automaton,
                             bound,
                         )
@@ -2055,17 +2185,13 @@ fn check_protocol_reading(
                 };
                 new_protocol_system(model, subject, tso, protocol_run.loop_proof_target()).map(
                     |system| {
-                        let item_reads = match item_cycle_reads(&system, reads, request.item) {
-                            Ok(reads) => reads,
-                            Err(refusal) => return Err(refusal),
-                        };
                         protocol_run.decide(
                             &system
                                 .with_channel_message_bound(request.max_messages.unwrap_or(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-.with_step_reads(reads),
+                                .with_step_reads(reads),
                             automaton,
                             Some(bound),
                         )
@@ -2080,15 +2206,11 @@ fn check_protocol_reading(
                 let channel_bound = ra.max_messages();
                 new_protocol_system(model, subject, ra, protocol_run.loop_proof_target()).map(
                     |system| {
-                        let item_reads = match item_cycle_reads(&system, reads, request.item) {
-                            Ok(reads) => reads,
-                            Err(refusal) => return Err(refusal),
-                        };
                         protocol_run.decide(
                             &system
                                 .with_channel_message_bound(channel_bound)
                                 .with_max_live_instances(live_instances)
-.with_step_reads(reads),
+                                .with_step_reads(reads),
                             automaton,
                             Some(bound),
                         )
@@ -3589,9 +3711,6 @@ fn prepare(
         };
         return Ok((derived, Box::new(automaton), true));
     };
-    if counting == Counting::Every {
-        refuse_step_reads_over_model(item)?;
-    }
     let form = clause.property_form();
     let bounded = match form {
         Some(PropertyForm::ReachableInvariant | PropertyForm::Safety) => false,
@@ -3667,11 +3786,14 @@ fn prepare(
         bounded,
         last_read,
         canonical: Vec::new(),
-        step_reads: letters
-            .step_reads()
-            .into_iter()
-            .map(|read| (read.field, read.node.0))
-            .collect(),
+        step_reads: match letters.step_reads() {
+            StepReads::Source(reads) => reads
+                .targets
+                .into_iter()
+                .map(|(field, _, node)| (field, node.0))
+                .collect(),
+            _ => Vec::new(),
+        },
     };
     Ok((prepared, Box::new(automaton), certified))
 }

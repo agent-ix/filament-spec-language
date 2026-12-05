@@ -14,10 +14,9 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::protocol::read_step_identity;
+use fsl_eval::simulation::protocol::{read_step_identity, StepReads};
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::StepReadTarget;
 use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::trace;
 
@@ -65,12 +64,16 @@ impl ModelLetters for Reads {
         crate::units::unread()
     }
 
-    fn step_reads(&self) -> BTreeSet<StepReadTarget> {
-        BTreeSet::from([StepReadTarget {
-            field: StepIdentityField::Message,
-            protocol: self.protocol,
-            node: ProtocolNodeId(self.watched),
-        }])
+    fn step_reads(&self) -> StepReads {
+        StepReads::Source(fsl_semantics::check::ClauseStepReads {
+            message: BTreeSet::from([ProtocolNodeId(self.watched)]),
+            targets: BTreeSet::from([(
+                StepIdentityField::Message,
+                self.protocol,
+                ProtocolNodeId(self.watched),
+            )]),
+            ..Default::default()
+        })
     }
 
     fn atom(
@@ -293,15 +296,20 @@ fn a_step_reading_claim_sees_every_protocol_step() {
 }
 
 fn real_case(formula: &str) -> Case {
-    Case::new(&(contracts("self.v = 0") + &protocol("Chat", CHANNEL, RUN, "true") + &claim(formula)))
+    Case::new(
+        &(contracts("self.v = 0") + &protocol("Chat", CHANNEL, RUN, "true") + &claim(formula)),
+    )
 }
 
 /// The outcome of `case`'s clause, read through the production letters.
 fn run_real(case: &Case) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
-    let model = ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
+    let model =
+        ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
     let node = &case.checked.graph().temporal_clauses()[0];
-    let letters = model.clause_letters(node).expect("the production letters build");
+    let letters = model
+        .clause_letters(node)
+        .expect("the production letters build");
     assert!(
         !letters.step_reads().is_empty(),
         "the production letters report the clause's step reads"
@@ -336,14 +344,25 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
         format!("always[0,{to}] holds(not present({}))", read(kind, node))
     };
     assert!(holds(&never("message", "Tx", 0)), "position 0 reads none");
-    assert!(!holds(&never("message", "Tx", 1)), "the send enters position 1");
-    assert!(holds(&never("message", "Rx", 1)), "the send is not the receive");
+    assert!(
+        !holds(&never("message", "Tx", 1)),
+        "the send enters position 1"
+    );
+    assert!(
+        holds(&never("message", "Rx", 1)),
+        "the send is not the receive"
+    );
     assert!(holds(&never("delivery", "Rx", 1)));
-    assert!(!holds(&never("message", "Rx", 2)), "the receive enters position 2");
+    assert!(
+        !holds(&never("message", "Rx", 2)),
+        "the receive enters position 2"
+    );
     assert!(!holds(&never("delivery", "Rx", 2)));
     assert!(
-        holds("always[0,1] holds(not (present(filament::protocol::message(Chat::Tx)) and \
-               present(filament::protocol::message(Chat::Rx))))"),
+        holds(
+            "always[0,1] holds(not (present(filament::protocol::message(Chat::Tx)) and \
+               present(filament::protocol::message(Chat::Rx))))"
+        ),
         "no position reads both"
     );
 }
@@ -362,19 +381,25 @@ impl ModelLetters for Recorder {
         crate::units::unread()
     }
 
-    fn step_reads(&self) -> BTreeSet<StepReadTarget> {
-        [
-            (StepIdentityField::Message, self.nodes[0]),
-            (StepIdentityField::Message, self.nodes[1]),
-            (StepIdentityField::Delivery, self.nodes[1]),
-        ]
-        .into_iter()
-        .map(|(field, node)| StepReadTarget {
-            field,
-            protocol: 0,
-            node: ProtocolNodeId(node),
+    fn step_reads(&self) -> StepReads {
+        let message =
+            BTreeSet::from([ProtocolNodeId(self.nodes[0]), ProtocolNodeId(self.nodes[1])]);
+        let delivery = BTreeSet::from([ProtocolNodeId(self.nodes[1])]);
+        let targets = BTreeSet::from([
+            (StepIdentityField::Message, 0, ProtocolNodeId(self.nodes[0])),
+            (StepIdentityField::Message, 0, ProtocolNodeId(self.nodes[1])),
+            (
+                StepIdentityField::Delivery,
+                0,
+                ProtocolNodeId(self.nodes[1]),
+            ),
+        ]);
+        StepReads::Source(fsl_semantics::check::ClauseStepReads {
+            message,
+            delivery,
+            targets,
+            ..Default::default()
         })
-        .collect()
     }
 
     fn atom(
@@ -385,10 +410,12 @@ impl ModelLetters for Recorder {
         _meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
         let bytes = |field, node| match read_step_identity(field, 0, node).expect("in scope") {
-            filament_exact::Value::Option(option) => option.payload().map(|payload| match payload {
-                filament_exact::Value::Bytes(bytes) => bytes.clone(),
-                other => panic!("an identity is bytes: {other:?}"),
-            }),
+            filament_exact::Value::Option(option) => {
+                option.payload().map(|payload| match payload {
+                    filament_exact::Value::Bytes(bytes) => bytes.clone(),
+                    other => panic!("an identity is bytes: {other:?}"),
+                })
+            }
             other => panic!("a read is an option: {other:?}"),
         };
         self.seen.lock().unwrap().insert([
@@ -425,9 +452,19 @@ fn the_values_read_along_a_send_a_duplicate_and_a_receive_are_the_identities() {
         .into_bytes()
     };
     let seen = letters.seen.lock().unwrap().clone();
-    let show = || format!("{:?}", seen.iter().map(|row| row.clone().map(|b| b.map(String::from_utf8)))
-        .collect::<Vec<_>>());
-    assert!(seen.contains(&[None, None, None]), "position 0 and a duplicate read none: {}", show());
+    let show = || {
+        format!(
+            "{:?}",
+            seen.iter()
+                .map(|row| row.clone().map(|b| b.map(String::from_utf8)))
+                .collect::<Vec<_>>()
+        )
+    };
+    assert!(
+        seen.contains(&[None, None, None]),
+        "position 0 and a duplicate read none: {}",
+        show()
+    );
     assert!(
         seen.contains(&[Some(message.clone()), None, None]),
         "the send reads only its message: {}",

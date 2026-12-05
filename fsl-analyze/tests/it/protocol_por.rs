@@ -25,7 +25,7 @@ fn body(claim: &str) -> String {
            run sequence Main {{ parallel Both memory sc {{\
              branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
              branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (outB: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
-             branch wait sequence W {{ attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) {{ true }}; event DoneC by waiting as (doneC: Boolean) {{ true }}; }}\
+             branch wait sequence W {{ attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) {{ true }}; effect Paid of Main::Both::wait::W::C as (paid: Boolean) {{ true }}; event DoneC by waiting as (doneC: Boolean) {{ true }}; }}\
            }} join all [l, r, wait]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
@@ -249,6 +249,25 @@ fn independent_protocol_refutations_replay_on_source_and_package_routes() {
         );
         assert_eq!(item["replay"]["reproduced"], true, "{item}");
     }
+}
+
+/// FR-894 Visibility: a step-identity read keeps protocol steps visible to
+/// partial-order reduction. The `wait` branch's Paid effect follows the two
+/// independent attempts, so the bounded formula refutes only if the reduced
+/// search preserves that branch.
+#[trace("FR-894")]
+#[test]
+fn a_step_identity_read_refutes_under_partial_order_reduction() {
+    let (source, _) = both_routes(
+        "always[0,4] holds(not present(filament::protocol::effect(Independent::Paid)))",
+        json!({"partial_order": true}),
+    );
+    assert_eq!(
+        source.item(0)["record"]["result"],
+        "refuted",
+        "{}",
+        source.document()
+    );
 }
 
 #[trace("TC-3303", "FR-162-AC-10")]

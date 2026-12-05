@@ -79,7 +79,6 @@ use crate::simulation::progress::ZeroProgressError;
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
-use filament_checked::node::StepIdentityField;
 use fsl_semantics::model::observation::Observation;
 use steps::ProtocolExpansion;
 
@@ -1871,7 +1870,8 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
-    /// The channel and declaration text of a node read by a step identity.
+    /// The channel and static declaration text of the control node named
+    /// by a step identity read, for FR-894 visibility.
     #[must_use]
     pub fn step_read_anchors(&self, node: usize) -> Option<(Option<String>, String)> {
         let id = fsl_semantics::source::ProtocolNodeId(node);

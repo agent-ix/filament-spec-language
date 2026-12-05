@@ -1635,6 +1635,7 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FSpec-FR-828-AC-6")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
@@ -1681,8 +1682,23 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             Refusal::RequiresBound
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
-        ModelCheckRefusal::UnknownConstraint { .. } | ModelCheckRefusal::StepRead { .. } => {
-            Refusal::Failed(INVALID_VALUE)
+        ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::StepRead {
+            clause,
+            read,
+            cause,
+        } => {
+            let mut detail = serde_json::Map::new();
+            detail.insert(
+                "clause".to_owned(),
+                serde_json::Value::String(clause.clone()),
+            );
+            detail.insert("read".to_owned(), serde_json::Value::String(read.clone()));
+            detail.insert(
+                "cause".to_owned(),
+                serde_json::Value::String(cause.to_string()),
+            );
+            Refusal::failed_with_detail(INVALID_VALUE, detail)
         }
         ModelCheckRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
         ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(

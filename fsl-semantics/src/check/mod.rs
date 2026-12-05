@@ -1772,6 +1772,13 @@ pub struct ClauseStepReads {
     pub delivery: BTreeSet<ProtocolNodeId>,
     /// The `effect` nodes whose occurrence identity is read.
     pub effect: BTreeSet<ProtocolNodeId>,
+    /// Reads with the protocol declaration index retained for preflight and
+    /// diagnostics; the field-specific sets above remain the cycle-key input.
+    pub targets: BTreeSet<(
+        filament_checked::node::StepIdentityField,
+        usize,
+        ProtocolNodeId,
+    )>,
 }
 
 impl TemporalClauseNode {
@@ -1814,7 +1821,7 @@ impl TemporalClauseNode {
     /// node and identity field (FSpec FR-828). A step read is legal only in a
     /// temporal clause's own expressions, so the clause's conditions,
     /// aggregate expressions, guard and capture initializers hold every one.
-    #[implements("FR-205-AC-17")]
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
     pub fn step_reads(&self) -> ClauseStepReads {
         // Every field is named so that a new expression root fails to
         // compile here until it is walked or set aside.
@@ -1860,7 +1867,9 @@ impl TemporalClauseNode {
                     filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
                     filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
                 };
-                set.insert(ProtocolNodeId(read.node.index()));
+                let node = ProtocolNodeId(read.node.index());
+                set.insert(node);
+                reads.targets.insert((read.field, read.protocol, node));
             }
         }
         reads
