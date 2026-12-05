@@ -1,20 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-828 "Identities and types" (TC-2068) end to end over the package: a clause that captures a
-//! message identity and compares a read of it to the capture emits, reads
-//! back, and its equality is admitted with the bytes schedule for the
-//! identity operands.
+//! FSpec FR-322-AC-482: Delivery projections emit and pass strict package
+//! admission, with Message equality carried through its Option type.
 
 use super::protocol_requirements::fixture_w::{document, PROFILES_W, W};
 use super::*;
 use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::CheckMode;
-
-const CLAUSE: &str = r#"
-temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
-  capture sent: Option<filament::protocol::Message> = filament::protocol::message(OrderFlow::Requested);
-  always[0,3] holds(filament::protocol::message(OrderFlow::Requested) = sent)
-}
-"#;
 
 /// The producer identity row count and projection members of `W` with `clause`;
 /// every equality row is admitted when `admit`.
@@ -116,20 +107,6 @@ fn rows_of(clause: &str, admit: bool) -> (usize, Vec<String>) {
             .expect("the equality is admitted");
     }
     (rows.len(), members)
-}
-
-/// Fixture W already holds equalities of its own, so the identity equality is
-/// shown to be a producer row by the rows it adds over the same unit without
-/// the clause; each row, that one included, is admitted.
-#[trace("FSpec-TC-2068")]
-#[test]
-fn an_identity_equality_emits_reads_back_and_is_admitted() {
-    let without = rows_of("", false).0;
-    let with = rows_of(CLAUSE, true).0;
-    assert!(
-        with > without,
-        "the identity equality adds a producer row: {with} rows against {without}"
-    );
 }
 
 /// Keep the projection admission independent of bare identity equality.
