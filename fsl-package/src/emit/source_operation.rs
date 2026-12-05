@@ -210,6 +210,7 @@ impl<'a> SourceEmissionOperation<'a> {
     /// retained original source owner.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn emit_checked_with_fault(
         &mut self,
         fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
