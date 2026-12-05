@@ -37,6 +37,7 @@ mod readme_snippets;
 mod relation_clause;
 mod reserved_declaration_names;
 mod selection;
+mod soft_keyword_operands;
 mod source_bytes;
 mod source_refusal;
 mod standard_forms;

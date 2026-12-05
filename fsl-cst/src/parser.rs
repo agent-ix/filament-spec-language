@@ -2464,25 +2464,26 @@ enum Step<'g> {
 /// | input (function body unless noted)   | steps / token |
 /// | ------------------------------------ | ------------- |
 /// | `x = x and x = x ...`                | 75.0          |
-/// | 63 nested parentheses                | 70.8          |
 /// | `x + x + ...`                        | 70.4          |
+/// | 63 nested parentheses                | 70.8          |
 /// | `g(x, x) + ...`                      | 70.0          |
 /// | `x * x * ...`                        | 64.9          |
 /// | `x[x][x]...`                         | 64.2          |
 /// | `set[x, x] + ...`                    | 67.7          |
 /// | `forall(v in x: v) and ...`          | 59.7          |
-/// | `if true then x else ...`            | 55.7          |
 /// | `M::T(x, x) + ...`                   | 54.8          |
-/// | `let v = x in ...`                   | 39.5          |
-/// | `true implies true ...`              | 36.0          |
 /// | `M::R { a: x, b: x } + ...`          | 38.3          |
 /// | `size<M::T>(x) + ...`                | 36.6          |
-/// | 63 nested `Option<...>` (alias)      | 7.8          |
-/// | `not not ... true`                   | 6.1          |
-/// | `always [0,1] ...` (temporal clause) | 6.4          |
+/// | `if true then x else ...`            | 55.7          |
+/// | `let v = x in ...`                   | 39.5          |
+/// | `true implies true ...`              | 36.0          |
+/// | `not not ... true`                   | 6.1           |
+/// | 63 nested `Option<...>` (alias)      | 7.8           |
+/// | `always [0,1] ...` (temporal clause) | 6.4           |
 ///
 /// Re-measured 2026-12-04. The table dated 2026-11-04 was stale: it no longer
-/// matched the current code, and every row of it moved when the grammar changed.
+/// matched the current code. Rows follow the order of the inputs in the test,
+/// and each number was printed next to its input when measured.
 ///
 /// Measured with production memoization. The same inputs store
 /// 0.03 to 0.17 matches per step.
