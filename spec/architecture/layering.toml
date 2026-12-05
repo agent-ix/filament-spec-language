@@ -210,7 +210,6 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
-    "filament-canonical",
     "tl-mltl",
     "tl-syntax",
 ]
