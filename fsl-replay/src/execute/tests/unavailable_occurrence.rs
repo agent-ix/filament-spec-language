@@ -93,7 +93,7 @@ fn an_unavailable_occurrence_is_admitted_at_its_position() {
     let bag = r#"{"elements":[{"type":"unavailable"}],"type":"bag"}"#.to_owned();
     let refusal = replay_witness(body, &[bag]).expect_err("a bag cannot contain unavailable");
     assert!(matches!(
-        refusal,
+        &refusal,
         ReplayRefusal::UnavailableOutsideSequence {
             parameter: 0,
             index: 0
@@ -102,6 +102,16 @@ fn an_unavailable_occurrence_is_admitted_at_its_position() {
     assert!(refusal
         .to_string()
         .contains("invalid_runtime_input/invalid-value"));
+
+    let earlier_bad_member =
+        r#"{"elements":[{"type":"boolean","value":false},{"type":"unavailable"}],"type":"bag"}"#
+            .to_owned();
+    let refusal = replay_witness(body, &[earlier_bad_member])
+        .expect_err("the earlier member is converted before the unavailable marker");
+    assert!(
+        refusal.to_string().contains("WrongValueKind"),
+        "the earlier wrong-kind member wins over the later marker: {refusal:?}"
+    );
 }
 
 /// FSpec FR-144-AC-30: sequence equality with an unavailable occurrence is

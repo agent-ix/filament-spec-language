@@ -10,4 +10,5 @@ mod lifecycle;
 mod parity;
 mod recursion;
 mod result_type;
+mod unavailable_occurrence;
 mod wide_integer_argument;

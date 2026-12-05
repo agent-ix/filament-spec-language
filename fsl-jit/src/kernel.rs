@@ -998,6 +998,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let result = fsl_eval::value::collections::flatten(result_type, &outer, meter)
                 .map_err(|halt| match halt {
                     fsl_eval::value::collections::Halt::Stop(stop) => Halt::Stop(stop),
+                    fsl_eval::value::collections::Halt::Unavailable(cause) => {
+                        Halt::FamilyIncomplete(cause)
+                    }
                     _ => Halt::Fault("jit-flatten-valid-collection"),
                 })?;
             store_value(values, result)
@@ -1100,6 +1103,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         }
         OpKind::Equality {
             checked,
+            not_equal,
             left_boolean,
             left_integer,
             right_boolean,
@@ -1134,6 +1138,14 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                     )?
                 }
                 _ => outcome_into_stop(checked.evaluate(types, &left, &right, meter))?,
+            };
+            let holds = if *not_equal
+                && (matches!(&left, Value::Collection(collection) if fsl_eval::value::collections::holds_unavailable(collection))
+                    || matches!(&right, Value::Collection(collection) if fsl_eval::value::collections::holds_unavailable(collection)))
+            {
+                !holds
+            } else {
+                holds
             };
             Ok(i64::from(holds))
         }

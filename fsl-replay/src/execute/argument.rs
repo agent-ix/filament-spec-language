@@ -211,6 +211,9 @@ enum Step<'a> {
     },
     /// An unavailable occurrence at a sequence position (FR-144-AC-29).
     Unavailable,
+    /// An unavailable value in a non-sequence collection, refused at its
+    /// own ordered conversion step (FR-144-AC-29).
+    UnavailableOutsideSequence { index: usize },
 }
 
 /// The conversion of one package's arguments.
@@ -577,6 +580,15 @@ impl<'a> Converter<'a, '_> {
                     self.count_node(parameter)?;
                     self.charge(parameter, SuppliedEvent::WitnessMaterialization)?;
                     values.push(Value::UnavailableSequenceOccurrence);
+                }
+                Step::UnavailableOutsideSequence { index } => {
+                    self.position = self.argument_nodes;
+                    self.charge(parameter, SuppliedEvent::WitnessPreflight)?;
+                    self.count_node(parameter)?;
+                    self.charge(parameter, SuppliedEvent::WitnessMaterialization)?;
+                    return Err(
+                        ReplayRefusal::UnavailableOutsideSequence { parameter, index }.into(),
+                    );
                 }
                 Step::Option {
                     payload_type,
@@ -1063,13 +1075,7 @@ impl<'a> Converter<'a, '_> {
                         WitnessValue::Unavailable if kind == CollectionKind::Sequence => {
                             Step::Unavailable
                         }
-                        WitnessValue::Unavailable => {
-                            return Err(ReplayRefusal::UnavailableOutsideSequence {
-                                parameter,
-                                index,
-                            }
-                            .into());
-                        }
+                        WitnessValue::Unavailable => Step::UnavailableOutsideSequence { index },
                         _ => Step::Convert {
                             value,
                             declared: declared.element(),

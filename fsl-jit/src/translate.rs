@@ -29,6 +29,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
+use filament_semantic_value::declaration::EqualityOperator as CheckedEqualityOperator;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareMeter};
 use fsl_semantics::check::CheckedNode;
@@ -177,6 +178,7 @@ pub(crate) enum OpKind {
     /// Booleans (`true`) or Integers (`false`).
     Equality {
         checked: Box<CheckedEquality>,
+        not_equal: bool,
         left_boolean: bool,
         left_integer: bool,
         right_boolean: bool,
@@ -4611,7 +4613,7 @@ impl Emitter<'_, '_, '_> {
                     },
                 ))
             }
-            NodeKind::Equality(_, checked, left, right) => {
+            NodeKind::Equality(operator, checked, left, right) => {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
                 let left_boolean = left_ty == Ty::Boolean;
@@ -4620,6 +4622,7 @@ impl Emitter<'_, '_, '_> {
                 let right_integer = matches!(right_ty, Ty::Int(..));
                 let kind = OpKind::Equality {
                     checked: checked.clone(),
+                    not_equal: *operator == CheckedEqualityOperator::NotEqual,
                     left_boolean,
                     left_integer,
                     right_boolean,

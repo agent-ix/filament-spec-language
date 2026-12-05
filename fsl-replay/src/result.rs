@@ -890,6 +890,7 @@ impl WitnessArmResult {
     #[must_use]
     pub fn with_limit(mut self, limit: Incomplete) -> Self {
         self.limit = Some(limit);
+        self.semantic_incomplete = None;
         self
     }
 
@@ -1061,6 +1062,7 @@ impl InputArmResult {
     #[must_use]
     pub fn with_limit(mut self, limit: Incomplete) -> Self {
         self.limit = Some(limit);
+        self.semantic_incomplete = None;
         self
     }
 
