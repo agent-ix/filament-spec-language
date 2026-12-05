@@ -16,9 +16,9 @@ temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
 }
 "#;
 
-/// The producer identity rows of `W` with `clause`; every one is admitted
-/// when `admit`.
-fn rows_of(clause: &str, admit: bool) -> usize {
+/// The producer identity row count and projection members of `W` with `clause`;
+/// every equality row is admitted when `admit`.
+fn rows_of(clause: &str, admit: bool) -> (usize, Vec<String>) {
     let document = document();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
@@ -74,7 +74,7 @@ fn rows_of(clause: &str, admit: bool) -> usize {
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");
     assert_eq!(emission.omitted, []);
-    if clause.contains("temporal Components") {
+    let members = {
         let document: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).unwrap();
         let nodes = document["semantic_graph"]["nodes"]
@@ -88,13 +88,14 @@ fn rows_of(clause: &str, admit: bool) -> usize {
                     operation["member"]["name"]
                         .as_str()
                         .expect("a named component")
+                        .to_owned()
                 })
             })
             .collect();
         members.sort_unstable();
         members.dedup();
-        assert_eq!(members, ["index", "message"]);
-    }
+        members
+    };
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(package_identity(&document[..]), &document[..])
@@ -113,17 +114,17 @@ fn rows_of(clause: &str, admit: bool) -> usize {
             )
             .expect("the equality is admitted");
     }
-    rows.len()
+    (rows.len(), members)
 }
 
 /// Fixture W already holds equalities of its own, so the identity equality is
 /// shown to be a producer row by the rows it adds over the same unit without
 /// the clause; each row, that one included, is admitted.
-#[ix_trace_rs::trace("FSpec-TC-2068")]
+#[trace("FSpec-TC-2068")]
 #[test]
 fn an_identity_equality_emits_reads_back_and_is_admitted() {
-    let without = rows_of("", false);
-    let with = rows_of(CLAUSE, true);
+    let without = rows_of("", false).0;
+    let with = rows_of(CLAUSE, true).0;
     assert!(
         with > without,
         "the identity equality adds a producer row: {with} rows against {without}"
@@ -142,5 +143,7 @@ temporal Components using T over (view: M::OrderView) clock "model-steps" on ori
     else true)
 }
 "#;
-    assert!(rows_of(clause, true) > rows_of("", false));
+    let (with, members) = rows_of(clause, true);
+    assert!(with > rows_of("", false).0);
+    assert_eq!(members, ["index", "message"]);
 }
