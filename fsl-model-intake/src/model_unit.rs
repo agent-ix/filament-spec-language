@@ -102,8 +102,10 @@ pub(super) fn compile_model_unit_bytes(
 }
 
 /// Compile already-labelled sources to package input, preserving each source
-/// identity in node origins.
+/// identity in node origins. Documents are bound to the caller's selected
+/// identity; FSL admission checks it against the compiled domain identity.
 #[implements("NFR-141-AC-10")]
+#[implements("FR-710-AC-8")]
 pub fn package_input_from_sources<'a>(
     sources: impl IntoIterator<Item = (&'a str, &'a Source)>,
 ) -> Result<ModelPackageInput, ModelRefusal> {
@@ -120,13 +122,17 @@ pub fn package_input_from_sources<'a>(
                     ToString::to_string,
                 ))
             })?;
-        documents.push((selected_identity.to_owned(), compiled.bytes().to_vec()));
+        documents.push((
+            selected_identity.to_owned(),
+            compiled.identity().to_owned(),
+            compiled.bytes().to_vec(),
+        ));
     }
     let mut packages = ModelPackageInput::new();
-    for (identity, bytes) in documents {
+    for (identity, compiled_identity, bytes) in documents {
         let parsed = super::package_input([bytes.as_slice()])?;
         let document = parsed
-            .get(&identity)
+            .get(&compiled_identity)
             .ok_or_else(|| refusal("compiled package identity changed"))?;
         if packages
             .insert_shared(
@@ -141,7 +147,7 @@ pub fn package_input_from_sources<'a>(
                 cause: ModelRefusalCause::ConflictingPackage {
                     identity: identity.clone(),
                 },
-                detail: format!("two supplied model units declare identity {identity:?}"),
+                detail: format!("two supplied model units select identity {identity:?}"),
             });
         }
     }

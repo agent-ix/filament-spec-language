@@ -125,6 +125,8 @@ fn explicit_state_items_prove_and_refute() {
     assert_eq!(run.exit, 10);
     for index in 0..2 {
         let item = run.item(index);
+        assert!(item["record"].get("accounting").is_none(), "{item}");
+        assert!(item["record"].get("record").is_none(), "{item}");
         let accounting = &item["accounting"];
         assert_eq!(accounting["request_index"], index);
         assert_eq!(accounting["settled_by"], "result");
