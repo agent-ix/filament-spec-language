@@ -55,6 +55,7 @@ pub(super) fn execute(
 }
 
 #[implements("FR-350-AC-66", "FR-350-AC-67")]
+#[ix_trace_rs::string_edge]
 fn project(outcome: &Value) -> Result<Value, Failure> {
     let items = super::array(&outcome["items"], "/items")?;
     let [item] = items else {

@@ -512,6 +512,10 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
     ] {
         for class in classes {
             let id = format!("{capability}-{class}");
+            let row = report["capabilities"].as_array().unwrap().iter()
+                .find(|row| row["capability_id"] == capability).expect("capability row");
+            assert_eq!(row["vector_counts"][class]["executed"], 1, "{id}: {row}");
+            assert_eq!(row["vector_counts"][class]["outcomes"]["passed"], 1, "{id}: {row}");
             assert_eq!(
                 vector_outcome(&report, capability, &id),
                 "passed",
@@ -563,6 +567,7 @@ fn protocol_and_recovery_oracle_mutations_fail_comparison() {
 #[trace("FR-350-AC-66", "FR-350-AC-67")]
 fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
     for defect in [
+        "missing-request",
         "two-items",
         "wrong-kind",
         "unlisted-model",
@@ -583,6 +588,7 @@ fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
         let request_path = corpus.path().join(request_file["path"].as_str().unwrap());
         let mut request: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
         match defect {
+            "missing-request" => files.retain(|file| file != &request_file),
             "two-items" => {
                 let second = request["request"]["items"][0].clone();
                 request["request"]["items"]
