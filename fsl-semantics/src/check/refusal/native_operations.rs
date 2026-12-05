@@ -55,14 +55,55 @@ enum CloneTask<'a> {
     Field(&'a dyn CloneField),
     Build(fn(&mut Vec<Box<dyn Any>>)),
     List(usize),
+    Forbidden,
 }
 enum EqualTask<'a> {
     Nodes(CauseNode<'a>, CauseNode<'a>),
     Field(&'a dyn EqualField, &'a dyn Any),
+    Forbidden,
 }
 enum HashTask<'a> {
     Node(CauseNode<'a>),
     Field(&'a dyn HashField),
+    Forbidden,
+}
+
+macro_rules! cause_traits {
+    ($ty:path, $node:ident, no_value_traits) => {
+        impl fmt::Debug for $ty {
+            #[implements("FR-356-AC-14")]
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                debug_cause(CauseNode::$node(self), f)
+            }
+        }
+    };
+    ($ty:path, $node:ident,) => {
+        impl Clone for $ty {
+            #[implements("FR-356-AC-14")]
+            fn clone(&self) -> Self {
+                clone_cause(CauseNode::$node(self))
+            }
+        }
+        impl PartialEq for $ty {
+            #[implements("FR-356-AC-14")]
+            fn eq(&self, other: &Self) -> bool {
+                equal_cause(CauseNode::$node(self), CauseNode::$node(other))
+            }
+        }
+        impl Eq for $ty {}
+        impl Hash for $ty {
+            #[implements("FR-356-AC-14")]
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                hash_cause(CauseNode::$node(self), state);
+            }
+        }
+        impl fmt::Debug for $ty {
+            #[implements("FR-356-AC-14")]
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                debug_cause(CauseNode::$node(self), f)
+            }
+        }
+    };
 }
 
 macro_rules! node_ref {
@@ -83,6 +124,9 @@ macro_rules! clone_task {
     ((leaf), $field:expr) => {
         CloneTask::Field($field)
     };
+    ((nonclone), $field:expr) => {
+        CloneTask::Forbidden
+    };
     ($kind:tt, $field:expr) => {
         CloneTask::Node(node_ref!($kind, $field))
     };
@@ -90,6 +134,9 @@ macro_rules! clone_task {
 macro_rules! equal_task {
     ((leaf), $left:expr, $right:expr) => {
         EqualTask::Field($left, $right)
+    };
+    ((nonclone), $left:expr, $right:expr) => {
+        EqualTask::Forbidden
     };
     ($kind:tt, $left:expr, $right:expr) => {
         EqualTask::Nodes(node_ref!($kind, $left), node_ref!($kind, $right))
@@ -99,12 +146,18 @@ macro_rules! hash_task {
     ((leaf), $field:expr) => {
         HashTask::Field($field)
     };
+    ((nonclone), $field:expr) => {
+        HashTask::Forbidden
+    };
     ($kind:tt, $field:expr) => {
         HashTask::Node(node_ref!($kind, $field))
     };
 }
 macro_rules! debug_field {
     ((leaf), $field:expr) => {
+        DebugField::Value($field)
+    };
+    ((nonclone), $field:expr) => {
         DebugField::Value($field)
     };
     ((list), $field:expr) => {
@@ -135,7 +188,7 @@ macro_rules! discriminant {
 // Field order is declared once, in the native declaration's order. Each
 // operation reverses only its pending tasks, never its observable field order.
 macro_rules! native_causes {
-    ($($node:ident : $ty:path => $form:ident {
+    ($($node:ident : $ty:path => $form:ident $($trait_policy:ident)? {
         records { $($record:ident $(:: $record_variant:ident)? { $($field:ident $left:ident $right:ident $kind:tt),* $(,)? }),* $(,)? }
         tuples { $($tuple_type:ident :: $tuple:ident ($($item:ident $item_left:ident $item_right:ident $item_kind:tt),* $(,)?)),* $(,)? }
         units { $($(#[$unit_attr:meta])* $unit:path),* $(,)? }
@@ -235,23 +288,7 @@ macro_rules! native_causes {
             }
         }
 
-        $(impl Clone for $ty {
-            #[implements("FR-356-AC-14")]
-            fn clone(&self) -> Self { clone_cause(CauseNode::$node(self)) }
-        }
-        impl PartialEq for $ty {
-            #[implements("FR-356-AC-14")]
-            fn eq(&self, other: &Self) -> bool { equal_cause(CauseNode::$node(self), CauseNode::$node(other)) }
-        }
-        impl Eq for $ty {}
-        impl Hash for $ty {
-            #[implements("FR-356-AC-14")]
-            fn hash<H: Hasher>(&self, state: &mut H) { hash_cause(CauseNode::$node(self), state); }
-        }
-        impl fmt::Debug for $ty {
-            #[implements("FR-356-AC-14")]
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { debug_cause(CauseNode::$node(self), f) }
-        })*
+        $(cause_traits!($ty, $node, $($trait_policy)?);)*
     };
 }
 
@@ -280,6 +317,9 @@ fn clone_tasks(mut tasks: Vec<CloneTask<'_>>) -> Vec<Box<dyn Any>> {
                     .collect::<Vec<_>>();
                 values.push(Box::new(children));
             }
+            CloneTask::Forbidden => {
+                unreachable!("a non-cloneable semantic incomplete cause reached native cloning")
+            }
         }
     }
     values
@@ -304,6 +344,9 @@ fn equal_tasks(mut tasks: Vec<EqualTask<'_>>) -> bool {
                     return false;
                 }
             }
+            EqualTask::Forbidden => {
+                unreachable!("a non-comparable semantic incomplete cause reached native equality")
+            }
         }
     }
     true
@@ -316,6 +359,9 @@ fn hash_cause<H: Hasher>(root: CauseNode<'_>, state: &mut H) {
         match task {
             HashTask::Node(node) => node.hash_fields(state, &mut tasks),
             HashTask::Field(field) => field.hash_field(state),
+            HashTask::Forbidden => {
+                unreachable!("a non-hashable semantic incomplete cause reached native hashing")
+            }
         }
     }
 }
@@ -331,7 +377,7 @@ use crate::check::{
     type_invariant::TypeInvariantRefusal,
 };
 native_causes! {
-CheckCause : CheckCause => enumeration {
+CheckCause : CheckCause => enumeration no_value_traits {
 records {
 CheckCause::LayerEquality{selected selected_left selected_right (leaf),required required_left required_right (leaf),span span_left span_right (leaf),},
 CheckCause::TerminalWithoutObjectType{name name_left name_right (leaf),span span_left span_right (leaf),},
@@ -374,7 +420,7 @@ CheckCause::ProfileProhibitedOperator(f0 f0_left f0_right (leaf),),
 CheckCause::StateModel(f0 f0_left f0_right (node StateModelRefusal edge),),
 CheckCause::TypeInvariant(f0 f0_left f0_right (node TypeInvariantRefusal edge),),
 CheckCause::Probabilistic(f0 f0_left f0_right (leaf),),
-CheckCause::RewardEvaluation(f0 f0_left f0_right (leaf),),
+CheckCause::RewardEvaluation(f0 f0_left f0_right (nonclone),),
 CheckCause::Terminal(f0 f0_left f0_right (node TerminalRefusal edge),),
 CheckCause::UntypedMember(f0 f0_left f0_right (leaf),),
 CheckCause::Abstraction(f0 f0_left f0_right (leaf),),
@@ -427,7 +473,7 @@ CheckCause::UnrepresentableBound,
 CheckCause::__SeamProbe,
 }
 }
-TemporalCause : TemporalCause => enumeration {
+TemporalCause : TemporalCause => enumeration no_value_traits {
 records {
 TemporalCause::Multiple{causes causes_left causes_right (list),},
 TemporalCause::TimedFacetRequired{construct construct_left construct_right (leaf),owner owner_left owner_right (leaf),selected selected_left selected_right (leaf),required required_left required_right (leaf),span span_left span_right (leaf),},
@@ -513,7 +559,7 @@ tuples {
 units {
 }
 }
-ProtocolAnchorCause : ProtocolAnchorCause => enumeration {
+ProtocolAnchorCause : ProtocolAnchorCause => enumeration no_value_traits {
 records {
 ProtocolAnchorCause::ObserveOnlyAction{action action_left action_right (leaf),boundary boundary_left boundary_right (leaf),span span_left span_right (leaf),},
 ProtocolAnchorCause::Missing{segments segments_left segments_right (leaf),segment segment_left segment_right (leaf),scope scope_left scope_right (leaf),span span_left span_right (leaf),},
@@ -584,7 +630,7 @@ tuples {
 units {
 }
 }
-StateGraphCause : StateGraphCause => enumeration {
+StateGraphCause : StateGraphCause => enumeration no_value_traits {
 records {
 StateGraphCause::NotStateLayer{alias alias_left alias_right (leaf),identity identity_left identity_right (leaf),span span_left span_right (leaf),},
 StateGraphCause::ReadsBeyondState{span span_left span_right (leaf),},
@@ -598,7 +644,7 @@ tuples {
 units {
 }
 }
-StateModelRefusal : StateModelRefusal => structure {
+StateModelRefusal : StateModelRefusal => structure no_value_traits {
 records {
 StateModelRefusal{cause cause_left cause_right (node CheckCause direct),absent_dereferenced_model_field absent_dereferenced_model_field_left absent_dereferenced_model_field_right (leaf),receiver receiver_left receiver_right (leaf),},
 }
@@ -607,7 +653,7 @@ tuples {
 units {
 }
 }
-TypeInvariantRefusal : TypeInvariantRefusal => structure {
+TypeInvariantRefusal : TypeInvariantRefusal => structure no_value_traits {
 records {
 TypeInvariantRefusal{clause clause_left clause_right (leaf),position position_left position_right (leaf),cause cause_left cause_right (node CheckCause direct),},
 }
@@ -616,7 +662,7 @@ tuples {
 units {
 }
 }
-TerminalRefusal : TerminalRefusal => structure {
+TerminalRefusal : TerminalRefusal => structure no_value_traits {
 records {
 TerminalRefusal{declaration declaration_left declaration_right (leaf),cause cause_left cause_right (node CheckCause direct),},
 }
@@ -625,7 +671,7 @@ tuples {
 units {
 }
 }
-RefinementRefusal : RefinementRefusal => structure {
+RefinementRefusal : RefinementRefusal => structure no_value_traits {
 records {
 RefinementRefusal{refinement refinement_left refinement_right (leaf),span span_left span_right (leaf),cause cause_left cause_right (node RefinementCause direct),},
 }
@@ -634,7 +680,7 @@ tuples {
 units {
 }
 }
-RefinementCause : RefinementCause => enumeration {
+RefinementCause : RefinementCause => enumeration no_value_traits {
 records {
 RefinementCause::WrongProfile{selected selected_left selected_right (leaf),},
 RefinementCause::Unresolved{name name_left name_right (leaf),held_by held_by_left held_by_right (leaf),},
@@ -659,7 +705,7 @@ units {
 RefinementCause::ClockRead,
 }
 }
-ObligationCause : ObligationCause => enumeration {
+ObligationCause : ObligationCause => enumeration no_value_traits {
 records {
 ObligationCause::StageRead{name name_left name_right (leaf),stage stage_left stage_right (leaf),owner owner_left owner_right (leaf),read read_left read_right (leaf),span span_left span_right (leaf),},
 ObligationCause::ModelStateRead{stage stage_left stage_right (leaf),owner owner_left owner_right (leaf),span span_left span_right (leaf),},
