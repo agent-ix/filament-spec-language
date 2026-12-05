@@ -1006,6 +1006,12 @@ impl<'a> Reader<'a> {
                 NodeKind::ProtocolReference { .. } => {
                     return Err(unsupported("protocol reference"))
                 }
+                // FSpec FR-828: a step identity read reads the step into the
+                // position, not a model location, so it adds no location. It
+                // is named so a new kind of read cannot be skipped by the
+                // fallthrough; the engine makes every protocol step visible
+                // to a claim that holds one (`protocol_anchor_reads`).
+                NodeKind::StepRead { .. } => {}
                 _ => {}
             }
             pending.extend(node.children().map(ReadWork::Node));
@@ -1134,6 +1140,7 @@ impl<'a, N: ReadNode<'a>> Fold for CallReads<'_, 'a, '_, N> {
                 | NodeKind::Navigate { .. }
                 | NodeKind::ReachesEnd { .. }
                 | NodeKind::ProtocolReference { .. }
+                | NodeKind::StepRead { .. }
                 | NodeKind::ImportedCall { .. }
                 | NodeKind::Dispatch { .. } => {
                     unsafe_body = true;

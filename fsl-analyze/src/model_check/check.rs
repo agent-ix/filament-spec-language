@@ -3621,7 +3621,17 @@ fn prepare(
         .iter()
         .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
         .collect();
-    let anchor_reads = protocol_anchor_reads(clause, &atoms);
+    // FSpec FR-828 "Visibility": the identity a step read gives at a position
+    // is the incoming step's, so every step changes what the clause reads
+    // (a step of a read node gives the identity, any other gives none) and
+    // swapping a read step with any other would change the letter sequence.
+    // A claim that holds a step read therefore treats every step as visible,
+    // which a `None` anchor-read set says.
+    let anchor_reads = if letters.step_reads().is_empty() {
+        protocol_anchor_reads(clause, &atoms)
+    } else {
+        None
+    };
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
