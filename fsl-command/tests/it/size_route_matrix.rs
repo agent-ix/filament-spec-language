@@ -10,7 +10,7 @@ use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RequestOverrides, RunLimits};
 use fsl_foundation::{Setting, SettingName};
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
 #[path = "analyze_support.rs"]
@@ -35,6 +35,7 @@ struct ProbeStats {
 }
 
 impl ProbeStats {
+    #[implements("FR-869-AC-10", "FR-869-AC-11")]
     fn record(&mut self, event: fsl_package::test_support::EmitProbeEvent<'_>) {
         use fsl_package::test_support::{EmitProbeEvent as E, S4Phase as P};
         match event {
@@ -53,6 +54,17 @@ impl ProbeStats {
                     let (_, started) = self.starts.remove(at);
                     let elapsed = started.elapsed().as_micros();
                     let target = match phase {
+                        P::PreLockSelection
+                        | P::PreLockWireNodes
+                        | P::PreLockTimedAssembly
+                        | P::PreLockTimedRekey
+                        | P::PreLockModelRows
+                        | P::PreLockClaimsProfiles
+                        | P::ProducerIdentityMap
+                        | P::ProducerTemporalRows
+                        | P::ProducerClaimNames
+                        | P::ProducerEqualityRows
+                        | P::ProducerCheckedTermData => return,
                         P::PreLockGraphTemporal => &mut self.phases.pre_lock_graph_temporal_us,
                         P::Lock => &mut self.phases.lock_us,
                         P::Inspection => &mut self.phases.inspection_us,

@@ -14,6 +14,7 @@ use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::model::view_declarations::DeclarationRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
 
@@ -52,23 +53,22 @@ pub(super) fn append<'a>(
         .filter(|(alias, _)| !alias.is_empty())
         .map(|(_, view)| view)
         .collect();
-    if views.iter().any(|view| {
-        !graph
+    let view_positions = first_model_view_positions(
+        graph
             .model_roots()
-            .any(|(selection, _)| selection == view.model_selection())
-    }) {
-        return Err(EmitRefusal::SourceMapInvariant);
-    }
+            .map(|(selection, _)| selection.identity.as_str()),
+        views
+            .iter()
+            .map(|view| view.model_selection().identity.as_str()),
+    )?;
     let mut selected = Vec::new();
     for ((selection, _), location) in graph.model_roots().zip(graph.model_root_locations().iter()) {
-        let Some(view) = views
-            .iter()
-            .find(|view| view.model_selection() == selection)
-        else {
+        let Some(&position) = view_positions.get(selection.identity.as_str()) else {
             continue;
         };
+        let view = views[position];
         let region = regions(location).ok_or(EmitRefusal::SourceMapInvariant)?;
-        selected.push((selection.identity.as_str(), *view, source_region(&region)));
+        selected.push((selection.identity.as_str(), view, source_region(&region)));
     }
     let Some((_, _, first_region)) = selected.first() else {
         return Ok(Vec::new());
@@ -146,6 +146,97 @@ pub(super) fn append<'a>(
         correspondence_nodes.push((key, view));
     }
     Ok(correspondence_nodes)
+}
+
+/// Selection equality is the admitted package identity alone. Keep each
+/// identity's first view without changing the caller's root encounter order.
+#[implements("FR-400-AC-14")]
+fn first_model_view_positions<'a>(
+    roots: impl Iterator<Item = &'a str>,
+    views: impl Iterator<Item = &'a str>,
+) -> Result<BTreeMap<&'a str, usize>, EmitRefusal> {
+    let mut views = views.enumerate().peekable();
+    let mut positions = BTreeMap::new();
+    if views.peek().is_none() {
+        return Ok(positions);
+    }
+    let roots: BTreeSet<_> = roots.collect();
+    for (position, identity) in views {
+        if !roots.contains(identity) {
+            return Err(EmitRefusal::SourceMapInvariant);
+        }
+        positions.entry(identity).or_insert(position);
+    }
+    Ok(positions)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::{first_model_view_positions, EmitRefusal};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-400-AC-14")]
+    #[test]
+    fn indexed_selection_preserves_first_views_root_duplicates_and_unused_paths() {
+        struct Case {
+            roots: &'static [&'static str],
+            views: &'static [&'static str],
+            expected: Result<&'static [Option<usize>], fsl_foundation::Code>,
+        }
+        let refused = Err(EmitRefusal::SourceMapInvariant.code());
+        let cases = [
+            Case {
+                roots: &[],
+                views: &[],
+                expected: Ok(&[]),
+            },
+            Case {
+                roots: &["unused"],
+                views: &[],
+                expected: Ok(&[None]),
+            },
+            Case {
+                roots: &[],
+                views: &["missing"],
+                expected: refused,
+            },
+            Case {
+                roots: &["a", "b"],
+                views: &["b", "a"],
+                expected: Ok(&[Some(1), Some(0)]),
+            },
+            Case {
+                roots: &["b", "a", "b"],
+                views: &["a", "b", "a"],
+                expected: Ok(&[Some(1), Some(0), Some(1)]),
+            },
+            Case {
+                roots: &["a", "b", "unused"],
+                views: &["a", "a"],
+                expected: Ok(&[Some(0), None, None]),
+            },
+            Case {
+                roots: &["a"],
+                views: &["a", "missing", "a"],
+                expected: refused,
+            },
+        ];
+        for Case {
+            roots,
+            views,
+            expected,
+        } in cases
+        {
+            let actual = first_model_view_positions(roots.iter().copied(), views.iter().copied())
+                .map(|positions| {
+                    roots
+                        .iter()
+                        .map(|root| positions.get(root).copied())
+                        .collect::<Vec<_>>()
+                });
+            assert_eq!(actual.as_deref().map_err(|error| error.code()), expected);
+        }
+    }
 }
 
 fn source_region(region: &SourceRegion) -> CheckedSourceRegion {

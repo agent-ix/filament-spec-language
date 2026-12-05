@@ -17,6 +17,8 @@
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
+//! fsl-bench-probe package emit <count> --output-package <path> # byte verification only
+//! fsl-bench-probe package emit-phases <count> <expected-package> # emission-probe attribution
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! ```
 //!
@@ -46,7 +48,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> [--output-package <path> (emit byte verification only)] | package emit-phases <count> <expected-package> (emission-probe attribution only)"
     );
     ExitCode::from(2)
 }
@@ -281,7 +283,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
         PackageAxis::Emit => fsl_package::emit_package(
             checked_package,
             |location| checked_package.graph().region(location),
-            fsl_package::EmitLimits::new(1 << 32),
+            package::emit_limits(),
         )
         .is_ok(),
         PackageAxis::Read => fsl_package::read_evaluation_emission(
@@ -290,7 +292,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
             read_identity,
             &fixture.packages,
             read_limits,
-            fsl_package::EmitLimits::new(1 << 32),
+            package::emit_limits(),
             witness_supplier,
         )
         .is_ok(),
@@ -307,6 +309,53 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Retain the actual returned emission for byte comparison. Its API-return
+/// timing excludes result destruction and is not a performance sample.
+#[implements("NFR-141-AC-1")]
+fn probe_package_emission_artifact(count: usize, path: &std::path::Path) -> ExitCode {
+    let fixture = match package::fixture(count) {
+        Ok(fixture) => fixture,
+        Err(error) => {
+            eprintln!("package fixture refused: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let checked = fixture.checked.package();
+    let started = Instant::now();
+    let result = fsl_package::emit_package(
+        checked,
+        |location| checked.graph().region(location),
+        package::emit_limits(),
+    );
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
+    let peak_rss = rss();
+    let emission = match result {
+        Ok(emission) => emission,
+        Err(error) => {
+            eprintln!("package artifact emission refused: {error:?}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = write_package_artifact(path, &emission) {
+        eprintln!("write package artifact {}: {error}", path.display());
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "axis=package/emit-artifact M={count} wall_ms={elapsed_ms:.6} peak_rss_kib={peak_rss} measurement_basis=api-return-verification-only succeeded=true package_bytes_path={}",
+        path.display()
+    );
+    ExitCode::SUCCESS
+}
+
+#[implements("NFR-141-AC-1")]
+fn write_package_artifact(
+    path: &std::path::Path,
+    emission: &fsl_package::Emission,
+) -> std::io::Result<()> {
+    let mut file = std::fs::File::create_new(path)?;
+    std::io::Write::write_all(&mut file, emission.package().bytes())
 }
 
 fn probe_isolated_replay(count: usize) -> ExitCode {
@@ -825,8 +874,26 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("package") => match (arguments.get(1).map(String::as_str), size(arguments.get(2))) {
-            (Some("emit" | "read"), Some(count)) if count > 0 => {
-                probe_package(arguments[1].as_str(), count)
+            (Some("emit"), Some(count)) if count > 0 => {
+                match arguments.get(3).map(String::as_str) {
+                    None => probe_package("emit", count),
+                    Some("--output-package") if arguments.len() == 5 => {
+                        probe_package_emission_artifact(count, std::path::Path::new(&arguments[4]))
+                    }
+                    _ => usage(),
+                }
+            }
+            (Some("read"), Some(count)) if count > 0 => probe_package("read", count),
+            (Some("emit-phases"), Some(count)) if count > 0 && arguments.len() == 4 => {
+                #[cfg(feature = "emission-probe")]
+                {
+                    emission_attribution::run(count, std::path::Path::new(&arguments[3]))
+                }
+                #[cfg(not(feature = "emission-probe"))]
+                {
+                    eprintln!("enable emission-probe for separate emission attribution");
+                    ExitCode::from(2)
+                }
             }
             (Some("replay/request"), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
                 probe_package("replay/request", count)
@@ -932,5 +999,220 @@ fn main() -> ExitCode {
             None => usage(),
         },
         _ => usage(),
+    }
+}
+
+#[cfg(feature = "emission-probe")]
+mod emission_attribution {
+    use std::path::Path;
+    use std::process::ExitCode;
+    use std::time::Instant;
+
+    use fsl_package::test_support::{
+        DocumentNodeDiagnostics, EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts,
+        WriteIndexDiagnostics,
+    };
+    use ix_trace_rs::implements;
+
+    #[derive(Default)]
+    struct Observations {
+        active: Vec<(S4Phase, Instant)>,
+        completed: Vec<(S4Phase, u128)>,
+        unmatched_finishes: Vec<S4Phase>,
+        use_spend: Vec<(u64, u64)>,
+        index: Option<WriteIndexDiagnostics>,
+        document: Option<DocumentNodeDiagnostics>,
+        retained: Option<S4RetainedCounts>,
+    }
+
+    impl EmitProbe for Observations {
+        fn use_location_spend(&mut self, work: u64, storage: u64) {
+            self.use_spend.push((work, storage));
+        }
+
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
+            match event {
+                EmitProbeEvent::PhaseStarted(phase) => self.active.push((phase, Instant::now())),
+                EmitProbeEvent::PhaseFinished(phase) => {
+                    if let Some(index) = self.active.iter().rposition(|(held, _)| *held == phase) {
+                        let (_, started) = self.active.remove(index);
+                        self.completed.push((phase, started.elapsed().as_micros()));
+                    } else {
+                        self.unmatched_finishes.push(phase);
+                    }
+                }
+                EmitProbeEvent::WriteIndexDiagnostics(value) => self.index = Some(value),
+                EmitProbeEvent::DocumentNodeDiagnostics(value) => self.document = Some(value),
+                EmitProbeEvent::RetainedCounts(value) => self.retained = Some(value),
+                EmitProbeEvent::NodeIdSlotVisited
+                | EmitProbeEvent::ReadIndexWork(_)
+                | EmitProbeEvent::TypedGraph(_, _)
+                | EmitProbeEvent::OperandNodeBuffer(_) => {}
+            }
+        }
+    }
+
+    #[implements("NFR-141-AC-1")]
+    fn phase_parent(phase: S4Phase) -> Option<S4Phase> {
+        match phase {
+            S4Phase::PreLockSelection
+            | S4Phase::PreLockWireNodes
+            | S4Phase::PreLockTimedAssembly
+            | S4Phase::PreLockModelRows
+            | S4Phase::PreLockClaimsProfiles => Some(S4Phase::PreLockGraphTemporal),
+            S4Phase::PreLockTimedRekey => Some(S4Phase::PreLockTimedAssembly),
+            S4Phase::ProducerIdentityMap
+            | S4Phase::ProducerTemporalRows
+            | S4Phase::ProducerClaimNames
+            | S4Phase::ProducerEqualityRows
+            | S4Phase::ProducerCheckedTermData => Some(S4Phase::ProducerTemporalClaimTerm),
+            S4Phase::RetainedSummary
+            | S4Phase::RetainedDisposition
+            | S4Phase::RetainedEmissionAssembly
+            | S4Phase::RetainedIdentitySelection => Some(S4Phase::RetainedPostEncode),
+            S4Phase::PreLockGraphTemporal
+            | S4Phase::Lock
+            | S4Phase::Inspection
+            | S4Phase::Index
+            | S4Phase::ProducerTemporalClaimTerm
+            | S4Phase::SourceRequirementOperand
+            | S4Phase::FinalEncode
+            | S4Phase::RetainedPostEncode => None,
+        }
+    }
+
+    /// Observe the existing shared emitter route, keeping its extra wrapper
+    /// and observer overhead separate from ordinary performance samples.
+    #[implements("NFR-141-AC-1")]
+    pub(super) fn run(count: usize, expected_path: &Path) -> ExitCode {
+        let expected = match std::fs::read(expected_path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("read expected package {}: {error}", expected_path.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let fixture = match fsl_bench::package::fixture(count) {
+            Ok(fixture) => fixture,
+            Err(error) => {
+                eprintln!("package fixture refused: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let package = fixture.checked.package();
+        if !package.graph().protocol_order().is_empty() {
+            eprintln!("emission attribution requires the fixture to contain no protocols");
+            return ExitCode::FAILURE;
+        }
+        let mut observations = Observations::default();
+        let started = Instant::now();
+        let result = fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe(
+            package,
+            &[],
+            &filament_exact::Cancel::new(),
+            fsl_bench::package::emit_limits(),
+            &mut observations,
+        );
+        let api_return_us = started.elapsed().as_micros();
+        let returned = match result {
+            Ok(returned) => returned,
+            Err(error) => {
+                eprintln!("observed package emission refused: {error:?}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let Some(emission) = returned.emission() else {
+            eprintln!("the no-protocol fixture must return its package emission");
+            return ExitCode::FAILURE;
+        };
+        if !returned.results().is_empty() || emission.package().bytes() != expected {
+            eprintln!("observed emission differs from the saved ordinary-baseline package");
+            return ExitCode::FAILURE;
+        }
+        let drop_started = Instant::now();
+        drop(returned);
+        let result_drop_us = drop_started.elapsed().as_micros();
+        println!(
+            "axis=package/emit-phases M={count} measurement_basis=instrumented-attribution-only api_return_us={api_return_us} result_drop_us={result_drop_us} bytes_match=true no_protocols=true"
+        );
+        for (phase, elapsed_us) in &observations.completed {
+            let parent = phase_parent(*phase);
+            println!("emission_phase M={count} phase={phase:?} elapsed_us={elapsed_us} timing=inclusive parent={parent:?}");
+        }
+        for phase in &observations.unmatched_finishes {
+            println!("emission_phase M={count} phase={phase:?} unmatched_finish=true");
+        }
+        for (phase, _) in &observations.active {
+            println!("emission_phase M={count} phase={phase:?} unmatched_start=true");
+        }
+        for (index, (work, storage)) in observations.use_spend.iter().enumerate() {
+            println!("emission_use_checkpoint M={count} checkpoint={index} work={work} storage={storage}");
+        }
+        println!(
+            "emission_counts M={count} index={:?} document={:?} retained={:?}",
+            observations.index, observations.document, observations.retained
+        );
+        ExitCode::SUCCESS
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{phase_parent, EmitProbe, EmitProbeEvent, Observations, S4Phase};
+        use ix_trace_rs::trace;
+
+        #[trace("NFR-141-AC-1")]
+        #[test]
+        fn phase_observer_preserves_unmatched_events_without_a_duration() {
+            let mut observer = Observations::default();
+            assert!(!observer.repeated_operand_rewrite());
+            assert!(!observer.repeated_read_index_rewrite());
+            assert!(!observer.repeated_compile_index_rewrites());
+            observer.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
+            observer.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockSelection));
+            observer.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockSelection));
+            observer.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
+            observer.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedDisposition));
+            observer.use_location_spend(3, 5);
+            assert!(observer.active.is_empty());
+            assert_eq!(observer.completed.len(), 2);
+            assert_eq!(observer.completed[0].0, S4Phase::PreLockSelection);
+            assert_eq!(observer.completed[1].0, S4Phase::PreLockGraphTemporal);
+            assert_eq!(
+                phase_parent(S4Phase::PreLockSelection),
+                Some(S4Phase::PreLockGraphTemporal)
+            );
+            assert_eq!(
+                phase_parent(S4Phase::PreLockTimedRekey),
+                Some(S4Phase::PreLockTimedAssembly)
+            );
+            assert_eq!(
+                phase_parent(S4Phase::RetainedDisposition),
+                Some(S4Phase::RetainedPostEncode)
+            );
+            assert_eq!(phase_parent(S4Phase::PreLockGraphTemporal), None);
+            assert_eq!(observer.unmatched_finishes, [S4Phase::RetainedDisposition]);
+            assert_eq!(observer.use_spend, [(3, 5)]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod package_artifact_tests {
+    use super::{probe_package_emission_artifact, write_package_artifact, ExitCode};
+    use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-1")]
+    #[test]
+    fn artifact_probe_writes_exact_package_bytes_without_overwriting() {
+        let directory = tempfile::tempdir().expect("an isolated artifact directory");
+        let path = directory.path().join("package.json");
+        assert_eq!(probe_package_emission_artifact(1, &path), ExitCode::SUCCESS);
+        let expected = fsl_bench::package::fixture(1).expect("the same checked fixture");
+        let actual = std::fs::read(&path).expect("the returned package was written");
+        assert_eq!(actual, expected.emission.package().bytes());
+        let refused = write_package_artifact(&path, &expected.emission)
+            .expect_err("an existing baseline artifact must be preserved");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), actual);
     }
 }

@@ -90,7 +90,8 @@ pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
     CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
     CheckedOperationPopulation, FrameBinding, FrameNodes, MalformedEntry, ObjectBinding,
-    OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
+    OperationContractReferenceResolver, OperationKey, PopulationBinding, RustField, RustParameter,
+    RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
