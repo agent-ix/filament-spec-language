@@ -7,7 +7,7 @@ use super::*;
 use filament_eval::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     execute, CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection,
@@ -159,14 +159,15 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     assert!(prepared.unsupported().is_empty());
     for root in [1, 3] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
-        let evaluated =
-            prepared.evaluate(&name("ParentOrder"), &input, &accounting(), &Cancel::new());
+        let mut meter = Meter::new(accounting());
+        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut meter, &Cancel::new());
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);
+    let mut meter = Meter::new(accounting());
     let mismatch = prepared
-        .evaluate(&name("ParentOrder"), &other, &accounting(), &Cancel::new())
+        .evaluate(&name("ParentOrder"), &other, &mut meter, &Cancel::new())
         .expect_err("observations admitted for another clause");
     assert!(
         matches!(
@@ -202,9 +203,10 @@ fn a_cancelled_handle_stops_evaluate() {
         .expect("prepares");
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let mut meter = Meter::new(accounting());
     assert_eq!(
         prepared
-            .evaluate(&name("ParentOrder"), &input, &accounting(), &cancel)
+            .evaluate(&name("ParentOrder"), &input, &mut meter, &cancel)
             .expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)
     );
@@ -272,6 +274,7 @@ impl PreparedEntries for RefusesPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
+        _meter: &mut Meter,
         _run: &mut SuppliedRun,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
@@ -282,7 +285,7 @@ impl PreparedEntries for RefusesPrepared {
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
-        _accounting: &ScalarLimits,
+        _meter: &mut Meter,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
         let entry = self
@@ -299,6 +302,7 @@ impl PreparedEntries for RefusesPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
+        _meter: &mut Meter,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
         unreachable!("only clauses are selected")

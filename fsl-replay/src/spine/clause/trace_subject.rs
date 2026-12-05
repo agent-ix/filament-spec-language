@@ -1527,6 +1527,7 @@ mod tests {
     use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::intake::ModelPackageInput;
+    use ix_trace_rs::trace;
 
     #[derive(Debug)]
     struct FieldCause;
