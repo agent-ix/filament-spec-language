@@ -318,7 +318,8 @@ mod tests {
     use fsl_eval::simulation::TransitionSystem;
     use fsl_package::EmitLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{package_input, PackageInput};
+    use fsl_model_intake::package_input;
+    use fsl_semantics::model::intake::ModelPackageInput;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
     use ix_trace_rs::trace;
     use serde_json::{json, Value as Json};
@@ -352,7 +353,7 @@ mod tests {
     /// One system's inputs: the domain packages, the snapshot listing the
     /// given objects and the population the objects live in.
     struct Inputs {
-        packages: PackageInput,
+        packages: ModelPackageInput,
         provisions: DocumentProvision,
         selected: DocumentRef,
         population: filament_checked::key::DeclarationKey,

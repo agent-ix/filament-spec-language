@@ -449,6 +449,7 @@ mod tests {
             lower_open: false,
             upper: Some(q(high)),
             upper_open,
+            source: None,
         })
     }
     fn piece(low: Rational, high: Rational, point: bool, value: HybridTri) -> Cell {

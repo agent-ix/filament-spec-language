@@ -7,7 +7,7 @@ use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     Cancel, CancelCause, ChargePoint, Integer, LimitKind, Meter, Outcome, ScalarLimits, Value,
 };
-use fsl_semantics::model::{intake::PackageInput, object_environment::ObjectEnvironment};
+use fsl_semantics::model::{intake::ModelPackageInput, object_environment::ObjectEnvironment};
 use ix_trace_rs::trace;
 
 fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
@@ -32,7 +32,7 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
     )
     .expect("native finite-body source parses")
     .into_value();
-    let packages = PackageInput::new();
+    let packages = ModelPackageInput::new();
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("the record domain needs no model system")
         .into_value();
