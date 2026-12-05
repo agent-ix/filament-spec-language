@@ -2049,11 +2049,63 @@ fn refinement(failure: &RefinementFailure) -> Result<Json, CounterexampleWireErr
     })
 }
 
+/// The members of a FR-364 document that are derived, not copied from the
+/// counterexample's fields. The producer derives them from its own
+/// counterexample ([`Derived::of_producer`]); the checker derives them from
+/// its own subject and passes them to the field writers
+/// [`write_temporal`] and [`write_protocol_temporal`].
+#[derive(Clone, Debug)]
+pub(crate) struct Derived<'a> {
+    /// The state a terminal-stutter step repeats.
+    pub(crate) terminal_state: Option<&'a fsl_eval::simulation::StateKey>,
+    /// The document's `trace_position`.
+    pub(crate) trace_position: Option<u64>,
+    /// The written `where.position` of an undefined evaluation, past any
+    /// closure stutters the document drops.
+    pub(crate) undefined_position: Option<u64>,
+}
+
+impl<'a> Derived<'a> {
+    /// The producer's derivation from its own counterexample.
+    pub(crate) fn of_producer<T: Spelling>(
+        counterexample: &'a TemporalCounterexample<T>,
+        terminal_state: Option<&'a fsl_eval::simulation::StateKey>,
+    ) -> Self {
+        Self {
+            terminal_state: terminal_state
+                .or_else(|| counterexample.prefix.last().map(|last| &last.post_state)),
+            trace_position: counterexample.trace_position(),
+            undefined_position: match &counterexample.kind {
+                CounterexampleKind::UndefinedEvaluation(evaluation) => {
+                    Some(counterexample.written_position(evaluation.site.position))
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
 fn temporal<T: Spelling>(
     counterexample: &TemporalCounterexample<T>,
     over: Option<&ObjectReference>,
     claim: Option<&OccurrenceKey>,
     terminal_state: Option<&fsl_eval::simulation::StateKey>,
+) -> Result<Json, CounterexampleWireError> {
+    write_temporal(
+        counterexample,
+        over,
+        claim,
+        &Derived::of_producer(counterexample, terminal_state),
+    )
+}
+
+/// The field writer of a FR-364 model-arm document: each member is copied
+/// from `counterexample`, except the `derived` ones, which the caller supplies.
+pub(crate) fn write_temporal<T: Spelling>(
+    counterexample: &TemporalCounterexample<T>,
+    over: Option<&ObjectReference>,
+    claim: Option<&OccurrenceKey>,
+    derived: &Derived<'_>,
 ) -> Result<Json, CounterexampleWireError> {
     let mut race_member = None;
     let mut loop_proof_member = None;
@@ -2102,8 +2154,8 @@ fn temporal<T: Spelling>(
         .as_ref()
         .is_some_and(|lasso| lasso.terminal_stutter)
     {
-        let terminal = terminal_state
-            .or_else(|| counterexample.prefix.last().map(|last| &last.post_state))
+        let terminal = derived
+            .terminal_state
             .ok_or(CounterexampleWireError::Unspelled(
                 "initial terminal stutter",
             ))?;
@@ -2163,8 +2215,8 @@ fn temporal<T: Spelling>(
     ) {
         // A mixed engine lasso is written without its closure stutters, so
         // its positions are re-indexed past each dropped one.
-        if let Some(position) = kind["where"]["position"].as_u64() {
-            kind["where"]["position"] = json!(counterexample.written_position(position));
+        if let Some(position) = derived.undefined_position {
+            kind["where"]["position"] = json!(position);
         }
     }
     let mut written = json!({
@@ -2176,7 +2228,7 @@ fn temporal<T: Spelling>(
         "over_binding": over_binding,
         "fairness": fairness,
         "interval": Json::Null,
-        "trace_position": counterexample.trace_position(),
+        "trace_position": derived.trace_position,
     });
     if let Some(delay) = &counterexample.final_delay {
         written["final_delay"] = rational(delay);
@@ -2779,7 +2831,24 @@ pub fn protocol_temporal_wire(
     subject: &ProtocolWire,
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    let mut written = temporal(counterexample, Some(&subject.over), claim, None)?;
+    write_protocol_temporal(
+        counterexample,
+        subject,
+        claim,
+        &Derived::of_producer(counterexample, None),
+    )
+}
+
+/// The field writer of a FR-433 protocol document: each member is copied from
+/// `counterexample` and `subject`, except the `derived` ones, which the
+/// caller supplies.
+pub(crate) fn write_protocol_temporal(
+    counterexample: &TemporalCounterexample<ProtocolTransition>,
+    subject: &ProtocolWire,
+    claim: Option<&OccurrenceKey>,
+    derived: &Derived<'_>,
+) -> Result<Json, CounterexampleWireError> {
+    let mut written = write_temporal(counterexample, Some(&subject.over), claim, derived)?;
     let roles: serde_json::Map<String, Json> = subject
         .roles
         .iter()

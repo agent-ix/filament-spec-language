@@ -13,7 +13,7 @@
 
 use super::*;
 use crate::limits::CallerLimits;
-use crate::model_check::counterexample::ModelStep;
+use crate::model_check::counterexample::{ModelStep, StepSite};
 use crate::{ModelCounterexampleWire, ProtocolCounterexampleWire, ProtocolWire};
 use filament_exact::ObjectReference;
 use serde_json::Value as Json;
@@ -265,7 +265,8 @@ pub fn replay_model_wire(
             }
         }
         let written =
-            crate::temporal_wire(&payload, over.as_ref(), Some(item)).map_err(|_| native("/"))?;
+            crate::outcome::write_temporal(&payload, over.as_ref(), Some(item), &derive(&payload))
+                .map_err(|_| native("/"))?;
         if &written != wire.document() {
             return Err(native(first_difference(wire.document(), &written)));
         }
@@ -383,15 +384,15 @@ impl WireRun<'_> {
                 clause.evaluator_view().fairness(),
                 clause.evaluator_view().protocol_fairness(),
             )
-                .map_err(|error| match error {
-                    ProtocolFairnessError::UnknownOperation { name } => {
-                        refused(ModelTraceRefusal::UnknownFairnessOperation { name })
-                    }
-                    ProtocolFairnessError::UnknownProtocolTarget { .. } => {
-                        fault("s3-protocol-fairness-target-remains-resolved")
-                    }
-                    ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
-                })?,
+            .map_err(|error| match error {
+                ProtocolFairnessError::UnknownOperation { name } => {
+                    refused(ModelTraceRefusal::UnknownFairnessOperation { name })
+                }
+                ProtocolFairnessError::UnknownProtocolTarget { .. } => {
+                    fault("s3-protocol-fairness-target-remains-resolved")
+                }
+                ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
+            })?,
             None => Vec::new(),
         };
         let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
@@ -443,8 +444,13 @@ impl WireRun<'_> {
                 .collect(),
             max_live_instances: wire.subject().max_live_instances,
         };
-        let written = crate::protocol_temporal_wire(&payload, &subject, Some(self.item))
-            .map_err(|_| native("/"))?;
+        let written = crate::outcome::write_protocol_temporal(
+            &payload,
+            &subject,
+            Some(self.item),
+            &derive(&payload),
+        )
+        .map_err(|_| native("/"))?;
         if &written != wire.document() {
             return Err(native(first_difference(wire.document(), &written)));
         }
@@ -560,4 +566,73 @@ pub fn replay_protocol_wire(
         )?,
     };
     Ok(settlement)
+}
+
+/// The checker's own derivation of the members a FR-364 document does not
+/// copy from its counterexample, from the payload it established over its own
+/// subject: `trace_position`, the written position of an undefined evaluation
+/// past the closure stutters the document drops, and the state a
+/// terminal-stutter step repeats. The writers only place these in the
+/// document. A native-wire subject is a model or a protocol, whose formula
+/// lasso is decided at its origin (position 0).
+fn derive<T: fsl_eval::simulation::SubjectTransition>(
+    payload: &TemporalCounterexample<T>,
+) -> crate::outcome::Derived<'_> {
+    let prefix = u64::try_from(payload.prefix.len()).ok();
+    crate::outcome::Derived {
+        terminal_state: payload.prefix.last().map(|last| &last.post_state),
+        trace_position: match (&payload.kind, payload.lasso.as_ref()) {
+            (CounterexampleKind::Deadlock | CounterexampleKind::TimeLock, _) => None,
+            (CounterexampleKind::Formula, Some(_)) => Some(0),
+            _ => prefix,
+        },
+        undefined_position: match &payload.kind {
+            CounterexampleKind::UndefinedEvaluation(found) => {
+                Some(written_position(payload, found.site.position))
+            }
+            _ => None,
+        },
+    }
+}
+
+/// The position of the lasso written without its closure stutters that the
+/// engine's product `position` names: each dropped closure step that precedes
+/// the position is one position fewer; the sole closure loop is written, so
+/// it drops nothing.
+fn written_position<T: fsl_eval::simulation::SubjectTransition>(
+    payload: &TemporalCounterexample<T>,
+    position: u64,
+) -> u64 {
+    let sole_loop = matches!(
+        (payload.closure_stutters.as_slice(), payload.lasso.as_ref()),
+        ([only], Some(lasso))
+            if only.site == StepSite::Loop(0)
+                && !lasso.terminal_stutter
+                && lasso.entry == payload.prefix.len()
+    );
+    if sole_loop {
+        return position;
+    }
+    let in_prefix = payload
+        .closure_stutters
+        .iter()
+        .filter(|step| matches!(step.site, StepSite::Prefix(_)))
+        .count();
+    let loop_start = payload
+        .lasso
+        .as_ref()
+        .map_or(0, |lasso| lasso.entry)
+        .saturating_add(in_prefix);
+    let dropped = payload
+        .closure_stutters
+        .iter()
+        .filter(|step| {
+            let product_step = match step.site {
+                StepSite::Prefix(index) => index,
+                StepSite::Loop(index) => loop_start.saturating_add(index),
+            };
+            u64::try_from(product_step).is_ok_and(|step| step < position)
+        })
+        .count();
+    position.saturating_sub(u64::try_from(dropped).unwrap_or(u64::MAX))
 }

@@ -227,3 +227,38 @@ fn atom_at<'a>(
     }
     None
 }
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::hybrid_replay::deep::{on_small_stack, DEPTH};
+
+    /// TC-902: the atoms of a 100,000-deep claim formula are collected in
+    /// order, and the last is found by its position, on a 512 KiB stack, by
+    /// the checker's own copy.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn atoms_of_a_deep_claim_formula_are_found_on_a_small_stack_by_the_checker() {
+        on_small_stack(|| {
+            let atom = |truth| HybridFormula::Holds(HybridTerm::Boolean(truth));
+            let mut formula = atom(true);
+            for _ in 0..DEPTH {
+                formula = HybridFormula::Logic(
+                    fsl_semantics::check::LogicOp::And,
+                    Box::new(formula),
+                    Box::new(atom(false)),
+                );
+            }
+            let mut atoms = Vec::new();
+            collect_atoms(&formula, &mut atoms);
+            assert_eq!(atoms.len(), DEPTH + 1);
+            assert!(matches!(atoms[0], HybridTerm::Boolean(true)));
+            assert!(matches!(
+                atom_at(&formula, DEPTH, &mut 0),
+                Some(HybridTerm::Boolean(false))
+            ));
+        });
+    }
+}

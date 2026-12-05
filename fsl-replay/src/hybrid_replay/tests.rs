@@ -1076,7 +1076,9 @@ mod settlement {
             .remove("t");
         assert_eq!(
             read(&cause_json(missing_variable)),
-            Err(malformed("/cause/trace/start/enclosure"))
+            Err(PluginResultRefusal::MissingMember {
+                pointer: "/cause/trace/start/enclosure/t".to_owned()
+            })
         );
         let mut inverted = trace_json();
         inverted["start"]["time"] = json!({"lower": rational_json(3), "upper": rational_json(2)});

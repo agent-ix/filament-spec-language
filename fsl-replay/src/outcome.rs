@@ -25,7 +25,10 @@
 
 pub mod accounting;
 mod counterexample;
-pub(crate) use counterexample::{binding_wire, model_clause_wire, ProtocolWireKind};
+pub(crate) use counterexample::{
+    binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
+    ProtocolWireKind,
+};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,

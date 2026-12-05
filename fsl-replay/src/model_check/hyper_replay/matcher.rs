@@ -172,10 +172,13 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                     )))
                 }
             };
-            match verdict(
-                &evaluation.outcome,
-                predicate.map(|predicate| predicate.condition().0.root().location()),
-            ) {
+            // A source conjunct is located by its checked condition; a package
+            // conjunct has none, so it is located where the evaluation stopped.
+            let location = match predicate {
+                Some(predicate) => Some(predicate.condition().0.root().location()),
+                None => evaluation.location.as_ref(),
+            };
+            match verdict(&evaluation.outcome, location) {
                 Verdict::True => {}
                 Verdict::False => return Ok(MatchReading::Fails),
                 Verdict::Undecided(outcome) => {
@@ -447,5 +450,39 @@ mod tests {
             expected
         );
         assert!(meter.consumed(LimitKind::WorkUnits) > 0);
+        // Differing operation labels must fail the equality on both routes,
+        // so a package evaluator that holds whatever it is given is caught.
+        let operation = |text: &str| {
+            filament_semantic_value::model_transition::ModelTransition::new(
+                text.to_owned(),
+                None,
+                Vec::new(),
+                filament_canonical::Limits::new(1 << 16),
+            )
+            .expect("a canonical operation identity")
+        };
+        let (inc, dec) = (operation("\"inc\""), operation("\"dec\""));
+        for (first, second, reading) in [
+            (&inc, &dec, MatchReading::Fails),
+            (&inc, &inc, MatchReading::Holds),
+        ] {
+            let labels = [StepLabel::Operation(first), StepLabel::Operation(second)];
+            let mut source_meter =
+                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+            let mut package_meter =
+                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+            assert_eq!(
+                source_reader
+                    .universal(&[], &labels, &mut source_meter)
+                    .expect("the source conjunct completes"),
+                reading
+            );
+            assert_eq!(
+                reader
+                    .universal(&[], &labels, &mut package_meter)
+                    .expect("the package conjunct completes"),
+                reading
+            );
+        }
     }
 }

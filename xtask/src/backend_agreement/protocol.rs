@@ -220,6 +220,10 @@ pub(super) fn recheck_protocol(
         snapshots: item.documents,
         limits,
     };
+    // A consuming-use failure of the replay arrives as
+    // `ReplayRefusal::ConsumingUse` and is recorded by `from_refusal` under
+    // the failure's own catalog code and cause, not as the former
+    // `consuming-use-source-projection` refusal.
     let replayed = replay_protocol_wire(&source, &trace_subject, &wire, key);
     match replayed {
         Ok(result) => match result.settlement {
