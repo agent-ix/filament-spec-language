@@ -1612,15 +1612,13 @@ impl<'a> Graph<'a> {
                 if edge.probability.is_zero() {
                     continue;
                 }
-                if groups.last().is_some_and(|group| {
+                if let Some(group) = groups.iter_mut().find(|group| {
                     group.edges.first().is_some_and(|first| {
                         product.kind == ProductKind::Dtmc
                             || same_action(&first.choice, &edge.choice)
                     })
                 }) {
-                    if let Some(group) = groups.last_mut() {
-                        group.edges.push(edge);
-                    }
+                    group.edges.push(edge);
                 } else {
                     groups.push(Choice { edges: vec![edge] });
                 }
