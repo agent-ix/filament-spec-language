@@ -2177,6 +2177,41 @@ fn admitted_simulation(item: &ItemSelection) -> bool {
         && item.assessment.is_none()
 }
 
+#[cfg(test)]
+mod admitted_simulation_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FR-940-AC-65")]
+    #[test]
+    fn the_simulation_gate_excludes_own_temporal_and_unrouted_options() {
+        let admitted: ItemSelection = serde_json::from_value(json!({
+            "kind": "simulation",
+            "simulation": {"mode": "enumerate"}
+        }))
+        .expect("a claimless simulation item");
+        assert!(admitted_simulation(&admitted));
+
+        let own_temporal: ItemSelection = serde_json::from_value(json!({
+            "kind": "simulation",
+            "temporal": {},
+            "simulation": {"mode": "enumerate"}
+        }))
+        .expect("a simulation item with an own temporal member");
+        assert!(own_temporal.temporal.is_some());
+        assert!(!admitted_simulation(&own_temporal));
+
+        let unrouted_option: ItemSelection = serde_json::from_value(json!({
+            "kind": "simulation",
+            "options": {"unrouted": "value"},
+            "simulation": {"mode": "enumerate"}
+        }))
+        .expect("a simulation item with an option and no backend");
+        assert!(!admitted_simulation(&unrouted_option));
+    }
+}
+
 /// Whether `items` select only state-graph claims over a timed model of
 /// `package` and name nothing the admitted package route reads differently:
 /// the timed family whose admitted facts (time sources, clocks, resets,
