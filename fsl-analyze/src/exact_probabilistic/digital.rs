@@ -4093,7 +4093,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// from `residual::successor`. `reached` takes the residual, and its model
     /// clocks are packed with the obligation clocks: each fraction moved to
     /// its rank among them, so that grid and key agree on every class.
-    #[implements("FR-204-AC-21", "FR-196-AC-19", "FR-922-AC-10")]
+    #[implements("FR-204-AC-21", "FR-196-AC-19")]
     fn residual_after(
         &self,
         source: &Residual<()>,
@@ -4128,7 +4128,6 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The whole base units of a drawn delay of `elapsed` grid ticks. A drawn
     /// delay is a whole number of base units, so it keeps every fraction class
     /// and every tie among the clocks.
-    #[implements("FR-922-AC-10")]
     fn drawn_units(&self, elapsed: u64) -> Step<u64> {
         if elapsed % self.subdivisions != 0 {
             return Err(fault("a-drawn-window-delay-is-whole-base-units").into());
