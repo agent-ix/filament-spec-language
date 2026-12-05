@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::{
     CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget, CheckedNodeId,
     CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm, NativeJoinBudget,
-    NativeJoinLocus, SelectedExactIdentity, TemporalForm,
+    NativeJoinLocus, ProtocolForm, SelectedExactIdentity, TemporalForm,
 };
 use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
