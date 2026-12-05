@@ -578,26 +578,42 @@ fn fields_admitted<'a, 'b, const N: usize>(
     let mut plain = false;
     for key in graph_keys {
         poll(cancel)?;
+        // The parse of one key is working storage freed before the next key;
+        // only the identity fields kept in `identities` stay reserved.
+        let mark = admission.storage_mark();
         let Some(fields) = key_fields(key, positions, kind, limits, &mut admission)? else {
+            admission.release_to(mark);
             plain = true;
             continue;
         };
         let Err(index) = fields_index(&identities, &fields, &mut admission)? else {
+            admission.release_to(mark);
             continue;
         };
+        let kept = fields.iter().map(Vec::capacity).sum::<usize>();
+        admission.release_to(mark.retaining(kept));
         if identities.len() == identities.capacity() {
-            let requested = identities
-                .len()
-                .checked_add(1)
-                .and_then(|length| length.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
+            // Grow geometrically and reserve only the added capacity, so the
+            // reserved total equals the held capacity rather than its sum
+            // over every regrowth.
+            let capacity = identities.capacity();
+            let grown = capacity
+                .max(4)
+                .checked_mul(2)
+                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            let requested = grown
+                .checked_sub(capacity)
+                .and_then(|added| added.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
             Reservation::reserve(&mut admission, requested)
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            identities.try_reserve_exact(1).map_err(|_| {
-                ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                )
-            })?;
+            identities
+                .try_reserve_exact(grown - identities.len())
+                .map_err(|_| {
+                    ProbabilityDocumentError::KeyEncoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    )
+                })?;
         }
         let moved = identities
             .len()
@@ -612,6 +628,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
     }
     for key in keys {
         poll(cancel)?;
+        let mark = admission.storage_mark();
         match key_fields(key, positions, kind, limits, &mut admission)? {
             Some(fields) => {
                 if fields_index(&identities, &fields, &mut admission)?.is_err() {
@@ -621,6 +638,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
             None if !plain => return Ok(false),
             None => {}
         }
+        admission.release_to(mark);
     }
     Ok(true)
 }
@@ -675,6 +693,104 @@ mod formula_admission_tests {
     use super::*;
     use filament_exact::{CancelCause, Charge, ChargePoint, Incomplete, LimitKind, Meter};
     use ix_trace_rs::trace;
+
+    fn monitor_key(index: usize) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(
+            format!("[0,1,2,3,4,[\"formula\",\"m{index:06}\"],6,7]").into_bytes(),
+        )
+    }
+
+    fn monitor_field(index: usize) -> usize {
+        format!("[\"formula\",\"m{index:06}\"]").len()
+    }
+
+    /// Storage reserved after admitting `count` distinct formula keys.
+    fn admitted_storage(
+        count: usize,
+        storage_bytes: u64,
+    ) -> Result<u64, ProbabilityDocumentError> {
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.storage_bytes = storage_bytes;
+        let keys = (0..count).map(monitor_key).collect::<Vec<_>>();
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits.accounting);
+        let mut storage = 0;
+        let admitted = fields_admitted(
+            keys.iter(),
+            std::iter::empty(),
+            [5],
+            KeyField::Formula,
+            limits,
+            &cancel,
+            &mut meter,
+            &mut storage,
+        )?;
+        assert!(admitted);
+        Ok(storage)
+    }
+
+    #[trace("FR-196-AC-9")]
+    #[test]
+    fn distinct_formula_keys_keep_only_their_identity_fields_reserved() {
+        let size = std::mem::size_of::<[Vec<u8>; 1]>();
+        for count in [64, 256, 1024] {
+            let storage = admitted_storage(count, 1 << 40).unwrap();
+            let fields = (0..count).map(monitor_field).sum::<usize>() as u64;
+            // The identity fields and the vector holding them, at most doubled
+            // by geometric growth: linear in the key count, never the parse of
+            // every key nor the sum of every regrowth.
+            let vector = (2 * count.max(4) * size) as u64;
+            assert!(storage >= fields, "{count} keys: {storage} < {fields}");
+            assert!(
+                storage <= 2 * fields + vector,
+                "{count} keys: {storage} exceeds {} retained bytes",
+                2 * fields + vector
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn the_storage_bound_still_refuses_one_byte_under_one_key_parse_peak() {
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        let key = monitor_key(0);
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits.accounting);
+        let mut storage = 0;
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 40, &cancel);
+            key_fields(&key, [5], KeyField::Formula, limits, &mut admission)
+                .unwrap()
+                .expect("a formula key");
+        }
+        let peak = storage;
+        assert!(peak > 0);
+        limits.storage_bytes = peak - 1;
+        let mut meter = Meter::new(limits.accounting);
+        let mut storage = 0;
+        let refused = fields_admitted(
+            [key.clone()].iter(),
+            std::iter::empty(),
+            [5],
+            KeyField::Formula,
+            limits,
+            &cancel,
+            &mut meter,
+            &mut storage,
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert!(admitted_storage(1, peak + 1024).is_ok());
+    }
 
     #[trace("FR-196-AC-9")]
     #[test]
