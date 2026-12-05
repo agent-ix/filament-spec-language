@@ -165,7 +165,9 @@ fn positive_vector(report: &Value) -> &Value {
 /// is an oracle value byte-compared with the owner's package (its derivation
 /// read owner-dumped doc-held nodes, see the fixture's r15-provenance). The
 /// four budget counters are owner-observed regression pins, not independently
-/// derived; residuals are +96 B read storage and -11/-12 work (QSL-4221).
+/// derived (QSL-4221). The package and the work and read-storage pins carry the
+/// authored temporal interval retention of FR-322-AC-662 (QSL-4284); the
+/// residuals recorded in the fixture README are for the R6 package.
 #[test]
 #[trace("FR-1060-AC-1")]
 fn independent_original_positive_corpus_matches_whole_expected_value() {
