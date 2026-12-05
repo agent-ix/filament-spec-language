@@ -10,7 +10,9 @@
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 
+use filament_canonical::{AuthorityIdentity, ObjectIdentity};
 use ix_trace_rs::implements;
+use serde::ser::SerializeStruct;
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
@@ -19,11 +21,21 @@ use serde_json::Value;
 /// The closed wire object is `{authority, kind, identity}`. Its kind is always
 /// `workflow-instance`; its identity is a nonempty array of bytes, including
 /// bytes that are not UTF-8. No component is generated or normalized.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WorkflowInstanceKey {
-    authority: String,
+    authority: AuthorityIdentity,
     kind: WorkflowInstanceKind,
-    identity: Vec<u8>,
+    identity: ObjectIdentity,
+}
+
+impl Serialize for WorkflowInstanceKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut key = serializer.serialize_struct("WorkflowInstanceKey", 3)?;
+        key.serialize_field("authority", self.authority())?;
+        key.serialize_field("kind", &self.kind)?;
+        key.serialize_field("identity", self.identity())?;
+        key.end()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -190,18 +202,13 @@ fn required(value: Option<&Value>, member: Member) -> Result<&Value, WorkflowKey
     value.ok_or_else(|| error(WorkflowKeyCode::MissingMember, member.pointer()))
 }
 
-fn check_authority(authority: &str) -> Result<(), WorkflowKeyReadError> {
-    if authority.is_empty() {
-        return Err(error(WorkflowKeyCode::EmptyAuthority, "/authority"));
-    }
-    Ok(())
+fn admit_authority(authority: String) -> Result<AuthorityIdentity, WorkflowKeyReadError> {
+    AuthorityIdentity::new(authority)
+        .map_err(|_| error(WorkflowKeyCode::EmptyAuthority, "/authority"))
 }
 
-fn check_identity(identity: &[u8]) -> Result<(), WorkflowKeyReadError> {
-    if identity.is_empty() {
-        return Err(error(WorkflowKeyCode::EmptyIdentity, "/identity"));
-    }
-    Ok(())
+fn admit_identity(identity: Vec<u8>) -> Result<ObjectIdentity, WorkflowKeyReadError> {
+    ObjectIdentity::new(identity).map_err(|_| error(WorkflowKeyCode::EmptyIdentity, "/identity"))
 }
 
 fn read_fields(
@@ -212,8 +219,8 @@ fn read_fields(
     let authority = required(authority, Member::Authority)?
         .as_str()
         .ok_or_else(|| error(WorkflowKeyCode::WrongValueKind, "/authority"))?;
-    check_authority(authority)?;
-    WorkflowInstanceKind::read(required(kind, Member::Kind)?)?;
+    let authority = admit_authority(String::from(authority))?;
+    let kind = WorkflowInstanceKind::read(required(kind, Member::Kind)?)?;
     let identity = required(identity, Member::Identity)?
         .as_array()
         .ok_or_else(|| error(WorkflowKeyCode::WrongValueKind, "/identity"))?;
@@ -230,7 +237,11 @@ fn read_fields(
             })?;
         bytes.push(byte);
     }
-    WorkflowInstanceKey::try_new(String::from(authority), bytes)
+    Ok(WorkflowInstanceKey {
+        authority,
+        kind,
+        identity: admit_identity(bytes)?,
+    })
 }
 
 impl WorkflowInstanceKey {
@@ -242,8 +253,8 @@ impl WorkflowInstanceKey {
     /// An empty authority or opaque identity, in that order.
     #[implements("FSpec-FR-287-AC-2", "FSpec-FR-287-AC-6")]
     pub fn try_new(authority: String, identity: Vec<u8>) -> Result<Self, WorkflowKeyReadError> {
-        check_authority(&authority)?;
-        check_identity(&identity)?;
+        let authority = admit_authority(authority)?;
+        let identity = admit_identity(identity)?;
         Ok(Self {
             authority,
             kind: WorkflowInstanceKind,
@@ -276,7 +287,7 @@ impl WorkflowInstanceKey {
 
     /// The authority's exact text without trimming or normalization.
     pub fn authority(&self) -> &str {
-        &self.authority
+        self.authority.as_str()
     }
 
     /// The fixed workflow-instance discriminator.
@@ -286,7 +297,7 @@ impl WorkflowInstanceKey {
 
     /// The authority's original opaque bytes, including non-UTF-8 values.
     pub fn identity(&self) -> &[u8] {
-        &self.identity
+        self.identity.as_bytes()
     }
 }
 
