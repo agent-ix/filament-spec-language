@@ -29,11 +29,10 @@ pub(super) fn retain_formatter_case(fixtures: &Path) {
         .find(|capability| capability["capability_id"] == "V1-TOOL-004")
         .expect("the pinned corpus has formatter coverage")
         .clone();
-    // The published refusal vector V1-TOOL-004-refusal-format-invalid-syntax
-    // expects locus source identity `example`; FSL reports the input path, as
-    // every sibling vector expects. The authored copy is therefore not
-    // selected (its applicability excludes its subject's consumer type), so
-    // the executed vectors stay the formatter positive.
+    // The authored copy of the published refusal vector
+    // V1-TOOL-004-refusal-format-invalid-syntax is relabelled to the
+    // `monitor` consumer type, so it is not selected for the tool subject
+    // and the executed vectors stay the formatter positive.
     let mut refusal = corpus["vectors"]
         .as_array()
         .expect("published vectors")

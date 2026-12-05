@@ -165,15 +165,13 @@ impl Fixture {
         let published = fspec.join("proposals/conformance-corpus-v1/fixtures");
         let published_corpus: Value =
             serde_json::from_slice(&fs::read(published.join("complete-v1.json")).unwrap()).unwrap();
-        let mut refusal = published_corpus["vectors"]
+        let refusal = published_corpus["vectors"]
             .as_array()
             .unwrap()
             .iter()
             .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
             .expect("the pinned corpus has a real formatter refusal vector")
             .clone();
-        refusal["expected"]["details"]["locus"]["source"]["identity"] =
-            json!("inputs/tool-invalid.native");
         fs::copy(
             published.join("inputs/tool-invalid.native"),
             corpus.join("inputs/tool-invalid.native"),
