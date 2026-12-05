@@ -77,18 +77,28 @@ pub enum EmissionIdentityKind {
 pub struct EmissionIdentity {
     kind: EmissionIdentityKind,
     over: Option<NodeKey>,
+    captures: Vec<Option<NodeKey>>,
 }
 
 impl EmissionIdentity {
     #[implements("FR-621-AC-31")]
     pub(crate) fn new(kind: EmissionIdentityKind, over: Option<NodeKey>) -> Self {
-        Self { kind, over }
+        Self {
+            kind,
+            over,
+            captures: Vec::new(),
+        }
     }
 
     /// The declaration's actual emitted `over` parameter identity, if any.
     #[implements("FR-621-AC-31")]
     pub fn over(&self) -> Option<&NodeKey> {
         self.over.as_ref()
+    }
+
+    /// Reachable capture parameter nodes, in declaration order.
+    pub fn captures(&self) -> &[Option<NodeKey>] {
+        &self.captures
     }
 }
 
@@ -164,7 +174,13 @@ impl EmissionGraph {
             } else {
                 crate::checked_v2::emitted_hyper_identity(node)
             };
-            let Some(identity) = identity else { continue };
+            let Some(mut identity) = identity else {
+                continue;
+            };
+            if identity.kind == EmissionIdentityKind::Temporal {
+                identity.captures = crate::checked_v2::capture_parameters(&graph, nodes, holder)
+                    .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            }
             for occurrence in &node.occurrences {
                 budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
                 if occurrence.role != CheckedOccurrenceRole::Claim {

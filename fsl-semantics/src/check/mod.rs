@@ -1703,6 +1703,8 @@ pub struct TemporalClauseNode {
     /// Each capture's checked initializer and its slot count, in source
     /// order.
     captures: Vec<(ir::CheckedBody, usize)>,
+    /// Actual lowered identities of the capture parameter nodes.
+    capture_parameters: Vec<filament_exact::NodeKey>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1738,6 +1740,7 @@ impl DebugWith for TemporalClauseNode {
             aggregates,
             guard,
             captures,
+            capture_parameters: _,
         } = self;
         f.debug_struct("TemporalClauseNode")
             .field("clause", &With(clause, table))
@@ -1786,6 +1789,12 @@ pub struct ClauseStepReads {
 }
 
 impl TemporalClauseNode {
+    /// The capture parameter nodes, in declaration order, including unread
+    /// captures retained by S3.
+    #[implements("FR-338-AC-27")]
+    pub fn capture_parameters(&self) -> &[filament_exact::NodeKey] {
+        &self.capture_parameters
+    }
     /// The producer-assigned key of a formula node. Distinct source uses of
     /// equal checked atoms share this key even when their spans differ.
     pub fn formula_node_key(&self, atom: FormulaNodeId) -> Option<&filament_exact::NodeKey> {
@@ -1984,7 +1993,12 @@ impl TemporalClauseNode {
     /// read of the obligation is then `none`, so no comparison can depend on
     /// the captured value. A capture compared with another capture, or used in
     /// any other way, is not dead (a `some(..)` or `project` operand is
-    /// conservatively not dead too).
+    /// conservatively not dead too). This scans every condition and counts
+    /// every occurrence, so one unshielded use keeps the capture live even
+    /// when another condition compares it only with a step read. The rule
+    /// deliberately recognizes a subset of the spec's dead forms; retaining
+    /// an identity under a wrapper costs states but never merges futures.
+    #[implements("FR-338-AC-27")]
     pub fn dead_capture_reads(&self) -> Vec<usize> {
         let first = 1 + usize::from(self.clause.trigger().is_some());
         let count = self.clause.captures().len();

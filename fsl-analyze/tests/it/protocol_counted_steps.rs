@@ -3427,20 +3427,26 @@ fn the_closure_checker_reads_none_at_a_duplicate_step() {
     );
 }
 
-/// A `holds` condition that reads a capture is refused by the
-/// checker, as by the search, before any certificate state is read.
-#[trace("TC-650")]
+/// A keyable capture reaches certificate checking; an empty proof is
+/// rejected for its missing initial state rather than refused as a form.
+#[trace("TC-650", "FR-338-AC-27")]
 #[test]
-fn the_closure_checker_refuses_a_holds_read_of_a_capture() {
+fn the_closure_checker_admits_a_keyable_holds_capture() {
     let case = charge_case(
         &claim("capture n: Int[0, 3] = k.v; always holds(k.v >= n)")
             .replace("using tb over", "using t0 over"),
     );
-    let refused = checker_refusal(&case, "Charge");
-    let Err(fsl_replay::ClosureRefusal::CaptureRead { clause, capture }) = refused else {
-        panic!("the capture read is refused: {refused:?}");
-    };
-    assert_eq!((clause.as_str(), capture.as_str()), ("Claim", "n"));
+    let checked = checker_refusal(&case, "Charge").expect("a bounded Int capture is supported");
+    assert!(
+        matches!(
+            checked,
+            TemporalCertificateCheck::Rejected(CertificateRejection {
+                rule: CertificateRule::InitialMissing,
+                ..
+            })
+        ),
+        "{checked:?}"
+    );
 }
 
 /// A step read over an `activation on each` subject is

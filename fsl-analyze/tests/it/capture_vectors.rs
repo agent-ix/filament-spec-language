@@ -138,32 +138,351 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     );
     let outcome =
         run_case(&case, "Charge", None, None).expect("a step identity capture is keyable");
-    // A capture-reading clause carries no certificate (QSL-4258 spells its
-    // vectors): the outcome is the uncertified exhaustive proof, never a
-    // `Holds` with an empty closure that the checker would fail.
-    assert!(
-        matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. } if reductions.is_empty()),
-        "{outcome:?}"
-    );
-    // The certificate is withheld for a capture-reading clause (commit 3 lifts
-    // that), which must not downgrade the verdict: the settlement stays
-    // `proved` (FSL FR-894-AC-1 claims `proved`), not `failed` or `inconclusive`.
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = &outcome
+    else {
+        panic!("a capture-reading proof carries its closure: {outcome:?}");
+    };
     let model = ModelSystem::new(case.subject("Charge").model.simulation.clone())
         .expect("the subject admits");
     let letters = model
         .clause_letters(&case.checked.graph().temporal_clauses()[0])
         .expect("the clause has letters");
+    assert_eq!(
+        crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
+        fsl_replay::TemporalCertificateCheck::Accepted,
+    );
     let value = case.record("Charge", &letters, &outcome).value;
     assert!(
         matches!(
             &value,
             fsl_replay::TerminalValue::Proved {
                 basis: fsl_replay::ProofBasis::Exhaustive,
-                certification: fsl_replay::Certification::Uncertified,
+                certification: fsl_replay::Certification::Certified,
             }
         ),
         "{value:?}"
     );
+}
+
+/// A protocol proof is checked from its own capture initializers. The
+/// removing step clears dead identities, and retaining one is an admission
+/// negative rather than a missing-successor report.
+#[trace("TC-525", "FR-338-AC-27")]
+#[test]
+fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null() {
+    let case = Case::new(
+        &(contracts("self.v = 0")
+            + &protocol("Charge", CHANNEL, &charge(), "d")
+            + &paid_once("Charge")),
+    );
+    let outcome = run_case(&case, "Charge", None, None).expect("capture reads are keyable");
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = outcome
+    else {
+        panic!("a capture proof carries its closure: {outcome:?}");
+    };
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("letters");
+    let check = |certificate: &fsl_replay::ClosureCertificate| {
+        crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate)
+    };
+    assert_eq!(
+        check(&certificate),
+        fsl_replay::TemporalCertificateCheck::Accepted
+    );
+    let mut live_value = None;
+    let mut removed = Vec::new();
+    for (index, state) in certificate.states.iter().enumerate() {
+        let key: serde_json::Value =
+            serde_json::from_slice(state.automaton_state.as_bytes()).expect("key JSON");
+        for branch in key[2][1].as_array().expect("branches") {
+            for obligation in branch[0].as_array().expect("obligations") {
+                let cv = obligation
+                    .as_array()
+                    .expect("obligation")
+                    .last()
+                    .expect("cv");
+                assert_eq!(cv[0], "captures");
+                assert_eq!(cv[1].as_array().expect("values").len(), 1);
+                if cv[2][2] == "live" && !cv[1][0][1].is_null() {
+                    live_value = Some(cv[1][0][1].clone());
+                }
+                if cv[2][2] == "removed" {
+                    assert!(cv[1][0][1].is_null(), "dead identity was retained: {cv}");
+                    removed.push(index);
+                }
+            }
+        }
+    }
+    let live_value = live_value.expect("the live activation keeps its effect identity");
+    assert!(!removed.is_empty(), "the closure reaches the removing step");
+    for mutation in ["retained-dead", "missing-vector", "extra-unread"] {
+        let mut forged = certificate.clone();
+        let index = removed[0];
+        let mut key: serde_json::Value =
+            serde_json::from_slice(forged.states[index].automaton_state.as_bytes())
+                .expect("key JSON");
+        let obligation = key[2][1][0][0][0].as_array_mut().expect("obligation");
+        if mutation == "missing-vector" {
+            obligation.pop();
+        } else {
+            let cv = obligation.last_mut().expect("cv");
+            if mutation == "retained-dead" {
+                cv[1][0][1] = live_value.clone();
+            } else {
+                let extra = cv[1][0].clone();
+                cv[1].as_array_mut().expect("values").push(extra);
+            }
+        }
+        forged.states[index].automaton_state = fsl_eval::automaton::AutomatonStateKey::imported(
+            filament_canonical::to_vec(&key, filament_canonical::Limits::new(u64::MAX))
+                .expect("canonical key"),
+        );
+        assert!(
+            matches!(
+                check(&forged),
+                fsl_replay::TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection {
+                    rule: fsl_replay::CertificateRule::ShapeMismatch,
+                    at: fsl_replay::CertificateLocus::ProductState(_),
+                    ..
+                })
+            ),
+            "{mutation}: {:?}",
+            check(&forged)
+        );
+    }
+}
+
+/// The pre-capture TP-1 state spelling is a golden byte contract. The
+/// context is supplied by the fixture's emitted declaration; the reached
+/// state is the unchanged carried-root spelling, with no vector suffix.
+#[trace("TC-525", "FR-338-AC-27")]
+#[test]
+fn fr_338_ac_27_a_clause_reading_no_capture_keeps_its_key_bytes() {
+    let case = Case::new(&(contracts("self.v = 0")
+        + &protocol("Charge", CHANNEL, &charge(), "d")
+        + "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(k.v = 0) }\n"));
+    let outcome = run_case(&case, "Charge", None, None).expect("capture-free clause");
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = outcome
+    else {
+        panic!("a TP-1 clause is certified: {outcome:?}");
+    };
+    assert!(!certificate.states.is_empty());
+    for state in certificate.states {
+        let key: serde_json::Value =
+            serde_json::from_slice(state.automaton_state.as_bytes()).expect("key JSON");
+        let golden = serde_json::json!([
+            "filament.automaton-state-key/v1",
+            key[1],
+            ["safety", [[[[[], "positive"]], [], [], []]]]
+        ]);
+        let bytes = filament_canonical::to_vec(&golden, filament_canonical::Limits::new(u64::MAX))
+            .expect("golden bytes");
+        assert_eq!(
+            state.automaton_state.as_bytes(),
+            bytes,
+            "capture-free key changed"
+        );
+    }
+}
+
+/// The checker derives the `each-activate` context independently for an
+/// `on origin` capture over `Once`. Its missing initial product state has
+/// the armed activation's real capture vector, even though a bounded run of
+/// this subject never yields a proof certificate.
+#[trace("TC-525", "FR-338-AC-27")]
+#[test]
+fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
+    let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
+        receive Rcv via ch of Main::Snd as (r: Boolean) { true }; }";
+    let channel = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
+        { true } delivery exactly-once-premise capacity 1 overflow block;";
+    let claim = "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin { \
+        capture m: Option<filament::protocol::Message> = filament::protocol::message(Once::Rcv); \
+        always holds(filament::protocol::message(Once::Rcv) = m or k.v = 0) }\n";
+    let unit = contracts("self.v = 0")
+        + &protocol("Once", channel, run, "d")
+            .replace("on origin {", "on each (x: M::Cell) when (true) {")
+        + claim;
+    let case = Case::new(&unit);
+    let outcome = run_case(&case, "Once", Some(12), Some(1)).expect("a scoped capture is decided");
+    assert_instance_bound_reached(&outcome);
+    let model = ModelSystem::new(case.subject("Once").model.simulation.clone()).expect("model");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("letters");
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Once"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        None,
+        None,
+        Some(1),
+        None,
+    )
+    .expect("request");
+    let checked = fsl_replay::check_protocol_closure(
+        &request,
+        &fsl_replay::ClosureCertificate { states: Vec::new() },
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("checker request");
+    let fsl_replay::TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection {
+        rule: fsl_replay::CertificateRule::InitialMissing,
+        at: fsl_replay::CertificateLocus::ProductState(at),
+    }) = checked
+    else {
+        panic!("the initial activation needs a state: {checked:?}");
+    };
+    let key: serde_json::Value =
+        serde_json::from_slice(at.automaton_state.as_bytes()).expect("key");
+    assert_eq!(key[1][2], "each-activate");
+    assert_eq!(key[2][1][0][0][0][2][0], "captures");
+    assert!(
+        key[2][1][0][0][0][2][2].is_null(),
+        "the armed activation has no bound instance yet"
+    );
+}
+
+/// Read the captures through the production observation seam in two actual
+/// `Once` lifetimes, then encode the removed obligation of each lifetime.
+/// The dead message is null and both complete obligation keys coincide.
+#[trace("TC-525", "FR-338-AC-27")]
+#[test]
+fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
+    use filament_exact::Meter;
+    use fsl_eval::automaton::{
+        CaptureBound, CaptureVector, CapturedLane, Configuration, ContextBinding, Obligation,
+        Occurrence, Polarity, SafetyStates, StateContext, SubjectKind,
+    };
+    use fsl_eval::model_subject::ModelLetters;
+    use fsl_eval::simulation::protocol::StepKind;
+    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
+        receive Rcv via ch of Main::Snd as (r: Boolean) { true }; }";
+    let channel = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
+        { true } delivery exactly-once-premise capacity 1 overflow block;";
+    let claim = each_claim(
+        "present(filament::protocol::message(Once::Rcv))",
+        "capture m: Option<filament::protocol::Message> = filament::protocol::message(Once::Rcv);",
+        "always holds(filament::protocol::message(Once::Rcv) = m or k.v = 0)",
+    );
+    let case = Case::new(
+        &(contracts("self.v = 0")
+            + &protocol("Once", channel, run, "d")
+                .replace("on origin {", "on each (x: M::Cell) when (true) {")
+            + &claim),
+    );
+    let subject = case.subject("Once");
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("model");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("letters");
+    let identity = fsl_replay::ClauseIdentity::resolve(
+        &case.checked,
+        &case.documents.packages,
+        case.clause(),
+        &case.temporal_clock_selections,
+        &Cancel::new(),
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("identity");
+    let capture = identity.captures()[0]
+        .clone()
+        .expect("read capture parameter");
+    let evaluator = case.clause().evaluator_view();
+    let context = StateContext::clause(
+        &evaluator,
+        identity.occurrence().clone(),
+        vec![ContextBinding::instance(
+            identity.over().expect("over"),
+            "c",
+        )],
+    );
+    let keys = SafetyStates::clause(&evaluator, &context, SubjectKind::Protocol)
+        .expect("keys")
+        .with_capture_nodes(vec![capture.clone()]);
+    let system = crate::fill::concrete_sc_system(&subject).with_max_live_instances(1);
+    let mut state = system
+        .initial_iter()
+        .next()
+        .expect("initial")
+        .expect("state");
+    let mut removed_keys = Vec::new();
+    for _ in 0..2 {
+        let mut captured = None;
+        for kind in [
+            StepKind::Activate,
+            StepKind::Send,
+            StepKind::Receive,
+            StepKind::Finish,
+        ] {
+            let expansion = system.successors(&state).expect("successors");
+            let (step, next) = expansion
+                .successors
+                .into_iter()
+                .find(|(step, _)| step.kind() == kind)
+                .unwrap_or_else(|| panic!("the next {kind:?} step exists"));
+            let position = system.step_position(Some(&step)).expect("source position");
+            if kind == StepKind::Receive {
+                letters.at_step(Some(position.clone()));
+                let (reading, values) = letters
+                    .capture_values(
+                        &subject.over,
+                        &system.atom_state(&next),
+                        &mut Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                    )
+                    .expect("capture seam");
+                assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));
+                captured = Some((values, position.instance().expect("bound instance")));
+            }
+            if kind == StepKind::Finish {
+                assert!(position.removes());
+                let (values, instance) =
+                    captured.take().expect("the lifetime received its message");
+                assert_eq!(position.instance(), Some(instance));
+                let dead = letters
+                    .capture_vector_values(&values, true)
+                    .expect("dead values");
+                assert_eq!(dead, vec![None]);
+                let cv = CaptureVector {
+                    values: vec![(capture.clone(), dead[0].clone())],
+                    bound: Some(CaptureBound {
+                        instance,
+                        removed: true,
+                    }),
+                };
+                let lane = CapturedLane {
+                    branches: vec![Configuration {
+                        obligations: vec![Obligation::Current(Occurrence::new(
+                            Vec::new(),
+                            Polarity::Positive,
+                        ))],
+                        ..Configuration::default()
+                    }],
+                    captures: cv,
+                };
+                removed_keys.push(keys.key_lanes(&[lane]).expect("removed key"));
+            }
+            state = next;
+        }
+    }
+    assert_eq!(removed_keys.len(), 2);
+    assert_eq!(removed_keys[0], removed_keys[1]);
 }
 
 /// FSpec FR-828-AC-5 and FSL FR-894-AC-7: the unbounded `repeat` of
@@ -338,7 +657,7 @@ fn an_on_origin_obligation_over_an_on_each_protocol_settles_the_same_way() {
 /// same position, so it holds at every activation. A lane that re-checked the
 /// formula at every later position (the clause's `always`-closed automaton)
 /// would be refuted at the next position, where the delivery read differs.
-#[trace("TC-2068", "FR-338-AC-27")]
+#[trace("TC-2068")]
 #[test]
 fn an_unguarded_on_each_obligation_is_read_from_its_own_position_only() {
     let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
@@ -364,7 +683,7 @@ fn an_unguarded_on_each_obligation_is_read_from_its_own_position_only() {
 /// its window, which it reads as `none`: it is refuted at depth 12 and the
 /// run is `Violated`, where the per-`activate` rule leaves it
 /// `instance-bound-reached`.
-#[trace("TC-2068", "FR-338-AC-27", "FSpec-FR-828-AC-8")]
+#[trace("TC-2068", "FSpec-FR-828-AC-8")]
 #[test]
 fn an_on_origin_obligation_forks_one_lane_per_activate_step() {
     let outcome = once(
@@ -388,7 +707,7 @@ fn an_on_origin_obligation_forks_one_lane_per_activate_step() {
 /// The dead key keeps presence, so lanes with equal dead keys have equal
 /// `a = b` outcomes and coalescing them loses no violation. This test fixes
 /// the deadness rule itself, which a later capture source may need.
-#[trace("TC-525", "FR-338-AC-27")]
+#[trace("TC-525")]
 #[test]
 fn only_a_capture_compared_solely_against_a_step_read_is_dead() {
     let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
@@ -443,7 +762,7 @@ fn once_run(
 /// position 0 captured `z = 0`. No lane activated inside an instance captures
 /// `z = 0` for the second instance, so the violation is found only through
 /// the lane armed at position 0. A run that drops the armed lane finds none.
-#[trace("TC-2068", "FSpec-FR-828-AC-8")]
+#[trace("TC-2068")]
 #[test]
 fn an_activation_at_position_zero_is_bound_to_the_instance_started_later() {
     let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
@@ -474,7 +793,7 @@ fn an_activation_at_position_zero_is_bound_to_the_instance_started_later() {
 /// captured at `Bump`. Only the path that captured `n = 3` reaches the
 /// violating position, after the convergence: a key that drops the capture
 /// vector keeps one of the three paths and misses it.
-#[trace("TC-525", "FR-338-AC-27")]
+#[trace("TC-525")]
 #[test]
 fn paths_that_converge_with_different_captures_are_not_merged() {
     let run = "sequence Main { \
@@ -618,7 +937,7 @@ fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
 /// receive of `eventually[0, 2]` (position 3) and was refuted (false
 /// refutation); the counterexample was `activate, send, receive, finish,
 /// activate` with the lane of instance 0 rejecting at the second `activate`.
-#[trace("TC-2068", "FR-338-AC-27", "FSpec-FR-828-AC-8")]
+#[trace("TC-2068", "FSpec-FR-828-AC-8")]
 #[test]
 fn an_on_origin_interval_is_measured_from_each_activate_step() {
     let claim = |upper: u32| {

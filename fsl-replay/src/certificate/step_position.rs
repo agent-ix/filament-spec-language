@@ -100,6 +100,7 @@ fn effect_bytes(effect: &BusinessEffectOccurrence, limits: Limits) -> Option<Vec
 /// or a node or identity does not resolve: the read then refuses rather than
 /// reading `none`.
 #[implements("FSpec-FR-828-AC-3")]
+#[implements("FR-338-AC-27")]
 pub(crate) fn step_position(
     package: &SubjectPackage<'_>,
     protocol: &str,
@@ -115,10 +116,21 @@ pub(crate) fn step_position(
         .iter()
         .position(|checked| checked.name == protocol)?;
     let checked = &graph.protocols()[index];
-    let position = StepPosition::none(index);
+    let mut position = StepPosition::none(index);
     let Some(step) = step else {
         return Some(position);
     };
+    let instance = match step.kind() {
+        StepKind::Activate => step.started_instance(),
+        _ => step.thread().map(|thread| thread.instance),
+    };
+    if let Some(instance) = instance {
+        position = position.in_instance(
+            instance,
+            step.kind() == StepKind::Finish,
+            step.kind() == StepKind::Activate,
+        );
+    }
     let limits = Limits::new(identity_bytes);
     let node = |text: &str| {
         checked

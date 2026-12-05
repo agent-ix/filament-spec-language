@@ -93,13 +93,16 @@ pub(super) struct Interned {
 
 /// The bytes one lane owns in a set and in the set's coalescing key: the lane,
 /// its identity, the buffers of its values and its capture bytes, which the
-/// key copies.
+/// key copies. The live encoding is also charged as a serialized-size proxy
+/// for the values' heap payloads (including identity bytes and option payloads);
+/// this estimate excludes allocator bookkeeping and shared type metadata.
 fn lane_bytes(lane: &Lane) -> u64 {
     let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
     [
         widen(size_of::<Lane>()),
         widen(size_of::<LaneId>()),
         sequence(lane.values.len(), size_of::<Value>()),
+        sequence(lane.key.live.len(), 1),
         sequence(lane.key.live.len() + lane.key.dead.len(), 1),
         sequence(lane.key.live.len().max(lane.key.dead.len()), 1),
     ]
@@ -191,7 +194,12 @@ where
         // (design note section 6), under the existing limits and causes.
         self.charge_retained(interned.added)?;
         if let Some(ceiling) = self.spill_memory_ceiling_bytes {
-            if self.lanes.bytes() > ceiling {
+            let resident = self
+                .lanes
+                .bytes()
+                .saturating_add(self.known.resident_bytes())
+                .saturating_add(self.queue.resident_bytes());
+            if resident > ceiling {
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
             }
         }
@@ -284,7 +292,14 @@ where
         let reads_position = scoped && matches!(activation, Activation::Origin)
             || last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
-        let position = if reads_steps {
+        let position = if reads_steps
+            || matches!(
+                self.item,
+                Item::Clause {
+                    counting: Counting::ByKind,
+                    ..
+                }
+            ) {
             match &node.parent {
                 Some((_, ParentStep::Stored(transition))) => {
                     self.system.step_position(Some(transition))
@@ -378,7 +393,15 @@ where
                 state: self.start_state()?,
                 values,
                 key,
-                bound: owner.filter(|_| scoped).map(|instance| LaneBound {
+                bound: (matches!(
+                    self.item,
+                    Item::Clause {
+                        counting: Counting::ByKind,
+                        ..
+                    }
+                ))
+                .then_some(owner.unwrap_or(0))
+                .map(|instance| LaneBound {
                     instance,
                     removed: false,
                 }),
@@ -391,7 +414,9 @@ where
             // step or the terminal stutter) is bound to each instance the
             // behaviour starts, one per `activate` step (FSL FR-338
             // `"each-activate"`), its captures fixed here, at the original
-            // position (FR-093). It waits as an armed lane.
+            // position (FR-093). It waits as an armed lane. A memory-step
+            // or stutter activation binds only to instances started later;
+            // it does not retroactively bind to an already running instance.
             let (values, key) = self.fix_captures(node, binding, state)?;
             let values = match values {
                 Ok(values) => values,

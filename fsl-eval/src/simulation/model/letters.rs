@@ -1274,6 +1274,52 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         Ok(key)
     }
 
+    fn dead_capture_indices(&self) -> Vec<usize> {
+        match self.preparation.node {
+            ClauseSource::Source(node) => node.dead_capture_reads(),
+            ClauseSource::Package { .. } => Vec::new(),
+        }
+    }
+
+    #[implements("FR-338-AC-27")]
+    fn capture_vector_values(
+        &self,
+        values: &[Value],
+        removed: bool,
+    ) -> Result<Vec<Option<serde_json::Value>>, AtomStop> {
+        let dead = self.dead_capture_indices();
+        self.captured_reads()
+            .into_iter()
+            .map(|index| {
+                let value = values
+                    .get(index)
+                    .ok_or_else(|| fault("a-read-capture-has-a-fixed-value"))?;
+                // Absence remains observable: `none = read` is true after
+                // removal, whereas a present identity is unequal to `none`.
+                let absent = matches!(value, Value::Option(option) if option.payload().is_none());
+                if removed && dead.contains(&index) && !absent {
+                    return Ok(None);
+                }
+                let ordinary = self
+                    .preparation
+                    .system
+                    .value_key(value)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+                ordinary
+                    .or_else(|| {
+                        crate::automaton::capture_value_json(
+                            value,
+                            self.preparation.identity.input_bytes,
+                        )
+                        .ok()
+                    })
+                    .map(Some)
+                    .ok_or_else(|| fault("a-read-capture-has-a-typed-canonical-value"))
+            })
+            .collect()
+    }
+
     #[implements("FR-337-AC-14")]
     fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         let node = match self.preparation.node {

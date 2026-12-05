@@ -18,8 +18,8 @@
 use ix_trace_rs::implements;
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2,
-    CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
+    CheckedLiteralValue, CheckedNodeKind, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
 };
 
 use filament_exact::{NodeKey, Origin, Role};
@@ -33,6 +33,7 @@ use fsl_semantics::check::wire_id::WireGraph;
 pub struct ClauseRoot {
     occurrence: OccurrenceKey,
     over: Option<NodeKey>,
+    captures: Vec<Option<NodeKey>>,
 }
 
 impl ClauseRoot {
@@ -47,6 +48,93 @@ impl ClauseRoot {
     pub fn over(&self) -> Option<&NodeKey> {
         self.over.as_ref()
     }
+
+    /// Capture parameter identities in declaration order. An unread parameter
+    /// absent from the clause's reachable graph has no identity here.
+    pub fn captures(&self) -> &[Option<NodeKey>] {
+        &self.captures
+    }
+}
+
+/// Read the capture parameter nodes reachable from a clause's formula or
+/// capture initializers. Names and binder levels identify the declared slot;
+/// the reachability restriction prevents another clause's binder from matching.
+#[implements("FR-338-AC-27")]
+pub(crate) fn capture_parameters(
+    graph: &WireGraph,
+    nodes: &[CheckedSemanticNodeV2],
+    holder: usize,
+) -> Result<Vec<Option<NodeKey>>, InternalFault> {
+    let node = nodes.get(holder).ok_or(NODE_ID_FAULT)?;
+    let CheckedTerm::Application { arguments, .. } = &node.body else {
+        return Ok(Vec::new());
+    };
+    let Some(CheckedTerm::Aggregate { members, .. }) = arguments.get(3) else {
+        return Ok(Vec::new());
+    };
+    let first = 1 + usize::from(matches!(arguments.get(2),
+        Some(CheckedTerm::Aggregate { members, .. }) if members.iter().any(|member|
+            matches!(member, CheckedTerm::Binding { name, .. } if name.as_ref() == "trigger"))));
+    let names: Vec<_> = members
+        .iter()
+        .filter_map(|member| match member {
+            CheckedTerm::Binding { name, .. } => Some(name.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let mut captures = vec![None; names.len()];
+    let mut pending = vec![holder];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = pending.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let node = nodes.get(at).ok_or(NODE_ID_FAULT)?;
+        if node.semantic_form.as_ref() == "parameter" {
+            if let CheckedTerm::Aggregate { members, .. } = &node.body {
+                let binding = |wanted: &str| {
+                    members.iter().find_map(|member| match member {
+                        CheckedTerm::Binding { name, value, .. } if name.as_ref() == wanted => {
+                            value.literal_read()
+                        }
+                        _ => None,
+                    })
+                };
+                if let (Some(name), Some(level)) = (binding("name"), binding("level")) {
+                    if let (CheckedLiteralValue::Text(name), CheckedLiteralValue::Integer(level)) =
+                        (name.value, level.value)
+                    {
+                        for (index, expected) in names.iter().enumerate() {
+                            if name == *expected
+                                && level == filament_exact::Integer::from(first + index)
+                            {
+                                let key = graph.keys().get(at).ok_or(NODE_ID_FAULT)?.clone();
+                                if captures[index]
+                                    .as_ref()
+                                    .is_some_and(|previous| previous != &key)
+                                {
+                                    return Err(NODE_ID_FAULT);
+                                }
+                                captures[index] = Some(key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for dependency in &node.dependencies {
+            let key = graph
+                .key_in_row(at, dependency)
+                .map_err(|_| NODE_ID_FAULT)?;
+            if let Some(slot) = graph
+                .index_of(&key)
+                .and_then(|slot| usize::try_from(slot).ok())
+            {
+                pending.push(slot);
+            }
+        }
+    }
+    Ok(captures)
 }
 
 /// `clause-root-unresolved`: a looked-up clause root names no `claim`
@@ -118,7 +206,12 @@ pub(crate) fn emitted_identity(
 }
 
 /// The clause root of `node`'s `claim` occurrence `occurrence`.
-fn root(node: NodeKey, occurrence: &CheckedOccurrence, over: Option<NodeKey>) -> ClauseRoot {
+fn root(
+    node: NodeKey,
+    occurrence: &CheckedOccurrence,
+    over: Option<NodeKey>,
+    captures: Vec<Option<NodeKey>>,
+) -> ClauseRoot {
     ClauseRoot {
         occurrence: OccurrenceKey::new(
             node,
@@ -128,6 +221,7 @@ fn root(node: NodeKey, occurrence: &CheckedOccurrence, over: Option<NodeKey>) ->
             ),
         ),
         over,
+        captures,
     }
 }
 
@@ -148,11 +242,16 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
         .filter(|(node, _)| is_clause(node) && !wrappers.contains(&node.node_id))
     {
         let over = over_of(&graph, node)?;
+        let holder = graph
+            .index_of(id)
+            .and_then(|at| usize::try_from(at).ok())
+            .ok_or(NODE_ID_FAULT)?;
+        let captures = capture_parameters(&graph, &package.resolved_graph().nodes, holder)?;
         roots.extend(
             node.occurrences
                 .iter()
                 .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
-                .map(|occurrence| root(id.clone(), occurrence, over.clone())),
+                .map(|occurrence| root(id.clone(), occurrence, over.clone(), captures.clone())),
         );
     }
     Ok(roots)
@@ -197,5 +296,14 @@ pub fn resolve_clause_root(
         triple.node().clone(),
         occurrence,
         over_of(&graph, node).map_err(|_| unresolved())?,
+        capture_parameters(
+            &graph,
+            &package.resolved_graph().nodes,
+            graph
+                .index_of(triple.node())
+                .and_then(|at| usize::try_from(at).ok())
+                .ok_or_else(unresolved)?,
+        )
+        .map_err(|_| unresolved())?,
     ))
 }

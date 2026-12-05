@@ -47,6 +47,7 @@ mod terminal;
 pub(crate) mod tests;
 mod timed_model;
 
+pub(crate) use clause_root::capture_parameters;
 pub(crate) use clause_root::emitted_identity as emitted_clause_identity;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 #[cfg(test)]

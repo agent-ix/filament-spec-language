@@ -90,7 +90,7 @@ impl Obligation {
         }
     }
 
-    fn enc(&self) -> Enc {
+    pub(super) fn enc(&self) -> Enc {
         match self {
             Self::Current(occurrence) => Enc::Array(occurrence.enc()),
             Self::Interval {
@@ -449,7 +449,7 @@ fn path_enc(path: &[u64]) -> Enc {
 /// `items` as an array sorted by complete canonical octets, without
 /// duplicates.
 #[implements("FR-259-AC-7")]
-fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
+pub(super) fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
         let octets = filament_canonical::to_vec(&item, Limits::new(max_bytes))

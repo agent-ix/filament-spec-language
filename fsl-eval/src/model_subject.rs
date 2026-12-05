@@ -348,6 +348,25 @@ pub trait ModelLetters {
         )))
     }
 
+    /// Read captures whose step identity becomes irrelevant after removal.
+    /// Letters without a source deadness proof conservatively keep all values.
+    fn dead_capture_indices(&self) -> Vec<usize> {
+        Vec::new()
+    }
+
+    /// FR-338's typed values of the captures a condition reads, in source
+    /// order. A proven dead value is represented by `None` after removal.
+    fn capture_vector_values(
+        &self,
+        _values: &[Value],
+        _removed: bool,
+    ) -> Result<Vec<Option<serde_json::Value>>, AtomStop> {
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "letters-encode-their-read-capture-values",
+        )))
+    }
+
     /// FR-205-AC-17: the protocol step identities (FSpec FR-828) the clause
     /// reads, which a protocol check keeps apart in its cycle key. The
     /// default is for letters that read no step identity; letters of a
