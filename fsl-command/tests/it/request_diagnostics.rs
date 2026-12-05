@@ -589,7 +589,7 @@ fn example_inputs() -> Vec<(&'static str, Option<ExportSelection>, Entry)> {
 /// FR-1047-AC-7: every example is read back by its entry, and each member of
 /// it is required.
 #[test]
-#[trace("TC-3170", "FR-1047-AC-7")]
+#[trace("TC-3170", "FR-1047-AC-7", "FR-071-AC-33")]
 fn every_request_example_is_read_back_and_each_member_is_required() {
     for (format, selection, entry) in example_inputs() {
         let text = command::request_example(format, selection).unwrap();
