@@ -1714,3 +1714,54 @@ fn bounded_loose(body: &str, longest: usize) {
 fn loose(subject: &Subject, longest: usize) {
     assert!(agree_on(subject, longest, false) > 0);
 }
+
+/// The scalar limits with only `work_units` bounded.
+fn work_limited(work_units: u64) -> filament_exact::ScalarLimits {
+    filament_exact::ScalarLimits {
+        work_units,
+        ..SCALAR_LIMITS_UNLIMITED
+    }
+}
+
+/// QSL-4271 FND-007 control: a translation whose caller's handle is already
+/// cancelled stops at the translation as `Cancelled`, not after it. No
+/// criterion states cancellation or work accounting for the property
+/// automaton, so no criterion tag is claimed.
+#[test]
+fn translate_under_a_fired_cancel_is_cancelled() {
+    let fixture = fixture(INFINITE, "c: Counter", ORIGIN, "always holds(a0)");
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let meter = Meter::new(SCALAR_LIMITS_UNLIMITED).with_cancel(cancel);
+    assert_eq!(
+        translate(&fixture.clause, LIMIT, meter).err(),
+        Some(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested
+        ))
+    );
+}
+
+/// QSL-4271 FND-007 control: a work limit of one unit admits the initial
+/// configuration and stops the next configuration the construction expands
+/// with the work refusal naming `work_units`, at the producer.
+#[test]
+fn translate_under_a_tiny_work_limit_stops_with_the_work_refusal() {
+    let fixture = fixture(
+        INFINITE,
+        "c: Counter",
+        ORIGIN,
+        "always (holds(a0) implies eventually holds(a1))",
+    );
+    let mut property = translate(
+        &fixture.clause,
+        LIMIT,
+        Meter::new(work_limited(1)),
+    )
+    .expect("the initial configuration is one work unit");
+    assert_eq!(
+        property.explore().err(),
+        Some(AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits
+        })
+    );
+}
