@@ -293,16 +293,17 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
 }
 
 /// With the strict bound `x < 1 ms` and `pulse` only at 1/2, the unreset
-/// source clock still bounds every history, but a wait that approaches the
-/// strict bound is never a lock: the dropped waits past every window are not
-/// a zero-time pulse cycle with no delay exit. The free source cannot model
-/// them, so the claim stops unavailable and never proves a fabricated 0.
+/// source clock still bounds every history, but a wait past the pulse window
+/// that approaches the strict bound is never a lock. Dropping those waits would
+/// leave the zero-time pulse cycle with no delay exit, read as a lock paying 0.
+/// The free source cannot model them, so the claim stops unavailable and never
+/// proves a fabricated 0. (With a pulse window that stays open to the bound,
+/// no wait is dropped and the bounded-elapsed value is unchanged.)
 #[trace("FR-204-AC-44", "FR-921-AC-33")]
 #[test]
 fn a_strict_bound_non_divergent_source_never_proves_a_fabricated_zero() {
     for world in [
         collection_source(true, false, true),
-        collection_source(false, false, true),
         context_source(false, true),
     ] {
         assert_free_race_source_unavailable(&world, "Source");
