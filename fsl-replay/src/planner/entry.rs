@@ -65,7 +65,7 @@ pub struct LimitFacts {
 }
 
 /// One FR-331 result entry as the planner holds it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ResultEntry {
     /// The entry's `request_index`.
     pub request_index: u64,

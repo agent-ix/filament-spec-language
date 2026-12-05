@@ -429,7 +429,7 @@ fn emit_checked_with_limits(
 
 fn emit_checked_with_protocol_results(
     package: &CheckedPackage,
-) -> Result<ProtocolEmission, EmitRefusal> {
+) -> Result<ProtocolEmission<'_>, EmitRefusal> {
     if package.has_original_source_operation() {
         let mut operation = package.original_source_operation()?;
         let cancel = operation.cancel();
@@ -1909,12 +1909,12 @@ fn a_declared_name_segment_that_is_no_identifier_refuses_by_that_segment() {
         )
         .expect_err("the name has no identifier segments");
     assert!(
-        refusals.iter().any(|refusal| refusal.cause.as_ref()
-            == &fsl_semantics::check::CheckCause::NodePreimage(
-                fsl_semantics::check::NodeKeyRefusal::InvalidQualifiedNameSegment {
-                    segment: "1Point".to_owned(),
-                }
-            )),
+        refusals.iter().any(|refusal| matches!(
+            refusal.cause.as_ref(),
+            fsl_semantics::check::CheckCause::NodePreimage(
+                fsl_semantics::check::NodeKeyRefusal::InvalidQualifiedNameSegment { segment }
+            ) if segment == "1Point"
+        )),
         "{refusals:?}"
     );
 }

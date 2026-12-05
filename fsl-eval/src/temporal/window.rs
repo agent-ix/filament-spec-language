@@ -938,13 +938,12 @@ mod tests {
             &mut meter,
             &mut |held| retained.push(held),
         );
+        let Err(LetterStop::WindowLimit(limit)) = stop else {
+            panic!("the window stops at its retained position limit");
+        };
         assert_eq!(
-            stop,
-            Err(LetterStop::WindowLimit(WindowLimitReached::at(
-                2,
-                3,
-                TemporalPosition::new(3),
-            )))
+            limit,
+            WindowLimitReached::at(2, 3, TemporalPosition::new(3))
         );
         assert_eq!(retained, vec![1, 2]);
     }

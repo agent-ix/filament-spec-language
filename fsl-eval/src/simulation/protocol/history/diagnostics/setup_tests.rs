@@ -2,6 +2,8 @@
 //! Actual native input-root preparation controls, not a history oracle.
 
 use filament_exact::{Cancel, CancelCause, Value};
+#[cfg(feature = "allocation-counter-tests")]
+use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
 use ix_trace_rs::trace;
 
@@ -412,6 +414,7 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
 
 /// Observe the REAL original holder allocations after fixture admission.
 /// This checks setup prefixes, not physical recovery of infallible Arc::new.
+#[cfg(feature = "allocation-counter-tests")]
 #[trace("FR-226-AC-13")]
 #[test]
 fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
@@ -437,9 +440,36 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
                 crate::simulation::model::ExpansionLimits { max_candidates: 1 },
             ));
         });
+        // Each budget charge creates the caller's short lived invocation
+        // meter. Measure those same admitted and denied charge attempts on a
+        // paired owner so this assertion isolates the constructor's retained
+        // holder allocations from its accounting-call machinery.
+        let charge_attempts: u64 = if work == 0 {
+            1
+        } else if work == 1 || bytes < 264 {
+            2
+        } else {
+            3
+        };
+        let baseline_owner = DiagnosticBudget::new(
+            0,
+            filament_exact::ScalarLimits {
+                work_units: work,
+                ..super::super::source_tests::LIMITS
+            },
+            &Cancel::new(),
+        );
+        let charge_baseline = allocation_counter::measure(|| {
+            for attempt in 0..charge_attempts {
+                let charged = baseline_owner
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)));
+                assert_eq!(charged.is_ok(), u64::from(attempt) < work);
+            }
+        });
         assert_eq!(
-            observed.count_total, allocations,
-            "the next holder is not granted ahead of the preceding actual allocation"
+            observed.count_total - charge_baseline.count_total,
+            allocations,
+            "the next holder is not allocated ahead of its retained-byte admission"
         );
         let outcome = outcome.expect("actual original constructor ran once");
         if work < 3 {

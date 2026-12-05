@@ -29,7 +29,7 @@ pub use carried::WindowState;
 pub use cover::{ClockCover, Containment, StampInterval};
 pub use outcome::{
     Assessment, Basis, IndeterminateReason, Premises, ResultIdentity, SupportPair, Valuation,
-    WindowEvaluation, WindowVerdict,
+    WindowEvaluation, WindowEvaluationView, WindowVerdict,
 };
 pub use progressed::{ProgressedRefusal, SampleProgress};
 pub use run::{

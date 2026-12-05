@@ -114,19 +114,16 @@ fn only(
     (&'static str, Option<&'static str>),
     &str,
 ) {
-    let refusals = check(text).map(|_| ()).expect_err("the protocol refuses");
-    let [refusal] = refusals.as_slice() else {
-        panic!("{text}: one refusal, got {refusals:?}");
-    };
-    let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
+    let mut refusals = check(text).map(|_| ()).expect_err("the protocol refuses");
+    assert_eq!(refusals.len(), 1, "{text}: one refusal, got {refusals:?}");
+    let refusal = refusals.pop().expect("one refusal");
+    let pair = (refusal.cause.code().as_str(), refusal.cause.cause());
+    let CheckCause::ProtocolAnchor(cause) = *refusal.cause else {
         panic!("a protocol cause, got {refusal:?}");
     };
     let span = cause.span();
-    (
-        (**cause).clone(),
-        (refusal.cause.code().as_str(), refusal.cause.cause()),
-        &text[span.start..span.end],
-    )
+    let at = &text[span.start..span.end];
+    (cause.into_inner(), pair, at)
 }
 
 /// FR-218-AC-12: `ordering fifo by (m: T) {m.ready}` on a channel carrying

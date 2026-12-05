@@ -353,7 +353,7 @@ pub enum EvidenceIncomplete {
 ///
 /// Caller-authored or cloned data carries no evaluator authority. Borrow the
 /// original full result from [`super::EvaluatedEvidence::result`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct EvidenceResult {
     /// The activation state.
     pub activation: ActivationState,

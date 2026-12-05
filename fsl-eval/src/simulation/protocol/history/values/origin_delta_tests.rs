@@ -220,8 +220,10 @@ fn input(blocked: bool) -> (NodeKey, EffectiveId, ReferenceOrigins) {
         node: "ix://fixture/origin-delta/cells".into(),
     })
     .expect("actual original native P recipe");
-    let owner =
-        EffectiveId::from_original(OriginalDeclarationKey::new("fixture/origin-delta", "Cell"));
+    let owner = EffectiveId::new(
+        None,
+        OriginalDeclarationKey::new("fixture/origin-delta", "Cell"),
+    );
     let origins = if blocked {
         ReferenceOrigins::from_parts(
             Vec::new(),
@@ -415,10 +417,10 @@ fn native_constructed_delta_adopts_only_new_pins_not_paid_payload() {
         let key = "actual-holder".repeat(width);
         let name = "next".repeat(width);
         let (population, _, origins) = input(false);
-        let field_owner = EffectiveId::from_original(OriginalDeclarationKey::new(
-            "fixture/origin-delta",
-            "Cell".repeat(width),
-        ));
+        let field_owner = EffectiveId::new(
+            None,
+            OriginalDeclarationKey::new("fixture/origin-delta", "Cell".repeat(width)),
+        );
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut native = NativeValues::new(&owner);

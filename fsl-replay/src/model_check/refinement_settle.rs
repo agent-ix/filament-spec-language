@@ -53,19 +53,47 @@ use crate::refinement::{
 
 /// FR-144's terminal record of one refinement item: the item's own record
 /// and the value each half settled.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RefinementRecord {
     /// The item's record, with the counterexample a `refuted` item carries.
     pub record: ModelCheckRecord,
     /// The safety half's value; `None` when `check_refinement` refused and
     /// no half was decided.
-    pub safety: Option<TerminalValue>,
+    pub safety: Option<RefinementHalfValue>,
     /// The liveness half's value; `None` when the refinement has none, and
     /// when `check_refinement` refused.
-    pub liveness: Option<TerminalValue>,
+    pub liveness: Option<RefinementHalfValue>,
     /// The internal fault `check_refinement` refused with, which the item
     /// settles `failed` with; `None` for an item that has an outcome.
     pub fault: Option<InternalFault>,
+}
+
+/// One settled refinement half, stored once either in the selected item
+/// record or in this value when it is the other half.
+#[derive(Debug)]
+pub enum RefinementHalfValue {
+    /// The selected half's value is already owned by [`RefinementRecord::record`].
+    InRecord,
+    /// The other half's distinct value.
+    Value(TerminalValue),
+}
+
+impl RefinementRecord {
+    /// The safety half's value, borrowing the selected item record when it owns it.
+    pub fn safety(&self) -> Option<&TerminalValue> {
+        self.safety.as_ref().map(|value| match value {
+            RefinementHalfValue::InRecord => &self.record.value,
+            RefinementHalfValue::Value(value) => value,
+        })
+    }
+
+    /// The liveness half's value, borrowing the selected item record when it owns it.
+    pub fn liveness(&self) -> Option<&TerminalValue> {
+        self.liveness.as_ref().map(|value| match value {
+            RefinementHalfValue::InRecord => &self.record.value,
+            RefinementHalfValue::Value(value) => value,
+        })
+    }
 }
 
 /// FR-144: settle the refusal `check_refinement` returned for an internal
@@ -110,16 +138,7 @@ pub fn settle_refinement(
         )),
         Some(LivenessHalf::Checked(checked)) => Some(settle_liveness(checked, limits, replay)?),
     };
-    let proved = matches!(safety.value, TerminalValue::Proved { .. });
-    Ok(RefinementRecord {
-        safety: Some(safety.value.clone()),
-        liveness: liveness.as_ref().map(|record| record.value.clone()),
-        fault: None,
-        record: match liveness {
-            Some(liveness) if proved => liveness,
-            _ => safety,
-        },
-    })
+    Ok(refinement_record(safety, liveness))
 }
 
 /// FR-144/FR-145: settle a refinement while replaying typed protocol
@@ -156,16 +175,35 @@ pub fn settle_refinement_with_assumption_replay(
         )),
         Some(LivenessHalf::Checked(checked)) => Some(settle_liveness(checked, limits, replay)?),
     };
-    let proved = matches!(safety.value, TerminalValue::Proved { .. });
-    Ok(RefinementRecord {
-        safety: Some(safety.value.clone()),
-        liveness: liveness.as_ref().map(|record| record.value.clone()),
-        fault: None,
-        record: match liveness {
-            Some(liveness) if proved => liveness,
-            _ => safety,
+    Ok(refinement_record(safety, liveness))
+}
+
+fn refinement_record(
+    safety: ModelCheckRecord,
+    liveness: Option<ModelCheckRecord>,
+) -> RefinementRecord {
+    match liveness {
+        Some(liveness) if matches!(safety.value, TerminalValue::Proved { .. }) => {
+            RefinementRecord {
+                safety: Some(RefinementHalfValue::Value(safety.into_value())),
+                liveness: Some(RefinementHalfValue::InRecord),
+                fault: None,
+                record: liveness,
+            }
+        }
+        Some(liveness) => RefinementRecord {
+            safety: Some(RefinementHalfValue::InRecord),
+            liveness: Some(RefinementHalfValue::Value(liveness.into_value())),
+            fault: None,
+            record: safety,
         },
-    })
+        None => RefinementRecord {
+            safety: Some(RefinementHalfValue::InRecord),
+            liveness: None,
+            fault: None,
+            record: safety,
+        },
+    }
 }
 
 /// The liveness half's record: `proved` `Uncertified` when it holds, `refuted`

@@ -672,6 +672,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
             ReplayRefusal::ConsumingUse { .. }
+            | ReplayRefusal::RuntimeValuePathComparison(_)
             | ReplayRefusal::FamilyIncomplete(_)
             | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)

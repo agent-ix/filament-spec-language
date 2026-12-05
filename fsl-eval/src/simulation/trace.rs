@@ -11,6 +11,7 @@ use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::NotSimulated;
+use core::convert::Infallible;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// One executed transition and the ordinal of the chosen matching successor.
@@ -58,7 +59,7 @@ pub struct SampleProvenance {
 /// One executable path: the starting state's complete canonical key, the
 /// ordered transitions taken from it and the findings of each expanded state,
 /// plus findings evaluated alone at its stopped final state when available.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Trace<T, F> {
     /// The complete canonical key of the state the path starts from.
     pub initial: StateKey,
@@ -120,6 +121,27 @@ pub enum ReplayError<T: std::fmt::Debug> {
     KeyEncoding(#[from] EncodingRefusal),
 }
 
+/// Replay failure including a caller-funded finding-comparison refusal.
+#[derive(Debug)]
+pub enum ReplayWithError<T: std::fmt::Debug, E> {
+    /// Replay itself differed or could not reconstruct the trace.
+    Replay(ReplayError<T>),
+    /// Exact finding comparison could not complete under its caller's owner.
+    FindingComparison(E),
+}
+
+impl<T: std::fmt::Debug, E> From<ReplayError<T>> for ReplayWithError<T, E> {
+    fn from(error: ReplayError<T>) -> Self {
+        Self::Replay(error)
+    }
+}
+
+impl<T: std::fmt::Debug, E> From<NotSimulated> for ReplayWithError<T, E> {
+    fn from(error: NotSimulated) -> Self {
+        Self::Replay(ReplayError::Initial(error))
+    }
+}
+
 /// Re-run `trace` against `system`, refusing at the first state whose
 /// expansion or successor differs from what the trace recorded.
 ///
@@ -145,13 +167,40 @@ pub fn replay<S: TransitionSystem>(
     system: &S,
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
-) -> Result<(), ReplayError<S::TransitionId>> {
+) -> Result<(), ReplayError<S::TransitionId>>
+where
+    S::Finding: PartialEq,
+{
+    match replay_with(system, trace, identity, |actual, recorded| {
+        Ok::<_, Infallible>(actual == recorded)
+    }) {
+        Ok(()) => Ok(()),
+        Err(ReplayWithError::Replay(error)) => Err(error),
+        Err(ReplayWithError::FindingComparison(never)) => match never {},
+    }
+}
+
+/// Re-run a trace using a caller-owned exact findings comparator.
+///
+/// The comparator receives recomputed and recorded findings in order. Its
+/// refusal remains distinct from a finding mismatch.
+#[implements("FR-101-AC-11")]
+pub fn replay_with<S, E>(
+    system: &S,
+    trace: &Trace<S::TransitionId, S::Finding>,
+    identity: IdentityLimits,
+    compare: impl FnMut(&[S::Finding], &[S::Finding]) -> Result<bool, E>,
+) -> Result<(), ReplayWithError<S::TransitionId, E>>
+where
+    S: TransitionSystem,
+{
     let initial = system
         .try_initial()
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
     // An initial key with no RFC 8785 encoding is replay's own key refusal
     // (FR-101-AC-11), not a failure of initial construction.
-    let mut current = sort_initial(system, identity, initial)?
+    let mut current = sort_initial(system, identity, initial)
+        .map_err(ReplayError::KeyEncoding)?
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)
@@ -167,7 +216,7 @@ pub fn replay<S: TransitionSystem>(
         .as_ref()
         .is_some_and(|provenance| provenance.stopped == StopReason::Reached);
     let last = trace.steps.len();
-    let mut check = FindingsCheck::new(&trace.findings);
+    let mut check = FindingsCheck::new(&trace.findings, compare);
 
     for index in 0..=last {
         // A trace its end condition ended never expanded its last state.
@@ -175,7 +224,9 @@ pub fn replay<S: TransitionSystem>(
             break;
         }
         let recorded = if index == last { recorded_stop } else { None };
-        let (successors, findings) = match expand(system, &current, identity)? {
+        let (successors, findings) = match expand(system, &current, identity)
+            .map_err(ReplayError::KeyEncoding)?
+        {
             Expanded::Successors {
                 successors,
                 findings,
@@ -184,9 +235,9 @@ pub fn replay<S: TransitionSystem>(
                 allocation_requested: Some(requested),
                 ..
             }) => {
-                return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
-                    requested,
-                }));
+                return Err(
+                    ReplayError::KeyEncoding(EncodingRefusal::Allocation { requested }).into(),
+                );
             }
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
                 check.expanded(index, system.findings_at_stop(&current))?;
@@ -197,7 +248,8 @@ pub fn replay<S: TransitionSystem>(
                     step: index,
                     recorded,
                     replayed: Some(stop.cause),
-                });
+                }
+                .into());
             }
         };
         if recorded.is_some() {
@@ -205,7 +257,8 @@ pub fn replay<S: TransitionSystem>(
                 step: index,
                 recorded,
                 replayed: None,
-            });
+            }
+            .into());
         }
         check.expanded(index, findings)?;
         let Some(step) = trace.steps.get(index) else {
@@ -227,17 +280,24 @@ pub fn replay<S: TransitionSystem>(
 /// Compares the findings replay recomputes with the trace's recorded
 /// `findings`, entry by entry in step order: depth and findings must match
 /// (the recorded state key is not compared), and the recorded list must hold no other entry.
-struct FindingsCheck<'a, F> {
+struct FindingsCheck<'a, F, C, E> {
     recorded: &'a [StateFindings<F>],
     /// How many recorded entries have matched a recomputed one.
     matched: usize,
+    compare: C,
+    error: core::marker::PhantomData<fn() -> E>,
 }
 
-impl<'a, F: PartialEq> FindingsCheck<'a, F> {
-    fn new(recorded: &'a [StateFindings<F>]) -> Self {
+impl<'a, F, C, E> FindingsCheck<'a, F, C, E>
+where
+    C: FnMut(&[F], &[F]) -> Result<bool, E>,
+{
+    fn new(recorded: &'a [StateFindings<F>], compare: C) -> Self {
         Self {
             recorded,
             matched: 0,
+            compare,
+            error: core::marker::PhantomData,
         }
     }
 
@@ -247,25 +307,35 @@ impl<'a, F: PartialEq> FindingsCheck<'a, F> {
         &mut self,
         depth: usize,
         findings: Vec<F>,
-    ) -> Result<(), ReplayError<T>> {
+    ) -> Result<(), ReplayWithError<T, E>> {
         let next = self.recorded.get(self.matched);
         if !findings.is_empty() {
             return match next {
-                Some(entry) if entry.depth == depth && entry.findings == findings => {
-                    self.matched += 1;
-                    Ok(())
+                Some(entry) if entry.depth == depth => {
+                    if (self.compare)(&findings, &entry.findings)
+                        .map_err(ReplayWithError::FindingComparison)?
+                    {
+                        self.matched += 1;
+                        Ok(())
+                    } else {
+                        Err(ReplayError::FindingMismatch {
+                            step: entry.depth.min(depth),
+                        }
+                        .into())
+                    }
                 }
                 Some(entry) => Err(ReplayError::FindingMismatch {
                     step: entry.depth.min(depth),
-                }),
-                None => Err(ReplayError::FindingMismatch { step: depth }),
+                }
+                .into()),
+                None => Err(ReplayError::FindingMismatch { step: depth }.into()),
             };
         }
         match next {
             // A recorded entry at or before this state that matches no
             // recomputed one: extra, duplicate or out of order.
             Some(entry) if entry.depth <= depth => {
-                Err(ReplayError::FindingMismatch { step: entry.depth })
+                Err(ReplayError::FindingMismatch { step: entry.depth }.into())
             }
             Some(_) | None => Ok(()),
         }
@@ -273,9 +343,9 @@ impl<'a, F: PartialEq> FindingsCheck<'a, F> {
 
     /// Replay reached the trace's end: any recorded entry left over matches
     /// no expanded state.
-    fn finish<T: std::fmt::Debug>(self) -> Result<(), ReplayError<T>> {
+    fn finish<T: std::fmt::Debug>(self) -> Result<(), ReplayWithError<T, E>> {
         match self.recorded.get(self.matched) {
-            Some(entry) => Err(ReplayError::FindingMismatch { step: entry.depth }),
+            Some(entry) => Err(ReplayError::FindingMismatch { step: entry.depth }.into()),
             None => Ok(()),
         }
     }

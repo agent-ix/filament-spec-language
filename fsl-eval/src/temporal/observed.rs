@@ -659,7 +659,7 @@ pub struct WindowValuations<'a> {
 #[derive(Debug)]
 pub struct ObservedWindowRun {
     /// The evaluator's result.
-    pub result: Result<WindowEvaluation, TemporalRefusal>,
+    pub result: Result<super::finite_window::WindowEvaluationView, TemporalRefusal>,
     /// The condition stop that ended the run, if one did.
     pub stopped: Option<HoldsStop>,
     /// The first undefined reading, with its locus, trace position and cause.
@@ -787,7 +787,8 @@ fn evaluate_window_over(
             &clause.clause().evaluator_view(),
         ),
     };
-    let result = evaluate_finite_window(&facts, trace, &mut letters, meter);
+    let result = evaluate_finite_window(&facts, trace, &mut letters, meter)
+        .map(super::finite_window::WindowEvaluationView::Owned);
     // As `evaluate_observed`: a refusal the result passed over is dropped.
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
@@ -925,14 +926,8 @@ impl CarriedWindow {
         };
         let earlier = self.undefined.clone();
         let undefined = match (&result, letters.undefined, earlier) {
-            (
-                Ok(WindowEvaluation {
-                    verdict: super::finite_window::WindowVerdict::Undefined(named),
-                    ..
-                }),
-                fresh,
-                earlier,
-            ) => [fresh, earlier]
+            (Ok(evaluation), fresh, earlier)
+                if let super::finite_window::WindowVerdict::Undefined(named) = &evaluation.verdict => [fresh, earlier]
                 .into_iter()
                 .flatten()
                 .find(|first| first.position == named.at),
@@ -1901,7 +1896,7 @@ mod tests {
             Ok(evaluation),
             HOLDS_CODES,
         );
-        assert_eq!(reading, Err(LetterStop::Refused));
+        assert!(matches!(reading, Err(LetterStop::Refused)));
         let Some(HoldsStop::Refused { at, evaluation }) = stopped else {
             panic!("the refusal is kept whole, got {stopped:?}");
         };
@@ -1951,7 +1946,7 @@ mod tests {
             Ok(evaluation),
             HOLDS_CODES,
         );
-        assert_eq!(reading, Err(LetterStop::Refused));
+        assert!(matches!(reading, Err(LetterStop::Refused)));
         let Some(HoldsStop::Refused { at, evaluation }) = stopped else {
             panic!("the refusal is kept whole, got {stopped:?}");
         };
@@ -2775,7 +2770,8 @@ fn evaluate_package_finite_window_with_context(
             crate::temporal::facts::ClauseFacts::of_checked_letters(clause)
         }
     };
-    let result = evaluate_finite_window(&facts, trace, &mut letters, meter);
+    let result = evaluate_finite_window(&facts, trace, &mut letters, meter)
+        .map(super::finite_window::WindowEvaluationView::Owned);
     let stopped = match (letters.inner.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,

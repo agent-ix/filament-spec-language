@@ -97,6 +97,7 @@ fn space_of_recursive(
                 declaration: declaration.clone(),
                 fields,
                 order,
+                selectors: None,
             })
         }
         other => {
@@ -150,6 +151,7 @@ fn space_nth_recursive(space: &Space, index: u128) -> Option<Value> {
             declaration,
             fields,
             order,
+            ..
         } => {
             if index >= space_len_recursive(space) {
                 return None;
@@ -195,7 +197,7 @@ fn domain_of_recursive(
             })
         }
         ValueType::Option(payload) => Some(Domain::Option {
-            payload_type: (**payload).clone(),
+            payload_type: payload.clone(),
             inner: Box::new(domain_of_recursive(
                 payload,
                 objects,
@@ -279,6 +281,7 @@ fn domain_of_recursive(
 /// The recursive body this module's walk replaced, kept as its oracle.
 fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
     match domain {
+        Domain::Attributed { inner, .. } => domain_len_recursive(inner, cache),
         Domain::Boolean => 2,
         Domain::SizeInteger { bits } => (1_u128 << (u32::from(*bits) + 1)) - 1,
         Domain::Int { len, .. } => *len,
@@ -323,6 +326,7 @@ fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
 
 fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> Option<Value> {
     match domain {
+        Domain::Attributed { inner, .. } => domain_nth_recursive(inner, index, cache),
         Domain::Boolean => match index {
             0 => Some(Value::Boolean(false)),
             1 => Some(Value::Boolean(true)),
@@ -340,9 +344,9 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
             payload_type,
             inner,
         } => match index.checked_sub(1) {
-            None => Some(OptionValue::none(payload_type.clone())),
+            None => Some(OptionValue::none(payload_type.as_ref().clone())),
             Some(payload) => Some(OptionValue::from_admitted(
-                payload_type.clone(),
+                payload_type.as_ref().clone(),
                 Some(domain_nth_recursive(inner, payload, cache)?),
             )),
         },

@@ -497,7 +497,8 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         ObjectEnvironment::default(),
         [],
         {
-            m.push_frame(vec![], vec![]);
+            m.push_frame(vec![], vec![], None)
+                .unwrap_or_else(|_| panic!("the empty fixture frame admits"));
             m.push_value(Value::Boolean(true), false);
             m.step(Task::DispatchGuard(Box::new(DispatchGuard {
                 body_function: usize::MAX,
@@ -570,7 +571,9 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         &mut meter,
         graph.evaluator_dispatch_tables(),
     );
-    machine.push_frame(vec![Some(Value::Reference(receiver.clone()))], vec![]);
+    machine
+        .push_frame(vec![Some(Value::Reference(receiver.clone()))], vec![], None)
+        .unwrap_or_else(|_| panic!("the receiver fixture frame admits"));
     machine.push_value(Value::Boolean(true), false);
     machine
         .step(Task::DispatchGuard(Box::new(DispatchGuard {
@@ -1913,7 +1916,8 @@ fn stack_extraction_and_frame_producers_report_their_own_invariants() {
     }
     let local = body(|_| NodeKind::Local(0));
     probe!("evaluation-local-value-unbound", m, [], {
-        m.push_frame(vec![None], vec![]);
+        m.push_frame(vec![None], vec![], None)
+            .unwrap_or_else(|_| panic!("the unbound fixture frame admits"));
         m.eval(local.root())
     });
     probe!("evaluation-return-frame-missing", m, [], {
@@ -2038,10 +2042,13 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
             .unwrap_or_else(|_| panic!("collection extraction")),
         &source
     ));
-    machine.push_frame(
-        vec![Some(Value::Boolean(true)), Some(Value::Boolean(false))],
-        vec![false, false],
-    );
+    machine
+        .push_frame(
+            vec![Some(Value::Boolean(true)), Some(Value::Boolean(false))],
+            vec![false, false],
+            None,
+        )
+        .unwrap_or_else(|_| panic!("the Boolean fixture frame admits"));
     assert!(matches!(
         machine.slot(0).unwrap_or_else(|_| panic!("bound slot")),
         Some(Value::Boolean(true))
@@ -2728,7 +2735,13 @@ macro_rules! slot_owner_after_step {
             graph.evaluator_dispatch_tables(),
         );
         machine.owners = Some(Owners::default());
-        machine.push_frame(vec![None; $slots], Vec::new());
+        machine
+            .push_frame(
+                vec![None; $slots],
+                Vec::new(),
+                Some(vec![Owner::None; $slots]),
+            )
+            .unwrap_or_else(|_| panic!("the absent fixture slots admit"));
         if let Some(owners) = machine.owners.as_mut() {
             owners.begin_step();
         }

@@ -83,7 +83,7 @@ pub enum HyperReducedScope {
 }
 
 /// One EN-1 run's outcome over an HP-1, HP-2, HP-3 or HP-6 item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum HyperOutcome {
     /// Every reachable product state was examined and no fair accepting
     /// cycle (HP-2) or fair cycle with an empty witness set (HP-3) exists

@@ -401,7 +401,7 @@ pub struct TaskProductTrace {
 }
 
 /// Why a task-product trace failed exact replay.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TaskProductReplayRefusal {
     /// The source subject has no initial state at the recorded index.
     #[error("the task-product trace names no initial state")]
@@ -444,7 +444,7 @@ pub enum TaskProductStateKeyRefusal {
 }
 
 /// Why a concrete task-product move could not be expanded exactly.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TaskProductMoveRefusal {
     /// A non-zero jitter interval requires a selected concrete jitter value.
     #[error("the task release jitter needs an explicit concrete choice")]

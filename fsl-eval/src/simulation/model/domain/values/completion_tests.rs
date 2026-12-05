@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real kernel/request controls; no substituted H/Walk or Clone recovery.
-use super::copy_tests::with_native_routes;
+use super::copy_tests::{
+    assert_original_scalar_copy, assert_original_scalar_copy_bounds, with_native_routes,
+    with_native_text_routes,
+};
 use super::text_tests::{CopyAdmission, LIMITS};
 use super::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
@@ -40,7 +43,12 @@ impl Operation {
             Self::Compare => Native::Order(value.cmp(three)),
             Self::Render => Native::Text(value.to_string()),
             Self::Count => Native::Count(value.to_string().parse().unwrap_or(u128::MAX)),
-            Self::Parse(index) => Native::One(Integer::from(index)),
+            Self::Parse(index) => Native::One(
+                index
+                    .to_string()
+                    .parse::<Integer>()
+                    .expect("a u128 decimal is an exact integer"),
+            ),
         }
     }
     fn run(self, value: &Integer, three: &Integer, values: &mut Values<'_>) -> Option<Native> {
@@ -135,7 +143,7 @@ fn source_and_bare_remaining_integer_kernels_keep_original_data_and_native_event
             return;
         };
         routes += 1;
-        let three = Integer::from(3);
+        let three = Integer::from(3_i64);
         let index = input.to_string().parse().unwrap_or(u128::MAX); // Fixture setup only.
         for operation in [
             Operation::Pow,
@@ -232,7 +240,7 @@ fn actual_remaining_integer_buffers_keep_native_allocation_before_late_cancel() 
             return;
         }
         routes += 1;
-        let three = Integer::from(3);
+        let three = Integer::from(3_i64);
         for operation in [
             Operation::Pow,
             Operation::Abs,
@@ -385,7 +393,9 @@ fn domain_attempt(
 #[test]
 fn real_source_bare_text_domain_length_and_choice_use_original_paid_pow_divide_and_decimal_path() {
     let mut routes = 0;
-    with_native_routes(|route, input| {
+    with_native_text_routes(|route, input| {
+        assert_original_scalar_copy(route, &input);
+        assert_original_scalar_copy_bounds(&input);
         let Value::Text(input) = input else {
             return;
         };
@@ -407,11 +417,26 @@ fn real_source_bare_text_domain_length_and_choice_use_original_paid_pow_divide_a
         );
         let (actual, first, stopped, cost, native) =
             domain_attempt(&domain, 10_000_000, 10_000_000, false);
-        assert_eq!(
-            actual.expect("actual original paid len/nth"),
-            expected,
-            "{route}"
+        let actual = actual.expect("actual original paid len/nth");
+        assert_eq!(actual.0, expected.0, "{route}");
+        assert!(
+            matches!((&actual.1, &expected.1), (Value::Text(a), Value::Text(b)) if a.text_type() == b.text_type())
         );
+        {
+            let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: 1_000_000,
+                    output_bytes: 1_000_000,
+                },
+            );
+            assert_eq!(
+                filament_exact::compare_keys_with_funding(&actual.1, &expected.1, &mut |request| {
+                    owner.admit_value_funding(request)
+                })
+                .expect("the finite fixture comparison admits"),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
         assert!(first.is_none() && stopped.is_none() && native.is_none());
         for extra in [0, 1] {
             let (actual, first, stopped, usage, native) = domain_attempt(
@@ -420,7 +445,28 @@ fn real_source_bare_text_domain_length_and_choice_use_original_paid_pow_divide_a
                 cost.work_units + extra,
                 false,
             );
-            assert_eq!(actual.expect("same native N/N+1"), expected);
+            let actual = actual.expect("same native N/N+1");
+            assert_eq!(actual.0, expected.0);
+            assert!(
+                matches!((&actual.1, &expected.1), (Value::Text(a), Value::Text(b)) if a.text_type() == b.text_type())
+            );
+            {
+                let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        work_units: 1_000_000,
+                        output_bytes: 1_000_000,
+                    },
+                );
+                assert_eq!(
+                    filament_exact::compare_keys_with_funding(
+                        &actual.1,
+                        &expected.1,
+                        &mut |request| owner.admit_value_funding(request)
+                    )
+                    .expect("the finite fixture comparison admits"),
+                    Some(std::cmp::Ordering::Equal)
+                );
+            }
             assert_eq!(usage, cost);
             assert!(first.is_none() && stopped.is_none() && native.is_none());
         }

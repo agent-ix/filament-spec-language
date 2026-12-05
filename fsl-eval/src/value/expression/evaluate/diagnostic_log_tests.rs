@@ -3,7 +3,7 @@
 //! independent. Checked fixture preparation is outside this component budget.
 
 use super::*;
-use crate::simulation::sampled::world::{Model, World as Fixture};
+use crate::simulation::test_world::{Model, World as Fixture};
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
@@ -24,6 +24,7 @@ fn private_diagnostic_return_keeps_data_first_stop_and_caller_capture_boundary()
             body: r#"
 protocol Frames using p over (c: M::Cell) on origin {
   capture ready: Boolean = true;
+  role CellActor on M::Cell;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }
@@ -166,7 +167,9 @@ fn decimal_loss_fixture() -> Fixture {
             body: r#"
 protocol Frames using p over (c: M::Cell) on origin {
   capture rounded: Decimal[0, 100; 2, 2; nearest-even] =
-    convert<Decimal[0, 100; 2, 2; nearest-even]>(rational(2, 3));
+    let ratio: Rational[2, 2; 3, 3] = rational(2, 3) in
+      convert<Decimal[0, 100; 2, 2; nearest-even]>(ratio);
+  role CellActor on M::Cell;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }
@@ -230,7 +233,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
     )
     .run_protocol_frame_diagnostic(
         body.root().evaluator_node(),
-        vec![None],
+        vec![None; body.frame_slots(1)],
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
     )
@@ -238,7 +241,24 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
     let DiagnosticEvaluation::Completed { value, .. } = result else {
         panic!("the same private decimal result completes");
     };
-    assert_eq!(&value, expected);
+    assert!(matches!(
+        (&value, expected),
+        (Value::Decimal(_), Value::Decimal(_))
+    ));
+    {
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        assert_eq!(
+            filament_exact::compare_keys_with_funding(&value, expected, &mut |request| owner
+                .admit_value_funding(request))
+            .expect("the finite fixture comparison admits"),
+            Some(std::cmp::Ordering::Equal)
+        );
+    }
     assert_eq!(
         diagnostic_meter.admitted_charges(),
         ordinary_meter.admitted_charges()

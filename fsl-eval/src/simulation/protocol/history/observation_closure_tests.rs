@@ -210,7 +210,7 @@ fn native_closure_preserves_each_cancelled_prefix_and_original_physical_request(
                 vec![
                     (
                         "versionNumber",
-                        FieldValue::Present(Value::Integer(1.into())),
+                        FieldValue::Present(Value::Integer(1_u64.into())),
                     ),
                     ("parent", FieldValue::Absent),
                 ],

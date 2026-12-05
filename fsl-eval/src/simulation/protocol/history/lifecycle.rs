@@ -538,7 +538,7 @@ mod tests {
             roots.push(root);
             Ok(())
         })
-        .expect("actual retained lifecycle roots");
+        .unwrap_or_else(|_| panic!("actual retained lifecycle roots"));
         assert_eq!(roots, vec![first, first, second]);
         for root in &roots {
             assert!(producers.value(*root).expect("same arena owner").is_some());
@@ -550,7 +550,7 @@ mod tests {
             paired.push((left, right));
             Ok(())
         })
-        .expect("full original state and evidence compare"));
+        .unwrap_or_else(|_| panic!("full original state and evidence compare")));
         assert_eq!(
             paired,
             vec![(first, first), (second, second), (first, first)]
@@ -581,8 +581,11 @@ mod tests {
             registration.attempts[0].retry_of = Some(0);
         }
         for changed in [&retired, &closed, &retried, &replaced] {
-            assert!(!equivalent(&state, changed, &owner, &mut |_, _| Ok(()))
-                .expect("original state distinguishes actual lifecycle metadata"));
+            assert!(
+                !equivalent(&state, changed, &owner, &mut |_, _| Ok(())).unwrap_or_else(
+                    |_| panic!("original state distinguishes actual lifecycle metadata")
+                )
+            );
         }
         assert_eq!(state.live_of(0).count(), 1);
         assert_eq!(retired.live_of(0).count(), 0);

@@ -793,11 +793,13 @@ fn apply_argument(
                 Some(bytes) => Cow::Borrowed(bytes),
                 None => Cow::Owned(key_findings::bytes(walk, transition.as_ref())?),
             };
-            for (clause, evaluation) in undecided {
+            for (index, (clause, _evaluation)) in undecided.iter().enumerate() {
+                let evaluation =
+                    super::SharedClauseOutcome::from_owner(Arc::clone(&undecided), index);
                 if walk.candidate_visitor.is_some() {
                     walk.visit(super::NativeCandidateEvent::Undetermined {
                         transition: &transition,
-                        clause: &clause,
+                        clause,
                         outcome: evaluation,
                     })?;
                     continue;
@@ -809,7 +811,7 @@ fn apply_argument(
                         transition.as_ref(),
                         transition_bytes.as_ref(),
                         None,
-                        clause,
+                        clause.clone(),
                         evaluation,
                     )?;
                     continue;
@@ -821,7 +823,7 @@ fn apply_argument(
                     finding: ModelFinding::ContractUndetermined {
                         transition: transition.as_ref().clone(),
                         candidate: None,
-                        clause,
+                        clause: clause.clone(),
                         evaluation,
                     },
                     case: Some(Box::new(FindingCase {
@@ -1167,7 +1169,7 @@ pub(super) struct PreconditionCase {
     /// Whether the precondition decided true.
     pub(super) satisfied: bool,
     /// The evaluation that decided no Boolean, if any.
-    pub(super) undecided: Option<ClauseOutcome>,
+    pub(super) undecided: Option<super::SharedClauseOutcome>,
 }
 
 /// FSpec FR-485 "Clause": the precondition `clause` of `application` at
@@ -1252,8 +1254,10 @@ fn precondition_case(
         }
         Conjunction::True => (true, None),
         Conjunction::False(_) => (false, None),
-        Conjunction::Undecided(mut undecided) => {
-            (false, undecided.pop().map(|(_, outcome)| outcome))
+        Conjunction::Undecided(undecided) => {
+            let outcome = (!undecided.is_empty())
+                .then(|| super::SharedClauseOutcome::from_owner(Arc::clone(&undecided), 0));
+            (false, outcome)
         }
     };
     Ok(PreconditionCase {
@@ -2822,8 +2826,24 @@ impl Run<'_, '_, '_> {
                         }
                     }
                 }
-                // A field whose domain holds no other value cannot change.
+                // A declared write can still choose the held value when its
+                // finite domain has no distinct member. Keep that dimension
+                // so the normal candidate path records the writer's empty
+                // origin shadow for an equal-valued reference assignment.
                 let Some(different) = different else {
+                    let effect = self.effect();
+                    let declared_write = effect.modifies.contains(&field.key)
+                        || (row.reference == self.row.reference
+                            && effect.receiver_modifies.contains(&field.key));
+                    if !declared_write {
+                        continue;
+                    }
+                    writable
+                        .entry(row.population.clone())
+                        .or_default()
+                        .entry(row.key.clone())
+                        .or_default()
+                        .insert(field.key.clone());
                     continue;
                 };
                 // The probe holds only the row's population, the one it
@@ -3628,11 +3648,13 @@ impl Run<'_, '_, '_> {
                             .map_err(|_| stop(BROKEN)),
                         }?
                     };
-                    for (clause, evaluation) in undecided {
+                    for (index, (clause, _outcome)) in undecided.iter().enumerate() {
+                        let evaluation =
+                            super::SharedClauseOutcome::from_owner(Arc::clone(&undecided), index);
                         if self.walk.candidate_visitor.is_some() {
                             self.walk.visit(super::NativeCandidateEvent::Undetermined {
                                 transition: self.transition,
-                                clause: &clause,
+                                clause,
                                 outcome: evaluation,
                             })?;
                             continue;
@@ -3644,7 +3666,7 @@ impl Run<'_, '_, '_> {
                                 self.transition,
                                 self.transition_bytes,
                                 Some(&state_key),
-                                clause,
+                                clause.clone(),
                                 evaluation,
                             )?;
                             continue;
@@ -3665,7 +3687,7 @@ impl Run<'_, '_, '_> {
                                         state_key.as_bytes(),
                                     )?,
                                 )),
-                                clause,
+                                clause: clause.clone(),
                                 evaluation,
                             },
                             case: Some(Box::new(FindingCase {

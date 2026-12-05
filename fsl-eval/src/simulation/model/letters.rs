@@ -588,7 +588,7 @@ impl ClauseLetters<'_, '_> {
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome, evaluation.location.as_ref());
+                return reading(evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
@@ -650,7 +650,7 @@ impl ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome, evaluation.location.as_ref())
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Evaluate a clause's captures at an activation and return their typed
@@ -741,7 +741,7 @@ impl ClauseLetters<'_, '_> {
                 values.push(value.clone());
                 continue;
             }
-            let reading = match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+            let reading = match verdict(evaluation.outcome, evaluation.location.as_ref()) {
                 Verdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         CaptureReading::Undefined {
@@ -915,7 +915,7 @@ fn fault(invariant: &'static str) -> AtomStop {
 /// The reading of a condition's clause `outcome`.
 #[implements("FR-090-AC-27")]
 fn reading(
-    outcome: &FamilyOutcome<Value>,
+    outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
 ) -> Result<AtomReading, AtomStop> {
     match verdict(outcome, location) {
@@ -1018,7 +1018,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome, evaluation.location.as_ref());
+                return reading(evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = node
@@ -1076,7 +1076,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome, evaluation.location.as_ref())
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-337 "Capture observation": the captures in source order, each
@@ -1191,14 +1191,21 @@ mod family_incomplete_atom_tests {
         let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
             UnavailableObservation::new(2),
         )));
-        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome, None) else {
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(outcome, None) else {
             panic!("a semantic incomplete remains distinct at the atom boundary")
         };
 
         assert_eq!(cause.code, "unavailable_observation");
         assert_eq!(cause.cause, "missing-required-valuation");
         assert_eq!(cause.occurrence_index, Some(2));
-        assert_eq!(cause.fields, None);
+        assert!(matches!(
+            cause.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+        ));
+        assert!(
+            cause.source.is_some(),
+            "the original cause remains retained"
+        );
         let LetterStop::FamilyIncomplete(letter_cause) =
             LetterStop::from(AtomStop::FamilyIncomplete(cause))
         else {
@@ -1219,12 +1226,9 @@ mod family_incomplete_atom_tests {
             next_charge: filament_exact::Integer::from(1_u64),
             charge_point: ChargePoint::FunctionCall,
         }));
-        assert!(matches!(
-            reading(&meter, None),
-            Err(AtomStop::Incomplete(_))
-        ));
+        assert!(matches!(reading(meter, None), Err(AtomStop::Incomplete(_))));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
-        assert!(matches!(reading(&refused, None), Err(AtomStop::Refused(_))));
+        assert!(matches!(reading(refused, None), Err(AtomStop::Refused(_))));
     }
 }

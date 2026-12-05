@@ -557,7 +557,7 @@ mod key_error_tests {
 }
 
 /// What an expansion found beside its successors.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum HyperFinding {
     /// A contract conjunction the component's expansion evaluated undefined
     /// or refused.

@@ -105,18 +105,15 @@ fn only_refusal(declarations: &str) -> (String, ProtocolAnchorCause, &'static st
         Err(refusals) => refusals,
         Ok(_) => panic!("{declarations}: checking refuses"),
     };
-    let [refusal] = &found[..] else {
-        panic!("{declarations}: one refusal, got {found:?}");
+    let mut found = found;
+    assert_eq!(found.len(), 1, "{declarations}: one refusal, got {found:?}");
+    let refusal = found.pop().expect("one refusal");
+    let code = refusal.cause.code().as_str();
+    let tag = refusal.cause.cause().unwrap_or_default().to_owned();
+    let CheckCause::ProtocolAnchor(cause) = *refusal.cause else {
+        panic!("a ProtocolAnchor cause, got {refusal:?}");
     };
-    let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
-        panic!("a ProtocolAnchor cause, got {:?}", refusal.cause);
-    };
-    (
-        text,
-        cause.as_ref().clone(),
-        refusal.cause.code().as_str(),
-        refusal.cause.cause().unwrap_or_default().to_owned(),
-    )
+    (text, cause.into_inner(), code, tag)
 }
 
 fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
@@ -579,25 +576,28 @@ fn refused(source: &str) -> (String, Vec<ProtocolAnchorCause>) {
         panic!("{source}: checking refuses");
     };
     let causes = found
-        .iter()
+        .into_iter()
         .map(|refusal| {
+            let expected = match refusal.cause.as_ref() {
+                CheckCause::ProtocolAnchor(cause) => match cause.as_ref() {
+                    ProtocolAnchorCause::AccessOrdering { .. } => {
+                        ("ill_typed", Some("operator-ineligible"))
+                    }
+                    ProtocolAnchorCause::AccessShape { .. } => {
+                        ("unsupported_construct", Some("declaration-form"))
+                    }
+                    other => panic!("an access cause, got {other:?}"),
+                },
+                other => panic!("a ProtocolAnchor cause, got {other:?}"),
+            };
             assert_eq!(
                 (refusal.cause.code().as_str(), refusal.cause.cause()),
-                match refusal.cause.as_ref() {
-                    CheckCause::ProtocolAnchor(cause) => match cause.as_ref() {
-                        ProtocolAnchorCause::AccessOrdering { .. } =>
-                            ("ill_typed", Some("operator-ineligible")),
-                        ProtocolAnchorCause::AccessShape { .. } =>
-                            ("unsupported_construct", Some("declaration-form")),
-                        other => panic!("an access cause, got {other:?}"),
-                    },
-                    other => panic!("a ProtocolAnchor cause, got {other:?}"),
-                }
+                expected
             );
-            match refusal.cause.as_ref() {
-                CheckCause::ProtocolAnchor(cause) => cause.as_ref().clone(),
-                _ => unreachable!(),
-            }
+            let CheckCause::ProtocolAnchor(cause) = *refusal.cause else {
+                unreachable!();
+            };
+            cause.into_inner()
         })
         .collect();
     (text, causes)

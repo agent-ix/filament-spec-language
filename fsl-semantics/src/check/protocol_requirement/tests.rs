@@ -120,9 +120,7 @@ fn requirements(
 
 /// The protocol refusals the whole check of `declarations` gives, with the
 /// unit's text.
-fn protocol_refusals(
-    declarations: &str,
-) -> (String, Vec<(ProtocolAnchorCause, SemanticCheckRefusal)>) {
+fn protocol_refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
     let (text, assembled) = assemble(declarations);
     let refusals = assembled
         .check(
@@ -134,33 +132,27 @@ fn protocol_refusals(
         .unwrap_or_default();
     let found = refusals
         .into_iter()
-        .filter_map(|refusal| match refusal.cause.as_ref() {
-            CheckCause::ProtocolAnchor(cause) => Some(((**cause).clone(), refusal.clone())),
-            _ => None,
-        })
+        .filter(|refusal| matches!(refusal.cause.as_ref(), CheckCause::ProtocolAnchor(_)))
         .collect();
     (text, found)
 }
 
 /// The one protocol refusal of `declarations`, its catalog pair and the
 /// text at its span.
-fn only(
-    declarations: &str,
-) -> (
-    ProtocolAnchorCause,
-    (&'static str, Option<&'static str>),
-    String,
-) {
+fn only(declarations: &str) -> (String, SemanticCheckRefusal) {
     let (text, found) = protocol_refusals(declarations);
-    let [(cause, refusal)] = found.as_slice() else {
+    let [refusal] = found.as_slice() else {
         panic!("{declarations}: one protocol refusal, got {found:?}");
     };
-    let span = cause.span();
-    (
-        cause.clone(),
-        (refusal.cause.code().as_str(), refusal.cause.cause()),
-        text[span.start..span.end].to_owned(),
-    )
+    let _ = refusal;
+    (text, found.into_iter().next().expect("one refusal"))
+}
+
+fn anchor(refusal: &SemanticCheckRefusal) -> &ProtocolAnchorCause {
+    let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
+        unreachable!("the filtered protocol refusal is an anchor")
+    };
+    cause
 }
 
 /// FR-218-AC-16 but its import case: `requires temporal Due;` binds the
@@ -190,31 +182,39 @@ fn a_requirement_binds_its_temporal_clause_by_position() {
     assert!(found.is_empty(), "{found:?}");
 
     for name in ["Nothing", "M"] {
-        let (cause, pair, at) = only(&format!(
+        let (text, refusal) = only(&format!(
             "{}{}",
             temporal("Due", "true"),
             protocol("Fill", &format!("requires temporal {name};"))
         ));
-        assert_eq!(pair, ("missing_declaration", Some("missing-name")));
+        let cause = anchor(&refusal);
         assert_eq!(
-            cause,
-            ProtocolAnchorCause::MissingRequirement {
-                name: name.to_owned(),
-                span: cause.span(),
-            }
+            (refusal.cause.code().as_str(), refusal.cause.cause()),
+            ("missing_declaration", Some("missing-name"))
         );
+        assert!(
+            matches!(cause, ProtocolAnchorCause::MissingRequirement { name: found, .. } if found == name)
+        );
+        let span = cause.span();
+        let at = &text[span.start..span.end];
         assert_eq!(at, name);
     }
 
-    let (cause, pair, at) = only(&format!(
+    let (text, refusal) = only(&format!(
         "predicate Accept using v(): Boolean {{ true }}\n{}",
         protocol("Fill", "requires temporal Accept;")
     ));
-    assert_eq!(pair, ("ill_typed", Some("operator-ineligible")));
-    let ProtocolAnchorCause::RequirementKind { name, kind, .. } = &cause else {
+    let cause = anchor(&refusal);
+    assert_eq!(
+        (refusal.cause.code().as_str(), refusal.cause.cause()),
+        ("ill_typed", Some("operator-ineligible"))
+    );
+    let ProtocolAnchorCause::RequirementKind { name, kind, .. } = cause else {
         panic!("a requirement kind refusal, got {cause:?}");
     };
     assert_eq!((name.as_str(), *kind), ("Accept", "predicate"));
+    let span = cause.span();
+    let at = &text[span.start..span.end];
     assert_eq!(at, "Accept");
 }
 
@@ -313,12 +313,9 @@ fn a_requirement_whose_clause_reaches_its_protocol_is_a_cycle() {
     );
     for (unit, temporal) in [(&direct, "Due"), (&through, "Due")] {
         let (_, found) = protocol_refusals(unit);
-        let (cause, refusal) = found
+        let refusal = found
             .iter()
-            .find(|(cause, _)| {
-                matches!(cause, ProtocolAnchorCause::RequirementCycle { protocol, .. }
-                    if protocol == "Fill")
-            })
+            .find(|refusal| matches!(anchor(refusal), ProtocolAnchorCause::RequirementCycle { protocol, .. } if protocol == "Fill"))
             .unwrap_or_else(|| panic!("{unit}: a cycle at Fill, got {found:?}"));
         assert_eq!(
             (refusal.cause.code().as_str(), refusal.cause.cause()),
@@ -326,7 +323,7 @@ fn a_requirement_whose_clause_reaches_its_protocol_is_a_cycle() {
         );
         let ProtocolAnchorCause::RequirementCycle {
             temporal: found, ..
-        } = cause
+        } = anchor(refusal)
         else {
             unreachable!("matched above");
         };
@@ -340,8 +337,10 @@ fn a_requirement_whose_clause_reaches_its_protocol_is_a_cycle() {
         protocol("Drain", "requires temporal Due;"),
     );
     assert_eq!(
-        requirements(&drain, "Drain").map(|found| found.len()),
-        Ok(1)
+        requirements(&drain, "Drain")
+            .expect("Drain's requirement checks")
+            .len(),
+        1
     );
     let (_, found) = protocol_refusals(&drain);
     assert!(found.is_empty(), "{found:?}");

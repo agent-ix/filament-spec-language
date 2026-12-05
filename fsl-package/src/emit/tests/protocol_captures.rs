@@ -534,10 +534,13 @@ fn the_capture_types_without_an_initializer_refuse_where_written() {
         "Float64",
         "float64(bits: 0x3ff0000000000000)",
     );
-    assert_eq!(
-        causes(&float),
-        [CheckCause::IeeeProfileNotAdmitted],
-        "Float64"
+    let float_causes = causes(&float);
+    assert!(
+        matches!(
+            float_causes.as_slice(),
+            [CheckCause::IeeeProfileNotAdmitted]
+        ),
+        "Float64 refusal causes: {float_causes:?}"
     );
 }
 
@@ -571,7 +574,7 @@ fn a_non_boolean_guard_and_a_guard_reading_over_refuse_at_the_check() {
         panic!("a clause refusal");
     };
     assert_eq!(stage, ObligationStage::ProtocolActivation);
-    assert_eq!(*cause, CheckCause::NonBooleanRoot);
+    assert!(matches!(&*cause, CheckCause::NonBooleanRoot));
     assert!(matches!(
         refusal("present(deref(input).trail)"),
         ObligationCause::ModelStateRead {

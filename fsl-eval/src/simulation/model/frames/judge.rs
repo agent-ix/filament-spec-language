@@ -70,7 +70,7 @@ pub enum Rejection {
 }
 
 /// How one transition identity fared.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Judgement {
     /// The identity is a transition from `pre` to `post`.
     Accepted,
@@ -83,12 +83,12 @@ pub enum Judgement {
         /// guard) and not its postconditions.
         guard: bool,
         /// The conjuncts, by clause name.
-        conjuncts: Vec<(String, ClauseOutcome)>,
+        conjuncts: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
     },
 }
 
 /// One abstract transition identity and its judgement.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct Judged {
     /// The identity: the operation, the receiver and one argument vector.
     pub transition: ModelTransition,

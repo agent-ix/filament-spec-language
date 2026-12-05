@@ -1346,8 +1346,8 @@ impl TemporalBindingRows {
 }
 
 /// A protocol's result from checked-package emission (FR-383).
-#[derive(Clone, Debug, PartialEq)]
-pub enum ProtocolEmissionResult {
+#[derive(Debug)]
+pub enum ProtocolEmissionResult<'a> {
     /// The declaration emitted its checked clause and owned nodes. The node
     /// records retain structural operand ids, so a sibling protocol cannot
     /// change their bytes by shifting package-level index segments.
@@ -1370,7 +1370,7 @@ pub enum ProtocolEmissionResult {
         /// The span of the declaration's name.
         declaration_span: fsl_foundation::Span,
         /// The first typed refusal attributed to this declaration.
-        refusal: fsl_semantics::check::SemanticCheckRefusal,
+        refusal: &'a fsl_semantics::check::SemanticCheckRefusal,
     },
     /// The protocol could not finish within its shared checking budget.
     Incomplete {
@@ -1382,14 +1382,14 @@ pub enum ProtocolEmissionResult {
 }
 
 /// The unit-level result of emitting independent protocol results.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ProtocolEmissionAggregate {
+#[derive(Debug)]
+pub enum ProtocolEmissionAggregate<'a> {
     /// Every protocol declaration emitted successfully.
     Emitted,
     /// At least one protocol was refused; no package is admitted.
     Refused {
         /// The first refused protocol's primary record.
-        primary: fsl_semantics::check::SemanticCheckRefusal,
+        primary: &'a fsl_semantics::check::SemanticCheckRefusal,
     },
     /// No protocol was refused, but at least one is incomplete.
     Incomplete {
@@ -1399,21 +1399,20 @@ pub enum ProtocolEmissionAggregate {
 }
 
 /// Per-protocol results and the aggregate emission decision.
-#[derive(Clone)]
-pub struct ProtocolEmission {
-    results: Vec<ProtocolEmissionResult>,
-    aggregate: ProtocolEmissionAggregate,
+pub struct ProtocolEmission<'a> {
+    results: Vec<ProtocolEmissionResult<'a>>,
+    aggregate: ProtocolEmissionAggregate<'a>,
     emission: Option<Emission>,
 }
 
-impl ProtocolEmission {
+impl ProtocolEmission<'_> {
     /// Protocol results in source declaration order.
-    pub fn results(&self) -> &[ProtocolEmissionResult] {
+    pub fn results(&self) -> &[ProtocolEmissionResult<'_>] {
         &self.results
     }
 
     /// The aggregate admission result.
-    pub fn aggregate(&self) -> &ProtocolEmissionAggregate {
+    pub fn aggregate(&self) -> &ProtocolEmissionAggregate<'_> {
         &self.aggregate
     }
 
@@ -1429,7 +1428,7 @@ impl ProtocolEmission {
     ) -> impl Iterator<Item = &fsl_semantics::check::SemanticCheckRefusal> + '_ {
         self.results.iter().filter_map(|result| match result {
             ProtocolEmissionResult::Emitted { .. } => None,
-            ProtocolEmissionResult::Refused { refusal, .. } => Some(refusal),
+            ProtocolEmissionResult::Refused { refusal, .. } => Some(*refusal),
             ProtocolEmissionResult::Incomplete { .. } => None,
         })
     }
@@ -6669,7 +6668,7 @@ fn emit_checked_uncached(
 pub fn emit_checked_with_protocol_results(
     package: &CheckedPackage,
     limits: EmitLimits,
-) -> Result<ProtocolEmission, EmitRefusal> {
+) -> Result<ProtocolEmission<'_>, EmitRefusal> {
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
         package,
         &[],
@@ -6697,12 +6696,12 @@ pub fn emit_checked_with_protocol_results_for_fixture(
 
 /// Emit each protocol independently while applying the package's explicit
 /// temporal selections and polling the caller's cancellation handle.
-pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
-    package: &CheckedPackage,
+pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel<'a>(
+    package: &'a CheckedPackage,
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     limits: EmitLimits,
-) -> Result<ProtocolEmission, EmitRefusal> {
+) -> Result<ProtocolEmission<'a>, EmitRefusal> {
     let mut probe = NoopEmitProbe;
     emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe, None)
 }
@@ -6711,25 +6710,25 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
 /// with an explicit observer for this one emission.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe(
-    package: &CheckedPackage,
+pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe<'a>(
+    package: &'a CheckedPackage,
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
-) -> Result<ProtocolEmission, EmitRefusal> {
+) -> Result<ProtocolEmission<'a>, EmitRefusal> {
     emit_checked_protocol_results_impl(package, selections, cancel, limits, probe, None)
 }
 
 #[implements("FR-869-AC-10")]
-fn emit_checked_protocol_results_impl(
-    package: &CheckedPackage,
+fn emit_checked_protocol_results_impl<'a>(
+    package: &'a CheckedPackage,
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
     source_owner: Option<&mut UseEmissionBudget>,
-) -> Result<ProtocolEmission, EmitRefusal> {
+) -> Result<ProtocolEmission<'a>, EmitRefusal> {
     let graph = package.graph();
     let (emission, structural_nodes) = match emit_package_nodes(
         package,
@@ -6769,7 +6768,6 @@ fn emit_checked_protocol_results_impl(
             let refusal = refused
                 .refusals
                 .first()
-                .cloned()
                 .ok_or(EmitRefusal::ProtocolResultInvariant)?;
             if let fsl_semantics::check::CheckCause::ResourceExhausted(limit) = &*refusal.cause {
                 if limit.kind == fsl_semantics::check::CheckingLimitKind::WorkBudget {
@@ -6781,12 +6779,12 @@ fn emit_checked_protocol_results_impl(
                     continue;
                 }
             }
-            first_refusal.get_or_insert_with(|| refusal.clone());
+            first_refusal.get_or_insert(refusal);
             results.push(ProtocolEmissionResult::Refused {
                 declaration: declaration.clone(),
                 source_index: refused.source_index,
                 declaration_span: refused.declaration_span,
-                refusal,
+            refusal,
             });
             continue;
         }

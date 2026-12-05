@@ -39,6 +39,28 @@ pub(super) const SESSION: SessionLimits = SessionLimits {
     held: 0,
 };
 
+pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
+    use filament_exact::{planned_equality_with_plan_with_funding, Meter, Outcome};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+
+    assert_eq!(actual.len(), expected.len(), "native value count");
+    let mut meter = Meter::new(LIMITS);
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: LIMITS.work_units,
+        output_bytes: 100_000_000,
+    });
+    for (actual, expected) in actual.iter().zip(expected) {
+        let compared =
+            planned_equality_with_plan_with_funding(actual, expected, &mut meter, &mut |request| {
+                owner.admit_value_funding(request)
+            });
+        match compared {
+            Ok(Outcome::Completed(equality)) => assert!(equality.equal(), "native value differs"),
+            _ => panic!("funded native test equality did not complete"),
+        }
+    }
+}
+
 pub(super) fn with_fixture(run: impl FnOnce(&CheckedPackage, Value, ReferenceOrigins)) {
     let models = fsl_semantics::model::intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
@@ -278,7 +300,10 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
             else {
                 panic!("must not substitute a value")
             };
-            assert_eq!(cause, DiagnosticStop::ContextUnavailable(expected));
+            let DiagnosticStop::ContextUnavailable(actual) = cause else {
+                panic!("original context-unavailable stop")
+            };
+            assert_eq!(actual, expected);
             assert!(
                 location.is_some(),
                 "the source evaluator retains its genuine failing read"

@@ -359,12 +359,15 @@ pub enum BareValueInvariantFailure {
     /// The invariants did not read, or the evaluator
     /// failed.
     Call(CallFailure),
+    /// Ordering the original typed value paths stopped under the output owner.
+    PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
 }
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
 /// package's own invariant table and nodes, under the caller's original
 /// native ledger `budget` and `cancel` for the funded table read and the
-/// semantic `meter` for evaluation.
+/// semantic `meter` for evaluation. The original request's `owner` funds
+/// ordering the typed value paths and spans every selection in the request.
 ///
 /// # Errors
 ///
@@ -372,7 +375,10 @@ pub enum BareValueInvariantFailure {
 /// cancellation of the table read; [`BareValueInvariantFailure::TypeInvariantsUnavailable`]
 /// for a package with no table; otherwise the typed unread or
 /// evaluator failure as [`BareValueInvariantFailure::Call`].
+/// A stopped typed path comparison is preserved as
+/// [`BareValueInvariantFailure::PathComparison`].
 #[implements("FR-366-AC-4", "FR-940-AC-65")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn evaluate_bare_value_invariant_selection(
     package: &BarePackage<'_>,
     world: &fsl_package::BareWorld,
@@ -380,6 +386,7 @@ pub fn evaluate_bare_value_invariant_selection(
     meter: &mut Meter,
     budget: &mut fsl_package::NativeJoinBudget,
     cancel: &filament_exact::Cancel,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package::BareTypeInvariantFailure as Read;
     let invariants = package
@@ -395,8 +402,16 @@ pub fn evaluate_bare_value_invariant_selection(
         &invariants,
         observations,
         meter,
+        owner,
     )
-    .map_err(BareValueInvariantFailure::Call)
+    .map_err(|failure| match failure {
+        super::ValueInvariantEvaluationFailure::Call(failure) => {
+            BareValueInvariantFailure::Call(failure)
+        }
+        super::ValueInvariantEvaluationFailure::PathComparison(failure) => {
+            BareValueInvariantFailure::PathComparison(failure)
+        }
+    })
 }
 
 /// Refusal from the bytes-only source-operation entry. Native join exhaustion
@@ -3065,24 +3080,27 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         &self,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, UNFUNDED_INVARIANTS))
+        _owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, super::ValueInvariantEvaluationFailure> {
+        Err(unmet(self, UNFUNDED_INVARIANTS).into())
     }
 
     fn evaluate_current_value_invariants(
         &self,
         _current: &fsl_semantics::model::observation::Observation,
         _meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, UNFUNDED_INVARIANTS))
+        _owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, super::ValueInvariantEvaluationFailure> {
+        Err(unmet(self, UNFUNDED_INVARIANTS).into())
     }
 
     fn evaluate_value_invariant_selection(
         &self,
         _observations: &fsl_semantics::model::observation::ValueInvariantObservations,
         _meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, UNFUNDED_INVARIANTS))
+        _owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, super::ValueInvariantEvaluationFailure> {
+        Err(unmet(self, UNFUNDED_INVARIANTS).into())
     }
 
     fn check_separation(
@@ -4484,6 +4502,10 @@ mod prepared_native_frame_tests {
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
     fn prepared_native_package_frame_has_zero_and_exact_projection_storage_bounds() {
+        use fsl_foundation::budget::{BudgetStop, DiagnosticStop};
+        use fsl_foundation::diagnostic::LimitExceeded;
+        use fsl_foundation::Setting;
+
         with_fixture(
             |_, bare, reference, binder, population, descriptor, observation| {
                 let selected = bare
@@ -4529,15 +4551,31 @@ mod prepared_native_frame_tests {
                 let (result, measured, _) = run(100_000);
                 assert!(matches!(result, Ok(DiagnosticEvaluation::Completed { .. })));
                 let exact = measured.retained_bytes;
-                for bound in [0, exact - 1] {
-                    let (result, used, cancellation) = run(bound);
-                    assert!(
-                        matches!(result, Err(DiagnosticFrameError::Budget(_))),
-                        "projection storage denial is typed, never a false evaluation"
-                    );
-                    assert!(used.retained_bytes <= bound);
-                    assert_eq!(cancellation, None);
-                }
+                let (result, used, cancellation) = run(0);
+                let Err(DiagnosticFrameError::Budget(BudgetStop::Limit(stop))) = result else {
+                    panic!("the first owner-handle retention denies preparation");
+                };
+                assert_eq!(
+                    stop,
+                    LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 8)
+                );
+                assert_eq!(used.retained_bytes, 0);
+                assert_eq!(cancellation, None);
+
+                let bound = exact - 1;
+                let (result, used, cancellation) = run(bound);
+                let Ok(DiagnosticEvaluation::Stopped {
+                    cause: DiagnosticStop::Budget(BudgetStop::Limit(stop)),
+                    ..
+                }) = result
+                else {
+                    panic!("the native run preserves its original storage denial");
+                };
+                assert_eq!(stop.setting(), Setting::AnalysisRetainedBytes);
+                assert_eq!(stop.configured_bound(), bound);
+                assert!(stop.actual() > u128::from(bound));
+                assert!(used.retained_bytes <= bound);
+                assert_eq!(cancellation, None);
                 for bound in [exact, exact + 1] {
                     let (result, used, cancellation) = run(bound);
                     assert!(matches!(result, Ok(DiagnosticEvaluation::Completed { .. })));

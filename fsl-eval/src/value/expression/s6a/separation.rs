@@ -96,7 +96,7 @@ pub struct ComparisonReport {
 }
 
 /// FR-107 "Read paths": one field or member selection a clause evaluated.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ClauseRead {
     /// The location of the selection node.
     pub location: Location,

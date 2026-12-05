@@ -7115,6 +7115,23 @@ mod tests {
 
     use super::stack_safe_fixture::{located, with_checking, Fixture, Tree};
     use super::*;
+
+    fn assert_temporal_result_eq<T: PartialEq + std::fmt::Debug>(
+        old: Result<T, TemporalCause>,
+        new: Result<T, TemporalCause>,
+        label: &str,
+    ) {
+        match (old, new) {
+            (Ok(old), Ok(new)) => assert_eq!(old, new, "{label}"),
+            (
+                Err(TemporalCause::ClockWrite { span: old }),
+                Err(TemporalCause::ClockWrite { span: new }),
+            ) => assert_eq!(old, new, "{label}"),
+            (old, new) => {
+                panic!("{label}: recursive/new temporal outcomes differ: {old:?} / {new:?}")
+            }
+        }
+    }
     use crate::small_stack::on_small_stack;
 
     /// How deep the deep tests nest: a native frame per level overflows the
@@ -8077,8 +8094,13 @@ mod tests {
                 let result = write.components(Vec::new(), root, &mut cut, &mut out);
                 (result, cut.literals, cut.removed, out)
             });
-            assert_eq!(old, new, "{label}");
-            if old.0.is_ok() {
+            let accepted_case = old.0.is_ok();
+            assert_eq!(accepted_case, new.0.is_ok(), "{label}");
+            assert_temporal_result_eq(old.0, new.0, label);
+            assert_eq!(old.1, new.1, "{label}: literal cut");
+            assert_eq!(old.2, new.2, "{label}: removed cut");
+            assert_eq!(old.3, new.3, "{label}: components");
+            if accepted_case {
                 accepted += 1;
             } else {
                 refused += 1;
@@ -8122,12 +8144,11 @@ mod tests {
                 assert_eq!(cut.literals.len(), LEVELS + 1);
                 result
             });
-            assert_eq!(
+            assert!(matches!(
                 refusal,
-                Err(TemporalCause::ClockWrite {
-                    span: point(innermost.index())
-                })
-            );
+                Err(TemporalCause::ClockWrite { span })
+                    if span == point(innermost.index())
+            ));
         });
     }
 }

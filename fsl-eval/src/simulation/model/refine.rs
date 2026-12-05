@@ -32,7 +32,7 @@ use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
 
 /// What one row evaluation gave (ADR-020 RE-4, RE-5).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum RowReading {
     /// The row completed with this value.
     Value(Value),
@@ -730,7 +730,7 @@ impl ModelSystem<'_> {
                 &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome, evaluation.location.as_ref())
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Read an admitted package mapping expression against this system's
@@ -753,7 +753,7 @@ impl ModelSystem<'_> {
             &mut Meter::new(self.meter),
         )
         .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome, evaluation.location.as_ref())
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// The synthesized observation of `state`, built once for every row read
@@ -814,7 +814,7 @@ impl ModelSystem<'_> {
                 &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome, evaluation.location.as_ref())
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-181's typed canonical bytes of `value`, which key a history value
@@ -930,25 +930,23 @@ impl ModelSystem<'_> {
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only
 /// variant (FR-063), so the two real arms are tested in turn.
 fn reading(
-    outcome: &FamilyOutcome<Value>,
+    outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
 ) -> Result<RowReading, ExpansionStop> {
-    if let FamilyOutcome::Evaluated(kernel) = outcome {
-        return Ok(match kernel {
-            Outcome::Completed(value) => RowReading::Value(value.clone()),
+    match outcome {
+        FamilyOutcome::Evaluated(kernel) => Ok(match kernel {
+            Outcome::Completed(value) => RowReading::Value(value),
             Outcome::Undefined(undefined) => {
-                RowReading::Undefined(UndefinedCause::Kernel(undefined.clone()))
+                RowReading::Undefined(UndefinedCause::Kernel(undefined))
             }
             Outcome::Refused(refusal) => {
-                RowReading::Undetermined(ClauseOutcome::KernelRefused(refusal.clone()))
+                RowReading::Undetermined(ClauseOutcome::KernelRefused(refusal))
             }
             Outcome::Incomplete(incomplete) => {
-                RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete.clone()))
+                RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete))
             }
-        });
-    }
-    if let FamilyOutcome::FamilyEvaluated(family) = outcome {
-        return Ok(match family {
+        }),
+        FamilyOutcome::FamilyEvaluated(family) => Ok(match family {
             FamilyResult::Refused(cause) => {
                 RowReading::Undetermined(ClauseOutcome::family_refusal(cause.as_ref(), location))
             }
@@ -958,10 +956,10 @@ fn reading(
             FamilyResult::Incomplete(cause) => RowReading::Undetermined(
                 ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
             ),
-        });
+        }),
+        #[cfg(seam_probe)]
+        FamilyOutcome::__SeamProbe => Err(stop(BROKEN)),
     }
-    // The probe-only variant is never built by a real evaluation.
-    Err(stop(BROKEN))
 }
 
 impl<'a> ModelSystem<'a> {

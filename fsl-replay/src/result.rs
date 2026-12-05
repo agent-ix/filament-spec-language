@@ -20,7 +20,8 @@ use filament_semantic_value::location::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedStop;
 use filament_semantic_value::value_path::{
-    InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
+    ValuePathSubject,
 };
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::StopReport;
@@ -388,7 +389,7 @@ impl Verdict {
 
 /// Why a replay settled `inconclusive` (FR-072-AC-2): typed, never a
 /// display string. Each case carries both verdicts.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum DisagreementCause {
     /// The replay completed a value, and its verdict differs from the
     /// proved one.
@@ -498,26 +499,29 @@ impl DisagreementCause {
         proved: Verdict,
         replayed: Verdict,
         completed: bool,
-        witness: &WitnessCheck,
-    ) -> Option<Self> {
+        witness: WitnessCheck,
+    ) -> (Option<Self>, Option<Box<SeparatingWitnessRecord>>) {
         if !completed {
-            Some(Self::NoValue { proved, replayed })
+            (Some(Self::NoValue { proved, replayed }), None)
         } else if proved != replayed {
-            Some(Self::Verdicts { proved, replayed })
+            (Some(Self::Verdicts { proved, replayed }), None)
         } else {
             match witness {
-                WitnessCheck::Agrees(_) => None,
+                WitnessCheck::Agrees(record) => (None, record),
                 WitnessCheck::Disagrees {
                     given,
                     derived,
                     failure,
-                } => Some(Self::Witness {
-                    proved,
-                    replayed,
-                    given: given.clone(),
-                    derived: derived.clone(),
-                    failure: failure.clone(),
-                }),
+                } => (
+                    Some(Self::Witness {
+                        proved,
+                        replayed,
+                        given,
+                        derived,
+                        failure,
+                    }),
+                    None,
+                ),
             }
         }
     }
@@ -641,7 +645,7 @@ pub struct SeparationRefusal {
 
 /// FR-268: how a replay's separating witness compares, given to
 /// [`WitnessArmResult::settle`] and [`InputArmResult::settle`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum WitnessCheck {
     /// The witness agrees: the record the result carries on agreement
     /// (present exactly when the settlement basis is decisive; always
@@ -756,25 +760,6 @@ pub struct SeparatingWitnessRecord {
     pub trace_position: Option<TracePosition>,
 }
 
-impl PartialEq for SeparatingWitnessRecord {
-    fn eq(&self, other: &Self) -> bool {
-        self.quantifier == other.quantifier
-            && self.deciding_comparison == other.deciding_comparison
-            && (self.operands.as_ref().is_some_and(|left| {
-                other.operands.as_ref().is_some_and(|right| {
-                    same_element(&left[0], &right[0]) && same_element(&left[1], &right[1])
-                })
-            }) || (self.operands.is_none() && other.operands.is_none()))
-            && self.decision_path == other.decision_path
-            && self.deciding_element == other.deciding_element
-            && self.index == other.index
-            && self.value_path == other.value_path
-            && self.trace_position == other.trace_position
-    }
-}
-
-impl Eq for SeparatingWitnessRecord {}
-
 /// Two deciding elements are the same under ADR-013 O-13 semantic
 /// equality. A value holding a float has no canonical key (O-13 excludes
 /// floats from `=`), so two such values are the same exactly when they
@@ -808,19 +793,6 @@ pub struct TemporalDecisive {
     /// The sample position that supplied the decisive aggregate.
     pub position: Option<u64>,
 }
-
-impl PartialEq for TemporalDecisive {
-    fn eq(&self, other: &Self) -> bool {
-        self.quantifier == other.quantifier
-            && same_element(&self.element, &other.element)
-            && self.index == other.index
-            && self.value_path == other.value_path
-            && self.aggregate == other.aggregate
-            && self.position == other.position
-    }
-}
-
-impl Eq for TemporalDecisive {}
 
 impl TemporalDecisive {
     /// This decisive information read at trace position `position`.
@@ -1046,7 +1018,7 @@ pub(crate) fn value_bytes(value: &Value) -> usize {
 /// `TryFrom` or `Into` exists between this type and [`InputArmResult`], in
 /// either direction (FR-072-AC-1): a call site typed to accept one can
 /// never be satisfied by the other.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct WitnessArmResult {
     settlement: WitnessSettlement,
     disagreement: Option<DisagreementCause>,
@@ -1078,11 +1050,8 @@ impl WitnessArmResult {
         resolved_regions: Vec<SourceRegion>,
         charges: ScalarLimits,
     ) -> Self {
-        let disagreement = DisagreementCause::of(proved, replayed, value.is_some(), &witness);
-        let record = match witness {
-            WitnessCheck::Agrees(record) if disagreement.is_none() => record,
-            WitnessCheck::Agrees(_) | WitnessCheck::Disagrees { .. } => None,
-        };
+        let (disagreement, record) =
+            DisagreementCause::of(proved, replayed, value.is_some(), witness);
         Self {
             settlement: if disagreement.is_none() {
                 WitnessSettlement::ReproducedWithEvaluatedWitness
@@ -1210,7 +1179,7 @@ impl WitnessArmResult {
 /// field at all, since an `Input`-arm agreement is never decisive backend
 /// evidence -- reinforcing FR-072-AC-1's type-boundary property beyond just
 /// "no conversion impl exists".
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct InputArmResult {
     settlement: InputSettlement,
     disagreement: Option<DisagreementCause>,
@@ -1234,11 +1203,11 @@ impl InputArmResult {
         replayed: Verdict,
         category: Category,
         value: Option<EvaluatedValue>,
-        witness: &WitnessCheck,
+        witness: WitnessCheck,
         resolved_regions: Vec<SourceRegion>,
         charges: ScalarLimits,
     ) -> Self {
-        let disagreement = DisagreementCause::of(proved, replayed, value.is_some(), witness);
+        let (disagreement, _) = DisagreementCause::of(proved, replayed, value.is_some(), witness);
         Self {
             settlement: if disagreement.is_none() {
                 InputSettlement::ReproducedWithoutWitness
@@ -2237,7 +2206,7 @@ mod tests {
             Verdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             regions(),
             charges(),
         );
@@ -2292,7 +2261,7 @@ mod tests {
             Verdict::from_category(Category::Refusal),
             Category::Refusal,
             Some(EvaluatedValue::Boolean(false)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             regions(),
             charges(),
         );
@@ -2334,7 +2303,7 @@ mod tests {
             violation,
             Category::Violation,
             None,
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             regions(),
             charges(),
         );

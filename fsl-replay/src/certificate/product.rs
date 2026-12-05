@@ -821,7 +821,7 @@ fn check(
     if let Some(components) = &certificate.components {
         let result = check_partition(&checked, components, &constraints, cancel)
             .map_err(|_| ProductClosureRefusal::Recompute("empty-product"))?;
-        if result != TemporalCertificateCheck::Accepted {
+        if !matches!(result, TemporalCertificateCheck::Accepted) {
             return Ok(result);
         }
     }

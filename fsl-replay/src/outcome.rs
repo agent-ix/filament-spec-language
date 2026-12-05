@@ -238,7 +238,7 @@ impl ItemLabel {
             TerminalValue::Refuted => Self::Refuted,
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
-            TerminalValue::Incomplete(_) => Self::Incomplete,
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => Self::Incomplete,
             TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => Self::Failed,
@@ -260,7 +260,7 @@ pub enum ClauseRunNotAnItem {
 }
 
 /// Why an `analyze` or `prove` record is not an outcome item (FR-286).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum OutcomeItemError {
     /// A `refuted` record arrived without its one `ItemCounterexample`.
     #[error("a refuted record needs its one counterexample")]
@@ -275,6 +275,9 @@ pub enum OutcomeItemError {
     /// The record's counterexample has no wire spelling.
     #[error(transparent)]
     Unspelled(#[from] CounterexampleWireError),
+    /// The request's output owner refused incomplete-cause projection or encoding.
+    #[error(transparent)]
+    CauseProjection(#[from] crate::CauseCodecError),
 }
 
 /// The `type` of a `hybrid-trace` disagreement (FR-450 "Settlement").
@@ -538,6 +541,15 @@ pub struct ItemCause {
     code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<String>,
+    /// Owner-projected family fields for semantic incomplete causes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fields: Option<serde_json::Value>,
+    /// Canonical typed source path of a semantic incomplete cause.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_path: Option<serde_json::Value>,
+    /// The semantic-incomplete source occurrence index, when assigned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurrence_index: Option<usize>,
     /// A refusal's action-oriented explanation, when the source provides one.
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
@@ -923,6 +935,9 @@ impl ItemCause {
             locus: None,
             code: None,
             cause: None,
+            fields: None,
+            value_path: None,
+            occurrence_index: None,
             message: None,
             parity: None,
             depth: None,
@@ -1871,6 +1886,43 @@ impl OutcomeItem {
                 }
                 Some(item)
             }
+            TerminalValue::IncompleteShared(cause) => {
+                let cause = cause.as_ref();
+                let mut item = ItemCause::kind(cause.as_str());
+                match cause {
+                    IncompleteCause::Cancelled { source } => item.source = Some(*source),
+                    IncompleteCause::LimitReached {
+                        limit,
+                        value,
+                        required,
+                    } => {
+                        item.limit = Some(CauseLimit::Name(limit.as_str()));
+                        item.value = Some(*value);
+                        item.setting = Some(limit.setting());
+                        item.required = required.as_ref().map(ToString::to_string);
+                    }
+                    IncompleteCause::IdleTailUndecided(stop) => {
+                        item.state = Some((&stop.state).into());
+                        item.search_reason = Some(stop.reason.as_str());
+                    }
+                    IncompleteCause::PrecisionBudget { lower, upper } => {
+                        item.lower = Some((**lower).clone());
+                        item.upper = Some((**upper).clone());
+                    }
+                    IncompleteCause::UnresolvedDynamics => {
+                        item.search_reason = Some("unresolved-dynamics");
+                    }
+                    IncompleteCause::CertificateUnchecked => {
+                        item.search_reason = Some("certificate-unchecked");
+                    }
+                    IncompleteCause::RouteUnavailableRegionMdp => {
+                        item.search_reason = Some("region-mdp");
+                    }
+                    IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::FamilySemanticIncomplete(_) => {}
+                }
+                Some(item)
+            }
             TerminalValue::ToolFailed(failure) => {
                 let mut item = ItemCause::kind("tool-failure");
                 item.defect = Some(failure.defect());
@@ -1917,6 +1969,7 @@ impl OutcomeItem {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
@@ -1931,6 +1984,7 @@ impl OutcomeItem {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
@@ -2032,6 +2086,126 @@ impl OutcomeItem {
         }
     }
 
+    /// Build and fund one terminal row's complete outcome wire value under
+    /// the originating request's shared output owner.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub fn wire_from_terminal_using(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<serde_json::Value, crate::CauseCodecError> {
+        let item = Self::from_terminal_using(record, owner)?;
+        Ok(serde_json::to_value(item)?)
+    }
+
+    /// Build one terminal item while retaining its typed incomplete cause
+    /// until the originating request has funded its projection and wire form.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub fn from_terminal_using(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, crate::CauseCodecError> {
+        let item = Self::terminal_item_using(record, owner)?;
+        Self::admit_wire_bytes(&item, owner)?;
+        Ok(item)
+    }
+
+    fn terminal_item_using(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, crate::CauseCodecError> {
+        let incomplete_cause = record.value().incomplete_cause();
+        let family_cause = match incomplete_cause {
+            Some(IncompleteCause::FamilySemanticIncomplete(cause)) => Some(cause.as_ref()),
+            _ => None,
+        };
+        if let Some(cause) = incomplete_cause {
+            let additional = std::mem::size_of::<ItemCause>()
+                .checked_add(match cause {
+                    IncompleteCause::FamilySemanticIncomplete(cause) => cause
+                        .code
+                        .len()
+                        .checked_add(cause.cause.len())
+                        .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<String>()))
+                        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+                    _ => cause.measured_bytes(),
+                })
+                .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+            owner
+                .admit_output_materialization(additional)
+                .map_err(crate::CauseCodecError::OutputAdmission)?;
+        }
+        let mut item = Self::from_terminal(record);
+        if let Some(cause) = family_cause {
+            let fields = crate::incomplete_fields_json(cause, owner)?;
+            let value_path = cause
+                .source_value_path()
+                .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+                .transpose()?;
+            if let ItemCauseMember::Present {
+                cause: Some(item_cause),
+            } = &mut item.cause
+            {
+                item_cause.fields = fields;
+                item_cause.value_path = value_path;
+                item_cause.occurrence_index = cause.occurrence_index;
+            }
+        }
+
+        Ok(item)
+    }
+
+    fn admit_wire_bytes(
+        item: &Self,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(), crate::CauseCodecError> {
+        struct Counter(usize);
+        impl std::io::Write for Counter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("outcome size overflow"))?;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut counter = Counter(0);
+        serde_json::to_writer(&mut counter, item)?;
+        owner
+            .admit_output_bytes(counter.0)
+            .map_err(crate::CauseCodecError::OutputAdmission)
+    }
+
+    /// Build an analyze item through the same request owner, including the
+    /// selected counterexample in the cumulative wire-byte admission.
+    pub fn from_analyze_using(
+        record: &TerminalRecord,
+        counterexample: Option<serde_json::Value>,
+        undefined: Option<(String, String)>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let mut item = match undefined {
+            Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
+                Self::undefined_evaluation(record.request_index(), at, cause)
+            }
+            _ => Self::terminal_item_using(record, owner)?,
+        };
+        if item.label == ItemLabel::Refuted {
+            let counterexample = counterexample.ok_or(OutcomeItemError::MissingCounterexample)?;
+            let mut bytes = Vec::new();
+            serde_json::to_writer(&mut bytes, &counterexample)
+                .map_err(crate::CauseCodecError::from)?;
+            owner
+                .admit_output_bytes(bytes.len())
+                .map_err(crate::CauseCodecError::OutputAdmission)?;
+            item.counterexample = Some(VerdictOutput::Native(counterexample));
+        }
+        Self::admit_wire_bytes(&item, owner)?;
+        Ok(item)
+    }
+
     /// The item an `analyze` or `prove` terminal record settles, with the
     /// wire spelling of the record's one counterexample (FR-286 "Analyze
     /// items and their counterexamples"). Only a `refuted` item carries it. A
@@ -2071,16 +2245,19 @@ impl OutcomeItem {
 
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
-    pub fn from_state_graph(request_index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
-        let terminal = TerminalRecord::from_value(request_index, record.value.clone());
-        let mut item = Self::from_terminal(&terminal);
-        item.accounting = accounting::FlatAccounting::from_graph(request_index, record);
-        item.limit_reached = record.limit_reached.map(|reached| ReachedLimitWire {
+    pub fn from_state_graph_using(
+        record: &TerminalRecord,
+        graph: &crate::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let mut item = Self::from_terminal_using(record, owner)?;
+        item.accounting = accounting::FlatAccounting::from_graph(record.request_index(), graph);
+        item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
             setting: reached.limit.setting(),
         });
-        item
+        Ok(item)
     }
 
     /// Attach the selected instance of a claim-level state-graph record.
@@ -4983,7 +5160,7 @@ impl OutcomeDocument {
             }
             CallOutcome::Incomplete(incomplete) => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Incomplete {
-                    limit: ResultLimit::from(incomplete),
+                    limit: ResultLimit::from(&*incomplete),
                 }));
             }
             CallOutcome::FamilyIncomplete(cause) => {
@@ -5377,6 +5554,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalInput { .. }
         | ReplayRefusal::ObservedTemporalRefusal(_)
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
+        ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
     }
 }
 
@@ -6556,6 +6734,48 @@ mod tests {
             wire["result"]["value_path"]["steps"][2]["object"]["object_identity"],
             "r1"
         );
+    }
+
+    /// FSpec-FR-331-AC-87: owned and retained shared incomplete records keep
+    /// one wire spelling, and the request owner refuses output before emit.
+    #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    #[test]
+    fn funded_terminal_projection_preserves_shared_wire_and_refusal_boundary() {
+        use std::sync::Arc;
+
+        let make = || IncompleteCause::TimedOut;
+        let owned =
+            TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
+        let shared = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::IncompleteShared(Arc::new(make())),
+        );
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 16,
+                output_bytes: 4096,
+            },
+        );
+        let owned_wire = OutcomeItem::wire_from_terminal_using(&owned, &mut owner)
+            .expect("funded owned terminal projection");
+        let shared_wire = OutcomeItem::wire_from_terminal_using(&shared, &mut owner)
+            .expect("funded shared terminal projection");
+        assert_eq!(owned_wire, shared_wire);
+        assert!(owner.output_bytes() > 0);
+
+        let mut refusing = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 16,
+                output_bytes: 0,
+            },
+        );
+        assert!(matches!(
+            OutcomeItem::wire_from_terminal_using(&owned, &mut refusing),
+            Err(crate::CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
+            ))
+        ));
+        assert_eq!(refusing.output_bytes(), 0);
     }
 
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
@@ -8582,7 +8802,7 @@ mod tests {
             success,
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             Vec::new(),
             charges,
         );

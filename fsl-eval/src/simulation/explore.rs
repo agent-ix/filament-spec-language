@@ -45,7 +45,7 @@ pub trait TransitionSystem {
     type Key: Encode;
     /// What the system finds at an expanded state; the engine records it
     /// and never interprets it (FR-101-AC-13).
-    type Finding: Clone + Eq + std::fmt::Debug;
+    type Finding: Clone + std::fmt::Debug;
 
     /// The failure encountered while constructing an initial state.
     type InitialError: Into<super::protocol::ProtocolRefusal>;
@@ -447,7 +447,7 @@ fn stop_category(cause: &CatalogCode) -> Category {
 
 /// The result of one exploration run: its outcome and the findings of every
 /// expanded state that had any, in expansion order (FR-101-AC-13).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Exploration<F> {
     /// How the run ended.
     pub outcome: Outcome,
@@ -858,6 +858,12 @@ mod packed_queue_tests {
                 depth: 2,
             })
         );
-        assert_eq!(packed, original);
+        assert_eq!(packed.outcome, original.outcome);
+        assert_eq!(packed.findings.len(), original.findings.len());
+        for (packed, original) in packed.findings.iter().zip(&original.findings) {
+            assert_eq!(packed.state, original.state);
+            assert_eq!(packed.depth, original.depth);
+            assert_eq!(packed.findings, original.findings);
+        }
     }
 }

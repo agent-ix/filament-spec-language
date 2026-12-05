@@ -158,7 +158,7 @@ pub enum CrossCheckRefusal {
 
 /// A cross-check [`TerminalRecord::with_cross_check`] refused, with the
 /// record it was offered beside, unchanged.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("{refusal}")]
 pub struct CrossCheckRefused {
     /// Why the cross-check could not be settled.
@@ -310,6 +310,7 @@ impl TerminalRecord {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => return Ok(self),

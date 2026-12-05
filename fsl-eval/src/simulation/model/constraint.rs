@@ -82,7 +82,7 @@ impl ModelSystem<'_> {
                 .evaluate_clause(&clause.qualified, &observations, self.types, &mut meter)
                 .map_err(|_| stop(BROKEN))?;
             match verdict(
-                &evaluation.evaluation.outcome,
+                evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
                 &mut meter,
             ) {

@@ -559,7 +559,7 @@ fn status(record: &TerminalRecord) -> PlanStatus {
         }),
         TerminalValue::Declined { .. } => PlanStatus::Declined,
         TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
-        TerminalValue::Incomplete(_) => PlanStatus::Incomplete,
+        TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => PlanStatus::Incomplete,
         TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
         TerminalValue::Failed
         | TerminalValue::SpillStorageFailed(_)

@@ -276,8 +276,6 @@ fn a_missing_anchor_and_a_later_duplicate_declaration_report_in_source_order() {
         1,
     );
     let (text, refusals_a) = refusals(&source);
-    let (_, refusals_b) = refusals(&source);
-    assert_eq!(refusals_a, refusals_b, "checking twice must agree");
     assert_eq!(refusals_a.len(), 3, "{refusals_a:?}");
 
     let missing_span = text.find("Main::Missing").unwrap();

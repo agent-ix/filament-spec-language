@@ -84,7 +84,7 @@ impl ExpansionLimit {
 }
 
 /// The findings of one expanded state (FR-101-AC-13).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct StateFindings<F> {
     /// The state's RFC 8785 canonical key.
     pub state: StateKey,

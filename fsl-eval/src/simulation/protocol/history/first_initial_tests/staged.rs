@@ -8,6 +8,7 @@ use crate::simulation::protocol::history::native::{self, Stop};
 use crate::simulation::protocol::history::values::BaselineRoots;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
+use filament_semantic_value::admission::PathStep;
 use fsl_semantics::model::observation::{Observation, ObservationPreparationError};
 
 mod fixture;
@@ -50,8 +51,12 @@ fn parent_origins<'o>(
         .environment
         .field_reference_origins(p, "c1", &identity)
         .expect("original raw parent occurrence survives");
+    assert!(
+        origins.population().is_none(),
+        "the optional wrapper itself has no reference population"
+    );
     assert_eq!(
-        origins.population(),
+        origins.population_at_path(&[PathStep::OptionValue]),
         Some(p),
         "P comes from original input evidence/catalog, not value equality"
     );
@@ -72,19 +77,25 @@ fn attempt(
     );
     let clock = model.clock_bits[0].1.key.clone();
     let mut ordinary = model.generated_initial();
-    let expected = ordinary.next().expect("original staged FIRST");
+    let expected = ordinary
+        .next()
+        .expect("original staged FIRST")
+        .expect("staged state generation succeeds");
     let second = ordinary
         .next()
-        .expect("actual multi-member Clock-bit range");
+        .expect("actual multi-member Clock-bit range")
+        .expect("second state generation succeeds");
     drop(ordinary);
     let population = model.populations()[0].key.clone();
-    assert_eq!(
+    assert!(matches!(
         expected.state().populations[&population]["c2"].fields[&clock],
         Value::Boolean(false)
-    );
-    assert_eq!(
-        second.state().populations[&population]["c2"].fields[&clock],
-        Value::Boolean(true),
+    ));
+    assert!(
+        matches!(
+            second.state().populations[&population]["c2"].fields[&clock],
+            Value::Boolean(true)
+        ),
         "last native holder varies fastest"
     );
     assert!(
@@ -139,10 +150,10 @@ fn attempt(
                 writes.contains(&(population.clone(), key.to_owned(), clock.clone())),
                 "only the actual Clock field was written"
             );
-            assert_eq!(
+            assert!(matches!(
                 state.state().populations[&population][key].fields[&clock],
                 Value::Boolean(false)
-            );
+            ));
         }
         let origins = parent_origins(&model, state, observation);
         let fields = model
@@ -174,7 +185,10 @@ fn attempt(
             let copy = producers
                 .copy_origins(origins)
                 .expect("same-ledger original origin copy");
-            assert_eq!(copy.population(), origins.population());
+            assert_eq!(
+                copy.population_at_path(&[PathStep::OptionValue]),
+                origins.population_at_path(&[PathStep::OptionValue])
+            );
             drop(copy);
             let first = owner.usage();
             let delta = (
@@ -209,14 +223,17 @@ fn attempt(
                 nodes: &nodes,
                 origins: &[],
             };
-            producers
-                .collect(&[], &baseline)
-                .expect("actual same-ledger mark/sweep of state/custody/O/facts");
+            producers.collect(&[], &baseline).unwrap_or_else(|_| {
+                panic!("actual same-ledger mark/sweep of state/custody/O/facts")
+            });
             let before = owner.usage();
             let copy = producers
                 .copy_origins(origins)
                 .expect("actual GC retained the authentic backing/locus");
-            assert_eq!(copy.population(), origins.population());
+            assert_eq!(
+                copy.population_at_path(&[PathStep::OptionValue]),
+                origins.population_at_path(&[PathStep::OptionValue])
+            );
             let after = owner.usage();
             assert_eq!(
                 (
@@ -263,8 +280,7 @@ fn assert_owner_stop(actual: &ClockAttempt) {
                 BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::Cancelled(_)
             ))
         ),
-        "original native owner stop must survive: {:?}, {:?}",
-        actual.result,
+        "original native owner stop must survive: {:?}",
         actual.native
     );
 }
@@ -281,12 +297,7 @@ fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_refere
 ) {
     fixture::with_models(|route, model| {
         let actual = attempt(model, 100_000_000, 10_000_000, false, true);
-        assert!(
-            actual.result.is_ok(),
-            "{route}: {:?}, {:?}",
-            actual.result,
-            actual.native
-        );
+        assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
         assert!(actual.native.is_none());
         assert!(!actual.exhausted);
     });
@@ -298,12 +309,7 @@ fn authenticated_clock_first_and_o_bounds_preserve_native_denial_and_cancellatio
     let mut costs = BTreeMap::new();
     fixture::with_models(|route, model| {
         let actual = attempt(model, 100_000_000, 10_000_000, false, false);
-        assert!(
-            actual.result.is_ok(),
-            "{:?}, {:?}",
-            actual.result,
-            actual.native
-        );
+        assert!(actual.result.is_ok(), "{:?}", actual.native);
         costs.insert(route.to_owned(), actual.usage);
     });
     for extra in [0, 1] {
@@ -316,12 +322,7 @@ fn authenticated_clock_first_and_o_bounds_preserve_native_denial_and_cancellatio
                 false,
                 false,
             );
-            assert!(
-                actual.result.is_ok(),
-                "{route}: {:?}, {:?}",
-                actual.result,
-                actual.native
-            );
+            assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
             assert_eq!(actual.usage, n);
         });
     }
@@ -362,7 +363,8 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             let original = model
                 .generated_initial()
                 .next()
-                .expect("original reader state");
+                .expect("original reader state")
+                .expect("fixture native state generation succeeds");
             let anchor = original.anchor().expect("original admitted anchor").clone();
             let mut raw = original.state().clone();
             let population = model.populations()[0].key.clone();
@@ -426,7 +428,7 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             let result =
                 native::prepare_precheck_observation(&mut diagnostic, &mut producers, SESSION);
             let Err(Stop::Observation(ObservationPreparationError::Native(actual))) = result else {
-                panic!("{route}: original cached error must win before diagnostic fees: {result:?}")
+                panic!("{route}: original cached error must win before diagnostic fees")
             };
             assert_eq!(
                 actual, expected,

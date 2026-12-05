@@ -937,6 +937,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 dependencies: dependency_graphs,
                 unavailable_nodes,
             },
+            output_admission: std::cell::RefCell::new(
+                fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        work_units: limits.accounting.work_units,
+                        output_bytes: limits.emit.output_bytes,
+                    },
+                ),
+            ),
         }))
     });
     Ok(visit(

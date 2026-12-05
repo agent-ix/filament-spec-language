@@ -1011,6 +1011,36 @@ protocol Named using p over (c: M::Cell) on origin {
 )]
 #[test]
 fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point() {
+    const CHARACTERIZATION_WORK: u64 = 1 << 30;
+    let missing_indices = [0, 1, 3];
+    let measured =
+        unavailable_sequence_request(CHARACTERIZATION_WORK, &missing_indices, false, None, false);
+    assert_eq!(measured.len(), missing_indices.len());
+    for (&missing, &work_units) in missing_indices.iter().zip(&measured) {
+        assert_eq!(
+            unavailable_sequence_request(work_units, &[missing], false, None, true),
+            [work_units],
+            "point preparation completes at its measured cumulative work"
+        );
+        unavailable_sequence_request(work_units - 1, &[missing], true, None, true);
+    }
+}
+
+#[trace("FR-226-AC-13")]
+#[test]
+fn unavailable_sequence_point_preparation_keeps_exact_work_refusal_prefix() {
+    for work in [1_000_000, 1_318_433] {
+        unavailable_sequence_request(work, &[0], true, Some((946_470, 371_964)), true);
+    }
+}
+
+fn unavailable_sequence_request(
+    work_units: u64,
+    missing_indices: &[usize],
+    expect_preparation_refusal: bool,
+    expected_refusal: Option<(u64, u64)>,
+    prepare_only: bool,
+) -> Vec<u64> {
     use crate::simulation::sampled::world::{Model, World};
     use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
     let world = World::with_profiles(
@@ -1027,9 +1057,17 @@ fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point(
         },
         &[("e", "filament.value.complete/v1")],
     );
-    for missing in [0_usize, 1, 3] {
+    let mut completed_work = Vec::new();
+    for &missing in missing_indices {
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
+        let owner = DiagnosticBudget::new(
+            100_000_000,
+            filament_exact::ScalarLimits {
+                work_units,
+                ..LIMITS
+            },
+            &request,
+        );
         let mut producers = Producers::new(&owner);
         let mut members = vec![Value::Boolean(false); missing];
         members.push(Value::UnavailableSequenceOccurrence);
@@ -1063,9 +1101,53 @@ fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point(
             .with_copy_inputs(|budget| budget.retain_node_input(&function))
             .unwrap_or_else(|_| panic!("native function retention"))
             .expect("same actual owner");
-        let points =
-            prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION)
-                .unwrap_or_else(|_| panic!("same original native point preparer"));
+        let prepared =
+            prepare_source_points(world.package.graph(), &[], &owner, &mut producers, SESSION);
+        if expect_preparation_refusal {
+            let Err(super::native::Stop::Projection(super::admission::ProjectionStop::Owned(
+                fsl_foundation::budget::BudgetStop::Accounting(original),
+            ))) = prepared
+            else {
+                panic!("the original finite preparation refuses at its exact native work prefix");
+            };
+            assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
+            assert_eq!(original.limit, work_units);
+            assert_eq!(original.consumed, owner.usage().work_units);
+            assert!(original.next_charge > filament_exact::Integer::zero());
+            if let Some((consumed, next_charge)) = expected_refusal {
+                assert_eq!(
+                    original.consumed, consumed,
+                    "original typed refusal: {original:?}"
+                );
+                assert_eq!(
+                    original.next_charge,
+                    filament_exact::Integer::from(next_charge),
+                    "original typed refusal: {original:?}"
+                );
+            }
+            assert_eq!(
+                original.charge_point,
+                filament_exact::ChargePoint::GraphEdge
+            );
+            continue;
+        }
+        let points = prepared.unwrap_or_else(|stop| match stop {
+            super::native::Stop::Frame(original) => {
+                panic!("original point frame refusal: {original:?}")
+            }
+            super::native::Stop::Projection(original) => {
+                panic!("original point projection refusal: {original:?}")
+            }
+            super::native::Stop::Expansion(original) => {
+                panic!("original point expansion refusal: {original:?}")
+            }
+            _ => panic!("unexpected original point preparation stop category"),
+        });
+        let preparation_work = owner.usage().work_units;
+        if prepare_only {
+            completed_work.push(preparation_work);
+            continue;
+        }
         let result = producers
             .with_copy_inputs(|budget| {
                 world
@@ -1094,9 +1176,27 @@ fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point(
         assert_eq!(cause.occurrence_index(), Some(missing));
         assert_eq!(cause.catalog_code().code(), "unavailable_observation");
         assert_eq!(cause.catalog_code().cause(), "missing-required-valuation");
-        // This concrete provider implementation returns None allocation-free;
-        // no generic opaque family materializer is qualified by this assertion.
-        assert!(cause.catalog_fields().is_none());
+        // The owner is already cancelled. The standalone probe therefore
+        // records the provider's fixed work admission and preserves that
+        // typed refusal before its allocation-free `None` projection.
+        let mut field_requests = Vec::new();
+        let fields = filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
+            cause.as_ref(),
+            &mut |request| {
+                field_requests.push(request);
+                Err::<(), ()>(())
+            },
+        );
+        assert_eq!(
+            fields,
+            Err(filament_exact::ValueFundingError::Policy(())),
+            "cancelled post-stop field projection preserves the owner refusal"
+        );
+        assert_eq!(
+            field_requests,
+            [filament_exact::ValueFundingRequest::Work { units: 1 }],
+            "the concrete no-field cause requests only its fixed projection work"
+        );
         assert!(location.is_some(), "actual enclosing source task location");
         assert!(locus.is_some(), "actual prepared native source occurrence");
         assert!(selected.is_some());
@@ -1106,5 +1206,7 @@ fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point(
             before,
             "no post-stop native record projection or recharge"
         );
+        completed_work.push(preparation_work);
     }
+    completed_work
 }

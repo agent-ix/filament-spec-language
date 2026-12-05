@@ -22,11 +22,15 @@ use crate::result::{DisagreementCause, Verdict};
 /// `Incomplete` for a stop of EN-7's or of the check.
 pub fn settle(
     subject: &ScheduleSubject,
-    outcome: &ClosedFormOutcome,
+    outcome: ClosedFormOutcome,
     cancel: &Cancel,
 ) -> TerminalValue {
-    let (claimed, agreed) = match outcome {
-        ClosedFormOutcome::Stopped(cause) => return TerminalValue::Incomplete(cause.clone()),
+    let outcome = match outcome {
+        ClosedFormOutcome::Stopped(cause) => return TerminalValue::Incomplete(cause),
+        outcome => outcome,
+    };
+    let (claimed, agreed) = match &outcome {
+        ClosedFormOutcome::Stopped(_) => unreachable!("stopped outcome returned above"),
         ClosedFormOutcome::Schedulable(_) => (
             Category::Success,
             TerminalValue::Proved {
@@ -42,7 +46,7 @@ pub fn settle(
             TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
         ),
     };
-    match recompute(subject, outcome, cancel) {
+    match recompute(subject, &outcome, cancel) {
         ClosedFormCheck::Agrees => agreed,
         ClosedFormCheck::Cancelled(source) => {
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source })

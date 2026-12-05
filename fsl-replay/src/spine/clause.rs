@@ -2691,6 +2691,9 @@ pub enum ValueInvariantsBatchFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
+    /// Exact typed value-path ordering could not complete under this item's
+    /// request-owned output admission.
+    PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
     /// The admitted package carries no type-invariant table (FR-1039-AC-21).
     TypeInvariantsUnavailable,
     /// The package route's funded read of its invariant table was denied or
@@ -2949,6 +2952,12 @@ fn run_compiled_value_invariants(
     compiled: &CompiledProgramContext,
     request: ValueInvariantsBatchRequest,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: request.accounting.work_units,
+            output_bytes: compiled.emit.output_bytes,
+        },
+    );
     let package = compiled.program.checked.package();
     // The program's emission is complete (an emission that is not stops the
     // whole batch at compilation), so its strict read-back is the item's
@@ -2981,6 +2990,7 @@ fn run_compiled_value_invariants(
         request,
         &mut budget,
         &cancel,
+        &mut output_owner,
     )
 }
 
@@ -3002,6 +3012,7 @@ pub fn run_bare_value_invariants(
     request: ValueInvariantsBatchRequest,
     budget: &mut filament_contract_model::NativeJoinBudget,
     cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(
         bare,
@@ -3027,6 +3038,7 @@ pub fn run_bare_value_invariants(
                 meter,
                 budget,
                 cancel,
+                output_owner,
             )
             .map_err(|failure| match failure {
                 fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
@@ -3037,6 +3049,9 @@ pub fn run_bare_value_invariants(
                 }
                 fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
                     ValueInvariantsBatchFailure::Evaluation(failure)
+                }
+                fsl_eval::value::BareValueInvariantFailure::PathComparison(failure) => {
+                    ValueInvariantsBatchFailure::PathComparison(failure)
                 }
             })
         },

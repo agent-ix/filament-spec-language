@@ -107,7 +107,7 @@ impl OutcomeAxes {
             TerminalValue::Inconclusive(_) => {
                 active(ExecutionAxis::Completed, None, SettlementBasis::Unsettled)
             }
-            TerminalValue::Incomplete(_) => {
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
                 active(ExecutionAxis::Failed, None, SettlementBasis::Unsettled)
             }
             TerminalValue::Tested

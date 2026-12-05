@@ -1916,7 +1916,7 @@ pub struct ProtocolLoopProofTarget {
 }
 
 /// Why a protocol loop-proof item failed at a reachable decision.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ProtocolLoopProofFailure {
     /// The invariant evaluated to false.
     InvariantFalse,
@@ -1929,13 +1929,13 @@ pub enum ProtocolLoopProofFailure {
     /// Evaluation exhausted a named resource before deciding the body.
     EvaluationIncomplete,
     /// A semantic family result was incomplete independently of the meter.
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     /// The checked body refused evaluation.
     EvaluationRefused,
 }
 
 /// A concrete loop-proof refutation found while expanding a state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ProtocolLoopProofViolation {
     /// The checked repeat node.
     pub repeat: fsl_semantics::source::ProtocolNodeId,
@@ -4352,7 +4352,9 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
 
 #[implements("FR-090-AC-27")]
 fn family_incomplete_failure(outcome: ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
-    outcome.into_family_incomplete(ProtocolLoopProofFailure::FamilyIncomplete)
+    outcome.into_family_incomplete(|cause| {
+        ProtocolLoopProofFailure::FamilyIncomplete(std::sync::Arc::new(cause))
+    })
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
@@ -4407,7 +4409,7 @@ fn package_slot_verdict(
 }
 
 fn evaluation_verdict(evaluation: filament_eval::Evaluation) -> Result<Verdict, ExpansionStop> {
-    let verdict = verdict(&evaluation.outcome, evaluation.location.as_ref());
+    let verdict = verdict(evaluation.outcome, evaluation.location.as_ref());
     if let Verdict::Undecided(outcome) = &verdict {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
@@ -4868,7 +4870,7 @@ fn identity_limits() -> filament_semantic_value::identity_limits::IdentityLimits
 fn undetermined(node: &str, outcome: crate::simulation::model::ClauseOutcome) -> ModelFinding {
     ModelFinding::ProtocolExpressionUndetermined {
         node: node.to_owned(),
-        evaluation: outcome,
+        evaluation: std::sync::Arc::new(outcome),
     }
 }
 

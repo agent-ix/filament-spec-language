@@ -121,10 +121,10 @@ fn checks(text: &str) -> FslCheckedGraph {
         .flat_map(|result| result.refusals.iter())
         .filter(|refusal| {
             !matches!(
-                            refusal.cause.as_ref(),
-            CheckCause::ProtocolReference(cause)
-            if matches!(**cause, ProtocolReferenceCause::NotEmitted { .. })
-                        )
+                refusal.cause.as_ref(),
+                CheckCause::ProtocolReference(cause)
+                    if matches!(**cause, ProtocolReferenceCause::NotEmitted { .. })
+            )
         })
         .collect();
     assert!(refusals.is_empty(), "{text}: {refusals:?}");
@@ -132,26 +132,32 @@ fn checks(text: &str) -> FslCheckedGraph {
 }
 
 /// The one refusal's cause, its catalog pair and the text at its span.
-fn only(
-    text: &str,
-) -> (
-    ProtocolAnchorCause,
-    (&'static str, Option<&'static str>),
-    &str,
-) {
+fn only(text: &str) -> (AnchorRefusal, (&'static str, Option<&'static str>), &str) {
     let refusals = check(text).map(|_| ()).expect_err("the protocol refuses");
-    let [refusal] = refusals.as_slice() else {
+    if refusals.len() != 1 {
         panic!("{text}: one refusal, got {refusals:?}");
-    };
+    }
+    let refusal = refusals.into_iter().next().expect("one refusal");
     let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
         panic!("a protocol cause, got {refusal:?}");
     };
     let span = cause.span();
-    (
-        (**cause).clone(),
-        (refusal.cause.code().as_str(), refusal.cause.cause()),
-        &text[span.start..span.end],
-    )
+    let pair = (refusal.cause.code().as_str(), refusal.cause.cause());
+    (AnchorRefusal(refusal), pair, &text[span.start..span.end])
+}
+
+#[derive(Debug)]
+struct AnchorRefusal(SemanticCheckRefusal);
+
+impl std::ops::Deref for AnchorRefusal {
+    type Target = ProtocolAnchorCause;
+
+    fn deref(&self) -> &Self::Target {
+        let CheckCause::ProtocolAnchor(cause) = self.0.cause.as_ref() else {
+            unreachable!("the owned refusal is a protocol anchor")
+        };
+        cause
+    }
 }
 
 fn terminal(graph: &FslCheckedGraph) -> &CheckedTerminalMember {
@@ -202,7 +208,7 @@ fn visible_entries_are_expressions_for_choices_and_repeats() {
         assert_eq!(at, expected, "{construct} visible entry {entry}");
         let ProtocolAnchorCause::SlotClause {
             node, slot, cause, ..
-        } = cause
+        } = &*cause
         else {
             panic!("a visible slot refusal, got {cause:?}");
         };
@@ -214,13 +220,13 @@ fn visible_entries_are_expressions_for_choices_and_repeats() {
                 } else {
                     "Again"
                 },
-                SlotKind::Visible
+                &SlotKind::Visible
             )
         );
-        assert_eq!(
-            *cause,
+        assert!(matches!(
+            cause.as_ref(),
             CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
-        );
+        ));
     }
 
     for construct in ["choice", "repeat"] {
@@ -277,18 +283,18 @@ fn a_terminal_predicate_reads_the_model_observation_and_the_captures() {
     assert_eq!(pair, ("missing_declaration", Some("missing-name")));
     let ProtocolAnchorCause::SlotClause {
         node, slot, cause, ..
-    } = &cause
+    } = &*cause
     else {
         panic!("a slot refusal, got {cause:?}");
     };
     assert_eq!((node.as_str(), *slot), ("Fill", SlotKind::Terminal));
-    assert_eq!(**cause, CheckCause::MissingName("a".to_owned()));
+    assert!(matches!(cause.as_ref(), CheckCause::MissingName(name) if name == "a"));
     assert_eq!(at, "a");
 
     let (cause, pair, _) = only(&fill(ORIGIN, "terminal when { k.total };"));
     assert_eq!(pair, ("ill_typed", Some("non-boolean-root")));
     assert!(matches!(
-        cause,
+        &*cause,
         ProtocolAnchorCause::SlotClause {
             slot: SlotKind::Terminal,
             ..
@@ -312,10 +318,10 @@ fn an_on_each_terminal_predicate_reads_no_capture_and_no_activation_binder() {
             ("missing_declaration", Some("missing-name")),
             "{read}"
         );
-        let ProtocolAnchorCause::SlotClause { cause, .. } = &cause else {
+        let ProtocolAnchorCause::SlotClause { cause, .. } = &*cause else {
             panic!("a slot refusal, got {cause:?}");
         };
-        assert_eq!(**cause, CheckCause::MissingName(name.to_owned()));
+        assert!(matches!(cause.as_ref(), CheckCause::MissingName(found) if found == name));
         assert_eq!(at, name);
     }
 }
@@ -404,12 +410,12 @@ fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     assert_eq!(pair, ("missing_declaration", Some("missing-name")));
     let ProtocolAnchorCause::SlotClause {
         node, slot, cause, ..
-    } = &cause
+    } = &*cause
     else {
         panic!("a slot refusal, got {cause:?}");
     };
     assert_eq!((node.as_str(), *slot), ("r", SlotKind::Lifetime));
-    assert_eq!(**cause, CheckCause::MissingName("worked".to_owned()));
+    assert!(matches!(cause.as_ref(), CheckCause::MissingName(name) if name == "worked"));
     assert_eq!(at, "worked");
 
     let (_, pair, _) = only(&workers("until(r.total)"));
@@ -418,15 +424,11 @@ fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     let text = workers("workflow").replacen("max 1", "max 0", 1);
     let (cause, pair, at) = only(&text);
     assert_eq!(pair, ("ill_typed", Some("type-mismatch")));
-    assert_eq!(
-        cause,
-        ProtocolAnchorCause::RoleMax {
-            role: "r".to_owned(),
-            minimum: 1,
-            actual: 0,
-            span: cause.span(),
-        }
-    );
+    assert!(matches!(
+        &*cause,
+        ProtocolAnchorCause::RoleMax { role, minimum: 1, actual: 0, .. }
+            if role == "r"
+    ));
     assert_eq!(at, "0");
 }
 
@@ -457,11 +459,11 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
         fill(ORIGIN, "").replacen("as (b: M::Flag) { true }", "as (b: M::Flag) { a.ready }", 1);
     let (cause, pair, at) = only(&text);
     assert_eq!(pair, ("missing_declaration", Some("missing-name")));
-    let ProtocolAnchorCause::SlotClause { node, cause, .. } = &cause else {
+    let ProtocolAnchorCause::SlotClause { node, cause, .. } = &*cause else {
         panic!("a slot refusal, got {cause:?}");
     };
     assert_eq!(node, "B");
-    assert_eq!(**cause, CheckCause::MissingName("a".to_owned()));
+    assert!(matches!(cause.as_ref(), CheckCause::MissingName(name) if name == "a"));
     assert_eq!(at, "a");
 
     let text = workers("scope");
@@ -517,20 +519,17 @@ fn a_replicated_roles_population_resolves_in_the_package_of_its_type() {
         let (cause, found, at) = only(&text);
         assert_eq!(found, pair, "{name}");
         assert_eq!(at, name);
-        let expected = if missing {
-            ProtocolAnchorCause::MissingRolePopulation {
-                role: "r".to_owned(),
-                population: name.to_owned(),
-                span: cause.span(),
-            }
-        } else {
-            ProtocolAnchorCause::RolePopulationType {
-                role: "r".to_owned(),
-                population: name.to_owned(),
-                span: cause.span(),
-            }
-        };
-        assert_eq!(cause, expected);
+        assert!(
+            matches!(
+                &*cause,
+                ProtocolAnchorCause::MissingRolePopulation { role, population, .. }
+                    if missing && role == "r" && population == name
+            ) || matches!(
+                &*cause,
+                ProtocolAnchorCause::RolePopulationType { role, population, .. }
+                    if !missing && role == "r" && population == name
+            )
+        );
     }
 }
 
@@ -625,7 +624,7 @@ fn a_choice_can_decide_on_a_listed_field_of_its_channel_receive() {
     assert_eq!(pair, ("wrong_snapshot", Some("wrong-observation")));
     assert_eq!(at, "received.count");
     assert!(matches!(
-        cause,
+        &*cause,
         ProtocolAnchorCause::WrongObservation {
             owner,
             reason: super::super::refusal::ObservationReason::Unlisted,
@@ -644,11 +643,11 @@ fn a_choice_can_decide_on_a_listed_field_of_its_channel_receive() {
         ("undefined_expression", Some("unproved-exhaustiveness"))
     );
     assert!(matches!(
-        cause,
+        &*cause,
         ProtocolAnchorCause::Exhaustiveness {
             failed,
             ..
-        } if failed == [super::super::refusal::ArmFault::DuplicateArm]
+        } if failed.as_slice() == [super::super::refusal::ArmFault::DuplicateArm]
     ));
 
     let repeat = format!(
@@ -676,7 +675,7 @@ fn a_composite_visible_entry_does_not_list_its_receive_field_operand() {
     assert_eq!(pair, ("wrong_snapshot", Some("wrong-observation")));
     assert_eq!(at, "got.ready");
     assert!(matches!(
-        cause,
+        &*cause,
         ProtocolAnchorCause::WrongObservation {
             owner,
             reason: super::super::refusal::ObservationReason::Unlisted,

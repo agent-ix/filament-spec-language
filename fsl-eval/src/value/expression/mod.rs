@@ -125,7 +125,10 @@ pub use s6a::separation::{
     ClauseEvaluation, ClauseRead, ComparisonReport, Separation, SeparationStep, StopReport,
     WitnessClaim,
 };
-pub use value_invariants::{ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult};
+pub use value_invariants::{
+    ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,
+    ValueInvariantResult,
+};
 
 // `CheckedExpression` is `check`'s own checked-output type; this module
 // imports it from `fsl_semantics::check` and re-exports none of it (FR-068-AC-10 is
@@ -406,9 +409,8 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                     cause.catalog_code(),
                     core::iter::empty(),
                 );
-                failure.semantic_incomplete = Some(Box::new(crate::semantic_incomplete::snapshot(
-                    cause.as_ref(),
-                )));
+                failure.semantic_incomplete =
+                    Some(Box::new(crate::semantic_incomplete::snapshot(cause)));
                 Err(failure)
             }
             #[cfg(seam_probe)]
@@ -3291,6 +3293,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// located by its FSpec FR-207 runtime value path; a denied charge stops
     /// the evaluation with `Incomplete` and no result for the invariant
     /// whose charge was denied.
+    /// The originating request's `owner` funds typed path ordering and is
+    /// shared by every invariant selection belonging to that request.
     ///
     /// The observations name no clause: `current` supplies the objects and
     /// their members, `parameters`, `result` and the observation of the
@@ -3300,23 +3304,28 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure>;
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure>;
 
     /// FR-652: evaluate every type invariant over the reachable values in one
     /// admitted current snapshot, using FR-366 ordering and the supplied meter.
+    /// Path ordering uses the same output owner across the originating request.
     fn evaluate_current_value_invariants(
         &self,
         current: &fsl_semantics::model::observation::Observation,
         meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure>;
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure>;
 
     /// FR-652: evaluate a no-clause value-invariant request over its current
     /// snapshot and optional admitted invocation values.
+    /// Path ordering uses the same output owner across the originating request.
     fn evaluate_value_invariant_selection(
         &self,
         observations: &fsl_semantics::model::observation::ValueInvariantObservations,
         meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure>;
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure>;
 
     /// FR-268 (ADR-031 SW-13): check that `claim` separates the state
     /// clause `clause` over `observations`, charged to `meter`: step 1
@@ -4939,28 +4948,34 @@ impl CheckedPackageEvaluation for CheckedPackage {
         )
     }
 
+    #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
     fn evaluate_value_invariants(
         &self,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        value_invariants::evaluate(self, observations, meter)
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
+        value_invariants::evaluate(self, observations, meter, owner)
     }
 
+    #[implements("FSpec-FR-331-AC-87")]
     fn evaluate_current_value_invariants(
         &self,
         current: &fsl_semantics::model::observation::Observation,
         meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        value_invariants::evaluate_current(self, current, meter)
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
+        value_invariants::evaluate_current(self, current, meter, owner)
     }
 
+    #[implements("FSpec-FR-331-AC-87")]
     fn evaluate_value_invariant_selection(
         &self,
         observations: &fsl_semantics::model::observation::ValueInvariantObservations,
         meter: &mut Meter,
-    ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        value_invariants::evaluate_selection(self, observations, meter)
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
+        value_invariants::evaluate_selection(self, observations, meter, owner)
     }
 
     fn check_separation(

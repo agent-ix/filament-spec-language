@@ -49,6 +49,7 @@ unit s : Time = rational(1, 1);
 unit ms : Time = rational(1, 1000) * s;
 time M dense unit ms;
 protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
+  role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }
@@ -98,7 +99,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             "complete": true, "objects": [
                 {"key": "c1", "type": "ix://example/config-version/ConfigVersion", "fields": {
                     "versionNumber": {"integer": "1"},
-                    "parent": {"reference": {"population": "ix://example/config-version/config_history", "key": "c2"}}
+                    "parent": {"present": {"reference": {"population": "ix://example/config-version/config_history", "key": "c2"}}}
                 }},
                 {"key": "c2", "type": "ix://example/config-version/ConfigVersion", "fields": {
                     "versionNumber": {"integer": "2"}, "parent": {"absent": {}}
@@ -130,8 +131,9 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     run("source", model);
     let read = fsl_package::read_evaluation_package(
         &source,
-        fsl_semantics::library::LibraryName::new("staged-first-custody").expect("native name"),
-        &[],
+        fsl_semantics::library::LibraryName::new(source.graph().package_name())
+            .expect("native library name"),
+        &packages,
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
     )
@@ -159,7 +161,8 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("strict native Bare supply");
-    let input = crate::simulation::model::PackageModelInput::of(
+    let bare = bare.with_call_model(&packages, ModelNormalizationLimits::default());
+    let input = crate::simulation::model::PackageModelInput::of_timed_trace(
         &bare,
         &packages,
         ModelNormalizationLimits::default(),

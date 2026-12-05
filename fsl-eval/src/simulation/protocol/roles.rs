@@ -110,7 +110,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             filament_exact::Outcome::Completed(value),
                         ) => Decided::Value(value),
                         outcome => match crate::simulation::model::verdict(
-                            &outcome,
+                            outcome,
                             evaluation.location.as_ref(),
                             &mut meter,
                         ) {
@@ -320,7 +320,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let evaluation =
                     self.evaluate_expression(predicate, frame, &state.model, &mut meter)?;
                 match crate::simulation::model::verdict(
-                    &evaluation.outcome,
+                    evaluation.outcome,
                     evaluation.location.as_ref(),
                     &mut meter,
                 ) {

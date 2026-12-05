@@ -568,7 +568,7 @@ pub enum TimedSite {
 }
 
 /// Why a timed move or a successor relation could not be decided.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
@@ -4643,7 +4643,7 @@ impl TimedPosition {
 }
 
 /// Why a timed behaviour could not take a move.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum MoveRefusal {
     /// The delay is not admissible at the last position.
     Delay,

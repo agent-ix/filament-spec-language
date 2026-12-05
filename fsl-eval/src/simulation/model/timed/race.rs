@@ -87,7 +87,7 @@ pub struct TimedRaceDraw {
 }
 
 /// Why a timed race has no sampled successor.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TimedRaceStop {
     /// A free delay races, or a delay law has no defined distribution in its
     /// window. The state key and operation identify the refusal.
@@ -145,7 +145,7 @@ pub struct TimedSample {
 }
 
 /// A timed sampling request refused before a sample can be completed.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TimedSampleStop {
     /// A race could not be sampled.
     #[error(transparent)]

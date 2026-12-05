@@ -548,7 +548,7 @@ mod tests {
                 Verdict::from_category(Category::Inconclusive),
                 Category::Inconclusive,
                 None,
-                &WitnessCheck::Agrees(None),
+                WitnessCheck::Agrees(None),
                 Vec::new(),
                 ScalarLimits {
                     integer_bits: 0,

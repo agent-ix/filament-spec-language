@@ -2778,6 +2778,7 @@ pub(super) mod run_tree {
             },
             slots: Vec::new(),
             package_binders: Vec::new(),
+            package_binder_keys: Vec::new(),
             readers: Vec::new(),
             binder_of: BTreeMap::new(),
             binder_types: Vec::new(),

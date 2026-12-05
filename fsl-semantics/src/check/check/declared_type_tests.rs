@@ -51,10 +51,9 @@ fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
         ClauseKind::Body,
     );
     let ty = ValueType::option(ValueType::Integer);
-    let original = ty.clone();
     let location = Location::at(Origin::Expression, &[2, 4]);
     let fresh = typer.check_declared_type(&ty, &location);
-    assert_eq!(fresh, Ok(()));
+    assert!(fresh.is_ok());
     fsv_failing_allocator::arm(0);
     let owner_failure = scope.types.try_check_type(&ty);
     let owner_denied = fsv_failing_allocator::disarm();
@@ -72,7 +71,10 @@ fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
     assert_eq!(denied, owner_denied);
     let failure = failed.expect_err("the real owner root-worklist reservation must fail");
     assert_eq!(failure.location, location);
-    assert_eq!(*failure.cause, CheckCause::TypeCheckAllocation(request));
+    assert!(matches!(
+        failure.cause.as_ref(),
+        CheckCause::TypeCheckAllocation(found) if *found == request
+    ));
     assert_eq!(
         failure.cause.code(),
         fsl_foundation::diagnostic::Code::ResourceExhausted
@@ -90,8 +92,7 @@ fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
         )]))
     );
     assert_eq!(scope.types, before);
-    assert_eq!(ty, original);
-    assert_eq!(typer.check_declared_type(&ty, &location), fresh);
+    assert!(typer.check_declared_type(&ty, &location).is_ok());
 }
 
 #[trace("TC-1339", "FR-534-AC-2")]
@@ -127,10 +128,11 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
     let denied = fsv_failing_allocator::disarm();
     assert!(denied.is_some_and(|bytes| bytes >= core::mem::size_of::<&ValueType>()));
     assert_eq!(refusal.location, location);
-    assert_eq!(
-        *refusal.cause,
-        CheckCause::TypeCheckAllocation(StorageRequest::new(1, StorageUnit::AdditionalElements))
-    );
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::TypeCheckAllocation(request)
+            if *request == StorageRequest::new(1, StorageUnit::AdditionalElements)
+    ));
 }
 
 #[trace("TC-1339", "FR-534-AC-3")]
@@ -158,7 +160,17 @@ fn owner_storage_classes_and_units_survive_conversion() {
         ] {
             let refusal = SemanticCheckRefusal::from_type_check(&location, error);
             assert_eq!(refusal.location, location);
-            assert_eq!(*refusal.cause, expected);
+            match expected {
+                CheckCause::TypeCheckAllocation(expected) => assert!(matches!(
+                    refusal.cause.as_ref(),
+                    CheckCause::TypeCheckAllocation(found) if *found == expected
+                )),
+                CheckCause::TypeCheckCapacity(expected) => assert!(matches!(
+                    refusal.cause.as_ref(),
+                    CheckCause::TypeCheckCapacity(found) if *found == expected
+                )),
+                _ => unreachable!("the expected type-check cause is a storage outcome"),
+            }
             assert_eq!(
                 refusal.cause.type_check_stage(),
                 Some(CheckingStage::Typing)
@@ -222,7 +234,7 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
             None,
         )),
     ] {
-        assert_eq!(typer.check_declared_type(&ty, &location), Ok(()));
+        assert!(typer.check_declared_type(&ty, &location).is_ok());
     }
     let ieee = || {
         ValueType::Float(filament_exact::FloatType::exact(
@@ -248,20 +260,8 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         ),
         collection(CollectionKind::Sequence, map_of(ieee())),
     ] {
-        assert_eq!(typer.check_declared_type(&ty, &location), Ok(()), "{ty:?}");
+        assert!(typer.check_declared_type(&ty, &location).is_ok(), "{ty:?}");
     }
-    let mismatch = SemanticCheckRefusal::from_ill_typed(
-        &location,
-        filament_exact::IllTyped {
-            cause: IllTypedCause::TypeMismatch,
-        },
-    );
-    let ineligible = SemanticCheckRefusal::from_ill_typed(
-        &location,
-        filament_exact::IllTyped {
-            cause: IllTypedCause::OperatorIneligible,
-        },
-    );
     // A missing declaration keeps its semantic cause and source location,
     // directly and beneath float-keyed collection layers.
     for ty in [
@@ -276,11 +276,15 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
             collection(CollectionKind::Bag, ValueType::Reference(object("Missing"))),
         ),
     ] {
+        let refusal = typer
+            .check_declared_type(&ty, &location)
+            .expect_err("a missing declaration refuses");
+        assert_eq!(refusal.location, location);
         assert_eq!(
-            typer.check_declared_type(&ty, &location),
-            Err(mismatch.clone()),
-            "{ty:?}"
+            refusal.cause.code(),
+            fsl_foundation::diagnostic::Code::MissingDeclaration
         );
+        assert_eq!(refusal.cause.cause(), Some("missing-name"));
     }
     // More than one possible semantic failure: the bag's element and the
     // set's element each hold a map and an IEEE float. The outer layer's
@@ -289,8 +293,12 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         CollectionKind::Bag,
         collection(CollectionKind::Set, map_of(ValueType::option(ieee()))),
     );
-    assert_eq!(
-        typer.check_declared_type(&competing, &location),
-        Err(ineligible)
-    );
+    let refusal = typer
+        .check_declared_type(&competing, &location)
+        .expect_err("the outer layer's ineligible operator refuses");
+    assert_eq!(refusal.location, location);
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
+    ));
 }

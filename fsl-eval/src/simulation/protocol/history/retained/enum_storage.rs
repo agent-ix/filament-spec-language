@@ -225,7 +225,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
             },
             &[("e", "filament.value.complete/v1")],
         );
-        let index = world.package.graph().enum_member_index();
+        let index = world.package.graph().scope().enum_member_index();
         let entries: Vec<_> = index.entries().collect();
         assert_eq!(
             entries.len(),

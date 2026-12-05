@@ -133,6 +133,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -158,7 +159,7 @@ use crate::simulation::sample::{
     sample_request, sample_request_observed_using, sample_request_until, ObservedSample,
     ObserverDecision, SampleObservation, SampleRequest,
 };
-use crate::simulation::trace::{replay, ReplayError, SampleProvenance, Step, StopReason, Trace};
+use crate::simulation::trace::{ReplayError, SampleProvenance, Step, StopReason, Trace};
 use crate::value::QualifiedName;
 
 struct UnmeteredModelKeyBudget;
@@ -815,7 +816,11 @@ impl ModelFinding {
     pub fn refused_evaluation(&self) -> Option<&ClauseOutcome> {
         match self {
             Self::ContractUndetermined { evaluation, .. }
-            | Self::ProtocolExpressionUndetermined { evaluation, .. }
+                if evaluation.undefined_cause().is_none() =>
+            {
+                Some(evaluation)
+            }
+            Self::ProtocolExpressionUndetermined { evaluation, .. }
                 if evaluation.undefined_cause().is_none() =>
             {
                 Some(evaluation)
@@ -827,7 +832,7 @@ impl ModelFinding {
 
 /// What a state or a successor set found (FR-120 "Contract clauses",
 /// "Invariants"); FR-101 records these for expanded states.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ModelFinding {
     /// EN-1 found one or more weak-memory access shapes at this reachable
     /// protocol state (FR-220, ADR-025 MA-4).
@@ -863,14 +868,14 @@ pub enum ModelFinding {
         /// The state's anchor.
         anchor: SelectedAnchor,
         /// Why it was not decided.
-        evaluation: ClauseOutcome,
+        evaluation: std::sync::Arc<ClauseOutcome>,
     },
     /// A protocol step's constraint could not be decided (ADR-027 TS-4).
     ProtocolExpressionUndetermined {
         /// The node's static declaration path.
         node: String,
         /// Why it was not decided.
-        evaluation: ClauseOutcome,
+        evaluation: std::sync::Arc<ClauseOutcome>,
     },
     /// A `pre` or `post` clause of an application could not be decided.
     ContractUndetermined {
@@ -882,8 +887,179 @@ pub enum ModelFinding {
         /// The clause's name.
         clause: String,
         /// Why it was not decided.
-        evaluation: ClauseOutcome,
+        evaluation: SharedClauseOutcome,
     },
+}
+
+/// A funded comparison could not completely verify model findings.
+#[derive(Debug)]
+pub enum ModelFindingCompareFailure {
+    /// The request's output owner cannot be acquired after a previous panic.
+    OutputOwnerUnavailable,
+    /// Owner-controlled semantic-incomplete projection refused.
+    SemanticIncomplete(fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure),
+}
+
+fn model_findings_equal_with_funding(
+    actual: &[ModelFinding],
+    recorded: &[ModelFinding],
+    owner: &mut OutputAdmission,
+) -> Result<bool, ModelFindingCompareFailure> {
+    if actual.len() != recorded.len() {
+        return Ok(false);
+    }
+    for (actual, recorded) in actual.iter().zip(recorded) {
+        let equal = match (actual, recorded) {
+            (ModelFinding::WeakAccessShape(a), ModelFinding::WeakAccessShape(b)) => a == b,
+            (
+                ModelFinding::WeakAccessDeferred {
+                    names: an,
+                    shape: as_,
+                },
+                ModelFinding::WeakAccessDeferred {
+                    names: bn,
+                    shape: bs,
+                },
+            ) => an == bn && as_ == bs,
+            (
+                ModelFinding::WeakAccessShared { location: a },
+                ModelFinding::WeakAccessShared { location: b },
+            ) => a == b,
+            (
+                ModelFinding::InvariantViolated {
+                    clause: ac,
+                    self_object: ao,
+                    anchor: aa,
+                },
+                ModelFinding::InvariantViolated {
+                    clause: bc,
+                    self_object: bo,
+                    anchor: ba,
+                },
+            ) => ac == bc && ao == bo && aa == ba,
+            (
+                ModelFinding::InvariantUndetermined {
+                    clause: ac,
+                    self_object: ao,
+                    anchor: aa,
+                    evaluation: ae,
+                },
+                ModelFinding::InvariantUndetermined {
+                    clause: bc,
+                    self_object: bo,
+                    anchor: ba,
+                    evaluation: be,
+                },
+            ) => ac == bc && ao == bo && aa == ba && clause_outcomes_equal(ae, be, owner)?,
+            (
+                ModelFinding::ProtocolExpressionUndetermined {
+                    node: an,
+                    evaluation: ae,
+                },
+                ModelFinding::ProtocolExpressionUndetermined {
+                    node: bn,
+                    evaluation: be,
+                },
+            ) => an == bn && clause_outcomes_equal(ae, be, owner)?,
+            (
+                ModelFinding::ContractUndetermined {
+                    transition: at,
+                    candidate: ak,
+                    clause: ac,
+                    evaluation: ae,
+                },
+                ModelFinding::ContractUndetermined {
+                    transition: bt,
+                    candidate: bk,
+                    clause: bc,
+                    evaluation: be,
+                },
+            ) => at == bt && ak == bk && ac == bc && clause_outcomes_equal(ae, be, owner)?,
+            _ => false,
+        };
+        if !equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn model_findings_equal_for_request(
+    actual: &[ModelFinding],
+    recorded: &[ModelFinding],
+    output_admission: &std::sync::Mutex<OutputAdmission>,
+) -> Result<bool, ModelFindingCompareFailure> {
+    let mut owner = output_admission
+        .lock()
+        .map_err(|_| ModelFindingCompareFailure::OutputOwnerUnavailable)?;
+    model_findings_equal_with_funding(actual, recorded, &mut owner)
+}
+
+fn clause_outcomes_equal(
+    actual: &ClauseOutcome,
+    recorded: &ClauseOutcome,
+    owner: &mut OutputAdmission,
+) -> Result<bool, ModelFindingCompareFailure> {
+    Ok(match (actual, recorded) {
+        (
+            ClauseOutcome::Allocation {
+                requested: ar,
+                location: al,
+            },
+            ClauseOutcome::Allocation {
+                requested: br,
+                location: bl,
+            },
+        ) => ar == br && al == bl,
+        (ClauseOutcome::KernelUndefined(a), ClauseOutcome::KernelUndefined(b)) => a == b,
+        (ClauseOutcome::KernelRefused(a), ClauseOutcome::KernelRefused(b)) => a == b,
+        (ClauseOutcome::FamilyUndefined(a), ClauseOutcome::FamilyUndefined(b)) => a == b,
+        (ClauseOutcome::FamilyRefused(a), ClauseOutcome::FamilyRefused(b)) => a == b,
+        (ClauseOutcome::FamilyIncomplete(a), ClauseOutcome::FamilyIncomplete(b)) => {
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(a, b, owner)
+                .map_err(ModelFindingCompareFailure::SemanticIncomplete)?
+        }
+        (ClauseOutcome::Incomplete(a), ClauseOutcome::Incomplete(b)) => a == b,
+        (ClauseOutcome::NotBoolean, ClauseOutcome::NotBoolean) => true,
+        (ClauseOutcome::Stopped(a), ClauseOutcome::Stopped(b)) => a == b,
+        _ => false,
+    })
+}
+
+/// Shared ownership of a typed clause outcome that applies to several
+/// candidate findings.
+///
+/// The table owns the original `ClauseOutcome` once; each candidate finding
+/// retains a small handle into the same table.
+#[derive(Clone, Debug)]
+pub struct SharedClauseOutcome {
+    owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
+    index: usize,
+}
+
+impl SharedClauseOutcome {
+    pub(crate) fn from_owner(
+        owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
+        index: usize,
+    ) -> Self {
+        Self { owner, index }
+    }
+
+    pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
+        Self {
+            owner: std::sync::Arc::new(vec![(clause, std::sync::Arc::new(outcome))]),
+            index: 0,
+        }
+    }
+}
+
+impl std::ops::Deref for SharedClauseOutcome {
+    type Target = ClauseOutcome;
+
+    fn deref(&self) -> &Self::Target {
+        self.owner[self.index].1.as_ref()
+    }
 }
 
 /// A sampled trace and the effect of each of its steps (FR-120 "Outputs").
@@ -916,16 +1092,6 @@ impl std::fmt::Debug for TraceInitial {
             .finish_non_exhaustive()
     }
 }
-
-impl PartialEq for ModelTrace {
-    fn eq(&self, other: &Self) -> bool {
-        self.trace == other.trace
-            && self.effects == other.effects
-            && self.attempted == other.attempted
-            && self.boundary_partitions == other.boundary_partitions
-    }
-}
-impl Eq for ModelTrace {}
 
 #[implements("FR-752-AC-22")]
 fn trace_view<'s, 'a>(
@@ -971,6 +1137,19 @@ fn trace_view<'s, 'a>(
         view.initial_override = Some(root.as_ref().clone());
     }
     Ok(view)
+}
+
+#[implements("FR-752-AC-22", "FSpec-FR-331-AC-87")]
+fn replay_model_trace(
+    view: &ModelRunView<'_, '_>,
+    trace: &Trace<ModelTransition, ModelFinding>,
+) -> Result<
+    (),
+    crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
+> {
+    crate::simulation::trace::replay_with(view, trace, identity_limits(), |actual, recorded| {
+        model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+    })
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -1066,7 +1245,7 @@ pub enum ModelPartitionUncoveredReason {
 }
 
 /// Why [`sample_model`] returned no trace.
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ModelSampleError {
     /// The request was refused before sampling (FR-101).
     #[error(transparent)]
@@ -1074,10 +1253,13 @@ pub enum ModelSampleError {
     /// The sampled trace does not replay against the system that sampled it.
     #[error(transparent)]
     Replay(ReplayError<ModelTransition>),
+    /// Finding comparison exceeded or was refused by the replay request owner.
+    #[error("replay finding comparison refused: {0:?}")]
+    FindingComparison(ModelFindingCompareFailure),
 }
 
 /// Why [`shrink_model_trace`] could not retain a failing prefix.
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ModelShrinkError {
     /// The supplied trace did not reproduce the caller's failure oracle.
     #[error("the supplied trace does not reproduce the failure")]
@@ -1085,6 +1267,9 @@ pub enum ModelShrinkError {
     /// An accepted candidate did not replay against the model that generated it.
     #[error(transparent)]
     Replay(ReplayError<ModelTransition>),
+    /// Finding comparison exceeded or was refused by the replay request owner.
+    #[error("replay finding comparison refused: {0:?}")]
+    FindingComparison(ModelFindingCompareFailure),
     /// The trace's identities could not be encoded during replay.
     #[error(transparent)]
     NotSimulated(NotSimulated),
@@ -1145,8 +1330,8 @@ pub enum NativeCandidateEvent<'a> {
         transition: &'a ModelTransition,
         /// The name of the contract clause that was not decided.
         clause: &'a str,
-        /// The original native outcome, transferred to the visitor.
-        outcome: ClauseOutcome,
+        /// A shared handle to the original outcome in its conjunction table.
+        outcome: SharedClauseOutcome,
     },
 }
 
@@ -1234,6 +1419,8 @@ pub struct ModelSystem<'a> {
     identity: IdentityLimits,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
+    /// One cumulative owner across every sampled and rebuilt trace of this request.
+    output_admission: std::sync::Mutex<OutputAdmission>,
     worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
     worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
     worker_initial_set: InitialSet,
@@ -2791,6 +2978,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-921-AC-29")]
     #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     #[implements("FR-226-AC-13")]
+    #[implements("FSpec-FR-331-AC-87")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -3179,6 +3367,10 @@ impl<'a> ModelSystem<'a> {
         )?;
         let system = Self {
             identity: identity_limits(),
+            output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
+                work_units: worker_request.meter.work_units,
+                output_bytes: worker_request.emit.output_bytes,
+            })),
             worker_request,
             worker_selections,
             worker_other_populations,
@@ -6077,7 +6269,18 @@ pub(super) fn sample_model_with_omitted_clause(
             identity_limits(),
         )
     }?;
-    replay(&view, &trace, identity_limits()).map_err(ModelSampleError::Replay)?;
+    replay_model_trace(&view, &trace).map_err(|error| match error {
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
+            ModelSampleError::NotSimulated(refusal)
+        }
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::KeyEncoding(refusal)) => {
+            ModelSampleError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+        }
+        crate::simulation::trace::ReplayWithError::Replay(error) => ModelSampleError::Replay(error),
+        crate::simulation::trace::ReplayWithError::FindingComparison(error) => {
+            ModelSampleError::FindingComparison(error)
+        }
+    })?;
     let effects = effects_of_with_omitted_clause(
         system,
         &trace,
@@ -6140,12 +6343,17 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
         &trace.initial_context,
         omitted_clause.clone(),
     )?;
-    replay(&view, &trace.trace, identity_limits()).map_err(|error| match error {
-        ReplayError::Initial(refusal) => ModelShrinkError::NotSimulated(refusal),
-        ReplayError::KeyEncoding(refusal) => {
+    replay_model_trace(&view, &trace.trace).map_err(|error| match error {
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
+            ModelShrinkError::NotSimulated(refusal)
+        }
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::KeyEncoding(refusal)) => {
             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
         }
-        other => ModelShrinkError::Replay(other),
+        crate::simulation::trace::ReplayWithError::Replay(other) => ModelShrinkError::Replay(other),
+        crate::simulation::trace::ReplayWithError::FindingComparison(error) => {
+            ModelShrinkError::FindingComparison(error)
+        }
     })?;
     if !fails(trace) {
         return Err(ModelShrinkError::NotCounterexample);
@@ -6382,12 +6590,17 @@ fn rebuild_model_trace(
         findings,
         provenance,
     };
-    replay(&view, &trace, identity_limits()).map_err(|error| match error {
-        ReplayError::Initial(refusal) => ModelShrinkError::NotSimulated(refusal),
-        ReplayError::KeyEncoding(refusal) => {
+    replay_model_trace(&view, &trace).map_err(|error| match error {
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
+            ModelShrinkError::NotSimulated(refusal)
+        }
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::KeyEncoding(refusal)) => {
             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
         }
-        other => ModelShrinkError::Replay(other),
+        crate::simulation::trace::ReplayWithError::Replay(other) => ModelShrinkError::Replay(other),
+        crate::simulation::trace::ReplayWithError::FindingComparison(error) => {
+            ModelShrinkError::FindingComparison(error)
+        }
     })?;
     let effects = effects_of_with_omitted_clause(
         system,
@@ -6398,6 +6611,7 @@ fn rebuild_model_trace(
     .map_err(|error| match error {
         ModelSampleError::NotSimulated(cause) => ModelShrinkError::NotSimulated(cause),
         ModelSampleError::Replay(cause) => ModelShrinkError::Replay(cause),
+        ModelSampleError::FindingComparison(cause) => ModelShrinkError::FindingComparison(cause),
     })?;
     let boundary_partitions = system.boundary_partitions();
     Ok(Some((
@@ -7189,6 +7403,64 @@ mod tests {
     use fsl_semantics::model::state::ModelState;
     use ix_trace_rs::trace;
 
+    fn incomplete_finding() -> ModelFinding {
+        ModelFinding::ProtocolExpressionUndetermined {
+            node: "receive".to_owned(),
+            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(
+                crate::semantic_incomplete::snapshot(Box::new(
+                    filament_semantic_value::incomplete::UnavailableObservation::new(7),
+                )),
+            )),
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn repeated_candidate_checks_share_the_request_output_allowance() {
+        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 1024,
+        }));
+        let actual = [incomplete_finding()];
+        let recorded = [incomplete_finding()];
+        assert!(model_findings_equal_for_request(&actual, &recorded, &owner)
+            .expect("two original empty-field hooks fit"));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
+        assert!(matches!(
+            model_findings_equal_for_request(&actual, &recorded, &owner),
+            Err(ModelFindingCompareFailure::SemanticIncomplete(
+                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Policy(
+                        fsl_foundation::budget::OutputAdmissionFailure::Work {
+                            limit: 3,
+                            consumed: 3,
+                            requested: 1,
+                        },
+                    ),
+                ),
+            ))
+        ));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn a_poisoned_output_owner_is_a_typed_comparison_stop() {
+        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10,
+            output_bytes: 1024,
+        }));
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = owner.lock().expect("request owner starts available");
+            panic!("injected prior owner operation panic");
+        }));
+        assert!(panic.is_err());
+        assert!(matches!(
+            model_findings_equal_for_request(&[], &[], &owner),
+            Err(ModelFindingCompareFailure::OutputOwnerUnavailable)
+        ));
+    }
+
     #[test]
     #[trace("FR-090-AC-27")]
     fn family_incomplete_mapping_preserves_the_typed_cause_only() {
@@ -7209,10 +7481,13 @@ mod tests {
         assert!(ClauseOutcome::NotBoolean
             .into_family_incomplete(|cause| cause)
             .is_none());
-        assert!(ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
-            .into_family_incomplete(|cause| cause)
-            .is_none(), "family refusal remains a distinct outcome");
-        assert_eq!(
+        assert!(
+            ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
+                .into_family_incomplete(|cause| cause)
+                .is_none(),
+            "family refusal remains a distinct outcome"
+        );
+        assert!(
             ClauseOutcome::Incomplete(Incomplete {
                 limit_kind: filament_exact::LimitKind::WorkUnits,
                 limit: 1,
@@ -7220,8 +7495,8 @@ mod tests {
                 next_charge: filament_exact::Integer::from(1_u64),
                 charge_point: filament_exact::ChargePoint::FunctionCall,
             })
-            .into_family_incomplete(|cause| cause),
-            None,
+            .into_family_incomplete(|cause| cause)
+            .is_none(),
             "meter incompleteness remains a distinct outcome"
         );
     }

@@ -1039,16 +1039,16 @@ mod tests {
     /// and tag.
     fn only_refusal(declarations: &str) -> (String, ProtocolAnchorCause, &'static str, String) {
         let (text, found) = refusals(declarations);
-        let [refusal] = &found[..] else {
+        if found.len() != 1 {
             panic!("{declarations}: one refusal, got {found:?}");
+        }
+        let refusal = found.into_iter().next().expect("one refusal");
+        let code = refusal.cause.code().as_str();
+        let tag = refusal.cause.cause().unwrap_or_default().to_owned();
+        let CheckCause::ProtocolAnchor(cause) = *refusal.cause else {
+            panic!("a ProtocolAnchor cause, got {refusal:?}");
         };
-        let cause = causes(&found)[0].clone();
-        (
-            text,
-            cause,
-            refusal.cause.code().as_str(),
-            refusal.cause.cause().unwrap_or_default().to_owned(),
-        )
+        (text, cause.into_inner(), code, tag)
     }
 
     /// FR-218-AC-10 and FR-218 "Channels" (TC-1056 rows 1 to 4): a `to` role that is no

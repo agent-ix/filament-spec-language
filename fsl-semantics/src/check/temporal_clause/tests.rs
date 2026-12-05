@@ -243,12 +243,11 @@ fn a_bare_operator_is_unbounded_under_infinite_trace_and_refused_under_a_bounded
     );
 
     let (text, cause) = refused(&[EVENT], "eventually holds(c.level = 3)");
-    assert_eq!(
+    assert!(matches!(
         cause,
-        TemporalCause::MissingInterval {
-            span: first(&text, "eventually")
-        }
-    );
+        TemporalCause::MissingInterval { span }
+            if span == first(&text, "eventually")
+    ));
     assert_eq!(cause.code(), Code::UnsupportedConstruct);
     assert_eq!(cause.tag(), "expression-form");
 }
@@ -282,12 +281,10 @@ fn intervals_are_admitted_by_profile_and_the_horizon_is_the_greatest_reach() {
 
     let formula = "eventually[3,*] holds(c.level = 3)";
     let (text, cause) = refused(&[EVENT], formula);
-    assert_eq!(
+    assert!(matches!(
         cause,
-        TemporalCause::OpenInterval {
-            span: first(&text, "[3,*]")
-        }
-    );
+        TemporalCause::OpenInterval { span } if span == first(&text, "[3,*]")
+    ));
     assert_eq!(cause.code(), Code::UnsupportedConstruct);
     assert_eq!(cause.tag(), "expression-form");
     let (_, open) = checked(&[INFINITE], formula);
@@ -301,13 +298,12 @@ fn intervals_are_admitted_by_profile_and_the_horizon_is_the_greatest_reach() {
 
     for profile in [EVENT, INFINITE] {
         let (text, cause) = refused(&[profile], "eventually[5,3] holds(c.level = 3)");
-        assert_eq!(
-            cause,
-            TemporalCause::InvertedInterval {
-                lower: 5,
-                upper: 3,
-                span: first(&text, "[5,3]")
-            },
+        assert!(
+            matches!(
+                cause,
+                TemporalCause::InvertedInterval { lower: 5, upper: 3, span }
+                    if span == first(&text, "[5,3]")
+            ),
             "{profile}"
         );
         assert_eq!(cause.code(), Code::IllTyped);
@@ -352,15 +348,15 @@ fn the_unit_selects_exactly_one_temporal_profile() {
     let (text, cause) = refused(&[], "eventually[0,1] holds(c.level = 3)");
     let start = text.find("temporal C").expect("the clause");
     let end = text.rfind('}').expect("the clause's close") + 1;
-    assert_eq!(
-        cause,
-        TemporalCause::ProfileSelection {
-            alias: "v".to_owned(),
-            selected: vec![VALUE.to_owned()],
-            found: Vec::new(),
-            span: Span { start, end }
-        }
-    );
+    assert!(matches!(
+        &cause,
+        TemporalCause::ProfileSelection { alias, selected, found, span }
+            if alias == "v"
+                && selected.len() == 1
+                && selected[0] == VALUE
+                && found.is_empty()
+                && *span == Span { start, end }
+    ));
     assert_eq!(cause.code(), Code::UnknownProfile);
     assert_eq!(cause.tag(), "unsupported-selection");
 }
@@ -468,13 +464,14 @@ fn package_refusal(text: &str) -> TemporalCause {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect_err("the clause is refused");
-    let [SemanticCheckRefusal { cause, .. }] = refusals.as_slice() else {
+    if refusals.len() != 1 {
         panic!("one temporal refusal for `{text}`: {refusals:?}");
+    }
+    let refusal = refusals.into_iter().next().expect("one refusal");
+    let CheckCause::Temporal(cause) = *refusal.cause else {
+        panic!("one temporal refusal for `{text}`: {refusal:?}");
     };
-    let CheckCause::Temporal(cause) = cause.as_ref() else {
-        panic!("one temporal refusal for `{text}`: {refusals:?}");
-    };
-    (**cause).clone()
+    cause.into_inner()
 }
 
 /// FR-337: a clause that activates `on origin` or `on each`, with or
@@ -799,14 +796,12 @@ fn aggregate_atoms_are_checked_and_admitted() {
             "{window}"
         );
         let start = first(&text, window).start + unit_at;
-        assert_eq!(
-            refusal,
-            TemporalCause::AggregateWindowKindMismatch {
-                span: Span {
-                    start,
-                    end: start + 1
-                }
-            },
+        assert!(
+            matches!(
+                refusal,
+                TemporalCause::AggregateWindowKindMismatch { span }
+                    if span == Span { start, end: start + 1 }
+            ),
             "{window}"
         );
     }
@@ -859,10 +854,10 @@ fn aggregate_atoms_are_checked_and_admitted() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect_err("a rational count threshold is refused");
-    assert_eq!(
-        *refusals[0].cause,
+    assert!(matches!(
+        refusals[0].cause.as_ref(),
         CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)
-    );
+    ));
 
     let ill_typed = source(
         &[EVENT],
@@ -1213,7 +1208,10 @@ fn a_holds_condition_is_typed_over_the_over_parameter() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal: {refusals:?}");
     };
-    assert_eq!(*refusal.cause, CheckCause::NonBooleanRoot, "{refusal:?}");
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::NonBooleanRoot),
+        "{refusal:?}"
+    );
 }
 
 /// FR-233 and FR-326: a timed interval (FR-393) where the clause counts
@@ -1226,11 +1224,12 @@ fn a_timed_interval_under_a_step_count_refuses_type_mismatch_at_the_interval() {
     let formula = "eventually[0 ms, 3 ms) holds(c.level = 3)";
     for profile in [INFINITE, EVENT] {
         let (text, cause) = refused(&[profile], formula);
-        assert_eq!(
-            cause,
-            TemporalCause::TimedIntervalUnderStepCount {
-                span: first(&text, "[0 ms, 3 ms)"),
-            },
+        assert!(
+            matches!(
+                cause,
+                TemporalCause::TimedIntervalUnderStepCount { span }
+                    if span == first(&text, "[0 ms, 3 ms)")
+            ),
             "{profile}"
         );
         assert_eq!(cause.code(), Code::IllTyped);
@@ -1273,11 +1272,12 @@ fn the_finite_window_profile_admits_only_integral_closed_tick_intervals() {
             &[TIMESTAMPED],
             &format!("eventually{interval} holds(c.level = 3)"),
         );
-        assert_eq!(
-            cause,
-            TemporalCause::TimedIntervalUnderStepCount {
-                span: first(&text, interval),
-            },
+        assert!(
+            matches!(
+                cause,
+                TemporalCause::TimedIntervalUnderStepCount { span }
+                    if span == first(&text, interval)
+            ),
             "{interval}"
         );
         assert_eq!(
@@ -1288,12 +1288,10 @@ fn the_finite_window_profile_admits_only_integral_closed_tick_intervals() {
     }
 
     let (text, cause) = refused(&[TIMESTAMPED], "eventually[3,*] holds(c.level = 3)");
-    assert_eq!(
+    assert!(matches!(
         cause,
-        TemporalCause::OpenInterval {
-            span: first(&text, "[3,*]"),
-        }
-    );
+        TemporalCause::OpenInterval { span } if span == first(&text, "[3,*]")
+    ));
     assert_eq!(
         (cause.code(), cause.tag()),
         (Code::UnsupportedConstruct, "expression-form")

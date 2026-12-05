@@ -286,10 +286,10 @@ fn import_view_keys_each_export_by_its_structural_node_id() {
 fn the_checker_resolves_an_imported_name_over_the_view_entries() {
     let (view, expected) = import_view_of(&[("pkg::Y", "A"), ("pkg::Z", "B")]);
     let names = ImportedNames::of(&view);
-    assert_eq!(names.resolve("A"), Ok(expected["A"].clone()));
-    assert_eq!(names.resolve("B"), Ok(expected["B"].clone()));
+    assert!(matches!(names.resolve("A"), Ok(key) if key == expected["A"]));
+    assert!(matches!(names.resolve("B"), Ok(key) if key == expected["B"]));
     let missing = names.resolve("C").unwrap_err();
-    assert_eq!(missing, CheckCause::MissingName("C".to_owned()));
+    assert!(matches!(&missing, CheckCause::MissingName(name) if name == "C"));
     assert_eq!(missing.code(), Code::MissingDeclaration);
     assert_eq!(missing.cause(), Some("missing-name"));
 }

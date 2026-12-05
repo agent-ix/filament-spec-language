@@ -1843,6 +1843,61 @@ mod tc235_path_tests {
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
         let encoded = serde_json::to_value(PathWire::of(&path).unwrap()).unwrap();
+        let equivalent = RuntimeValuePath {
+            observation: path.observation.clone(),
+            subject: path.subject.clone(),
+            steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
+        };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000,
+                output_bytes: 1_000,
+            },
+        );
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &path,
+                &equivalent,
+                &mut owner,
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            serde_json::to_vec(&PathWire::of(&path).unwrap()).unwrap(),
+            serde_json::to_vec(&PathWire::of(&equivalent).unwrap()).unwrap(),
+            "typed equality and the established path wire have identical identity semantics"
+        );
+        let different_key = RuntimeValuePath {
+            observation: path.observation.clone(),
+            subject: path.subject.clone(),
+            steps: vec![ValuePathStep::MapKey(Value::Boolean(false))],
+        };
+        assert!(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &path,
+                &different_key,
+                &mut owner,
+            )
+            .unwrap()
+        );
+        let mut denied = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 1_000,
+            },
+        );
+        assert!(matches!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &path,
+                &equivalent,
+                &mut denied,
+            ),
+            Err(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
+                    fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
+                )
+            )
+        ));
         let key = encoded["steps"][0]["key"].as_object().unwrap();
         assert_eq!(key.get("kind"), Some(&serde_json::json!("boolean")));
         assert_eq!(key.get("value"), Some(&serde_json::json!(true)));

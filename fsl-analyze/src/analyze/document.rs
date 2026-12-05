@@ -6144,12 +6144,19 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: limits.accounting.work_units,
+            output_bytes: limits.emit.output_bytes,
+        },
+    );
     let base = super::analyze_document_routed_with_conformance(
         &records,
         &outcome.counterexamples,
         routes,
         &BTreeMap::new(),
         &outcome.item_diagnostics,
+        &mut output_admission,
     )
     .map_err(|_| AnalyzeDocumentError::Fault)?
     .with_diagnostics(

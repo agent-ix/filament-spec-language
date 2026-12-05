@@ -169,16 +169,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
     ) -> Result<Decided, ExpansionStop> {
-        let mut meter = self.model.fresh_meter();
-        let evaluation = self.evaluate_expression(body, frame, model, &mut meter)?;
+        let evaluation = self.evaluate_expression(body, frame, model)?;
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
             return Ok(Decided::Value(value.clone()));
         }
-        match verdict(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        ) {
+        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::Undecided(outcome) => {
                 if let Some(stop) = outcome.allocation_stop() {
                     return Err(stop);

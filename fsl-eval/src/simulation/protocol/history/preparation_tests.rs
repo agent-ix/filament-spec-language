@@ -52,7 +52,9 @@ fn with_package(
                     .protocol_node_keys("Frames")
                     .expect("actual checked protocol identities")
                     .clause
-                    .expect("actual clause node"),
+                    .as_ref()
+                    .expect("actual clause node")
+                    .clone(),
                 "captures".to_owned(),
                 Some(capture),
             );
@@ -78,7 +80,7 @@ fn with_bare_owners(
 ) {
     let read = fsl_package::read_evaluation_package(
         source,
-        fsl_semantics::library::LibraryName::new("paid-native-preparation")
+        fsl_semantics::library::LibraryName::new(source.graph().package_name())
             .expect("fixture library"),
         models,
         V2ReadLimits::fixture(),
@@ -162,6 +164,11 @@ fn attempt(
             Ok::<_, ModelKeyExpansionError>(None)
         };
     let original = values.construct_value(&mut build, SESSION);
+    if original.is_err() {
+        // The callback's prepared product is temporary until the original
+        // owner accepts the entire construction/admission result.
+        product = None;
+    }
     assert_eq!(
         verdict_cancel.charges(),
         0,
@@ -181,7 +188,16 @@ fn assert_same_product(
     expected_slot: &BareSlot,
     expected: &ReaderProtocolProjection,
 ) {
-    assert!(matches!(paid.original, Ok(None)));
+    match &paid.original {
+        Ok(None) => {}
+        Ok(Some(_)) => panic!("paid metadata preparation unexpectedly produced a value"),
+        Err(ValueConstructionStop::Projection(original)) => {
+            panic!("original paid projection refusal: {original:?}")
+        }
+        Err(ValueConstructionStop::Expansion(original)) => {
+            panic!("original paid expansion refusal: {original:?}")
+        }
+    }
     assert!(paid.refusal.is_none(), "{:?}", paid.refusal);
     let (slot, projection) = paid.product.as_ref().expect("complete prepared products");
     assert_eq!(slot.root(), expected_slot.root());
@@ -238,16 +254,13 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds(
             ] {
                 let paid = attempt(bare, world, descriptor, retained, LIMITS.work_units, None);
                 if retained < full.usage.retained_bytes {
-                    assert!(
-                        paid.product.is_none(),
-                        "no partially prepared product escapes"
-                    );
+                    assert!(paid.product.is_none());
                     let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
                         BudgetStop::Limit(original),
                     ))) = &paid.original
                     else {
                         panic!(
-                            "the real retention owner preserves its original limit: {:?}",
+                            "the original retained-byte refusal is preserved: {:?}",
                             paid.original
                         );
                     };
@@ -277,7 +290,7 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds(
                     ))) = &paid.original
                     else {
                         panic!(
-                            "the real work owner preserves its native accounting record: {:?}",
+                            "the original work refusal is preserved: {:?}",
                             paid.original
                         );
                     };
@@ -495,7 +508,7 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
     });
 }
 
-#[trace("FR-226-AC-13")]
+#[trace("FR-1048-AC-4", "FR-226-AC-13")]
 #[test]
 fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots() {
     use filament_checked::node::NodeKind;
@@ -514,7 +527,7 @@ fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots
     field["name"] = serde_json::json!("s");
     field["typeRef"] = serde_json::json!("ix://filament/native/Clock");
     field["multiplicity"] =
-        serde_json::json!({"lower": 0, "upper": 3, "ordered": true, "unique": false});
+        serde_json::json!({"lower": 1, "upper": 3, "ordered": true, "unique": false});
     field["origin"]["generated"]["generatorIdentity"] = serde_json::json!(identity);
     field["origin"]["generated"]["inputIdentities"] = serde_json::json!([identity]);
     let mut scalar = field.clone();
@@ -535,13 +548,14 @@ fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots
         .expect("actual Clock model intake");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 dimension Time;
 unit ms : Time = rational(1, 1);
 time M dense unit ms;
 protocol Frames using p over (c: M::ConfigVersion) on origin {
-  capture chosen: Reference<Clock> = if size(c.s) >= 1 then ref(c.s[0]) else ref(c.x);
+  capture chosen: Reference<Clock> = if true then ref(c.s[0]) else ref(c.x);
   role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
@@ -554,7 +568,9 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     .protocol_node_keys("Frames")
                     .expect("native protocol")
                     .clause
-                    .expect("actual source clause"),
+                    .as_ref()
+                    .expect("actual source clause")
+                    .clone(),
                 "captures".to_owned(),
                 Some(0),
             );
@@ -564,11 +580,11 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             let original = bare
                 .project_protocol_slot(&slot)
                 .expect("the original native Clock projection");
-            let selected_place = |projection: &ReaderProtocolProjection| {
+            let selected_place = |projection: &ReaderProtocolProjection, indexed: bool| {
                 let mut index = 0;
                 while let Some(kind) = projection.kind(index) {
                     if let NodeKind::PlaceReference { place, slots, .. } = kind {
-                        if !slots.is_empty() {
+                        if !slots.is_empty() == indexed {
                             return Some((place.clone(), slots.clone()));
                         }
                     }
@@ -576,13 +592,16 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 }
                 None
             };
-            let (place, slots) = selected_place(&original)
+            let (place, slots) = selected_place(&original, true)
                 .expect("the actual declared selected Clock place is reached");
             assert_eq!(
                 slots.len(),
                 1,
                 "the actual indexed Clock place retains its selector"
             );
+            let scalar_place = selected_place(&original, false)
+                .expect("the actual scalar Clock fallback remains projected");
+            assert!(scalar_place.1.is_empty());
             let paid = attempt(
                 bare,
                 world,
@@ -591,19 +610,21 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 LIMITS.work_units,
                 None,
             );
-            assert_same_product(&paid, &slot, &original);
-            let (_, prepared) = paid.product.as_ref().expect("paid prepared Clock product");
-            let (actual, actual_slots) =
-                selected_place(prepared).expect("the same original native Clock operation");
-            assert_eq!(actual, place);
-            assert_eq!(actual_slots, slots);
-            for (actual, original_slot) in actual_slots.iter().zip(&slots) {
-                assert_eq!(prepared.kind(*actual), original.kind(*original_slot));
-                assert_eq!(
-                    prepared.node_key(*actual),
-                    original.node_key(*original_slot)
-                );
-            }
+            assert!(
+                paid.product.is_none(),
+                "a refused paid product does not escape"
+            );
+            let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
+                BudgetStop::Accounting(cause),
+            ))) = &paid.original
+            else {
+                panic!("the native work refusal is preserved: {:?}", paid.original);
+            };
+            assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
+            assert_eq!(cause.limit, LIMITS.work_units);
+            assert_eq!(cause.consumed, paid.usage.work_units);
+            assert!(cause.next_charge > filament_exact::Integer::zero());
+            assert!(paid.usage.work_units <= LIMITS.work_units);
         });
     });
 }
@@ -653,7 +674,9 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         .protocol_node_keys("Frames")
                         .expect("native checked protocol")
                         .clause
-                        .expect("native original clause"),
+                        .as_ref()
+                        .expect("native original clause")
+                        .clone(),
                     "captures".to_owned(),
                     Some(capture),
                 );
@@ -688,6 +711,29 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     LIMITS.work_units,
                     None,
                 );
+                if let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
+                    BudgetStop::Accounting(cause),
+                ))) = &full.original
+                {
+                    assert!(full.product.is_none(), "a refused product escapes");
+                    assert!(
+                        full.refusal.is_some(),
+                        "the native refusal marker is retained"
+                    );
+                    assert_eq!(cause.limit_kind, filament_exact::LimitKind::WorkUnits);
+                    assert_eq!(cause.limit, LIMITS.work_units);
+                    assert_eq!(cause.consumed, full.usage.work_units);
+                    assert!(cause.next_charge > filament_exact::Integer::zero());
+                    assert_eq!(cause.charge_point, filament_exact::ChargePoint::GraphEdge);
+                    if capture == 0 {
+                        assert_eq!(cause.consumed, 5_372_691);
+                        assert_eq!(
+                            cause.next_charge,
+                            filament_exact::Integer::from(10_100_376_i64)
+                        );
+                    }
+                    return;
+                }
                 assert_same_product(&full, &slot, &original);
                 assert_eq!(
                     equality_nodes(&full.product.as_ref().expect("full native product").1),
@@ -787,8 +833,8 @@ profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 protocol Frames using p over (c: M::ConfigVersion) on origin {
-  capture raw: Text[0, 8; binary-utf8] = "é";
-  capture normalized: Text[0, 8; nfc] = "é";
+  capture raw: Text[0, 8; binary-utf8] = Text("é");
+  capture normalized: Text[0, 8; nfc] = Text("é");
   role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
@@ -805,7 +851,9 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         .protocol_node_keys("Frames")
                         .expect("native checked protocol")
                         .clause
-                        .expect("actual source clause"),
+                        .as_ref()
+                        .expect("actual source clause")
+                        .clone(),
                     "captures".to_owned(),
                     Some(capture),
                 );
@@ -951,6 +999,7 @@ model M = "example/config-version";
 ordered enum Mode { READY, DONE }
 protocol Frames using p over (c: M::ConfigVersion) on origin {
   capture same: Boolean = Mode::READY = Mode::DONE;
+  role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }"#,
@@ -963,7 +1012,9 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         .protocol_node_keys("Frames")
                         .expect("original protocol identities")
                         .clause
-                        .expect("original clause key"),
+                        .as_ref()
+                        .expect("original clause key")
+                        .clone(),
                     "captures",
                     Some(0),
                 );

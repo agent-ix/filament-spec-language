@@ -4262,7 +4262,26 @@ pub(crate) mod checking_tests {
                 }
             })
             .collect();
-        assert_eq!(refusals, expected);
+        assert_eq!(refusals.len(), expected.len());
+        for (found, wanted) in refusals.iter().zip(&expected) {
+            assert_eq!(found.location, wanted.location);
+            assert_eq!(found.cause.code(), wanted.cause.code());
+            let (
+                CheckCause::AmbiguousName {
+                    name: found_name,
+                    loci: found_loci,
+                },
+                CheckCause::AmbiguousName {
+                    name: wanted_name,
+                    loci: wanted_loci,
+                },
+            ) = (found.cause.as_ref(), wanted.cause.as_ref())
+            else {
+                panic!("ambiguous-name refusals: {found:?} / {wanted:?}");
+            };
+            assert_eq!(found_name, wanted_name);
+            assert_eq!(found_loci, wanted_loci);
+        }
     }
 }
 

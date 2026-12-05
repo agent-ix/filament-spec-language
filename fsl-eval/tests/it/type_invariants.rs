@@ -51,6 +51,13 @@ fn key(node: &str) -> DeclarationKey {
     }
 }
 
+fn invariant_output_owner() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    })
+}
+
 fn view_of(document: &Value) -> EffectiveView {
     let (domain, _) = crate::tc235_business_meaning_runtime::read_k2(document);
     let (outcome, _) = normalize_with_meter(&domain, ModelNormalizationLimits::default());
@@ -917,7 +924,11 @@ fn evaluate(
 ) -> ValueInvariantEvaluation {
     documents
         .package
-        .evaluate_value_invariants(observations, &mut unlimited())
+        .evaluate_value_invariants(
+            observations,
+            &mut unlimited(),
+            &mut invariant_output_owner(),
+        )
         .expect("the evaluation completes")
 }
 
@@ -1001,7 +1012,7 @@ fn run(
     let mut meter = unlimited();
     let evaluation = documents
         .package
-        .evaluate_value_invariants(observations, &mut meter)
+        .evaluate_value_invariants(observations, &mut meter, &mut invariant_output_owner())
         .expect("the evaluation completes");
     (
         rows(&evaluation),
@@ -1361,6 +1372,7 @@ fn one_budget_is_shared_and_a_denied_charge_stops_the_evaluation() {
         .evaluate_value_invariants(
             &observations,
             &mut denying(ChargePoint::OrderingOperands, 2),
+            &mut invariant_output_owner(),
         )
         .expect("the evaluation returns");
     assert_eq!(
@@ -1394,6 +1406,7 @@ fn one_budget_is_shared_and_a_denied_charge_stops_the_evaluation() {
         .evaluate_value_invariants(
             &observations,
             &mut denying(ChargePoint::OrderingResultRetain, 1),
+            &mut invariant_output_owner(),
         )
         .expect("the evaluation returns");
     assert!(third.results.is_empty());

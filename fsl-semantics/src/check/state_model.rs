@@ -743,7 +743,10 @@ mod tests {
                 matches!(
                     refusal.cause.as_ref(),
                     CheckCause::StateModel(model)
-                        if model.cause == CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+                        if matches!(
+                            &model.cause,
+                            CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+                        )
                 ),
                 "arity {arity} was refused as {:?}",
                 refusal.cause

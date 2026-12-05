@@ -1024,10 +1024,10 @@ fn unresolved_and_non_protocol_references_refuse_by_cause() {
     let [missing] = missing.as_slice() else {
         panic!("one refusal: {missing:?}");
     };
-    assert_eq!(
+    assert!(matches!(
         missing.cause.as_ref(),
-        &CheckCause::MissingName("Missing".to_owned())
-    );
+        CheckCause::MissingName(name) if name == "Missing"
+    ));
 
     let qualified = refusals(&selecting(&format!(
         "function refers using v(): Boolean pure {{ protocol M::Fill }}\n{flow}"
@@ -1035,10 +1035,10 @@ fn unresolved_and_non_protocol_references_refuse_by_cause() {
     let [qualified] = qualified.as_slice() else {
         panic!("one refusal: {qualified:?}");
     };
-    assert_eq!(
-        *qualified.cause,
-        CheckCause::MissingName("M::Fill".to_owned())
-    );
+    assert!(matches!(
+        qualified.cause.as_ref(),
+        CheckCause::MissingName(name) if name == "M::Fill"
+    ));
 
     let function = refusals(&selecting(&format!(
         "function other using v(): Boolean pure {{ true }}\n\

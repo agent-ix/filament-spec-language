@@ -753,10 +753,11 @@ impl WireGraph {
 mod tests {
     use super::*;
     use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, Reservation, ReservationDenied,
-        ScalarLimits,
+        Cancel, CancelCause, Charge, ChargePoint, EffectiveId, Integer, NodeKey,
+        NodeKeyConstructionError, ObjectReference, Reservation, ReservationDenied, ScalarLimits,
+        UnitId, Value, ValueType,
     };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticPreparationBudget};
     use ix_trace_rs::trace;
 
     struct Admission<'a> {
@@ -787,6 +788,62 @@ mod tests {
                 self.owner
                     .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
             )
+        }
+    }
+    impl DiagnosticPreparationBudget for Admission<'_> {
+        fn retain_value_input(&mut self, _: &Value) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec copies no native Value")
+        }
+
+        fn retain_reference_input(&mut self, _: &ObjectReference) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec constructs references")
+        }
+
+        fn retain_enum_members_input(
+            &mut self,
+            _: &filament_semantic_value::enumeration::EnumMemberIndex,
+        ) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec copies no enum index")
+        }
+
+        fn retain_type_input(&mut self, _: &ValueType) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec moves type descriptors")
+        }
+
+        fn retain_node_input(&mut self, _: &NodeKey) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec constructs node keys")
+        }
+
+        fn retain_effective_input(&mut self, _: &EffectiveId) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec has no effective identity input")
+        }
+
+        fn retain_unit_input(&mut self, _: &UnitId) -> Result<(), ReservationDenied> {
+            unreachable!("the original graph codec has no unit input")
+        }
+
+        fn permit_allocation(&mut self, _: usize) -> Result<(), ReservationDenied> {
+            self.work(0)
+        }
+
+        fn construct_type_input(
+            &mut self,
+            _: &mut dyn FnMut(
+                &mut dyn DiagnosticPreparationBudget,
+            ) -> Result<ValueType, ReservationDenied>,
+        ) -> Result<ValueType, ReservationDenied> {
+            unreachable!("the original graph codec has no type constructor")
+        }
+
+        fn construct_node_input(
+            &mut self,
+            build: &mut dyn FnMut(
+                &mut dyn FnMut(usize) -> Result<(), ReservationDenied>,
+            )
+                -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>>,
+        ) -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>> {
+            let this = std::cell::RefCell::new(self);
+            build(&mut |requested| this.borrow_mut().permit_allocation(requested))
         }
     }
     fn limits(work_units: u64) -> ScalarLimits {

@@ -21,10 +21,18 @@ use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::EncodingRefusal;
 use crate::value::{CheckedPackageEvaluation, QualifiedName};
 
-pub(super) fn with_native_routes(mut use_value: impl FnMut(&str, Value)) {
+pub(super) fn with_native_routes(use_value: impl FnMut(&str, Value)) {
+    with_named_native_routes(&["wide", "small", "zero", "ratio", "authored"], use_value);
+}
+
+pub(super) fn with_native_text_routes(use_value: impl FnMut(&str, Value)) {
+    with_named_native_routes(&["spelling"], use_value);
+}
+
+fn with_named_native_routes(names: &[&str], mut use_value: impl FnMut(&str, Value)) {
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-function wide using v(): Integer pure { 340282366920938463463374607431768211456 }
+function wide using v(): Integer pure { 18446744073709551616 * 18446744073709551616 }
 function small using v(): Integer pure { 7 }
 function zero using v(): Integer pure { 0 }
 function ratio using v(): Rational[0, 20; 1, 10] pure { rational(7, 3) }
@@ -61,7 +69,7 @@ function spelling using v(): Text[0, 8; unicode-scalars] pure { Text("\u0061") }
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("domain-copy-work").expect("native library"),
-        &[],
+        &fsl_semantics::model::intake::PackageInput::default(),
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
     )
@@ -90,7 +98,7 @@ function spelling using v(): Text[0, 8; unicode-scalars] pure { Text("\u0061") }
         )
         .expect("strict admitted Bare supply");
     let objects = ObjectEnvironment::default();
-    for name in ["wide", "small", "zero", "ratio", "authored", "spelling"] {
+    for &name in names {
         let name = QualifiedName::unqualified(name).expect("actual function name");
         let original = source
             .call(&name, Vec::new(), &objects, &mut Meter::new(LIMITS))
@@ -237,86 +245,92 @@ fn assert_original(input: &Value, copied: &Value) {
 #[trace("FR-226-AC-13")]
 #[test]
 fn source_and_strict_bare_scalar_copy_keep_original_parts_and_exact_stage_costs() {
-    with_native_routes(|route, input| {
-        let (bytes, work) = expected(&input);
-        let (copied, actual, stopped) = copy(&input, bytes, work, false, false);
-        assert!(stopped.is_none(), "{route}: {stopped:?}");
+    with_native_routes(|route, input| assert_original_scalar_copy(route, &input));
+}
+
+#[trace("FR-226-AC-13")]
+pub(super) fn assert_original_scalar_copy(route: &str, input: &Value) {
+    let (bytes, work) = expected(input);
+    let (copied, actual, stopped) = copy(input, bytes, work, false, false);
+    assert!(stopped.is_none(), "{route}: {stopped:?}");
+    assert_eq!(
+        actual.retained_bytes, bytes,
+        "no second root/header or copied LEN"
+    );
+    assert_eq!(
+        actual.work_units, work,
+        "{route}: original scalar copy work"
+    );
+    assert_original(input, &copied.expect("exact actual stage grants fit"));
+    if let Value::Decimal(decimal) = input {
         assert_eq!(
-            actual.retained_bytes, bytes,
-            "no second root/header or copied LEN"
+            decimal.representation().coefficient(),
+            &Integer::from(1200_i64)
         );
-        assert_eq!(
-            actual.work_units, work,
-            "{route}: original scalar copy work"
-        );
-        assert_original(&input, &copied.expect("exact actual stage grants fit"));
-        if let Value::Decimal(decimal) = &input {
-            assert_eq!(
-                decimal.representation().coefficient(),
-                &Integer::from(1200_i64)
-            );
-            assert_eq!(decimal.representation().scale(), 2);
-            assert_eq!(decimal.normalized().coefficient(), &Integer::from(12_i64));
-            assert_eq!(decimal.normalized().scale(), 0);
-        }
-    });
+        assert_eq!(decimal.representation().scale(), 2);
+        assert_eq!(decimal.normalized().coefficient(), &Integer::from(12_i64));
+        assert_eq!(decimal.normalized().scale(), 0);
+    }
 }
 
 #[trace("FR-226-AC-13")]
 #[test]
 fn original_scalar_copy_zero_exact_bounds_and_late_cancel_preserve_first_denial() {
-    with_native_routes(|_, input| {
-        let (bytes, work) = expected(&input);
-        for bound in [0, work - 1, work, work + 1] {
-            let (result, actual, stop) = copy(&input, bytes, bound, false, true);
-            if bound >= work {
-                assert!(stop.is_none());
-                assert_eq!(actual.work_units, work);
-                assert_original(&input, &result.expect("exact work fits"));
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
-                ));
-                assert!(matches!(stop, Some(BudgetStop::Accounting(original))
-                    if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == bound));
-                assert!(actual.work_units <= bound);
-            }
-        }
-        let bounds = if bytes == 0 {
-            vec![0, 1]
+    with_native_routes(|_, input| assert_original_scalar_copy_bounds(&input));
+}
+
+#[trace("FR-226-AC-13")]
+pub(super) fn assert_original_scalar_copy_bounds(input: &Value) {
+    let (bytes, work) = expected(input);
+    for bound in [0, work - 1, work, work + 1] {
+        let (result, actual, stop) = copy(input, bytes, bound, false, true);
+        if bound >= work {
+            assert!(stop.is_none());
+            assert_eq!(actual.work_units, work);
+            assert_original(input, &result.expect("exact work fits"));
         } else {
-            vec![0, bytes - 1, bytes, bytes + 1]
-        };
-        for bound in bounds {
-            let (result, actual, stop) = copy(&input, bound, work, false, true);
-            if bound >= bytes {
-                assert!(stop.is_none());
-                assert_eq!(actual.retained_bytes, bytes);
-                assert_original(&input, &result.expect("exact existing owned fields fit"));
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
-                ));
-                assert!(
-                    matches!(stop, Some(BudgetStop::Limit(original)) if original.setting() == Setting::AnalysisRetainedBytes)
-                );
-                assert!(actual.retained_bytes <= bound);
-            }
+            assert!(matches!(
+                result,
+                Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+            ));
+            assert!(matches!(stop, Some(BudgetStop::Accounting(original))
+                if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == bound));
+            assert!(actual.work_units <= bound);
         }
-        let (result, usage, stop) = copy(&input, bytes, work, true, false);
-        assert!(matches!(
-            result,
-            Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
-        ));
-        assert!(matches!(
-            stop,
-            Some(BudgetStop::Cancelled(CancelCause::Requested))
-        ));
-        assert_eq!(usage.retained_bytes, 0);
-        assert_eq!(usage.work_units, 0);
-    });
+    }
+    let bounds = if bytes == 0 {
+        vec![0, 1]
+    } else {
+        vec![0, bytes - 1, bytes, bytes + 1]
+    };
+    for bound in bounds {
+        let (result, actual, stop) = copy(input, bound, work, false, true);
+        if bound >= bytes {
+            assert!(stop.is_none());
+            assert_eq!(actual.retained_bytes, bytes);
+            assert_original(input, &result.expect("exact existing owned fields fit"));
+        } else {
+            assert!(matches!(
+                result,
+                Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+            ));
+            assert!(
+                matches!(stop, Some(BudgetStop::Limit(original)) if original.setting() == Setting::AnalysisRetainedBytes)
+            );
+            assert!(actual.retained_bytes <= bound);
+        }
+    }
+    let (result, usage, stop) = copy(input, bytes, work, true, false);
+    assert!(matches!(
+        result,
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+    ));
+    assert!(matches!(
+        stop,
+        Some(BudgetStop::Cancelled(CancelCause::Requested))
+    ));
+    assert_eq!(usage.retained_bytes, 0);
+    assert_eq!(usage.work_units, 0);
 }
 
 #[trace("FR-226-AC-13")]
@@ -424,7 +438,7 @@ fn native_integer_copy_distinguishes_logical_magnitude_from_physical_limb_bytes(
             return;
         };
         let (logical, physical) = match integer.magnitude_bits() {
-            0 => (0, 0),
+            1 => (8, 0),
             3 => (8, 0),
             129 => (24, 20),
             _ => panic!("closed real native integer fixtures"),

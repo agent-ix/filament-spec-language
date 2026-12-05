@@ -8324,13 +8324,23 @@ mod tests {
                 } else {
                     ValuePathStep::Member("items".to_owned())
                 };
-                assert_eq!(
-                    trail.provenance(value).unwrap().path(0),
-                    RuntimeValuePath {
-                        observation: identity(observation),
-                        subject,
-                        steps: vec![step],
-                    }
+                let actual = trail.provenance(value).unwrap().path(0);
+                let expected = RuntimeValuePath {
+                    observation: identity(observation),
+                    subject,
+                    steps: vec![step],
+                };
+                let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        work_units: 1_000_000,
+                        output_bytes: 1_000_000,
+                    },
+                );
+                assert!(
+                    fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                        &actual, &expected, &mut owner
+                    )
+                    .expect("the complete fixture path comparison admits")
                 );
             }
         }
@@ -9107,12 +9117,25 @@ mod tests {
             steps,
         };
         let trail = machine.trail.as_ref().unwrap();
-        assert_eq!(
-            trail.provenance(&items).map(|located| located.path(0)),
-            Some(path(vec![
-                ValuePathStep::Member("holder".to_owned()),
-                ValuePathStep::Field("items".to_owned()),
-            ]))
+        let actual = trail
+            .provenance(&items)
+            .expect("the fixture provenance is present")
+            .path(0);
+        let expected = path(vec![
+            ValuePathStep::Member("holder".to_owned()),
+            ValuePathStep::Field("items".to_owned()),
+        ]);
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &actual, &expected, &mut owner
+            )
+            .expect("the complete fixture path comparison admits")
         );
 
         let option = OptionValue::present(ValueType::collection(items_type), items.clone())
@@ -9128,12 +9151,25 @@ mod tests {
         let payload = maybe.payload().cloned().unwrap();
         machine.note_unwrapped(maybe, &payload);
         let trail = machine.trail.as_ref().unwrap();
-        assert_eq!(
-            trail.provenance(&payload).map(|located| located.path(0)),
-            Some(path(vec![
-                ValuePathStep::Member("maybe".to_owned()),
-                ValuePathStep::OptionValue,
-            ]))
+        let actual = trail
+            .provenance(&payload)
+            .expect("the fixture provenance is present")
+            .path(0);
+        let expected = path(vec![
+            ValuePathStep::Member("maybe".to_owned()),
+            ValuePathStep::OptionValue,
+        ]);
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &actual, &expected, &mut owner
+            )
+            .expect("the complete fixture path comparison admits")
         );
     }
     /// FR-106 check 6.5: only a witnessed optional slot skips the checked
@@ -9578,9 +9614,11 @@ mod clock_reference_tests {
             &origins,
             &place,
             Vec::new(),
-            (&mut crate::test_native_clock::FailNativeAllocation, &|| {
-                invariant("ordinary-no-quota-reservation-never-denies")
-            }),
+            (
+                &mut crate::test_native_clock::FailNativeAllocation,
+                &|| invariant("ordinary-no-quota-reservation-never-denies"),
+                &native_allocation_halt,
+            ),
         );
         let requested =
             fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");

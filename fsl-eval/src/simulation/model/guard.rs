@@ -72,7 +72,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::simulation::model::ClauseOutcome;
+    use crate::simulation::model::{ClauseOutcome, SharedClauseOutcome};
 
     fn transition() -> ModelTransition {
         ModelTransition::new("\"inc\"".to_owned(), None, Vec::new(), Limits::new(1 << 16))
@@ -84,14 +84,14 @@ mod tests {
             transition: transition(),
             candidate: None,
             clause: clause.to_owned(),
-            evaluation,
+            evaluation: SharedClauseOutcome::single(clause.to_owned(), evaluation),
         }
     }
 
     fn protocol(node: &str, evaluation: ClauseOutcome) -> ModelFinding {
         ModelFinding::ProtocolExpressionUndetermined {
             node: node.to_owned(),
-            evaluation,
+            evaluation: std::sync::Arc::new(evaluation),
         }
     }
 

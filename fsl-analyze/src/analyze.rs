@@ -1468,6 +1468,8 @@ pub struct AnalyzeOutcome {
     pub closed_form: std::collections::BTreeMap<RequestIndex, fsl_replay::ClosedFormOutcome>,
     /// The package graphs a result document writes its node ids against.
     pub graphs: DocumentGraphs,
+    /// One request-owned budget shared across every document projection.
+    pub(crate) output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
 }
 
 /// The node graphs of the packages a run analyzed, which index the node ids of
@@ -2142,12 +2144,14 @@ impl AnalyzeOutcome {
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
     pub fn document(&self) -> Result<OutcomeDocument, OutcomeItemError> {
+        let mut output_admission = self.output_admission.borrow_mut();
         analyze_document_routed_with_conformance(
             &self.records,
             &self.counterexamples,
             &std::collections::BTreeMap::new(),
             &self.protocol_conformance,
             &self.item_diagnostics,
+            &mut output_admission,
         )
         .map(|document| {
             document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
@@ -2169,8 +2173,14 @@ impl AnalyzeOutcome {
 pub fn analyze_document(
     records: &[TerminalRecord],
     counterexamples: &[ItemCounterexample],
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
-    analyze_document_routed(records, counterexamples, &std::collections::BTreeMap::new())
+    analyze_document_routed(
+        records,
+        counterexamples,
+        &std::collections::BTreeMap::new(),
+        output_admission,
+    )
 }
 
 /// How negotiation routed one item, which FR-621 "Last stage" reads: an
@@ -2196,6 +2206,7 @@ pub fn analyze_document_routed(
     records: &[TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_conformance(
         records,
@@ -2203,6 +2214,7 @@ pub fn analyze_document_routed(
         routes,
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
+        output_admission,
     )
 }
 
@@ -2212,11 +2224,12 @@ fn analyze_document_routed_with_conformance(
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     let items = records
         .iter()
         .map(|record| {
-            let item = analyze_item(record, counterexamples)?;
+            let item = analyze_item(record, counterexamples, output_admission)?;
             let item = match conformance.get(&record.request_index()) {
                 Some(output) => item.with_protocol_conformance(output.clone()),
                 None => item,
@@ -2330,12 +2343,13 @@ fn item_stage(
 pub fn analyze_item(
     record: &TerminalRecord,
     counterexamples: &[ItemCounterexample],
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeItem, OutcomeItemError> {
     let found = counterexamples
         .iter()
         .find(|found| found.request_index == record.request_index());
     if let Some(Counterexample::StateGraph(graph)) = found.map(|found| &found.counterexample) {
-        let item = OutcomeItem::from_state_graph(record.request_index(), &graph.record);
+        let item = OutcomeItem::from_state_graph_using(record, &graph.record, output_admission)?;
         return Ok(
             if graph.backend_instance.is_some()
                 || graph.backend_counterexample.is_some()
@@ -2369,7 +2383,7 @@ pub fn analyze_item(
     }
     let wire = found.map(|found| found.wire.clone()).transpose()?;
     let undefined = found.and_then(|found| found.counterexample.undefined_cause());
-    OutcomeItem::from_analyze(record, wire, undefined)
+    OutcomeItem::from_analyze_using(record, wire, undefined, output_admission)
 }
 
 impl Engines {
@@ -5864,12 +5878,19 @@ mod tests {
             replay: None,
             prefixes: None,
         };
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 10_000,
+                output_bytes: 1_000_000,
+            },
+        );
         let document = analyze_document_routed_with_conformance(
             &[terminal],
             &[],
             &std::collections::BTreeMap::new(),
             &[(index, output)].into_iter().collect(),
             &std::collections::BTreeMap::new(),
+            &mut output_admission,
         )
         .expect("the settled item serializes");
         let wire: serde_json::Value =

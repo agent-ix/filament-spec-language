@@ -270,7 +270,7 @@ impl<'a> SourceEmissionOperation<'a> {
         selections: &[TemporalClockSelection],
         cancel: &Cancel,
         limits: EmitLimits,
-    ) -> Result<ProtocolEmission, EmitRefusal> {
+    ) -> Result<ProtocolEmission<'a>, EmitRefusal> {
         let package = self.package;
         emit_checked_protocol_results_impl(
             package,
@@ -308,7 +308,7 @@ impl<'a> SourceEmissionOperation<'a> {
         cancel: &Cancel,
         limits: EmitLimits,
         probe: &mut dyn EmitProbe,
-    ) -> Result<ProtocolEmission, EmitRefusal> {
+    ) -> Result<ProtocolEmission<'a>, EmitRefusal> {
         let package = self.package;
         emit_checked_protocol_results_impl(
             package,

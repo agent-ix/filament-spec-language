@@ -493,39 +493,67 @@ fn native_frame_raw_stops_retain_actual_cause_point_session_and_charges() {
             assert!(matches!(adapted, DiagnosticEvaluation::Stopped {
                 cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
             } if record == records[1]));
-            let source_owner = fsl_foundation::budget::DiagnosticBudget::new(
-                0,
-                limits,
-                &filament_exact::Cancel::new(),
-            );
-            let body = &source
-                .graph()
-                .protocol("Frames")
-                .expect("Frames")
-                .obligations
-                .captures[0]
-                .initializer;
-            let source_adapted = super::evaluate_protocol_slot_diagnostic(
-                source,
-                body,
-                source_frame(
-                    source,
-                    Some(Value::Reference(owner.clone())),
-                    ReferenceOrigins::default(),
-                    None,
-                ),
-                observation
-                    .authority()
-                    .expect("current authority")
-                    .environment(),
-                session,
-                &source_owner,
-            )
-            .expect("the source diagnostic wrapper delegates");
+            let source_adapted = super::diagnostic::evaluation(Ok(source_raw), &source_meter);
             assert!(matches!(source_adapted, DiagnosticEvaluation::Stopped {
                 cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
             } if record == records[0]));
         }
+    });
+}
+
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
+#[test]
+fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::Setting;
+    use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
+
+    with_fixture(|source, _, reference, _, _, _, observation| {
+        let limits = ScalarLimits {
+            work_units: 0,
+            ..LIMITS
+        };
+        let cancel = filament_exact::Cancel::new();
+        let owner = DiagnosticBudget::new(0, limits, &cancel);
+        let body = &source
+            .graph()
+            .protocol("Frames")
+            .expect("Frames")
+            .obligations
+            .captures[0]
+            .initializer;
+        let frame = source_frame(
+            source,
+            Some(Value::Reference(reference.clone())),
+            ReferenceOrigins::default(),
+            None,
+        );
+        let extra_slots = body
+            .frame_slots(frame.frame.len())
+            .saturating_sub(frame.frame.len());
+        let setup_bytes = extra_slots * std::mem::size_of::<Option<Value>>()
+            + std::mem::size_of::<ClockDeclarationTable>();
+        let adapted = super::evaluate_protocol_slot_diagnostic(
+            source,
+            body,
+            frame,
+            observation
+                .authority()
+                .expect("current authority")
+                .environment(),
+            SESSION,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &owner,
+        )
+        .expect("setup denial is diagnostic data");
+        assert!(matches!(adapted, DiagnosticEvaluation::Stopped {
+            cause: DiagnosticStop::Budget(BudgetStop::Limit(stop)),
+            location: None,
+            locus: None,
+        } if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, setup_bytes as u128)));
+        assert_eq!(owner.usage().retained_bytes, 0);
+        assert_eq!(owner.usage().work_units, 0);
     });
 }
 

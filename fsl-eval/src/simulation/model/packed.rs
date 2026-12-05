@@ -567,12 +567,12 @@ mod tests {
         };
         let fields = BTreeMap::from([(
             declaration("object-type"),
-            vec![StateField {
+            std::sync::Arc::new(vec![StateField {
                 key: declaration("field"),
                 name: "value".to_owned(),
                 value_type,
                 optional: false,
-            }],
+            }]),
         )]);
         PackedLayout::new(
             &[population],

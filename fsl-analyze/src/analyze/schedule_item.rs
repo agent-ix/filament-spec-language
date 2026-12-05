@@ -105,11 +105,11 @@ pub(super) fn subject_item<'a>(
         });
         let outcome =
             schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
-        let value = fsl_replay::settle(&subject, &outcome, cancel);
+        let miss = miss_wire(&name, &unit, &subject, &outcome);
+        let value = fsl_replay::settle(&subject, outcome, cancel);
         super::accounting::update(&mut accounting, |record| {
             super::accounting::value_stop(record, &value)
         });
-        let miss = miss_wire(&name, &unit, &subject, &outcome);
         EngineReport::ClosedForm(Box::new(ClosedFormReport {
             value,
             outcome,

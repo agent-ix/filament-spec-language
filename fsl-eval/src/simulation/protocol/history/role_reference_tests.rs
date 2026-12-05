@@ -24,6 +24,7 @@ profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 protocol Flow using p over (input: Boolean) on origin {
+  role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }
@@ -120,7 +121,11 @@ struct Attempt {
     usage: DiagnosticUsage,
 }
 fn unwind() -> ExpansionStop {
-    crate::simulation::model::walk::stop(crate::simulation::model::EXHAUSTED)
+    crate::simulation::ExpansionStop {
+        cause: crate::simulation::model::EXHAUSTED,
+        limit: None,
+        allocation_requested: None,
+    }
 }
 fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: bool) -> Attempt {
     // All authentic original inputs and independent ordinary oracles are

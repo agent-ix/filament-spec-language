@@ -59,7 +59,7 @@ fn production_source_and_bare_models_retain_the_original_environment_owner_after
             probes.push(Arc::downgrade(actual));
             let address = actual.type_environment() as *const TypeEnvironment;
             grant
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1)))
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1u64)))
                 .expect("actual Arc copy work");
             grant.retain(8).expect("actual new retained reference");
             let pin = Arc::clone(actual); // Immediately follows the final grant.
@@ -124,7 +124,7 @@ fn real_owner_arc_acquisition_keeps_zero_n_and_cancel_denial_before_the_new_pin(
                 // This is the native Arc copy COMPONENT, not a replacement
                 // consumer or a test claiming Stream's pending code is paid.
                 let copy = grant
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1)))
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1u64)))
                     .and_then(|()| grant.retain(8))
                     .map(|()| Arc::clone(actual));
                 if !cancelled && retained >= 8 && work >= 1 {

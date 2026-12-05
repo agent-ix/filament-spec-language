@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn original_integer_kernel_uses_the_real_native_reservation_owner_and_denied_prefix() {
         use filament_exact::{IntegerArithmetic, ValueFundingRequest};
-        let left = Integer::from(1u64).pow(128);
+        let left = Integer::from(1u64).pow(&Integer::from(128u64));
         let right = Integer::from(7u64);
         let mut kernel_limits = limits();
         kernel_limits.integer_bits = 100_000;
@@ -550,7 +550,7 @@ mod tests {
         use filament_exact::{
             BooleanConnective, Decimal, OrderedOperands, OrderingOperator, Rational,
         };
-        let left = Integer::from(1u64).pow(128);
+        let left = Integer::from(1u64).pow(&Integer::from(128u64));
         let right = Integer::from(7u64);
         let rational_left = Rational::from_integer(left.clone());
         let rational_right = Rational::from_integer(right.clone());

@@ -5279,7 +5279,7 @@ mod helpers {
                             fsl_foundation::diagnostic::LimitExceeded::new(
                                 Setting::AnalysisRetainedBytes,
                                 bound,
-                                bytes
+                                u128::from(bytes)
                             )
                         ))
                     );

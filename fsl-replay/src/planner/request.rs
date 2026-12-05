@@ -59,7 +59,7 @@ impl Default for ReadLimits {
 
 /// A premise result: the item answered, its result as a terminal record and
 /// the record's certification (FSpec FR-492 "Request").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct PremiseResult {
     /// The premise request item as read.
     pub(crate) item: PremiseItem,

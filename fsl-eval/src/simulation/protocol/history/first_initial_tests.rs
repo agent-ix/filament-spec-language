@@ -3,7 +3,7 @@
 //! oracle are outside measurement; no H/six/whole-setup/Clone recovery claim.
 
 use super::producer::Producers;
-use super::source_tests::{LIMITS, SESSION};
+use super::source_tests::{assert_values_equal, LIMITS, SESSION};
 use super::values::ValueConstructionStop;
 use crate::simulation::model::{
     DiagnosticValueBuild, ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem,
@@ -50,7 +50,16 @@ fn same_state(actual: &ModelSimState, expected: &ModelSimState) {
         {
             assert_eq!(key, original_key);
             assert_eq!(object.type_identity, original.type_identity);
-            assert_eq!(object.fields, original.fields);
+            assert_eq!(object.fields.len(), original.fields.len());
+            for ((field, value), (original_field, original_value)) in
+                object.fields.iter().zip(&original.fields)
+            {
+                assert_eq!(field, original_field);
+                assert_values_equal(
+                    std::slice::from_ref(value),
+                    std::slice::from_ref(original_value),
+                );
+            }
         }
     }
     assert_eq!(actual.provenance(), expected.provenance());
@@ -97,9 +106,11 @@ fn measured(model: ModelSystem<'_>, retained: u64, work: u64, cancelled: bool) -
             if first.borrow().is_none() {
                 *first.borrow_mut() = Some(original);
             }
-            Err(crate::simulation::model::walk::stop(
-                crate::simulation::model::EXHAUSTED,
-            ))
+            Err(crate::simulation::ExpansionStop {
+                cause: crate::simulation::model::EXHAUSTED,
+                limit: None,
+                allocation_requested: None,
+            })
         }
     };
     #[cfg(feature = "test-support")]
@@ -193,8 +204,14 @@ fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
     for input in [Input::Snapshot, Input::Product] {
         with_models(input, |route, model| {
             let mut original = model.generated_initial();
-            let expected = original.next().expect("ordinary native first member");
-            let second = original.next();
+            let expected = original
+                .next()
+                .expect("ordinary native first member")
+                .expect("native first state generation succeeds");
+            let second = original
+                .next()
+                .transpose()
+                .expect("native second state generation succeeds");
             drop(original);
             if matches!(input, Input::Product) {
                 assert!(
@@ -338,9 +355,11 @@ fn original_first_state_cache_reuses_success_and_genuine_exhaustion_without_rege
                     if first.borrow().is_none() {
                         *first.borrow_mut() = Some(original);
                     }
-                    Err(crate::simulation::model::walk::stop(
-                        crate::simulation::model::EXHAUSTED,
-                    ))
+                    Err(crate::simulation::ExpansionStop {
+                        cause: crate::simulation::model::EXHAUSTED,
+                        limit: None,
+                        allocation_requested: None,
+                    })
                 }
             };
             #[cfg(feature = "test-support")]
@@ -408,9 +427,11 @@ fn original_first_state_cache_never_publishes_preparation_denial_as_exhaustion()
                 if first.borrow().is_none() {
                     *first.borrow_mut() = Some(original);
                 }
-                Err(crate::simulation::model::walk::stop(
-                    crate::simulation::model::EXHAUSTED,
-                ))
+                Err(crate::simulation::ExpansionStop {
+                    cause: crate::simulation::model::EXHAUSTED,
+                    limit: None,
+                    allocation_requested: None,
+                })
             }
         };
         assert!(

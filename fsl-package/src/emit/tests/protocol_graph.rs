@@ -996,9 +996,9 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     assert_eq!(*source_index, 1);
     assert_eq!(declaration_span.start, expected_broken_span);
     assert_eq!(declaration_span.end, expected_broken_span + "Broken".len());
-    assert_eq!(
-        primary, refusal,
-        "Broken is the aggregate's primary refusal"
+    assert!(
+        std::ptr::eq(*primary, *refusal),
+        "Broken is the same retained aggregate refusal"
     );
     assert!(matches!(
         refusal.cause.as_ref(),
@@ -1049,10 +1049,9 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     }
     assert!(combined_package.remembered_emission().is_none());
 
-    let reversed = emit_checked_with_protocol_results(&CheckedPackage::link(check(&format!(
-        "{broken}\n{good}"
-    ))))
-    .expect("the reordered good protocol's nodes can still be emitted");
+    let reversed_package = CheckedPackage::link(check(&format!("{broken}\n{good}")));
+    let reversed = emit_checked_with_protocol_results(&reversed_package)
+        .expect("the reordered good protocol's nodes can still be emitted");
     let ProtocolEmissionResult::Refused {
         refusal: reversed_refusal,
         ..
@@ -1092,9 +1091,9 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     assert_eq!(reversed_good, baseline, "Flow remains byte-for-byte stable");
 
     let third_good = good.replace("protocol Flow", "protocol ThirdGood");
-    let standalone_third =
-        emit_checked_with_protocol_results(&CheckedPackage::link(check(&third_good)))
-            .expect("ThirdGood emits alone");
+    let standalone_third_package = CheckedPackage::link(check(&third_good));
+    let standalone_third = emit_checked_with_protocol_results(&standalone_third_package)
+        .expect("ThirdGood emits alone");
     let ProtocolEmissionResult::Emitted {
         clause_key: third_clause_key,
         nodes: third_baseline,
@@ -1103,10 +1102,9 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     else {
         panic!("ThirdGood emits alone: {:?}", standalone_third.results());
     };
-    let three_results = emit_checked_with_protocol_results(&CheckedPackage::link(check(&format!(
-        "{good}\n{broken}\n{third_good}"
-    ))))
-    .expect("the result API retains good protocols on both sides of a refusal");
+    let three_package = CheckedPackage::link(check(&format!("{good}\n{broken}\n{third_good}")));
+    let three_results = emit_checked_with_protocol_results(&three_package)
+        .expect("the result API retains good protocols on both sides of a refusal");
     let [ProtocolEmissionResult::Emitted {
         declaration: first,
         nodes: first_nodes,
@@ -1136,7 +1134,8 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     );
     assert_eq!(third_key, third_clause_key);
 
-    let only_broken = emit_checked_with_protocol_results(&CheckedPackage::link(check(&broken)))
+    let only_broken_package = CheckedPackage::link(check(&broken));
+    let only_broken = emit_checked_with_protocol_results(&only_broken_package)
         .expect("a refused protocol result is available without Flow");
     let ProtocolEmissionResult::Refused {
         source_index: standalone_source_index,
@@ -1170,9 +1169,9 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
         "removing Flow does not change Broken's refusal reason"
     );
     let padded_without_flow = format!("{}\n{broken}", " ".repeat(good.len()));
-    let padded_without_flow =
-        emit_checked_with_protocol_results(&CheckedPackage::link(check(&padded_without_flow)))
-            .expect("Broken refuses without Flow");
+    let padded_without_flow_package = CheckedPackage::link(check(&padded_without_flow));
+    let padded_without_flow = emit_checked_with_protocol_results(&padded_without_flow_package)
+        .expect("Broken refuses without Flow");
     let ProtocolEmissionResult::Refused {
         source_index: padded_source_index,
         declaration_span: padded_declaration_span,
@@ -1185,7 +1184,13 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
             padded_without_flow.results()
         );
     };
-    assert_eq!(padded_refusal, refusal);
+    assert_eq!(padded_refusal.cause.code(), refusal.cause.code());
+    assert_eq!(padded_refusal.cause.cause(), refusal.cause.cause());
+    assert!(matches!(
+        padded_refusal.cause.as_ref(),
+        fsl_semantics::check::CheckCause::ProtocolAnchor(cause)
+            if matches!(cause.as_ref(), fsl_semantics::check::ProtocolAnchorCause::Missing { segment, .. } if segment == "ghost")
+    ));
     assert_eq!(*standalone_source_index, 0);
     assert_eq!(*padded_source_index, 0);
     assert_eq!(padded_declaration_span, declaration_span);
@@ -1235,11 +1240,12 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
     );
 
     let no_owner = flow_over("Boolean", "on origin", "role Buyer on M::Order;");
-    let no_owner_pair = emit_checked_with_protocol_results(&CheckedPackage::link(check(&format!(
+    let no_owner_package = CheckedPackage::link(check(&format!(
         "{good}\n{}",
         no_owner.replace("protocol Flow", "protocol NoOwner")
-    ))))
-    .expect("both protocols emit; a non-object `over` has no owner edge");
+    )));
+    let no_owner_pair = emit_checked_with_protocol_results(&no_owner_package)
+        .expect("both protocols emit; a non-object `over` has no owner edge");
     assert!(matches!(
         no_owner_pair.aggregate(),
         ProtocolEmissionAggregate::Emitted
@@ -1276,9 +1282,9 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
             .find("predicate(Broken)")
             .expect("dependent predicate reference")
         + "predicate(".len();
-    let dependent_results =
-        emit_checked_with_protocol_results(&CheckedPackage::link(check(&dependent_source)))
-            .expect("a refused predicate dependency retains the independent results");
+    let dependent_package = CheckedPackage::link(check(&dependent_source));
+    let dependent_results = emit_checked_with_protocol_results(&dependent_package)
+        .expect("a refused predicate dependency retains the independent results");
     assert_eq!(dependent_results.diagnostics().count(), 2);
     assert!(
         matches!(
@@ -1306,7 +1312,7 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
                 && matches!(
                     &dependent_results.aggregate(),
                     ProtocolEmissionAggregate::Refused { primary: aggregate_primary }
-                        if aggregate_primary == primary
+                        if std::ptr::eq(aggregate_primary, primary)
                 )
                 && matches!(
                     dependent_refusal.cause.as_ref(),
@@ -1348,7 +1354,8 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
     let three = format!("{}\n{}\n{}", protocol, renamed("Flaw"), renamed("Flew"));
     let exact = checked_protocols_with_budget(&three, empty_budget + protocol_work)
         .expect("the work limit is scoped to its protocols");
-    let exact = emit_checked_with_protocol_results(&CheckedPackage::link(exact))
+    let exact_package = CheckedPackage::link(exact);
+    let exact = emit_checked_with_protocol_results(&exact_package)
         .expect("the first protocol's nodes are retained");
     assert!(matches!(
         exact.aggregate(),
@@ -1372,7 +1379,8 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
     let reversed_protocols = format!("{}\n{}\n{}", renamed("Flaw"), protocol, renamed("Flew"));
     let reversed = checked_protocols_with_budget(&reversed_protocols, empty_budget + protocol_work)
         .expect("reordered protocol checks complete as individual results");
-    let reversed = emit_checked_with_protocol_results(&CheckedPackage::link(reversed))
+    let reversed_package = CheckedPackage::link(reversed);
+    let reversed = emit_checked_with_protocol_results(&reversed_package)
         .expect("the first protocol's nodes are retained");
     assert!(matches!(
         reversed.results(),
@@ -1385,7 +1393,8 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
 
     let sufficient = checked_protocols_with_budget(&three, empty_budget + 3 * protocol_work)
         .expect("three equal protocols fit three times the measured work");
-    let sufficient = emit_checked_with_protocol_results(&CheckedPackage::link(sufficient))
+    let sufficient_package = CheckedPackage::link(sufficient);
+    let sufficient = emit_checked_with_protocol_results(&sufficient_package)
         .expect("all protocol results are emitted");
     assert!(matches!(
         sufficient.aggregate(),
@@ -1396,9 +1405,9 @@ fn protocol_results_mark_only_budget_exhaustion_incomplete_in_source_order() {
     let reversed_sufficient =
         checked_protocols_with_budget(&reversed_protocols, empty_budget + 3 * protocol_work)
             .expect("three equal protocols fit three times the measured work in either order");
-    let reversed_sufficient =
-        emit_checked_with_protocol_results(&CheckedPackage::link(reversed_sufficient))
-            .expect("all reversed results are emitted");
+    let reversed_sufficient_package = CheckedPackage::link(reversed_sufficient);
+    let reversed_sufficient = emit_checked_with_protocol_results(&reversed_sufficient_package)
+        .expect("all reversed results are emitted");
     assert!(matches!(
         reversed_sufficient.results(),
         [

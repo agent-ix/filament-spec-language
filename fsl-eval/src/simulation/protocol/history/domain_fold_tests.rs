@@ -4,7 +4,7 @@
 //! These controls do not qualify private walk Task events or whole H.
 
 use super::producer::Producers;
-use super::source_tests::{LIMITS, SESSION};
+use super::source_tests::{assert_values_equal, LIMITS, SESSION};
 use super::values::ValueConstructionStop;
 use crate::simulation::model::{DiagnosticValueBuild, ExpansionLimits};
 use crate::simulation::protocol::{ProtocolSystem, Sc};
@@ -25,7 +25,11 @@ struct Attempt {
     usage: DiagnosticUsage,
 }
 fn unwind() -> ExpansionStop {
-    crate::simulation::model::walk::stop(crate::simulation::model::EXHAUSTED)
+    crate::simulation::ExpansionStop {
+        cause: crate::simulation::model::EXHAUSTED,
+        limit: None,
+        allocation_requested: None,
+    }
 }
 fn attempt(
     system: ProtocolSystem<'_, Sc>,
@@ -143,10 +147,10 @@ fn source_and_bare_shared_fold_choices_match_original_nested_domain_order() {
                 assert!(actual.result.is_ok(), "{:?}", actual.result);
                 assert!(actual.first.is_none(), "{:?}", actual.first);
                 assert!(actual.native.is_none(), "{:?}", actual.native);
-                assert_eq!(actual.values, actual.expected);
+                assert_values_equal(&actual.values, &actual.expected);
                 assert_eq!(actual.values.len(), length);
             }
-            assert_eq!(source.values, bare.values);
+            assert_values_equal(&source.values, &bare.values);
         });
     }
 }
@@ -160,7 +164,7 @@ fn shared_fold_real_request_zero_exact_and_neighbor_grants_keep_native_prefix() 
         for (route, system) in [("source", source), ("bare", bare)] {
             let full = attempt(system, 100_000_000, 100_000_000, None);
             assert!(full.result.is_ok());
-            assert_eq!(full.values, full.expected);
+            assert_values_equal(&full.values, &full.expected);
             assert!(full.usage.work_units > 0 && full.usage.retained_bytes > 0);
             costs.insert(route, full.usage);
         }
@@ -176,7 +180,7 @@ fn shared_fold_real_request_zero_exact_and_neighbor_grants_keep_native_prefix() 
                     None,
                 );
                 assert!(exact.result.is_ok());
-                assert_eq!(exact.values, exact.expected);
+                assert_values_equal(&exact.values, &exact.expected);
                 assert_eq!(exact.usage, cost);
             }
         });
@@ -206,7 +210,8 @@ fn shared_fold_real_request_zero_exact_and_neighbor_grants_keep_native_prefix() 
                         original_owner_stop(&denied),
                         "actual first owner stop is retained"
                     );
-                    assert!(denied.expected.starts_with(&denied.values));
+                    assert!(denied.values.len() <= denied.expected.len());
+                    assert_values_equal(&denied.expected[..denied.values.len()], &denied.values);
                     assert!(
                         denied.usage.retained_bytes <= retained && denied.usage.work_units <= work
                     );
@@ -226,7 +231,7 @@ fn shared_fold_real_request_cancellation_preserves_only_completed_native_choices
                 assert!(cancelled.result.is_err());
                 assert!(original_owner_stop(&cancelled));
                 assert_eq!(cancelled.values.len(), after);
-                assert_eq!(cancelled.values, cancelled.expected[..after]);
+                assert_values_equal(&cancelled.values, &cancelled.expected[..after]);
                 if after == 0 {
                     assert_eq!(cancelled.usage.retained_bytes, 0);
                 }
@@ -244,6 +249,7 @@ profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 record Choice { flag: Boolean; payload: Option<Boolean>; }
 protocol Flow using p over (input: Choice) on origin {
+  role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }
@@ -256,8 +262,8 @@ protocol Flow using p over (input: Choice) on origin {
             assert!(actual.first.is_none(), "{:?}", actual.first);
             assert!(actual.native.is_none(), "{:?}", actual.native);
             assert_eq!(actual.values.len(), 6);
-            assert_eq!(actual.values, actual.expected);
+            assert_values_equal(&actual.values, &actual.expected);
         }
-        assert_eq!(source.values, bare.values);
+        assert_values_equal(&source.values, &bare.values);
     });
 }

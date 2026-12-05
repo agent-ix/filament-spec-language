@@ -628,7 +628,7 @@ pub enum CertificationRefusal {
 }
 
 /// Why the lowering could not produce a location's successors.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TaskAutomatonRefusal {
     /// The task set is outside the closed finite product.
     #[error("{0}")]

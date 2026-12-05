@@ -442,6 +442,16 @@ fn missing(class: RowClass, name: &str) -> RefinementCause {
     }
 }
 
+fn assert_missing_row(cause: &RefinementCause, class: RowClass, name: &str) {
+    assert!(matches!(
+        cause,
+        RefinementCause::MissingRow {
+            class: found_class,
+            name: found_name,
+        } if *found_class == class && found_name == name
+    ));
+}
+
 /// The text of the unit that `span` covers.
 fn text_of(text: &str, span: Span) -> &str {
     &text[span.start..span.end]
@@ -576,18 +586,16 @@ fn a_missing_or_doubled_row_refuses() {
         join_missing.pair(),
         (Code::MissingDeclaration, Some("missing-name"))
     );
-    assert_eq!(
+    assert_missing_row(
         join_missing.refinement(),
-        &missing(RowClass::Node, "join M::Fill::Both")
+        RowClass::Node,
+        "join M::Fill::Both",
     );
     assert_eq!(join_missing.at, "FillRefinesAcc");
 
     let finish = "step M::Fill::Done -> stutter;";
     let found = refused(&(header(true) + &protocol + &without(finish)));
-    assert_eq!(
-        only(&found).refinement(),
-        &missing(RowClass::Node, "M::Fill::Done")
-    );
+    assert_missing_row(only(&found).refinement(), RowClass::Node, "M::Fill::Done");
 
     // The `fork` and `join` rows absent: the `fork` is named first, in
     // source order. With no row naming `Fill` at all the subject is a model
@@ -598,13 +606,9 @@ fn a_missing_or_doubled_row_refuses() {
                 step M::Fill::Done -> stutter;";
     let found = refused(&unit(&protocol, rows));
     let names: Vec<&RefinementCause> = found.iter().map(Refused::refinement).collect();
-    assert_eq!(
-        names,
-        [
-            &missing(RowClass::Node, "fork M::Fill::Both"),
-            &missing(RowClass::Node, "join M::Fill::Both"),
-        ]
-    );
+    assert_eq!(names.len(), 2);
+    assert_missing_row(names[0], RowClass::Node, "fork M::Fill::Both");
+    assert_missing_row(names[1], RowClass::Node, "join M::Fill::Both");
 
     // Two rows for the `step` operation, and two for the `join` node.
     let doubled = format!("{ROWS}\nstep M::Node::step -> stutter;");
@@ -632,13 +636,11 @@ fn a_missing_or_doubled_row_refuses() {
         join_twice.pair(),
         (Code::InvalidModelBinding, Some("conflicting-binding"))
     );
-    assert_eq!(
-        join_twice.refinement(),
-        &RefinementCause::Conflicting {
-            name: "join M::Fill::Both".to_owned(),
-            first: join_twice_first(&unit(&protocol, &doubled)),
-        }
-    );
+    let RefinementCause::Conflicting { name, first } = join_twice.refinement() else {
+        panic!("a repeated join row, got {:?}", join_twice.refinement());
+    };
+    assert_eq!(name, "join M::Fill::Both");
+    assert_eq!(*first, join_twice_first(&unit(&protocol, &doubled)));
 }
 
 fn join_twice_first(text: &str) -> Span {
@@ -688,10 +690,7 @@ fn an_attempt_node_row_takes_precedence_over_its_operation_row() {
                 step memory drain -> stutter;\n\
                 step M::Fill::Done -> stutter;";
     let found = refused(&unit(&protocol, rows));
-    assert_eq!(
-        only(&found).refinement(),
-        &missing(RowClass::Node, "M::Fill::B")
-    );
+    assert_missing_row(only(&found).refinement(), RowClass::Node, "M::Fill::B");
 }
 
 /// One protocol per refinement. Covers FR-136-AC-9's first sentence only: a
@@ -762,12 +761,10 @@ fn a_refinement_checks_one_protocol_and_refuses_the_others_once() {
         .unwrap_or_else(|| panic!("a malformed refusal: {found:?}"));
     assert_eq!(wrong_model.pair().0, Code::InvalidModelBinding);
     assert_eq!(wrong_model.at, "Abs");
-    assert_eq!(
+    assert!(matches!(
         wrong_model.refinement(),
-        &RefinementCause::Malformed {
-            name: "Abs".to_owned()
-        }
-    );
+        RefinementCause::Malformed { name } if name == "Abs"
+    ));
     // Once, whichever number of rows name it.
     assert_eq!(
         found
@@ -821,9 +818,10 @@ fn the_coverage_waits_for_the_clause_and_a_refused_clause_reports_alone() {
         header(true) + &refinement(partial) + &fill(""),
     ] {
         let found = refused(&text);
-        assert_eq!(
+        assert_missing_row(
             only(&found).refinement(),
-            &missing(RowClass::Node, "join M::Fill::Both")
+            RowClass::Node,
+            "join M::Fill::Both",
         );
     }
 
@@ -1085,11 +1083,7 @@ fn a_template_a_trigger_and_event_nodes_need_their_own_rows() {
         ),
     ] {
         let found = refused(&unit(REFUNDS, &without(REFUND_ROWS, omitted)));
-        assert_eq!(
-            only(&found).refinement(),
-            &missing(class, name),
-            "{omitted}"
-        );
+        assert_missing_row(only(&found).refinement(), class, name);
     }
 }
 
@@ -1103,13 +1097,9 @@ fn a_cattempt_is_covered_by_its_operations_row_or_its_templates() {
     let rows = without(REFUND_ROWS, "step M::Node::step -> A::Acc::add(self);");
     let found = refused(&unit(REFUNDS, &rows));
     let names: Vec<&RefinementCause> = found.iter().map(Refused::refinement).collect();
-    assert_eq!(
-        names,
-        [
-            &missing(RowClass::Node, "M::Refunds::Tried"),
-            &missing(RowClass::Template, "M::Refunds::Refund"),
-        ]
-    );
+    assert_eq!(names.len(), 2);
+    assert_missing_row(names[0], RowClass::Node, "M::Refunds::Tried");
+    assert_missing_row(names[1], RowClass::Template, "M::Refunds::Refund");
     // The node row and the template row cover them with no operation row.
     let rows =
         format!("{rows}\nstep M::Refunds::Tried -> any;\nstep M::Refunds::Refund -> stutter;");
@@ -1386,10 +1376,10 @@ fn assert_missing_compensation_row(found: &[Refused], keyword: &str) {
         (Code::MissingDeclaration, Some("missing-name")),
         "{keyword}"
     );
-    assert_eq!(
+    assert_missing_row(
         refusal.refinement(),
-        &missing(RowClass::Template, &format!("{keyword} M::Pay::Refund")),
-        "{keyword}"
+        RowClass::Template,
+        &format!("{keyword} M::Pay::Refund"),
     );
 }
 
@@ -1492,14 +1482,16 @@ fn a_channel_needs_a_row_for_each_step_its_delivery_admits() {
     assert_eq!(only_refinement(&graph).steps().len(), 8);
 
     let found = refused(&unit(&chatter("unknown"), &format!("{ROWS}\n{lose}")));
-    assert_eq!(
+    assert_missing_row(
         only(&found).refinement(),
-        &missing(RowClass::Channel, "duplicate M::Fill::Ch")
+        RowClass::Channel,
+        "duplicate M::Fill::Ch",
     );
     let found = refused(&unit(&chatter("unknown"), &format!("{ROWS}\n{duplicate}")));
-    assert_eq!(
+    assert_missing_row(
         only(&found).refinement(),
-        &missing(RowClass::Channel, "lose M::Fill::Ch")
+        RowClass::Channel,
+        "lose M::Fill::Ch",
     );
 
     checks(&unit(
@@ -1549,9 +1541,10 @@ fn a_replicated_role_needs_a_spawn_row_and_an_until_role_a_retire_row() {
 
     checks(&unit(&workers("workflow"), &format!("{base}\n{spawn}")));
     let found = refused(&unit(&workers("workflow"), base));
-    assert_eq!(
+    assert_missing_row(
         only(&found).refinement(),
-        &missing(RowClass::Role, "spawn M::Workers::r")
+        RowClass::Role,
+        "spawn M::Workers::r",
     );
     // No retire class for a `workflow` role.
     let found = refused(&unit(
@@ -1562,14 +1555,16 @@ fn a_replicated_role_needs_a_spawn_row_and_an_until_role_a_retire_row() {
 
     checks(&unit(&until, &format!("{base}\n{spawn}\n{retire}")));
     let found = refused(&unit(&until, &format!("{base}\n{spawn}")));
-    assert_eq!(
+    assert_missing_row(
         only(&found).refinement(),
-        &missing(RowClass::Role, "retire M::Workers::r")
+        RowClass::Role,
+        "retire M::Workers::r",
     );
     let found = refused(&unit(&until, &format!("{base}\n{retire}")));
-    assert_eq!(
+    assert_missing_row(
         only(&found).refinement(),
-        &missing(RowClass::Role, "spawn M::Workers::r")
+        RowClass::Role,
+        "spawn M::Workers::r",
     );
 }
 
@@ -1589,10 +1584,7 @@ fn a_weak_memory_model_needs_a_row_for_each_internal_step() {
         .iter()
         .any(|row| row.class == StepClass::MemoryStep(MemoryStepKind::Flush)));
     let found = refused(&unit(&tso, ROWS));
-    assert_eq!(
-        only(&found).refinement(),
-        &missing(RowClass::Memory, "memory flush")
-    );
+    assert_missing_row(only(&found).refinement(), RowClass::Memory, "memory flush");
 
     // A kind the model lacks, under `tso` and under `sc`.
     let found = refused(&unit(
@@ -1632,10 +1624,7 @@ fn a_weak_memory_model_needs_a_row_for_each_internal_step() {
                 step memory drain -> stutter;\n\
                 step M::Two::Done -> stutter;";
     let found = refused(&unit(two, rows));
-    assert_eq!(
-        only(&found).refinement(),
-        &missing(RowClass::Memory, "memory flush")
-    );
+    assert_missing_row(only(&found).refinement(), RowClass::Memory, "memory flush");
     let graph = checks(&unit(two, &format!("{rows}\n{flush}")));
     let flushes = only_refinement(&graph)
         .steps()
@@ -1680,10 +1669,7 @@ fn a_parallel_needs_one_memory_drain_row_under_every_source_default_model() {
             (Code::MissingDeclaration, Some("missing-name")),
             "{memory}"
         );
-        assert_eq!(
-            missing_drain.refinement(),
-            &missing(RowClass::Memory, "memory drain")
-        );
+        assert_missing_row(missing_drain.refinement(), RowClass::Memory, "memory drain");
         assert_eq!(missing_drain.at, "FillRefinesAcc");
         if memory == "memory tso" {
             let found = refused(&unit(&protocol, &without(&rows, flush)));
@@ -1708,13 +1694,10 @@ fn a_parallel_needs_one_memory_drain_row_under_every_source_default_model() {
     }
     // Under `tso` with neither memory row: two refusals, the drain first.
     let found = refused(&unit(&fill("memory tso"), &without(ROWS, drain)));
-    assert_eq!(
-        found.iter().map(Refused::refinement).collect::<Vec<_>>(),
-        [
-            &missing(RowClass::Memory, "memory drain"),
-            &missing(RowClass::Memory, "memory flush"),
-        ]
-    );
+    let causes: Vec<_> = found.iter().map(Refused::refinement).collect();
+    assert_eq!(causes.len(), 2);
+    assert_missing_row(causes[0], RowClass::Memory, "memory drain");
+    assert_missing_row(causes[1], RowClass::Memory, "memory flush");
 
     // Two outermost `parallel` nodes, one `sc` and one `tso`: one drain row
     // covers both.
@@ -1737,10 +1720,7 @@ fn a_parallel_needs_one_memory_drain_row_under_every_source_default_model() {
         .count();
     assert_eq!(drains, 1);
     let found = refused(&unit(&two, &without(&two_rows, drain)));
-    assert_eq!(
-        only(&found).refinement(),
-        &missing(RowClass::Memory, "memory drain")
-    );
+    assert_missing_row(only(&found).refinement(), RowClass::Memory, "memory drain");
 
     // No `parallel`: no drain class, and no row needed.
     checks(&unit(REFUNDS, REFUND_ROWS));
@@ -1785,10 +1765,7 @@ fn an_unused_operation_row_is_admitted_and_a_repeated_node_name_is_ambiguous() {
     );
     assert_eq!(ambiguous.at, "M::Twice::A");
     for missing_row in [first, second] {
-        assert_eq!(
-            missing_row.refinement(),
-            &missing(RowClass::Node, "M::Twice::A")
-        );
+        assert_missing_row(missing_row.refinement(), RowClass::Node, "M::Twice::A");
     }
 }
 
@@ -1843,10 +1820,10 @@ fn a_send_and_a_receive_need_node_rows() {
     for node in ["Tx", "Rx"] {
         let omitted = format!("step M::Msg::{node} -> stutter;\n");
         let found = refused(&unit(MESSAGES, &without(MESSAGE_ROWS, &omitted)));
-        assert_eq!(
+        assert_missing_row(
             only(&found).refinement(),
-            &missing(RowClass::Node, &format!("M::Msg::{node}")),
-            "{node}"
+            RowClass::Node,
+            &format!("M::Msg::{node}"),
         );
     }
 }
@@ -1888,10 +1865,10 @@ fn an_await_needs_a_timeout_row_and_its_matched_event_a_row() {
     for node in ["Wait", "Seen"] {
         let omitted = format!("step M::Refunds::{node} -> stutter;");
         let found = refused(&unit(&waiting, &without(&rows, &omitted)));
-        assert_eq!(
+        assert_missing_row(
             only(&found).refinement(),
-            &missing(RowClass::Node, &format!("M::Refunds::{node}")),
-            "{node}"
+            RowClass::Node,
+            &format!("M::Refunds::{node}"),
         );
     }
 }
@@ -1977,9 +1954,10 @@ fn refinements_keep_ordered_s3_refusals_before_protocol_coverage() {
         refusals[0].refinement(),
         RefinementCause::Conflicting { name, .. } if name == "A::accs"
     ));
-    assert_eq!(
+    assert_missing_row(
         refusals[1].refinement(),
-        &missing(RowClass::Node, "fork M::Fill::Both")
+        RowClass::Node,
+        "fork M::Fill::Both",
     );
 }
 
@@ -2108,8 +2086,11 @@ fn a_protocol_subjects_refusals_survive_another_refinements_refusal() {
             "the protocol subject's own refusal: {found:?}"
         );
         assert!(
-            found.iter().any(|refused| refused.refinement_or_none()
-                == Some(&missing(RowClass::Step, "M::Node::undo"))),
+            found.iter().any(|refused| matches!(
+                refused.refinement_or_none(),
+                Some(RefinementCause::MissingRow { class: RowClass::Step, name })
+                    if name == "M::Node::undo"
+            )),
             "the model subject's refusal: {found:?}"
         );
     }
@@ -2124,12 +2105,10 @@ fn a_protocol_row_refuses_a_node_target_and_an_application_without_an_operation(
     let finish = "step M::Fill::Done -> stutter;";
     let node_target = ROWS.replace(finish, "step M::Fill::Done -> node A::P::x;");
     let found = refused(&unit(&fill(""), &node_target));
-    assert_eq!(
+    assert!(matches!(
         only(&found).refinement(),
-        &RefinementCause::Malformed {
-            name: "A::P::x".to_owned()
-        }
-    );
+        RefinementCause::Malformed { name } if name == "A::P::x"
+    ));
     // The node's name, as on an operation row (`a_model_subject_refuses_...`).
     assert_eq!(only(&found).at, "A::P::x");
 
@@ -2372,9 +2351,10 @@ fn a_node_row_on_a_step_with_no_operation_is_unsupported() {
 fn a_combined_refinement_needs_its_concrete_rows() {
     let rows = COMBINED_ROWS.replace("step join M::Fill::Both -> stutter;\n", "");
     let found = check_with_internals(&combined_unit(&rows), None).expect_err("refuses");
-    assert_eq!(
+    assert_missing_row(
         only(&found).refinement(),
-        &missing(RowClass::Node, "join M::Fill::Both")
+        RowClass::Node,
+        "join M::Fill::Both",
     );
 }
 

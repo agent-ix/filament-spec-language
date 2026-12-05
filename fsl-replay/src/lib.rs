@@ -458,7 +458,7 @@ pub use model_check::refinement_replay::{
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
-    RefinementRecord,
+    RefinementHalfValue, RefinementRecord,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -491,8 +491,8 @@ pub use model_check::state_graph::{
     StateGraphPropertyForm, TrapClosure, WitnessPath, WitnessSource,
 };
 pub use model_check::step_safety::{
-    certify_step_records, settle_step_records, StepCertification, StepRecordVerdict,
-    StepRecordsSettlement,
+    certify_step_records, settle_step_records, StepCertification, StepCertificationError,
+    StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
@@ -654,7 +654,7 @@ pub use proof_result::{
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
+    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
@@ -732,6 +732,10 @@ pub use execute::{ObjectEnvironmentFailure, Unresolved};
 pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
+pub use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,
+    RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
 pub use fsl_foundation::bound::{
     DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound, ProofBoundRefusal,
 };

@@ -57,7 +57,20 @@ fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
         "origin":{"generated":{"generatorIdentity":"ix://example/config-version/ConfigVersion/label",
             "generatorVersion":"1.0.0", "inputIdentities":["ix://example/config-version/ConfigVersion/label"]}}
     }));
+    let construct = text_model["constructs"]
+        .as_array()
+        .expect("original construct recipes")
+        .iter()
+        .find(|row| row["kind"] == text["kind"])
+        .expect("the copied Text type's authentic construct recipe")
+        .clone();
     types.push(text);
+    let constructs = document["constructs"]
+        .as_array_mut()
+        .expect("actual construct declarations");
+    if !constructs.iter().any(|row| row == &construct) {
+        constructs.push(construct);
+    }
     let bytes = serde_json::to_vec(&document).expect("authored native model document");
     let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
         .expect("native model intake");
@@ -67,6 +80,7 @@ profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 protocol Flow using p over (input: Boolean) on origin {
+ role Observer on M::ConfigVersion;
  run sequence Main { check Ready using v { true }; }
  finish End as (finished: Boolean) { true };
 }
@@ -101,8 +115,9 @@ protocol Flow using p over (input: Boolean) on origin {
             );
             let read = fsl_package::read_evaluation_package(
                 source,
-                fsl_semantics::library::LibraryName::new("native-first-text").expect("library"),
-                &[],
+                fsl_semantics::library::LibraryName::new(source.graph().package_name())
+                    .expect("library"),
+                &packages,
                 V2ReadLimits::fixture(),
                 fsl_package::EmitLimits::fixture(),
             )
@@ -152,7 +167,8 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         let ordinary = model
             .generated_initial()
             .next()
-            .expect("original nonempty finite product");
+            .expect("original nonempty finite product")
+            .expect("fixture native state generation succeeds");
         assert!(ordinary.state().populations.values().flat_map(|rows| rows.values())
             .flat_map(|object| object.fields.values()).any(|value| matches!(value, filament_exact::Value::Text(text) if !text.payload().as_str().is_empty())));
         let request = Cancel::new();

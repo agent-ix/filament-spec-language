@@ -801,7 +801,7 @@ impl SemanticGraph {
         budget: &mut (impl super::footprint::FootprintBudget + ?Sized),
     ) -> Result<Option<&SemanticNode>, filament_exact::ReservationDenied> {
         budget.work(1)?;
-        let mut keys = self.nodes.keys();
+        let mut keys = self.order.iter();
         loop {
             budget.work(1)?;
             let Some(held) = keys.next() else {
@@ -9811,6 +9811,9 @@ pub(crate) mod test_support;
 
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
+
+#[cfg(test)]
+mod funded_diagnostic_tests;
 
 /// FR-356-AC-9: the lowering walks over operands, member terms and map key
 /// types keep the native stack constant, and agree with the recursive walks

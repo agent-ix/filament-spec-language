@@ -1,102 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Native operations across the closed cycle of checking refusal causes.
+//! Native debug formatting across the closed cycle of checking refusal causes.
 
-use super::{CheckCause, Edge, ProtocolAnchorCause, StateGraphCause, TemporalCause};
+use super::{CheckCause, ProtocolAnchorCause, StateGraphCause, TemporalCause};
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
-use std::{
-    any::Any,
-    fmt,
-    hash::{Hash, Hasher},
-};
-
-trait CloneField {
-    fn clone_field(&self) -> Box<dyn Any>;
-}
-impl<T: Clone + 'static> CloneField for T {
-    #[implements("FR-356-AC-14")]
-    fn clone_field(&self) -> Box<dyn Any> {
-        Box::new(self.clone())
-    }
-}
-trait EqualField {
-    fn equal_field(&self, other: &dyn Any) -> bool;
-}
-impl<T: PartialEq + 'static> EqualField for T {
-    #[implements("FR-356-AC-14")]
-    fn equal_field(&self, other: &dyn Any) -> bool {
-        other.downcast_ref::<T>().is_some_and(|other| self == other)
-    }
-}
-trait HashField {
-    fn hash_field(&self, state: &mut dyn Hasher);
-}
-impl<T: Hash> HashField for T {
-    #[implements("FR-356-AC-14")]
-    fn hash_field(&self, mut state: &mut dyn Hasher) {
-        self.hash(&mut state);
-    }
-}
-
-// Constructors and fields are scheduled together below. Every result retains
-// its native type; these checked downcasts express that private invariant.
-// A failed construction still owns and normally releases every completed child.
-#[implements("FR-356-AC-14")]
-fn take<T: 'static>(fields: &mut impl Iterator<Item = Box<dyn Any>>) -> T {
-    *fields
-        .next()
-        .expect("a cause constructor has its scheduled field")
-        .downcast::<T>()
-        .expect("a cause field retains its concrete native type")
-}
-
-enum CloneTask<'a> {
-    Node(CauseNode<'a>),
-    Field(&'a dyn CloneField),
-    Build(fn(&mut Vec<Box<dyn Any>>)),
-    List(usize),
-    Forbidden,
-}
-enum EqualTask<'a> {
-    Nodes(CauseNode<'a>, CauseNode<'a>),
-    Field(&'a dyn EqualField, &'a dyn Any),
-    Forbidden,
-}
-enum HashTask<'a> {
-    Node(CauseNode<'a>),
-    Field(&'a dyn HashField),
-    Forbidden,
-}
+use std::fmt;
 
 macro_rules! cause_traits {
     ($ty:path, $node:ident, no_value_traits) => {
-        impl fmt::Debug for $ty {
-            #[implements("FR-356-AC-14")]
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                debug_cause(CauseNode::$node(self), f)
-            }
-        }
-    };
-    ($ty:path, $node:ident,) => {
-        impl Clone for $ty {
-            #[implements("FR-356-AC-14")]
-            fn clone(&self) -> Self {
-                clone_cause(CauseNode::$node(self))
-            }
-        }
-        impl PartialEq for $ty {
-            #[implements("FR-356-AC-14")]
-            fn eq(&self, other: &Self) -> bool {
-                equal_cause(CauseNode::$node(self), CauseNode::$node(other))
-            }
-        }
-        impl Eq for $ty {}
-        impl Hash for $ty {
-            #[implements("FR-356-AC-14")]
-            fn hash<H: Hasher>(&self, state: &mut H) {
-                hash_cause(CauseNode::$node(self), state);
-            }
-        }
         impl fmt::Debug for $ty {
             #[implements("FR-356-AC-14")]
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -116,42 +27,6 @@ macro_rules! node_ref {
     ((node $node:ident edge), $field:expr) => {
         CauseNode::$node(&**$field)
     };
-    ((list), $field:expr) => {
-        CauseNode::TemporalList($field.as_slice())
-    };
-}
-macro_rules! clone_task {
-    ((leaf), $field:expr) => {
-        CloneTask::Field($field)
-    };
-    ((nonclone), $field:expr) => {
-        CloneTask::Forbidden
-    };
-    ($kind:tt, $field:expr) => {
-        CloneTask::Node(node_ref!($kind, $field))
-    };
-}
-macro_rules! equal_task {
-    ((leaf), $left:expr, $right:expr) => {
-        EqualTask::Field($left, $right)
-    };
-    ((nonclone), $left:expr, $right:expr) => {
-        EqualTask::Forbidden
-    };
-    ($kind:tt, $left:expr, $right:expr) => {
-        EqualTask::Nodes(node_ref!($kind, $left), node_ref!($kind, $right))
-    };
-}
-macro_rules! hash_task {
-    ((leaf), $field:expr) => {
-        HashTask::Field($field)
-    };
-    ((nonclone), $field:expr) => {
-        HashTask::Forbidden
-    };
-    ($kind:tt, $field:expr) => {
-        HashTask::Node(node_ref!($kind, $field))
-    };
 }
 macro_rules! debug_field {
     ((leaf), $field:expr) => {
@@ -167,122 +42,28 @@ macro_rules! debug_field {
         DebugField::Node(node_ref!($kind, $field))
     };
 }
-macro_rules! clone_field {
-    ((node $node:ident boxed), $fields:expr) => {
-        Box::new(take($fields))
-    };
-    ((node $node:ident edge), $fields:expr) => {
-        Edge::new(take($fields))
-    };
-    ($kind:tt, $fields:expr) => {
-        take($fields)
-    };
-}
-macro_rules! discriminant {
-    (enumeration, $node:expr, $state:expr) => {
-        std::mem::discriminant($node).hash($state)
-    };
-    (structure, $node:expr, $state:expr) => {};
-}
 
-// Field order is declared once, in the native declaration's order. Each
-// operation reverses only its pending tasks, never its observable field order.
 macro_rules! native_causes {
     ($($node:ident : $ty:path => $form:ident $($trait_policy:ident)? {
         records { $($record:ident $(:: $record_variant:ident)? { $($field:ident $left:ident $right:ident $kind:tt),* $(,)? }),* $(,)? }
         tuples { $($tuple_type:ident :: $tuple:ident ($($item:ident $item_left:ident $item_right:ident $item_kind:tt),* $(,)?)),* $(,)? }
         units { $($(#[$unit_attr:meta])* $unit:path),* $(,)? }
     })*) => {
-        #[derive(Clone, Copy)]
-        enum CauseNode<'a> { $($node(&'a $ty),)* TemporalList(&'a [TemporalCause]) }
+        enum CauseNode<'a> { $($node(&'a $ty),)* }
 
         impl<'a> CauseNode<'a> {
             #[implements("FR-356-AC-14")]
-            fn clone_fields(self, tasks: &mut Vec<CloneTask<'a>>) {
-                match self {
-                    Self::TemporalList(items) => {
-                        tasks.push(CloneTask::List(items.len()));
-                        tasks.extend(items.iter().rev().map(|item| CloneTask::Node(Self::TemporalCause(item))));
-                    },
-                    $(Self::$node(node) => match node {
-                        $($record $(:: $record_variant)? { $($field),* } => {
-                            tasks.push(CloneTask::Build(|values| {
-                                let count = [$(stringify!($field)),*].len();
-                                let mut fields = values.drain(values.len() - count..).collect::<Vec<_>>().into_iter();
-                                values.push(Box::new($record $(:: $record_variant)? { $($field: clone_field!($kind, &mut fields)),* }));
-                            }));
-                            let start = tasks.len();
-                            $(tasks.push(clone_task!($kind, $field));)*
-                            tasks[start..].reverse();
-                        },)*
-                        $($tuple_type::$tuple($($item),*) => {
-                            tasks.push(CloneTask::Build(|values| {
-                                let count = [$(stringify!($item)),*].len();
-                                let mut fields = values.drain(values.len() - count..).collect::<Vec<_>>().into_iter();
-                                values.push(Box::new($tuple_type::$tuple($(clone_field!($item_kind, &mut fields)),*)));
-                            }));
-                            let start = tasks.len();
-                            $(tasks.push(clone_task!($item_kind, $item));)*
-                            tasks[start..].reverse();
-                        },)*
-                        $($(#[$unit_attr])* $unit => tasks.push(CloneTask::Build(|values| values.push(Box::new($unit)))),)*
-                    },)*
-                }
-            }
-
-            #[implements("FR-356-AC-14")]
-            fn equal_fields(self, other: Self, tasks: &mut Vec<EqualTask<'a>>) -> bool {
-                let start = tasks.len();
-                match (self, other) {
-                    (Self::TemporalList(left), Self::TemporalList(right)) => {
-                        if left.len() != right.len() { return false; }
-                        tasks.extend(left.iter().zip(right).map(|(left, right)| EqualTask::Nodes(Self::TemporalCause(left), Self::TemporalCause(right))));
-                    },
-                    $((Self::$node(left), Self::$node(right)) => match (left, right) {
-                        $(($record $(:: $record_variant)? { $($field: $left),* }, $record $(:: $record_variant)? { $($field: $right),* }) => {
-                            $(tasks.push(equal_task!($kind, $left, $right));)*
-                        },)*
-                        $(($tuple_type::$tuple($($item_left),*), $tuple_type::$tuple($($item_right),*)) => {
-                            $(tasks.push(equal_task!($item_kind, $item_left, $item_right));)*
-                        },)*
-                        $($(#[$unit_attr])* ($unit, $unit) => {},)*
-                        #[allow(unreachable_patterns)]
-                        _ => return false,
-                    },)*
-                    _ => return false,
-                }
-                tasks[start..].reverse();
-                true
-            }
-
-            #[implements("FR-356-AC-14")]
-            fn hash_fields<H: Hasher>(self, state: &mut H, tasks: &mut Vec<HashTask<'a>>) {
-                let start = tasks.len();
-                match self {
-                    Self::TemporalList(items) => {
-                        items.len().hash(state);
-                        tasks.extend(items.iter().map(|item| HashTask::Node(Self::TemporalCause(item))));
-                    },
-                    $(Self::$node(node) => {
-                        discriminant!($form, node, state);
-                        match node {
-                            $($record $(:: $record_variant)? { $($field),* } => { $(tasks.push(hash_task!($kind, $field));)* },)*
-                            $($tuple_type::$tuple($($item),*) => { $(tasks.push(hash_task!($item_kind, $item));)* },)*
-                            $($(#[$unit_attr])* $unit => {},)*
-                        }
-                    },)*
-                }
-                tasks[start..].reverse();
-            }
-
-            #[implements("FR-356-AC-14")]
             fn debug_node(self) -> DebugNode<'a, Self> {
                 match self {
-                    Self::TemporalList(_) => unreachable!("temporal lists are represented as a node field"),
                     $(Self::$node(node) => match node {
-                        $($record $(:: $record_variant)? { $($field),* } => DebugNode::record(stringify!($record $(:: $record_variant)?).rsplit("::").next().unwrap().trim(), [$( (stringify!($field), debug_field!($kind, $field))),*]),)*
-                        $($tuple_type::$tuple($($item),*) => DebugNode::tuple(stringify!($tuple).rsplit("::").next().unwrap().trim(), [$(debug_field!($item_kind, $item)),*]),)*
-                        $($(#[$unit_attr])* $unit => DebugNode::unit(stringify!($unit).rsplit("::").next().unwrap().trim()),)*
+                        $($record $(:: $record_variant)? { $($field),* } => DebugNode::record(
+                            stringify!($record $(:: $record_variant)?).rsplit("::").next().unwrap().trim(),
+                            [$( (stringify!($field), debug_field!($kind, $field))),*]),)*
+                        $($tuple_type::$tuple($($item),*) => DebugNode::tuple(
+                            stringify!($tuple).rsplit("::").next().unwrap().trim(),
+                            [$(debug_field!($item_kind, $item)),*]),)*
+                        $($(#[$unit_attr])* $unit => DebugNode::unit(
+                            stringify!($unit).rsplit("::").next().unwrap().trim()),)*
                     },)*
                 }
             }
@@ -291,83 +72,6 @@ macro_rules! native_causes {
         $(cause_traits!($ty, $node, $($trait_policy)?);)*
     };
 }
-
-#[implements("FR-356-AC-14")]
-fn clone_cause<T: 'static>(root: CauseNode<'_>) -> T {
-    take(&mut clone_tasks(vec![CloneTask::Node(root)]).into_iter())
-}
-
-#[implements("FR-356-AC-14")]
-fn clone_tasks(mut tasks: Vec<CloneTask<'_>>) -> Vec<Box<dyn Any>> {
-    let mut values = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            CloneTask::Node(node) => node.clone_fields(&mut tasks),
-            CloneTask::Field(field) => values.push(field.clone_field()),
-            CloneTask::Build(build) => build(&mut values),
-            CloneTask::List(len) => {
-                let start = values.len() - len;
-                let children = values
-                    .drain(start..)
-                    .map(|value| {
-                        *value
-                            .downcast::<TemporalCause>()
-                            .expect("a temporal list holds temporal causes")
-                    })
-                    .collect::<Vec<_>>();
-                values.push(Box::new(children));
-            }
-            CloneTask::Forbidden => {
-                unreachable!("a non-cloneable semantic incomplete cause reached native cloning")
-            }
-        }
-    }
-    values
-}
-
-#[implements("FR-356-AC-14")]
-fn equal_cause<'a>(left: CauseNode<'a>, right: CauseNode<'a>) -> bool {
-    equal_tasks(vec![EqualTask::Nodes(left, right)])
-}
-
-#[implements("FR-356-AC-14")]
-fn equal_tasks(mut tasks: Vec<EqualTask<'_>>) -> bool {
-    while let Some(task) = tasks.pop() {
-        match task {
-            EqualTask::Nodes(left, right) => {
-                if !left.equal_fields(right, &mut tasks) {
-                    return false;
-                }
-            }
-            EqualTask::Field(left, right) => {
-                if !left.equal_field(right) {
-                    return false;
-                }
-            }
-            EqualTask::Forbidden => {
-                unreachable!("a non-comparable semantic incomplete cause reached native equality")
-            }
-        }
-    }
-    true
-}
-
-#[implements("FR-356-AC-14")]
-fn hash_cause<H: Hasher>(root: CauseNode<'_>, state: &mut H) {
-    let mut tasks = vec![HashTask::Node(root)];
-    while let Some(task) = tasks.pop() {
-        match task {
-            HashTask::Node(node) => node.hash_fields(state, &mut tasks),
-            HashTask::Field(field) => field.hash_field(state),
-            HashTask::Forbidden => {
-                unreachable!("a non-hashable semantic incomplete cause reached native hashing")
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;
 
 use crate::check::{
     protocol_obligation::ObligationCause,
@@ -729,6 +433,9 @@ units {
 }
 }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[implements("FR-356-AC-14")]
 fn debug_cause(root: CauseNode<'_>, f: &mut fmt::Formatter<'_>) -> fmt::Result {

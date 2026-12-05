@@ -1304,7 +1304,8 @@ mod tests {
         assert!(system.precheck_native_observation.get().is_none());
         let first = system
             .precheck_observation()
-            .expect("original first native state");
+            .expect("original first native state")
+            .expect("fixture has a first state");
         assert!(
             system.precheck_native_observation.get().is_none(),
             "merely pulling the state creates no extra observation"
@@ -1314,7 +1315,7 @@ mod tests {
         let original = retained.observation.as_ref();
         let repeated = walk_of(&system, first, None).expect("next original classifier walk");
         assert!(std::ptr::eq(original, repeated.observation.as_ref()));
-        let equal_state = first.clone();
+        let equal_state = (*first).clone();
         let ordinary = walk_of(&system, &equal_state, None).expect("equal independent state");
         assert!(matches!(&ordinary.observation, Cow::Owned(_)));
         assert!(!std::ptr::eq(original, ordinary.observation.as_ref()));
@@ -1378,7 +1379,8 @@ mod tests {
         let world = World::with_profiles(&model, &[("p", "filament.protocol.finite-global/v1")]);
         let read = fsl_package::read_evaluation_package(
             &world.package,
-            fsl_semantics::library::LibraryName::new("history-owner").expect("library name"),
+            fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+                .expect("library name"),
             world.packages(),
             V2ReadLimits::fixture(),
             EmitLimits::fixture(),
@@ -1413,7 +1415,10 @@ mod tests {
         let system = world
             .admit_input(input.input(), 1_000_000)
             .expect("package native model");
-        let state = system.precheck_observation().expect("original first state");
+        let state = system
+            .precheck_observation()
+            .expect("original first state")
+            .expect("fixture has a first state");
         let observation = system
             .native_precheck_observation(state)
             .expect("same first state")
@@ -1430,7 +1435,7 @@ mod tests {
             .expect("native protocol keys");
         let slot = bare
             .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
-                keys.clause.expect("original clause key"),
+                keys.clause.as_ref().expect("original clause key").clone(),
                 "captures".to_owned(),
                 Some(0),
             ))
@@ -1491,12 +1496,15 @@ mod tests {
                 .as_ref()
                 .expect("same admission")
         ));
-        let equal_state = state.clone();
+        let equal_state = (*state).clone();
         let equal_observation = observation.clone();
         let foreign = world
             .admit_input(input.input(), 1_000_000)
             .expect("another genuine model");
-        let foreign_state = foreign.precheck_observation().expect("other first state");
+        let foreign_state = foreign
+            .precheck_observation()
+            .expect("other first state")
+            .expect("fixture has a first state");
         let foreign_observation = foreign
             .native_precheck_observation(foreign_state)
             .expect("other state owner")

@@ -169,7 +169,7 @@ pub fn settle_exact_prob_build_issue(
             ..
         }) => {
             return Err(ClauseOutcome::Allocation {
-                requested: *requested,
+                requested,
                 location: None,
             })
         }

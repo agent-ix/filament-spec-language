@@ -779,7 +779,7 @@ impl IncompleteCause {
 
     /// Bytes this cause adds beyond its fixed-size terminal value.
     #[implements("FR-069-AC-4")]
-    fn measured_bytes(&self) -> usize {
+    pub(crate) fn measured_bytes(&self) -> usize {
         match self {
             Self::FamilySemanticIncomplete(cause) => cause
                 .code
@@ -1765,6 +1765,10 @@ pub enum TerminalValue {
     Unsupported(UnavailabilityCause),
     /// A backend result of `incomplete`.
     Incomplete(IncompleteCause),
+    /// A request-funded shared incomplete cause retained by repeated output
+    /// rows. The wire value is identical to [`TerminalValue::Incomplete`];
+    /// the shared form avoids duplicating a non-copyable semantic cause.
+    IncompleteShared(std::sync::Arc<IncompleteCause>),
     /// A backend result of `inconclusive`, with its typed cause.
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
@@ -1861,7 +1865,7 @@ impl TerminalValue {
             Self::Refuted => Category::Violation,
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
-            Self::Incomplete(_) => Category::Incomplete,
+            Self::Incomplete(_) | Self::IncompleteShared(_) => Category::Incomplete,
             Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
                 Category::InternalFailure
             }
@@ -1901,10 +1905,21 @@ impl TerminalValue {
             | Self::Declined { .. }
             | Self::Unsupported(_)
             | Self::Incomplete(_)
+            | Self::IncompleteShared(_)
             | Self::Failed
             | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
+        }
+    }
+
+    /// Borrow the incomplete cause regardless of whether this terminal row
+    /// owns it or shares a request-funded cause with sibling rows.
+    pub fn incomplete_cause(&self) -> Option<&IncompleteCause> {
+        match self {
+            Self::Incomplete(cause) => Some(cause),
+            Self::IncompleteShared(cause) => Some(cause),
+            _ => None,
         }
     }
 
@@ -1966,6 +1981,7 @@ impl TerminalValue {
             | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
             Self::Incomplete(cause) => cause.measured_bytes(),
+            Self::IncompleteShared(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
         }
     }
@@ -1976,7 +1992,7 @@ impl TerminalValue {
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
@@ -2152,27 +2168,6 @@ impl<D> TerminalRecord<D> {
         self.load_buffering_diagnostics.as_ref()
     }
 }
-
-impl<D> PartialEq for TerminalRecord<D> {
-    fn eq(&self, other: &Self) -> bool {
-        self.request_index == other.request_index
-            && self.backend == other.backend
-            && self.value == other.value
-            && self.cross_check == other.cross_check
-            && self.replay == other.replay
-            && self.protocol_analysis_key == other.protocol_analysis_key
-            && self.protocol_analysis_root == other.protocol_analysis_root
-            && self.diagnostic == other.diagnostic
-            && self.exact_certificate == other.exact_certificate
-            && self.exact_certificate_document == other.exact_certificate_document
-            && self.exact_counterpart_document == other.exact_counterpart_document
-            && self.disposition_detail == other.disposition_detail
-            && self.disposed == other.disposed
-            && self.diagnostic_detail == other.diagnostic_detail
-    }
-}
-
-impl<D> Eq for TerminalRecord<D> {}
 
 impl TerminalRecord {
     /// Retain the backend transition spelling of the original native cause.
@@ -2853,6 +2848,20 @@ impl TerminalRecord {
         Self::with_backend(request_index, backend, TerminalValue::Incomplete(cause))
     }
 
+    /// Build an incomplete record sharing one request-funded cause with
+    /// sibling output rows.
+    pub fn incomplete_shared(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: std::sync::Arc<IncompleteCause>,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::IncompleteShared(cause),
+        )
+    }
+
     /// Enforce a cancellation observed by the caller during verdict work.
     /// Replaces the prior verdict and its evidence as a fresh cancelled record,
     /// while moving the independent diagnostic stream and captured authority.
@@ -3394,15 +3403,16 @@ pub enum TerminalRecordRefusal {
 /// (FR-069-CON-1): a caller cannot name an arbitrary category directly.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofResultEnvelope {
+#[derive(Debug)]
+pub struct ProofResultEnvelope<'a> {
     category: Category,
-    record: TerminalRecord,
+    record: &'a TerminalRecord,
+    source: &'a BackendProviderSource,
     backend: BackendId,
     inconclusive_cause: Option<ReportedInconclusiveCause>,
 }
 
-impl ProofResultEnvelope {
+impl ProofResultEnvelope<'_> {
     /// The item's ADR-013 O-16 category.
     pub fn category(&self) -> Category {
         self.category
@@ -3410,7 +3420,7 @@ impl ProofResultEnvelope {
 
     /// The FR-331 terminal record this category was read from.
     pub fn record(&self) -> &TerminalRecord {
-        &self.record
+        self.record
     }
 
     /// The `backend` member (ADR-013 O-19).
@@ -3554,7 +3564,7 @@ fn measured_encoded_bytes(
 pub fn read_backend_provider_envelope(
     source: &BackendProviderSource,
     limits: ReplayLimits,
-) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'_>>, ProofResultRefusal> {
     read_backend_provider_envelope_in_context(source, limits, None)
 }
 
@@ -3563,20 +3573,20 @@ pub fn read_backend_provider_envelope(
 /// # Errors
 /// Retains reader bound/storage errors and typed diagnostic context refusals.
 #[implements("FR-069-AC-4", "FSpec-FR-331-AC-81")]
-pub fn read_backend_provider_envelope_with_diagnostics(
-    source: &BackendProviderSource,
+pub fn read_backend_provider_envelope_with_diagnostics<'a>(
+    source: &'a BackendProviderSource,
     limits: ReplayLimits,
     context: &crate::DiagnosticReadContext<'_>,
-) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
     read_backend_provider_envelope_in_context(source, limits, Some(context))
 }
 
 #[implements("FR-069-AC-4", "FSpec-FR-331-AC-81")]
-fn read_backend_provider_envelope_in_context(
-    source: &BackendProviderSource,
+fn read_backend_provider_envelope_in_context<'a>(
+    source: &'a BackendProviderSource,
     limits: ReplayLimits,
     context: Option<&crate::DiagnosticReadContext<'_>>,
-) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
     let actual = measured_encoded_bytes(source, limits)?;
@@ -3657,35 +3667,42 @@ fn read_backend_provider_envelope_in_context(
         .map(|record| ProofResultEnvelope {
             category: record.value().category(),
             inconclusive_cause: record.value().inconclusive_cause(),
-            record: record.clone(),
+            record,
+            source,
             backend: backend.clone(),
         })
         .collect())
 }
 
-impl ProofResultEnvelope {
-    /// Re-serialize `envelopes` (every one read from a single source) back
-    /// into the [`BackendProviderSource`] shape [`read_backend_provider_envelope`]
-    /// consumes, for round-tripping a positive read through the reader again
-    /// (FR-069-AC-3's construct -> serialize -> read round trip). Every
-    /// envelope this reader ever produces shares one `backend`
-    /// (they all come from the one source it read), so the first envelope's
-    /// is representative. An empty slice has no `backend` to serialize and
-    /// is refused with [`EmptyEnvelopeSet`].
-    pub fn to_source(envelopes: &[Self]) -> Result<BackendProviderSource, EmptyEnvelopeSet> {
-        let first = envelopes.first().ok_or(EmptyEnvelopeSet)?;
-        Ok(BackendProviderSource {
-            backend_identity: first.backend.as_str().to_owned(),
-            items: envelopes.iter().map(|e| e.record.clone()).collect(),
-        })
+impl ProofResultEnvelope<'_> {
+    /// Borrow the one source retained by every envelope, preserving original
+    /// terminal causes and permitting repeated reads without cloning records.
+    /// An empty slice has no source; envelopes assembled from different reads
+    /// are refused by source identity.
+    pub fn to_source<'a>(
+        envelopes: &[ProofResultEnvelope<'a>],
+    ) -> Result<&'a BackendProviderSource, EnvelopeSourceRefusal> {
+        let first = envelopes.first().ok_or(EnvelopeSourceRefusal::Empty)?;
+        if envelopes
+            .iter()
+            .any(|envelope| !std::ptr::eq(envelope.source, first.source))
+        {
+            return Err(EnvelopeSourceRefusal::MixedSources);
+        }
+        Ok(first.source)
     }
 }
 
-/// [`ProofResultEnvelope::to_source`]'s refusal: there is no envelope to
-/// take the source's `backend` from.
+/// Why the envelope slice cannot identify one original provider source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("no proof-result envelope to serialize")]
-pub struct EmptyEnvelopeSet;
+pub enum EnvelopeSourceRefusal {
+    /// No envelope identifies a source.
+    #[error("no proof-result envelope to serialize")]
+    Empty,
+    /// Envelopes refer to distinct provider source documents.
+    #[error("proof-result envelopes refer to different provider sources")]
+    MixedSources,
+}
 
 #[cfg(test)]
 mod tests {
@@ -5099,7 +5116,7 @@ mod tests {
                     verdict,
                     Category::Violation,
                     Some(crate::EvaluatedValue::Boolean(false)),
-                    &disagreement,
+                    disagreement,
                     Vec::new(),
                     crate::spine::default_accounting(0),
                 ))
@@ -5328,19 +5345,60 @@ mod tests {
         let serialized = ProofResultEnvelope::to_source(&first).unwrap();
         let second =
             read_backend_provider_envelope(&serialized, crate::ReplayLimits::default()).unwrap();
-        assert_eq!(first, second);
+        assert_eq!(first.len(), second.len());
+        for (left, right) in first.iter().zip(&second) {
+            assert!(std::ptr::eq(left.record(), right.record()));
+            assert_eq!(left.category(), right.category());
+            assert_eq!(left.backend(), right.backend());
+        }
+        assert!(matches!(
+            first[0].record().value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 3 },
+                certification: Certification::Certified,
+            }
+        ));
+        assert!(matches!(first[1].record().value(), TerminalValue::Refuted));
+        assert!(matches!(
+            first[2].record().value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
+        ));
+        assert!(matches!(
+            first[3].record().value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(_))
+        ));
         for envelope in &first {
             assert_eq!(envelope.backend().as_str(), "kani-backend-1");
         }
     }
 
-    /// `to_source` on an empty slice returns [`EmptyEnvelopeSet`] instead of
+    /// `to_source` on an empty slice returns [`EnvelopeSourceRefusal::Empty`] instead of
     /// panicking: there is no envelope to take the `backend` from.
     #[test]
     fn to_source_refuses_an_empty_envelope_set() {
         assert_eq!(
             ProofResultEnvelope::to_source(&[]).unwrap_err(),
-            EmptyEnvelopeSet
+            EnvelopeSourceRefusal::Empty
+        );
+    }
+
+    #[test]
+    fn to_source_refuses_envelopes_from_distinct_source_documents() {
+        let source_a = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Refuted,
+        )]);
+        let source_b = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(1),
+            TerminalValue::Tested,
+        )]);
+        let a = read_backend_provider_envelope(&source_a, crate::ReplayLimits::default()).unwrap();
+        let b = read_backend_provider_envelope(&source_b, crate::ReplayLimits::default()).unwrap();
+        let mut mixed = a;
+        mixed.extend(b);
+        assert_eq!(
+            ProofResultEnvelope::to_source(&mixed),
+            Err(EnvelopeSourceRefusal::MixedSources)
         );
     }
 

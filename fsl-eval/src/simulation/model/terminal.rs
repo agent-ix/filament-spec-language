@@ -237,21 +237,16 @@ impl ModelSystem<'_> {
         let mut holds = true;
         let mut undefined = None;
         for object in objects {
-            let mut meter = Meter::new(self.meter);
             let evaluation = self
                 .evaluator()
                 .evaluate_terminal_predicate(
                     predicate,
                     &walk.observation.environment,
                     object,
-                    &mut meter,
+                    &mut Meter::new(self.meter),
                 )
                 .map_err(|_| stop(BROKEN))?;
-            match verdict(
-                &evaluation.outcome,
-                evaluation.location.as_ref(),
-                &mut meter,
-            ) {
+            match verdict(evaluation.outcome, evaluation.location.as_ref()) {
                 Verdict::True => {}
                 Verdict::False => holds = false,
                 Verdict::Undecided(outcome) => {

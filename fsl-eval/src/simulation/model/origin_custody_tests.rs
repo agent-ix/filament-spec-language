@@ -8,6 +8,7 @@ use super::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ScalarLimits, Value};
+use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
 use fsl_semantics::check::PackageDeclarations;
@@ -41,6 +42,7 @@ profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
+  role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }
@@ -88,7 +90,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         "anchor": {"kind": "initialization", "name": "start"},
         "populations": [{"population": "ix://example/config-version/config_history",
             "complete": true, "objects": [{"key": "c1", "type": "ix://example/config-version/ConfigVersion",
-                "fields": {"versionNumber": {"integer": "1"}, "parent": {"reference": {"population": "ix://example/config-version/config_history", "key": "c2"}}}},
+                "fields": {"versionNumber": {"integer": "1"}, "parent": {"present": {"reference": {"population": "ix://example/config-version/config_history", "key": "c2"}}}}},
                 {"key": "c2", "type": "ix://example/config-version/ConfigVersion", "fields": {"versionNumber": {"integer": "2"}, "parent": {"absent": {}}}}]}]
     })).expect("real snapshot document");
     let snapshots = BTreeMap::from([(initial.clone(), snapshot)]);
@@ -246,7 +248,15 @@ fn parent_has_population(
     state: &ModelSimState,
     observation: &Observation,
 ) -> bool {
-    parent_origins(system, state, observation).is_some_and(|origins| origins.population().is_some())
+    parent_origins(system, state, observation).is_some_and(|origins| {
+        assert!(
+            origins.population().is_none(),
+            "the optional wrapper itself has no reference population"
+        );
+        origins
+            .population_at_path(&[PathStep::OptionValue])
+            .is_some()
+    })
 }
 
 #[trace("FR-226-AC-9", "FR-226-AC-13")]
@@ -274,7 +284,8 @@ fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
             let generated = system
                 .generated_initial()
                 .next()
-                .expect("actual initial generator");
+                .expect("actual initial generator")
+                .expect("fixture native state generation succeeds");
             assert!(
                 parent_has_population(system, &generated, &observe(system, &generated)),
                 "unchanged original choice keeps custody"
@@ -506,39 +517,42 @@ fn original_custody_handles_keep_exact_zero_boundary_work_and_cancel_prefix() {
 #[trace("FR-226-AC-9", "FR-120-AC-37")]
 #[test]
 fn original_generated_reference_choice_shadows_an_equal_written_field() {
+    fn assert_original_shadow<'model>(system: &mut ModelSystem<'model>) {
+        let original = system.initial_base[0].clone();
+        let parent = cell(system, "parent");
+        let type_key = original.state().populations[&parent.population]["c1"]
+            .type_identity
+            .clone();
+        let value = original
+            .cell(&parent)
+            .expect("authentic original reference value")
+            .clone();
+        system.initial_stages.push(super::InitialStage {
+            type_key,
+            field: parent.field.clone(),
+            values: super::domain::Domain::Listed(vec![value]),
+        });
+        let generated = system
+            .generated_initial()
+            .next()
+            .expect("actual original staged generator")
+            .expect("fixture native state generation succeeds");
+        assert!(
+            !parent_has_population(system, &generated, &observe(system, &generated)),
+            "plain native nth has no origin producer, even for equal reference data"
+        );
+        assert!(
+            parent_origins(system, &generated, &observe(system, &generated)).is_some(),
+            "written field has an actual empty shadow"
+        );
+        assert!(
+            parent_has_population(system, &original, &observe(system, &original)),
+            "source COW root unchanged"
+        );
+    }
     fixture(|mut source, mut bare| {
-        for system in [&mut source, &mut bare] {
-            let original = system.initial_base[0].clone();
-            let parent = cell(system, "parent");
-            let type_key = original.state().populations[&parent.population]["c1"]
-                .type_identity
-                .clone();
-            let value = original
-                .cell(&parent)
-                .expect("authentic original reference value")
-                .clone();
-            system.initial_stages.push(super::InitialStage {
-                type_key,
-                field: parent.field.clone(),
-                values: super::domain::Domain::Listed(vec![value]),
-            });
-            let generated = system
-                .generated_initial()
-                .next()
-                .expect("actual original staged generator");
-            assert!(
-                !parent_has_population(system, &generated, &observe(system, &generated)),
-                "plain native nth has no origin producer, even for equal reference data"
-            );
-            assert!(
-                parent_origins(system, &generated, &observe(system, &generated)).is_some(),
-                "written field has an actual empty shadow"
-            );
-            assert!(
-                parent_has_population(system, &original, &observe(system, &original)),
-                "source COW root unchanged"
-            );
-        }
+        assert_original_shadow(&mut source);
+        assert_original_shadow(&mut bare);
     });
 }
 
@@ -549,7 +563,8 @@ fn authentic_first_observation_cache_requires_its_exact_state_pointer() {
         for system in [&source, &bare] {
             let first = system
                 .precheck_observation()
-                .expect("actual retained first state");
+                .expect("actual retained first state")
+                .expect("fixture has a first state");
             let original = system
                 .native_precheck_observation(first)
                 .expect("actual retained state authorizes its O")
@@ -603,7 +618,8 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
     let source = ModelSystem::new(request.clone()).expect("actual source setup");
     let read = fsl_package::read_evaluation_package(
         &world.package,
-        fsl_semantics::library::LibraryName::new("origin-copy").expect("library"),
+        fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+            .expect("library"),
         request.packages,
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

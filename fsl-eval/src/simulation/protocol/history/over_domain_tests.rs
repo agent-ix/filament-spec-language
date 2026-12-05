@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
-use fsl_package::{BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
+use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
@@ -16,9 +16,9 @@ use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 
 use super::producer::Producers;
-use super::source_tests::{LIMITS, SESSION};
+use super::source_tests::{assert_values_equal, LIMITS, SESSION};
 use super::values::ValueConstructionStop;
-use crate::model_subject::{ModelInstance, ModelSubject, ProtocolSubject};
+use crate::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use crate::simulation::model::{
     DiagnosticValueBuild, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PackageModelInput, PopulationUniverse,
@@ -36,6 +36,7 @@ profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "example/config-version";
 protocol Flow using p over (input: {over}) on origin {{
+  role Observer on M::ConfigVersion;
   run sequence Main {{ check Ready using v {{ true }}; }}
   finish End as (finished: Boolean) {{ true }};
 }}
@@ -195,6 +196,21 @@ fn fixture_source_using_snapshot(
         .graph()
         .protocol("Flow")
         .expect("actual source protocol");
+    let source_model = ModelSystem::new(request.clone()).expect("actual source model admission");
+    let source_roles = original_protocol
+        .roles
+        .iter()
+        .filter(|role| !role.replicated)
+        .filter_map(|role| {
+            role.context.as_ref().map(|context| RoleBinding {
+                role: role.name.clone(),
+                model: source_model
+                    .declaring_package(context.clone())
+                    .expect("the original selected model declares this role context")
+                    .to_owned(),
+            })
+        })
+        .collect();
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: request.clone(),
@@ -205,17 +221,13 @@ fn fixture_source_using_snapshot(
             population,
             key: "c1".to_owned(),
         },
-        roles: Vec::new(),
+        roles: source_roles,
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(original_protocol, &[])
             .expect("actual source SC selection"),
     };
-    let ordinary_source = ProtocolSystem::new(
-        ModelSystem::new(request.clone()).expect("actual source model admission"),
-        &subject,
-        Sc,
-    )
-    .expect("original source protocol constructor");
+    let ordinary_source = ProtocolSystem::new(source_model, &subject, Sc)
+        .expect("original source protocol constructor");
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("stored-over-domain").expect("library"),
@@ -255,6 +267,33 @@ fn fixture_source_using_snapshot(
         .protocol_execution_named("Flow")
         .expect("actual admitted protocol selection")
         .expect("Flow");
+    let package_model =
+        ModelSystem::new(package_request.clone()).expect("actual package model admission");
+    let package_memory = ResolvedMemory::resolve_package(&package_protocol, &[])
+        .expect("actual package SC selection");
+    let program =
+        crate::simulation::protocol::package_program::PackageProtocolProgram::with_memory(
+            &package_request.input,
+            package_protocol,
+            package_memory.clone(),
+        )
+        .expect("the admitted original protocol program");
+    let package_roles = program
+        .roles
+        .iter()
+        .filter(|role| !role.replicated && !role.whole_model)
+        .map(|role| RoleBinding {
+            role: role.name.clone(),
+            model: package_model
+                .declaring_package(
+                    role.model_identity
+                        .clone()
+                        .expect("the admitted contextual role has its original type identity"),
+                )
+                .expect("the original package model declares this role context")
+                .to_owned(),
+        })
+        .collect();
     let package_subject = ProtocolSubject {
         model: ModelSubject {
             simulation: package_request,
@@ -262,18 +301,12 @@ fn fixture_source_using_snapshot(
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
-        roles: Vec::new(),
+        roles: package_roles,
         capacities: Vec::new(),
-        memory: ResolvedMemory::resolve_package(&package_protocol, &[])
-            .expect("actual package SC selection"),
+        memory: package_memory,
     };
-    let ordinary_package = ProtocolSystem::new_package(
-        ModelSystem::new(package_subject.model.simulation.clone())
-            .expect("actual package model admission"),
-        &package_subject,
-        Sc,
-    )
-    .expect("original admitted protocol constructor");
+    let ordinary_package = ProtocolSystem::new_package(package_model, &package_subject, Sc)
+        .expect("original admitted protocol constructor");
     assert!(package_subject.model.simulation.source_package().is_none());
     run(
         ordinary_source,
@@ -394,13 +427,14 @@ fn stored_over_native_choices_match_original_source_and_strict_bare_domains() {
                 assert!(actual.result.is_ok(), "{:?}", actual.result);
                 assert!(actual.first.is_none(), "{:?}", actual.first);
                 assert!(actual.native.is_none(), "{:?}", actual.native);
-                assert_eq!(actual.values, actual.expected);
+                assert_values_equal(&actual.values, &actual.expected);
             }
-            assert_eq!(source.values, package.values);
+            assert_values_equal(&source.values, &package.values);
             match ty {
-                "Boolean" => {
-                    assert_eq!(source.values, [Value::Boolean(false), Value::Boolean(true)])
-                }
+                "Boolean" => assert_values_equal(
+                    &source.values,
+                    &[Value::Boolean(false), Value::Boolean(true)],
+                ),
                 "Option<Reference<M::ConfigVersion>>" => {
                     assert_eq!(source.values.len(), 1);
                     assert!(
@@ -464,7 +498,7 @@ fn stored_over_candidate_and_owner_denials_keep_original_prefixes_on_both_routes
                         );
                     } else {
                         assert!(
-                            matches!(actual.first, Some(ValueConstructionStop::Projection(
+                            matches!(&actual.first, Some(ValueConstructionStop::Projection(
                         super::admission::ProjectionStop::Owned(BudgetStop::Limit(original))))
                         if original.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
                             && original.configured_bound() == 0)

@@ -2615,7 +2615,10 @@ mod requirement_key_tests {
             refusal.cause.code(),
             fsl_foundation::Code::MissingDeclaration
         );
-        assert_eq!(*refusal.cause, CheckCause::MissingName("Due".to_owned()));
+        assert!(matches!(
+            refusal.cause.as_ref(),
+            CheckCause::MissingName(name) if name == "Due"
+        ));
     }
 
     /// A required clause whose own lowering refused leaves the protocol

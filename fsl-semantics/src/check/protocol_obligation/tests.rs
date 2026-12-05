@@ -162,14 +162,14 @@ fn checked(declarations: &str) -> FslCheckedGraph {
 /// must be a not-yet-implemented one or `content`'s unresolved binder type:
 /// a limit, a fault or any other cause would otherwise let a "checks"
 /// assertion pass because the stage never ran.
-fn obligation_causes(refusals: &[SemanticCheckRefusal]) -> Vec<ObligationCause> {
+fn obligation_causes(refusals: Vec<SemanticCheckRefusal>) -> Vec<ObligationCause> {
     refusals
-        .iter()
-        .filter_map(|refusal| match refusal.cause.as_ref() {
-            CheckCause::ProtocolObligation(cause) => Some((**cause).clone()),
+        .into_iter()
+        .filter_map(|refusal| match *refusal.cause {
+            CheckCause::ProtocolObligation(cause) => Some(cause.into_inner()),
             CheckCause::ProtocolAnchor(cause)
                 if matches!(
-                    **cause,
+                    cause.as_ref(),
                     ProtocolAnchorCause::Unimplemented { .. }
                         | ProtocolAnchorCause::BinderType { .. }
                 ) =>
@@ -181,10 +181,16 @@ fn obligation_causes(refusals: &[SemanticCheckRefusal]) -> Vec<ObligationCause> 
         .collect()
 }
 
+fn has_no_obligation_causes(refusals: &[SemanticCheckRefusal]) -> bool {
+    refusals
+        .iter()
+        .all(|refusal| !matches!(refusal.cause.as_ref(), CheckCause::ProtocolObligation(_)))
+}
+
 /// The obligation refusals of `declarations`, with the unit's text.
 fn obligations(declarations: &str) -> (String, Vec<ObligationCause>) {
     let (text, found) = refusals(declarations);
-    let causes = obligation_causes(&found);
+    let causes = obligation_causes(found);
     (text, causes)
 }
 
@@ -376,7 +382,7 @@ fn the_activation_is_checked_and_recorded() {
     let ObligationCause::Clause { cause: inner, .. } = &cause else {
         panic!("a clause refusal, got {cause:?}");
     };
-    assert_eq!(**inner, CheckCause::NonBooleanRoot);
+    assert!(matches!(inner.as_ref(), CheckCause::NonBooleanRoot));
     assert_eq!(cause.code(), Code::IllTyped);
     assert_eq!(cause.tag(), Some("non-boolean-root"));
     assert_eq!(at(&text, &cause), "opened.count");
@@ -609,7 +615,7 @@ fn a_capture_is_checked_against_its_declared_type() {
     assert_eq!(cause.code(), Code::MissingDeclaration);
     assert_eq!(cause.tag(), "missing-name");
     assert!(text[cause.span().start..cause.span().end].ends_with("Absent"));
-    assert!(obligation_causes(&found).is_empty());
+    assert!(has_no_obligation_causes(&found));
 
     let (text, cause) = only(&plain(TICK, "capture order: Boolean = view.total;"));
     let ObligationCause::CaptureType {
@@ -857,15 +863,11 @@ fn an_attempt_count_of_zero_refuses() {
 fn a_deadline_is_a_closed_interval_with_a_at_most_b() {
     for (written, lower, upper) in [("[31,30]", 31, Some(30)), ("[0,*]", 0, None)] {
         let (text, cause) = only(&changed("within [0,30]", &format!("within {written}")));
-        assert_eq!(
-            cause,
-            ObligationCause::Deadline {
-                compensation: "Refund".to_owned(),
-                lower,
-                upper,
-                span: cause.span(),
-            }
-        );
+        assert!(matches!(
+            &cause,
+            ObligationCause::Deadline { compensation, lower: found_lower, upper: found_upper, .. }
+                if compensation == "Refund" && *found_lower == lower && *found_upper == upper
+        ));
         assert_eq!(cause.code(), Code::IllTyped);
         assert_eq!(cause.tag(), Some("type-mismatch"));
         assert_eq!(at(&text, &cause), written);
@@ -1040,7 +1042,7 @@ fn the_recovery_predicate_is_a_total_boolean() {
         RECOVER,
         "recover (recovered: M::Absent) { true };",
     ));
-    assert!(obligation_causes(&found).is_empty(), "{found:?}");
+    assert!(has_no_obligation_causes(&found), "{found:?}");
     let [refusal] = found.as_slice() else {
         panic!("one refusal: {found:?}");
     };

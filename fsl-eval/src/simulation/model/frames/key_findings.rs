@@ -197,7 +197,7 @@ pub(super) fn push(
     transition_bytes: &[u8],
     candidate: Option<&StateKey>,
     clause: String,
-    evaluation: ClauseOutcome,
+    evaluation: super::super::SharedClauseOutcome,
 ) -> Result<(), ExpansionStop> {
     let mut original = Some((clause, evaluation));
     walk.prepare_native_values(&mut |admission| {

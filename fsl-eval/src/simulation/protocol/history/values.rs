@@ -1410,8 +1410,20 @@ mod tests {
             )
             .expect("supplied native universe key");
             let place = "place/v2/5b5d/226b22/5b5d/5b5b226669656c64225d5d/5b5d";
-            let clock = ClockPlaceReference::new(UniverseId::new(universe_key.clone()), place)
-                .expect("native model-free Clock-reference admission");
+            let clock = {
+                let mut admission = ConstructionAdmission {
+                    owner: &owner,
+                    retained: &mut arena.retained,
+                    origins: OriginAdmission::ValueOnly,
+                    stopped: None,
+                };
+                ClockPlaceReference::new(
+                    UniverseId::new(universe_key.clone()),
+                    place,
+                    &mut admission,
+                )
+                .expect("native model-free Clock-reference admission")
+            };
             let clock = arena
                 .promote(Value::ClockReference(clock))
                 .expect("Clock reference promotion");
@@ -1792,11 +1804,16 @@ mod tests {
             1,
             "only the external native probe remains after arena root and ledger pin release"
         );
-        let cleanup = allocation_counter::measure(|| drop(dead_probe));
-        assert_eq!(
-            cleanup.count_total, 0,
-            "native final payload cleanup allocates nothing"
-        );
+        #[cfg(feature = "allocation-counter-tests")]
+        {
+            let cleanup = allocation_counter::measure(|| drop(dead_probe));
+            assert_eq!(
+                cleanup.count_total, 0,
+                "native final payload cleanup allocates nothing"
+            );
+        }
+        #[cfg(not(feature = "allocation-counter-tests"))]
+        drop(dead_probe);
         assert!(values
             .value(parent_index)
             .expect("tombstone lookup")
@@ -1866,11 +1883,16 @@ mod tests {
                 panic!("the original native live payload remains");
             };
             let live_holds = ValueArc::count(live_payload);
-            let cleanup = allocation_counter::measure(|| drop(dead_probe));
-            assert_eq!(
-                cleanup.count_total, 0,
-                "native probe cleanup is allocation free"
-            );
+            #[cfg(feature = "allocation-counter-tests")]
+            {
+                let cleanup = allocation_counter::measure(|| drop(dead_probe));
+                assert_eq!(
+                    cleanup.count_total, 0,
+                    "native probe cleanup is allocation free"
+                );
+            }
+            #[cfg(not(feature = "allocation-counter-tests"))]
+            drop(dead_probe);
             (
                 setup, after, result, kept_dead, kept_live, dead_holds, live_holds,
             )
@@ -2050,11 +2072,16 @@ mod tests {
             1,
             "only the external probe keeps the dead producer payload"
         );
-        let cleanup = allocation_counter::measure(|| drop(holder_probe));
-        assert_eq!(
-            cleanup.count_total, 0,
-            "native final holder cleanup allocates nothing"
-        );
+        #[cfg(feature = "allocation-counter-tests")]
+        {
+            let cleanup = allocation_counter::measure(|| drop(holder_probe));
+            assert_eq!(
+                cleanup.count_total, 0,
+                "native final holder cleanup allocates nothing"
+            );
+        }
+        #[cfg(not(feature = "allocation-counter-tests"))]
+        drop(holder_probe);
         assert_eq!(
             ValueArc::count(value_arc),
             2,
@@ -2323,7 +2350,11 @@ mod tests {
                     assert!(bound < required);
                     assert_eq!(
                         original,
-                        LimitExceeded::new(Setting::AnalysisRetainedBytes, bound, required)
+                        LimitExceeded::new(
+                            Setting::AnalysisRetainedBytes,
+                            bound,
+                            u128::from(required)
+                        )
                     );
                     assert_eq!(owner.usage().retained_bytes, constructed);
                     assert!(values.values.is_empty(), "denied move publishes no root");
@@ -2480,7 +2511,11 @@ mod tests {
                     };
                     assert_eq!(
                         original,
-                        LimitExceeded::new(Setting::AnalysisRetainedBytes, bound, attempted)
+                        LimitExceeded::new(
+                            Setting::AnalysisRetainedBytes,
+                            bound,
+                            u128::from(attempted)
+                        )
                     );
                     assert!(actual.values.is_empty(), "denied copy publishes no root");
                     assert!(owner.usage().retained_bytes <= bound);
@@ -2624,7 +2659,7 @@ mod tests {
                             if bound == 0 {
                                 256
                             } else {
-                                exact.retained_bytes
+                                u128::from(exact.retained_bytes)
                             }
                         )
                     );
@@ -2830,7 +2865,7 @@ mod tests {
                         LimitExceeded::new(
                             Setting::AnalysisRetainedBytes,
                             bound,
-                            if bound == 0 { 256 } else { exact }
+                            if bound == 0 { 256 } else { u128::from(exact) }
                         )
                     );
                 }

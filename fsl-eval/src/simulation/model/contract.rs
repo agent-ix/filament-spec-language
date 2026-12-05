@@ -34,6 +34,7 @@ use super::application::OperationRef;
 use super::domain::{Domain, Odometer};
 use super::frames;
 use super::walk::{rows_of, walk_of, Applied};
+use super::SharedClauseOutcome;
 use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
 
@@ -267,7 +268,7 @@ impl From<Applied> for OperationStep {
 }
 
 /// A `pre` or `post` clause that decided no Boolean at one application.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct UndecidedContract {
     /// The application's transition identity.
     pub transition: ModelTransition,
@@ -278,7 +279,7 @@ pub struct UndecidedContract {
     /// The clause's name.
     pub clause: String,
     /// Why it decided no Boolean.
-    pub evaluation: ClauseOutcome,
+    pub evaluation: SharedClauseOutcome,
     /// For a postcondition, the candidate post-state and result it was
     /// evaluated at; `None` for a precondition.
     pub post: Option<(ModelState, Option<Value>)>,
@@ -306,7 +307,7 @@ impl BoundApplication {
 }
 
 /// What applying one operation at a pre-state gave.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct OperationCases {
     /// Every successor, receivers in ascending (population, key) order.
     pub steps: Vec<OperationStep>,
@@ -320,7 +321,7 @@ pub struct OperationCases {
 
 /// One argument vector of an operation and how its one precondition read
 /// there (FSpec FR-485 "Clause").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PreconditionCase {
     /// The application's transition identity.
     pub transition: ModelTransition,
@@ -332,7 +333,7 @@ pub struct PreconditionCase {
     pub satisfied: bool,
     /// The evaluation that decided no Boolean; `None` when the clause
     /// decided one.
-    pub undecided: Option<ClauseOutcome>,
+    pub undecided: Option<SharedClauseOutcome>,
 }
 
 fn clause_of(info: &ClauseInfo, kind: ContractClauseKind) -> ContractClause {

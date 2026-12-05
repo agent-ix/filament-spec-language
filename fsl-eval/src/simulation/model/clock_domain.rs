@@ -1111,10 +1111,11 @@ mod tests {
 #[cfg(test)]
 mod walk_tests {
     use filament_exact::{ClockPlaceReference, FieldValue, Value};
+    use fsl_semantics::model::clock_reference::is_clock_type;
     use ix_trace_rs::trace;
 
     use super::super::frames::shapes::{self, on_small_stack, Rng};
-    use super::{charge_seed, collect_clock_references, is_clock_type, ClockDomainRefusal};
+    use super::{charge_seed, collect_clock_references, ClockDomainRefusal};
 
     /// The recursive body [`collect_clock_references`] replaced.
     fn recursive(

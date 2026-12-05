@@ -142,7 +142,7 @@ pub type RecordWarning = fsl_foundation::diagnostic::LoadBufferingWarning<ModelT
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
 /// reproduced replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct ModelCheckRecord<
     T: SubjectTransition = ModelTransition,
@@ -202,6 +202,11 @@ pub struct ModelCheckRecord<
 }
 
 impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Consume a settlement when only its terminal value remains relevant.
+    pub(crate) fn into_value(self) -> TerminalValue {
+        self.value
+    }
+
     /// Move this diagnostic field into an already prepared terminal record.
     /// Return this model record with the field absent, the target owning the
     /// original field, and the target's previous field. All verdict and evidence
@@ -396,32 +401,39 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// when replay reproduced it.
     #[implements("FR-226-AC-6")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn to_terminal(
-        &self,
+    pub fn into_terminal(
+        self,
         request_index: RequestIndex,
         backend: BackendId,
     ) -> Result<TerminalRecord, TerminalRecordRefusal> {
+        let Self {
+            value,
+            counterexample,
+            verdict_cancellation,
+            load_buffering_diagnostics,
+            warnings,
+            ..
+        } = self;
         let terminal = TerminalRecord::of_model_settlement(
             request_index,
             backend,
-            self.value.clone(),
-            self.counterexample.as_ref(),
+            value,
+            counterexample.as_ref(),
         )?;
-        let terminal = match self.verdict_cancellation {
+        let terminal = match verdict_cancellation {
             Some(snapshot) => terminal.with_verdict_cancellation(snapshot),
             None => terminal,
         };
-        if let Some(stream) = &self.load_buffering_diagnostics {
-            return Ok(terminal.with_load_buffering_diagnostics(stream.clone()));
+        if let Some(stream) = load_buffering_diagnostics {
+            return Ok(terminal.with_load_buffering_diagnostics(stream));
         }
-        let warnings = self
-            .warnings
-            .iter()
+        let warnings = warnings
+            .into_iter()
             .map(|warning| match warning {
                 RecordWarning::LoadBufferingShape { load, store } => {
                     crate::RecordedWarning::LoadBufferingShape {
-                        load: crate::shared_wire::TransitionIdentity::owned(load.clone()),
-                        store: crate::shared_wire::TransitionIdentity::owned(store.clone()),
+                        load: crate::shared_wire::TransitionIdentity::owned(load),
+                        store: crate::shared_wire::TransitionIdentity::owned(store),
                     }
                 }
             })
@@ -1585,9 +1597,12 @@ mod diagnostic_handoff_tests {
         ));
         let usage_before = owner.usage();
         let terminal = record
-            .to_terminal(RequestIndex::new(7), BackendId::new("en-1"))
+            .into_terminal(RequestIndex::new(7), BackendId::new("en-1"))
             .expect("actual native record projects to its terminal record");
-        assert_eq!(*terminal.value(), record.value);
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 0 })
+        ));
         assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
         assert_eq!(
             terminal
@@ -1756,7 +1771,7 @@ mod diagnostic_handoff_tests {
         let snapshot = VerdictCancellation::capture(&caller);
         record.verdict_cancellation = Some(snapshot);
         let terminal = record
-            .to_terminal(RequestIndex::new(2), BackendId::new("en-1"))
+            .into_terminal(RequestIndex::new(2), BackendId::new("en-1"))
             .expect("cancelled native settlement projects unchanged");
         assert!(matches!(
             terminal.value(),

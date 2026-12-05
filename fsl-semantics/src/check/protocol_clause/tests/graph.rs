@@ -11,7 +11,9 @@ use ix_trace_rs::trace;
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};
 use crate::check::protocol_clause::{CausalEdge, EdgeKind, Port, PortRef, ProtocolNodeId};
 use crate::check::refusal::{ArmFault, ObservationReason, ProtocolAnchorCause, SlotKind};
-use crate::check::{CheckedAwait, CheckedDeadline, FslCheckedGraph, SemanticCheckRefusal};
+use crate::check::{
+    CheckCause, CheckedAwait, CheckedDeadline, FslCheckedGraph, SemanticCheckRefusal,
+};
 
 /// A protocol `Flow` with roles `R` and `S` on `M::Actor`, a record type
 /// `Plain`, the `members` written before `run` and the `run` control.
@@ -66,17 +68,19 @@ fn edges(graph: &FslCheckedGraph) -> &[CausalEdge] {
 /// The protocol causes of `source`'s refusals, with the unit's text.
 fn causes(source: &str) -> (String, Vec<ProtocolAnchorCause>) {
     let (text, found) = refusals(source);
-    let causes = protocol_causes(&found).into_iter().cloned().collect();
+    let causes = found
+        .into_iter()
+        .map(|refusal| match *refusal.cause {
+            CheckCause::ProtocolAnchor(cause) => cause.into_inner(),
+            other => panic!("a protocol anchor cause, got {other:?}"),
+        })
+        .collect();
     (text, causes)
 }
 
 fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
     let span = cause.span();
     &text[span.start..span.end]
-}
-
-fn catalog(refusal: &SemanticCheckRefusal) -> (&'static str, Option<&'static str>) {
-    (refusal.cause.code().as_str(), refusal.cause.cause())
 }
 
 /// TC-663, the edges of ADR-027 §7's `Fill` and of FR-212's `Chatter`
@@ -176,13 +180,21 @@ fn three_nested_levels_check_with_their_paths() {
 }
 
 /// The one refusal of `source`, with its cause and the unit's text.
-fn only(source: &str) -> (String, SemanticCheckRefusal, ProtocolAnchorCause) {
-    let (text, found) = refusals(source);
-    let [refusal] = found.as_slice() else {
-        panic!("{source}: one refusal, got {found:?}");
+fn only(
+    source: &str,
+) -> (
+    String,
+    (&'static str, Option<&'static str>),
+    ProtocolAnchorCause,
+) {
+    let (text, mut found) = refusals(source);
+    assert_eq!(found.len(), 1, "{source}: one refusal, got {found:?}");
+    let refusal = found.pop().expect("one refusal");
+    let pair = (refusal.cause.code().as_str(), refusal.cause.cause());
+    let CheckCause::ProtocolAnchor(cause) = *refusal.cause else {
+        panic!("a protocol anchor refusal, got {refusal:?}");
     };
-    let cause = protocol_causes(&found)[0].clone();
-    (text, refusal.clone(), cause)
+    (text, pair, cause.into_inner())
 }
 
 /// FR-218-AC-5: a `repeat` whose body is one attempt checks with a maximum,
@@ -245,11 +257,8 @@ fn a_repeat_records_its_parts_and_needs_progress() {
             "",
             &format!("repeat Loop by R visible () while {{ true }} {body}"),
         );
-        let (text, refusal, cause) = only(&source);
-        assert_eq!(
-            catalog(&refusal),
-            ("unsupported_construct", Some("declaration-form"))
-        );
+        let (text, pair, cause) = only(&source);
+        assert_eq!(pair, ("unsupported_construct", Some("declaration-form")));
         let ProtocolAnchorCause::NoProgress {
             repeat, profile, ..
         } = &cause
@@ -278,11 +287,8 @@ fn a_receive_before_its_own_send_is_a_causal_cycle() {
         "sequence Main { receive Rx via ch of Tx as (rx: Boolean) { true }; \
          send Tx via ch as (tx: Boolean) { true }; }",
     );
-    let (text, refusal, cause) = only(&source);
-    assert_eq!(
-        catalog(&refusal),
-        ("invalid_package", Some("definition-cycle"))
-    );
+    let (text, pair, cause) = only(&source);
+    assert_eq!(pair, ("invalid_package", Some("definition-cycle")));
     let ProtocolAnchorCause::CausalCycle { nodes, .. } = &cause else {
         panic!("a cycle, got {cause:?}");
     };
@@ -326,11 +332,8 @@ fn a_skippable_nested_repeat_gives_no_progress() {
             attempt("More")
         ),
     );
-    let (text, refusal, cause) = only(&source);
-    assert_eq!(
-        catalog(&refusal),
-        ("unsupported_construct", Some("declaration-form"))
-    );
+    let (text, pair, cause) = only(&source);
+    assert_eq!(pair, ("unsupported_construct", Some("declaration-form")));
     assert!(
         matches!(cause, ProtocolAnchorCause::NoProgress { ref repeat, .. } if repeat == "Outer")
     );
@@ -370,11 +373,8 @@ fn an_await_after_a_later_control_is_a_cycle() {
             attempt("Later")
         ),
     );
-    let (_, refusal, cause) = only(&source);
-    assert_eq!(
-        catalog(&refusal),
-        ("invalid_package", Some("definition-cycle"))
-    );
+    let (_, pair, cause) = only(&source);
+    assert_eq!(pair, ("invalid_package", Some("definition-cycle")));
     let ProtocolAnchorCause::CausalCycle { nodes, .. } = &cause else {
         panic!("a cycle, got {cause:?}");
     };
@@ -458,9 +458,9 @@ fn an_await_matches_an_event_in_a_closed_window_under_a_temporal_profile() {
         ),
     ];
     for (source, expected_form, expected_event) in matches {
-        let (text, refusal, cause) = only(&source);
+        let (text, pair, cause) = only(&source);
         assert_eq!(
-            catalog(&refusal),
+            pair,
             ("unsupported_construct", Some("declaration-form")),
             "{expected_form}"
         );
@@ -486,8 +486,8 @@ fn an_await_matches_an_event_in_a_closed_window_under_a_temporal_profile() {
     }
 
     for (within, upper) in [("[5,1]", Some(1)), ("[0,*]", None)] {
-        let (text, refusal, cause) = only(&awaiting("", within, event));
-        assert_eq!(catalog(&refusal), ("ill_typed", Some("type-mismatch")));
+        let (text, pair, cause) = only(&awaiting("", within, event));
+        assert_eq!(pair, ("ill_typed", Some("type-mismatch")));
         let ProtocolAnchorCause::AwaitWindow {
             node,
             lower,
@@ -624,14 +624,11 @@ fn a_message_names_a_channel_and_carries_its_type() {
     let receive = "receive Rx via ch of s::Tx as (rx: Plain) { true };";
     checks(&pair(send, receive));
 
-    let (text, refusal, cause) = only(&flow(
+    let (text, catalog_pair, cause) = only(&flow(
         &members,
         "sequence Main { send Tx via nowhere as (tx: Plain) { true }; }",
     ));
-    assert_eq!(
-        catalog(&refusal),
-        ("missing_declaration", Some("missing-name"))
-    );
+    assert_eq!(catalog_pair, ("missing_declaration", Some("missing-name")));
     let ProtocolAnchorCause::MissingChannel { node, name, .. } = &cause else {
         panic!("a missing channel, got {cause:?}");
     };
@@ -642,11 +639,11 @@ fn a_message_names_a_channel_and_carries_its_type() {
         ("Boolean", "Plain", "Boolean"),
         ("Plain", "Boolean", "Boolean"),
     ] {
-        let (text, refusal, cause) = only(&pair(
+        let (text, pair, cause) = only(&pair(
             &send.replacen("(tx: Plain)", &format!("(tx: {send_type})"), 1),
             &receive.replacen("(rx: Plain)", &format!("(rx: {receive_type})"), 1),
         ));
-        assert_eq!(catalog(&refusal), ("ill_typed", Some("type-mismatch")));
+        assert_eq!(pair, ("ill_typed", Some("type-mismatch")));
         let ProtocolAnchorCause::CarriesMismatch {
             channel,
             expected,
@@ -693,11 +690,8 @@ fn a_choice_owner_is_a_role_and_its_constant_guards_partition() {
             ),
         )
     };
-    let (text, refusal, cause) = only(&choice("Nobody", "true", "false"));
-    assert_eq!(
-        catalog(&refusal),
-        ("missing_declaration", Some("missing-name"))
-    );
+    let (text, pair, cause) = only(&choice("Nobody", "true", "false"));
+    assert_eq!(pair, ("missing_declaration", Some("missing-name")));
     let ProtocolAnchorCause::NodeRole { node, name, .. } = &cause else {
         panic!("a node role refusal, got {cause:?}");
     };
@@ -723,9 +717,9 @@ fn a_choice_owner_is_a_role_and_its_constant_guards_partition() {
         ),
         ("false", "not true", ArmFault::MissingArm, vec!["yes", "no"]),
     ] {
-        let (text, refusal, cause) = only(&choice("R", first, second));
+        let (text, pair, cause) = only(&choice("R", first, second));
         assert_eq!(
-            catalog(&refusal),
+            pair,
             ("undefined_expression", Some("unproved-exhaustiveness"))
         );
         let ProtocolAnchorCause::Exhaustiveness {
@@ -774,20 +768,14 @@ fn a_node_role_and_a_check_profile_resolve() {
         ("commit Done by Nobody as (done: Boolean) { true };", "Done"),
     ] {
         let source = flow("", &format!("sequence Main {{ {node_text} }}"));
-        let (text, refusal, cause) = only(&source);
-        assert_eq!(
-            catalog(&refusal),
-            ("missing_declaration", Some("missing-name"))
-        );
+        let (text, pair, cause) = only(&source);
+        assert_eq!(pair, ("missing_declaration", Some("missing-name")));
         assert!(matches!(cause, ProtocolAnchorCause::NodeRole { ref node, .. } if node == name));
         assert_eq!(located(&text, &cause), "Nobody");
     }
     let source = flow("", "sequence Main { check Fine using nothing { true }; }");
-    let (text, refusal, cause) = only(&source);
-    assert_eq!(
-        catalog(&refusal),
-        ("missing_declaration", Some("missing-name"))
-    );
+    let (text, pair, cause) = only(&source);
+    assert_eq!(pair, ("missing_declaration", Some("missing-name")));
     assert!(matches!(cause, ProtocolAnchorCause::MissingProfile { .. }));
     assert_eq!(located(&text, &cause), "nothing");
     checks(&flow("", "sequence Main { check Fine using v { true }; }"));
@@ -1283,11 +1271,8 @@ fn repeat_decisions_read_the_latest_body_output_and_classify_the_guard() {
             attempt("Work")
         ),
     );
-    let (_, refusal, cause) = only(&max_zero);
-    assert_eq!(
-        catalog(&refusal),
-        ("invalid_package", Some("invalid-value"))
-    );
+    let (_, pair, cause) = only(&max_zero);
+    assert_eq!(pair, ("invalid_package", Some("invalid-value")));
     assert!(matches!(
         cause,
         ProtocolAnchorCause::RepeatMaxConflict { .. }
@@ -1324,9 +1309,9 @@ fn guards_partition_the_visible_facts() {
         ("false", "not true", vec![ArmFault::MissingArm]),
     ] {
         let source = received(&pick("S", facts, yes, no));
-        let (text, refusal, cause) = only(&source);
+        let (text, pair, cause) = only(&source);
         assert_eq!(
-            catalog(&refusal),
+            pair,
             ("undefined_expression", Some("unproved-exhaustiveness")),
             "{yes} / {no}"
         );

@@ -138,8 +138,9 @@ pub use expression::{
     InvalidQualifiedName, OperationCharge, OperationLedger, PackageClosure, PackageTask,
     ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
     ProtocolSupply, QualifiedName, Separation, SeparationStep, StopReport, SuppliedValue,
-    TemporalUseFailure, TruncatedOperationLedger, ValueInvariantEvaluation, ValueInvariantOutcome,
-    ValueInvariantResult, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    TemporalUseFailure, TruncatedOperationLedger, ValueInvariantEvaluation,
+    ValueInvariantEvaluationFailure, ValueInvariantOutcome, ValueInvariantResult, WitnessClaim,
+    BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

@@ -94,7 +94,7 @@ pub enum SampledReplay {
 }
 
 /// Why a recorded sampled behaviour is refused before it settles (FR-193).
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum SampledReplayRefusal {
     /// A recorded random value lies outside its parameter's support.
     #[error("step {step} drew a value outside the support of random parameter {parameter}")]
@@ -691,13 +691,11 @@ mod tests {
         let mut outside = behaviour.steps.clone();
         outside[attempt].random[0] = Value::Integer(Integer::from(2_i64));
         let refusal = replay(&world, 7, &outside, &path).expect_err("2 ms is outside the support");
-        assert_eq!(
-            refusal,
-            SampledReplayRefusal::OutsideSupport {
-                step: u64::try_from(attempt).expect("small"),
-                parameter: 0,
-            }
-        );
+        assert!(matches!(
+            &refusal,
+            SampledReplayRefusal::OutsideSupport { step, parameter: 0 }
+                if *step == u64::try_from(attempt).expect("small")
+        ));
         assert_eq!(refusal.catalog_code(), Some(INVALID_VALUE));
 
         // The first seed after 7 whose behaviour at trace 12 differs, and the
@@ -723,11 +721,14 @@ mod tests {
         );
 
         let doubled = path.add(&path);
+        let Ok(SampledReplay::Disagrees(disagreement)) =
+            replay(&world, 7, &behaviour.steps, &doubled)
+        else {
+            panic!("the modified record must disagree");
+        };
         assert_eq!(
-            replay(&world, 7, &behaviour.steps, &doubled),
-            Ok(SampledReplay::Disagrees(
-                SampledDisagreement::PathProbability { recomputed: path }
-            ))
+            disagreement,
+            SampledDisagreement::PathProbability { recomputed: path }
         );
     }
 
@@ -745,12 +746,10 @@ mod tests {
             moved[1], behaviour.steps[1],
             "steps 0 and 1 reach distinct states"
         );
-        assert_eq!(
-            replay(&world, 7, &moved, &path),
-            Ok(SampledReplay::Disagrees(SampledDisagreement::Step {
-                step: 1
-            }))
-        );
+        let Ok(SampledReplay::Disagrees(disagreement)) = replay(&world, 7, &moved, &path) else {
+            panic!("the modified record must disagree");
+        };
+        assert_eq!(disagreement, SampledDisagreement::Step { step: 1 });
     }
 
     /// FSpec FR-410 "Witness replay": an untimed step's item draw checked at
@@ -780,34 +779,43 @@ mod tests {
 
         let mut moved = behaviour.steps.clone();
         moved[step].draws[0].choice = Some(choice + 1);
+        let Ok(SampledReplay::Disagrees(disagreement)) = replay(&world, 7, &moved, &path) else {
+            panic!("the modified record must disagree");
+        };
         assert_eq!(
-            replay(&world, 7, &moved, &path),
-            Ok(SampledReplay::Disagrees(SampledDisagreement::Draw {
+            disagreement,
+            SampledDisagreement::Draw {
                 step: step_index,
                 choice: Some(choice + 1),
-            }))
+            }
         );
 
         let mut other = behaviour.steps.clone();
         other[step].draws[0].value = DrawValue::Item {
             selected: selected + 1,
         };
+        let Ok(SampledReplay::Disagrees(disagreement)) = replay(&world, 7, &other, &path) else {
+            panic!("the modified record must disagree");
+        };
         assert_eq!(
-            replay(&world, 7, &other, &path),
-            Ok(SampledReplay::Disagrees(SampledDisagreement::Draw {
+            disagreement,
+            SampledDisagreement::Draw {
                 step: step_index,
                 choice: Some(choice),
-            }))
+            }
         );
 
         let mut dropped = behaviour.steps.clone();
         dropped[step].draws.clear();
+        let Ok(SampledReplay::Disagrees(disagreement)) = replay(&world, 7, &dropped, &path) else {
+            panic!("the modified record must disagree");
+        };
         assert_eq!(
-            replay(&world, 7, &dropped, &path),
-            Ok(SampledReplay::Disagrees(SampledDisagreement::Draw {
+            disagreement,
+            SampledDisagreement::Draw {
                 step: step_index,
                 choice: Some(choice),
-            }))
+            }
         );
 
         let mut added = behaviour.steps.clone();
@@ -816,12 +824,15 @@ mod tests {
             choice: Some(extra),
             value: DrawValue::Item { selected: 0 },
         });
+        let Ok(SampledReplay::Disagrees(disagreement)) = replay(&world, 7, &added, &path) else {
+            panic!("the modified record must disagree");
+        };
         assert_eq!(
-            replay(&world, 7, &added, &path),
-            Ok(SampledReplay::Disagrees(SampledDisagreement::Draw {
+            disagreement,
+            SampledDisagreement::Draw {
                 step: step_index,
                 choice: Some(extra),
-            }))
+            }
         );
     }
 }

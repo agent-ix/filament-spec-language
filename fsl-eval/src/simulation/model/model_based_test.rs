@@ -302,20 +302,6 @@ pub enum ModelBasedCounterexample {
     ValueAssignment(Vec<Value>),
 }
 
-impl PartialEq for ModelBasedCounterexample {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Trace(left), Self::Trace(right)) => left == right,
-            (Self::ValueAssignment(left), Self::ValueAssignment(right)) => {
-                super::probabilistic::same_values(left, right)
-            }
-            _ => false,
-        }
-    }
-}
-
-impl Eq for ModelBasedCounterexample {}
-
 /// The evidence produced by a model-based test run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -471,7 +457,7 @@ pub struct ModelBasedAssignedValue {
 }
 
 /// The FR-190 result record for a run over a checked clause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ModelBasedTestResult {
     /// Whether the clause is over a state model (a state clause, an
     /// operation contract or a temporal clause), the clauses whose record
@@ -3675,7 +3661,7 @@ fn has_false_invariant(
             match reading {
                 super::contracts::Verdict::False => failed = true,
                 super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)))
+                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())))
                 }
                 _ => {}
             }
@@ -3686,12 +3672,10 @@ fn has_false_invariant(
         .invariant_findings_at(state)
         .map_err(ModelBasedTestError::Expansion)?;
     for finding in &findings {
-        if let ModelFinding::InvariantUndetermined {
-            evaluation: ClauseOutcome::Incomplete(incomplete),
-            ..
-        } = finding
-        {
-            return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
+        if let ModelFinding::InvariantUndetermined { evaluation, .. } = finding {
+            if let ClauseOutcome::Incomplete(incomplete) = evaluation.as_ref() {
+                return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
+            }
         }
     }
     Ok(findings
@@ -4662,6 +4646,10 @@ fn invariant_result(
     clause: &str,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
 ) -> Result<CaseResult, ModelBasedTestError> {
+    enum InvariantReading {
+        Evaluated(super::contracts::Verdict),
+        Shared(std::sync::Arc<ClauseOutcome>),
+    }
     detail.replace(None);
     let Some((_, states)) = super::rebuild_model_trace(
         system,
@@ -4679,10 +4667,13 @@ fn invariant_result(
     let mut failed = false;
     let mut over = None;
     for state in &states {
-        let values = if system.initial_domain {
+        let values: Vec<(ObjectReference, InvariantReading)> = if system.initial_domain {
             system
                 .invariant_values(state, Some(clause))
                 .map_err(ModelBasedTestError::Expansion)?
+                .into_iter()
+                .map(|(reference, reading)| (reference, InvariantReading::Evaluated(reading)))
+                .collect()
         } else {
             system
                 .invariant_finding_alone(state, clause)
@@ -4693,31 +4684,42 @@ fn invariant_result(
                         clause: found,
                         self_object,
                         ..
-                    } if found == clause => Some((self_object, super::contracts::Verdict::False)),
+                    } if found == clause => Some((
+                        self_object,
+                        InvariantReading::Evaluated(super::contracts::Verdict::False),
+                    )),
                     ModelFinding::InvariantUndetermined {
                         clause: found,
                         self_object,
                         evaluation,
                         ..
-                    } if found == clause => Some((
-                        self_object,
-                        super::contracts::Verdict::Undecided(evaluation),
-                    )),
+                    } if found == clause => {
+                        Some((self_object, InvariantReading::Shared(evaluation)))
+                    }
                     _ => None,
                 })
                 .collect()
         };
         for (reference, reading) in values {
             match reading {
-                super::contracts::Verdict::True => {}
-                super::contracts::Verdict::False => {
+                InvariantReading::Evaluated(super::contracts::Verdict::True) => {}
+                InvariantReading::Evaluated(super::contracts::Verdict::False) => {
                     failed = true;
                     over.get_or_insert(reference);
                 }
-                super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)))
+                InvariantReading::Evaluated(super::contracts::Verdict::Undecided(
+                    ClauseOutcome::Incomplete(incomplete),
+                )) => return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone()))),
+                InvariantReading::Shared(outcome)
+                    if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_)) =>
+                {
+                    let ClauseOutcome::Incomplete(incomplete) = outcome.as_ref() else {
+                        unreachable!()
+                    };
+                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete.clone())));
                 }
-                super::contracts::Verdict::Undecided(_) => {
+                InvariantReading::Evaluated(super::contracts::Verdict::Undecided(_))
+                | InvariantReading::Shared(_) => {
                     return Err(ModelBasedTestError::InvariantUndetermined {
                         clause: clause.to_owned(),
                     })

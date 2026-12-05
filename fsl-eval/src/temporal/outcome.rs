@@ -69,6 +69,26 @@ pub enum TemporalOutcome {
     WindowLimitReached(WindowLimitReached),
 }
 
+/// A repeatable stream read. Ordinary readings are owned; a semantic
+/// incomplete terminal is borrowed from the stream's retained terminal cause.
+#[derive(Debug)]
+pub enum TemporalOutcomeView {
+    /// An ordinary reading produced by this call.
+    Owned(TemporalOutcome),
+    /// The terminal semantic cause retained by the stream.
+    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
+}
+
+impl TemporalOutcomeView {
+    /// The ADR-013 category of the represented outcome.
+    pub fn category(&self) -> Category {
+        match self {
+            Self::Owned(outcome) => outcome.category(),
+            Self::FamilyIncomplete(_) => Category::Incomplete,
+        }
+    }
+}
+
 impl TemporalOutcome {
     /// The ADR-013 O-16 category of this outcome (FR-327 "Results").
     pub fn category(&self) -> Category {

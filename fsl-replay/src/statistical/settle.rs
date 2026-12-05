@@ -80,6 +80,7 @@ impl StatisticalRecord {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
@@ -286,12 +287,12 @@ pub fn settle_statistical_refusal(
     };
     Ok(match refusal {
         StatisticalRefusal::NativeConstruction(stop) => {
-            return Err(UnsettledRefusal::NativeConstruction(*stop))
+            return Err(UnsettledRefusal::NativeConstruction(stop))
         }
         StatisticalRefusal::NotStatistical { method, form } => {
             return Err(UnsettledRefusal::NotStatistical(NotStatisticalRequest {
-                method: *method,
-                form: *form,
+                method,
+                form,
             }))
         }
         StatisticalRefusal::RequiresBound(_) => return Err(UnsettledRefusal::RequiresBound),
@@ -308,7 +309,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::FractionForEvent => {
             request(StatisticalRequestRefusal::FractionForEvent)
         }
-        StatisticalRefusal::OnEach(read) => settle_on_each(read)?,
+        StatisticalRefusal::OnEach(read) => settle_on_each(&read)?,
         StatisticalRefusal::EveryScheduler => request(StatisticalRequestRefusal::EveryScheduler),
         StatisticalRefusal::ExactOnlyForm => request(StatisticalRequestRefusal::ExactOnlyForm),
         StatisticalRefusal::MissingConfidence => {
@@ -357,7 +358,7 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
             Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
         ) => cancelled(*cause),
         OnEachRead::Document(Document::Graph(Graph::NativeConstruction(stop))) => {
-            return Err(UnsettledRefusal::NativeConstruction(*stop))
+            return Err(UnsettledRefusal::NativeConstruction(stop))
         }
         OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
             return Err(UnsettledRefusal::RequiresBound)
@@ -390,7 +391,7 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
     Ok(match outcome {
         ClauseOutcome::Allocation { requested, .. } => {
             return Err(UnsettledRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(*requested),
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
             ))
         }
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
@@ -398,7 +399,7 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
             _ => StatisticalRecord::failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
-            StatisticalRecord::failed(*code)
+            StatisticalRecord::failed(code)
         }
         ClauseOutcome::Incomplete(incomplete) => {
             StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {

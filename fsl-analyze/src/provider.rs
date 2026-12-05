@@ -52,6 +52,8 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
+    /// One request-scoped output owner shared by repeated document projections.
+    output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
 }
 
 impl ProviderResults {
@@ -62,7 +64,13 @@ impl ProviderResults {
     ///
     /// As [`crate::analyze::analyze_document`].
     pub fn document(&self) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
-        crate::analyze::analyze_document(&self.records, &self.counterexamples).map(|document| {
+        let mut output_admission = self.output_admission.borrow_mut();
+        crate::analyze::analyze_document(
+            &self.records,
+            &self.counterexamples,
+            &mut output_admission,
+        )
+        .map(|document| {
             document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
         })
     }
@@ -106,6 +114,14 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
+                output_admission: std::cell::RefCell::new(
+                    fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: limits.accounting.work_units,
+                            output_bytes: limits.emit.output_bytes,
+                        },
+                    ),
+                ),
             }
         }
         Err(failure) => {
@@ -166,6 +182,14 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
+                output_admission: std::cell::RefCell::new(
+                    fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: limits.accounting.work_units,
+                            output_bytes: limits.emit.output_bytes,
+                        },
+                    ),
+                ),
             }
         }
     }
@@ -2049,6 +2073,10 @@ fn settle_plugin_terminal(
         ),
         fsl_replay::TerminalValue::Incomplete(cause) => (
             TerminalRecord::incomplete(index, backend, cause),
+            diagnostic,
+        ),
+        fsl_replay::TerminalValue::IncompleteShared(cause) => (
+            TerminalRecord::incomplete_shared(index, backend, cause),
             diagnostic,
         ),
         _ => {

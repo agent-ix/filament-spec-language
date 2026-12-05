@@ -15,6 +15,10 @@ use filament_exact::{FieldValue, Incomplete, Meter, ObjectReference, Outcome, Pr
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::value_path::InvocationIdentity;
+use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::runtime_value_path::{
+    runtime_value_path_cmp_with_funding, RuntimeValuePathCompareFailure,
+};
 use fsl_package::{BarePackage, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -92,6 +96,21 @@ pub struct ValueInvariantEvaluation {
     pub results: Vec<ValueInvariantResult>,
     /// The combined outcome.
     pub outcome: ValueInvariantOutcome,
+}
+
+/// Why ordered invariant evaluation could not complete under its caller's owners.
+#[derive(Debug)]
+pub enum ValueInvariantEvaluationFailure {
+    /// Admission or evaluation failed with its original typed cause.
+    Call(CallFailure),
+    /// Ordering the original typed paths could not complete under the output owner.
+    PathComparison(RuntimeValuePathCompareFailure),
+}
+
+impl From<CallFailure> for ValueInvariantEvaluationFailure {
+    fn from(failure: CallFailure) -> Self {
+        Self::Call(failure)
+    }
 }
 
 /// One value to check, with the environment its invariants read.
@@ -437,43 +456,52 @@ impl ValueInvariant for fsl_package::BareTypeInvariant {
 
 /// FR-366: evaluate every checked type invariant of `package` over every
 /// value `observations` reach, under the one `meter`.
+#[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 pub(super) fn evaluate(
     package: &CheckedPackage,
     observations: &AdmittedObservations,
     meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
+    owner: &mut OutputAdmission,
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     evaluate_checked(
         package,
         collect(package.graph().evaluator_scope().types(), observations)?,
         meter,
+        owner,
     )
 }
 
 /// FR-652: evaluate the values of an admitted current snapshot using the same
 /// FR-366 ordering and meter as `evaluate`.
+#[implements("FSpec-FR-331-AC-87")]
 pub(crate) fn evaluate_current(
     package: &CheckedPackage,
     current: &Observation,
     meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
+    owner: &mut OutputAdmission,
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     evaluate_checked(
         package,
         collect_current(package.graph().evaluator_scope().types(), current)?,
         meter,
+        owner,
     )
 }
 
 /// FR-652: evaluate a no-clause current-snapshot selection, optionally
 /// including the invocation admitted alongside it.
+#[implements("FSpec-FR-331-AC-87")]
 pub(crate) fn evaluate_selection(
     package: &CheckedPackage,
     observations: &ValueInvariantObservations,
     meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
+    owner: &mut OutputAdmission,
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     evaluate_checked(
         package,
         collect_selection(package.graph().evaluator_scope().types(), observations)?,
         meter,
+        owner,
     )
 }
 
@@ -482,52 +510,65 @@ pub(crate) fn evaluate_selection(
 /// checked-source form walks them. `invariants` were read under the caller's
 /// original native ledger and cancellation.
 #[implements("FR-366-AC-4", "FR-940-AC-65")]
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn evaluate_selection_over_package(
     package: &BarePackage<'_>,
     world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     observations: &ValueInvariantObservations,
     meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
-    over_package(package, world, invariants, meter, |types| {
+    owner: &mut OutputAdmission,
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
+    over_package(package, world, invariants, meter, owner, |types| {
         collect_selection(types, observations)
     })
 }
 
+#[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn over_package<'o>(
     package: &BarePackage<'_>,
     world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     meter: &mut Meter,
+    owner: &mut OutputAdmission,
     collect: impl FnOnce(&TypeEnvironment) -> Result<Vec<Pending<'o>>, CallFailure>,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     let values = collect(world.types())?;
-    evaluate_values(invariants, values, meter, |invariant, task, meter| {
-        let bindings = if invariant.reads_self() {
-            vec![task.value.clone()]
-        } else {
-            Vec::new()
-        };
-        let empty = ObjectEnvironment::default();
-        Machine::from_bare_package(world, task.environment.unwrap_or(&empty), meter).run(
-            ReaderNode::root(invariant.projection()),
-            invariant.projection().frame_slots(),
-            bindings,
-        )
-    })
+    evaluate_values(
+        invariants,
+        values,
+        meter,
+        owner,
+        |invariant, task, meter| {
+            let bindings = if invariant.reads_self() {
+                vec![task.value.clone()]
+            } else {
+                Vec::new()
+            };
+            let empty = ObjectEnvironment::default();
+            Machine::from_bare_package(world, task.environment.unwrap_or(&empty), meter).run(
+                ReaderNode::root(invariant.projection()),
+                invariant.projection().frame_slots(),
+                bindings,
+            )
+        },
+    )
 }
 
+#[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn evaluate_checked(
     package: &CheckedPackage,
     values: Vec<Pending<'_>>,
     meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
+    owner: &mut OutputAdmission,
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     let graph = package.graph();
     let no_reads = std::collections::BTreeMap::new();
     evaluate_values(
         graph.evaluator_type_invariants(),
         values,
         meter,
+        owner,
         |invariant, task, meter| {
             let empty = ObjectEnvironment::default();
             Machine::with_pre(
@@ -551,12 +592,15 @@ fn evaluate_checked(
 /// The one walker: pair every value with each invariant that applies to its
 /// type, order the pairs by path and clause key, and run each body through
 /// `run` under the one `meter`, stopping at the first denied charge.
+/// The caller's shared output owner funds path comparisons and row movement.
+#[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn evaluate_values<I: ValueInvariant>(
     invariants: &[I],
     values: Vec<Pending<'_>>,
     meter: &mut Meter,
+    owner: &mut OutputAdmission,
     mut run: impl FnMut(&I, &Pending<'_>, &mut Meter) -> Result<Evaluation, InternalFault>,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
+) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     let mut tasks: Vec<(&I, Pending<'_>)> = Vec::new();
     for value in values {
         for invariant in invariants
@@ -574,9 +618,35 @@ fn evaluate_values<I: ValueInvariant>(
             ));
         }
     }
-    tasks.sort_by(|(left_clause, left), (right_clause, right)| {
-        (&left.path, left_clause.clause()).cmp(&(&right.path, right_clause.clause()))
-    });
+    for index in 1..tasks.len() {
+        let mut position = index;
+        while position > 0 {
+            let (left_clause, left) = &tasks[position - 1];
+            let (right_clause, right) = &tasks[position];
+            let order = runtime_value_path_cmp_with_funding(&left.path, &right.path, owner)
+                .map_err(ValueInvariantEvaluationFailure::PathComparison)?;
+            let order = if order.is_eq() {
+                owner.admit_work(1).map_err(|failure| {
+                    ValueInvariantEvaluationFailure::PathComparison(
+                        RuntimeValuePathCompareFailure::Admission(failure),
+                    )
+                })?;
+                left_clause.clause().cmp(right_clause.clause())
+            } else {
+                order
+            };
+            if order.is_le() {
+                break;
+            }
+            owner.admit_work(1).map_err(|failure| {
+                ValueInvariantEvaluationFailure::PathComparison(
+                    RuntimeValuePathCompareFailure::Admission(failure),
+                )
+            })?;
+            tasks.swap(position - 1, position);
+            position -= 1;
+        }
+    }
     let mut results = Vec::with_capacity(tasks.len());
     let mut violated = false;
     for (invariant, task) in tasks {
@@ -595,7 +665,8 @@ fn evaluate_values<I: ValueInvariant>(
                 return Err(crate::fault::call_failure(
                     "S6a",
                     "linked-type-invariant-completed-no-boolean",
-                ))
+                )
+                .into())
             }
         }
         results.push(ValueInvariantResult {
@@ -612,4 +683,171 @@ fn evaluate_values<I: ValueInvariant>(
             ValueInvariantOutcome::True
         },
     })
+}
+
+#[cfg(test)]
+mod funded_order_tests {
+    use super::*;
+    use filament_exact::{Integer, NodeKey, PathSegment};
+    use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    struct Invariant(DeclarationKey);
+
+    impl ValueInvariant for Invariant {
+        fn clause(&self) -> &DeclarationKey {
+            &self.0
+        }
+
+        fn applies_to(&self, _slot: &TypeSlot) -> bool {
+            true
+        }
+    }
+
+    fn invariant() -> Invariant {
+        Invariant(DeclarationKey {
+            package: "fixture".to_owned(),
+            node: "Invariant".to_owned(),
+        })
+    }
+
+    fn pending(key: Value) -> Pending<'static> {
+        Pending {
+            path: RuntimeValuePath {
+                observation: ObservationIdentity {
+                    authority: "fixture".to_owned(),
+                    identity: "run".to_owned(),
+                },
+                subject: ValuePathSubject::Invocation {
+                    invocation: InvocationIdentity::Observation(ObservationIdentity {
+                        authority: "fixture".to_owned(),
+                        identity: "call".to_owned(),
+                    }),
+                    binding: InvocationBinding::Result,
+                },
+                steps: vec![ValuePathStep::MapKey(key)],
+            },
+            value: Value::Boolean(true),
+            slot: TypeSlot::Composite(
+                NodeKey::new(
+                    "fixture",
+                    vec![PathSegment::Text("Invariant".to_owned())],
+                    0,
+                )
+                .expect("fixture node identity"),
+            ),
+            environment: None,
+        }
+    }
+
+    fn evaluation_meter() -> Meter {
+        Meter::new(filament_exact::ScalarLimits {
+            integer_bits: 10_000,
+            decimal_digits: 10_000,
+            scale_expansion: 10_000,
+            text_input_bytes: 10_000,
+            text_scalars: 10_000,
+            normalized_scalars: 10_000,
+            unit_edges: 10_000,
+            value_occurrences: 10_000,
+            work_units: 10_000,
+            result_units: 10_000,
+        })
+    }
+
+    fn completed() -> Evaluation {
+        Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn typed_map_key_paths_are_ordered_before_evaluating_invariants() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000,
+            output_bytes: 10_000,
+        });
+        let mut meter = evaluation_meter();
+        let result = evaluate_values(
+            &[invariant()],
+            [3_i64, 1, 2]
+                .into_iter()
+                .map(|key| pending(Value::Integer(Integer::from(key))))
+                .collect(),
+            &mut meter,
+            &mut owner,
+            |_, _, _| Ok(completed()),
+        )
+        .expect("the caller funds exact typed path order");
+        assert_eq!(result.results.len(), 3);
+        for (row, expected) in result.results.iter().zip([1_i64, 2, 3]) {
+            assert!(matches!(
+                row.path.steps.first(),
+                Some(ValuePathStep::MapKey(Value::Integer(key)))
+                    if key == &Integer::from(expected)
+            ));
+        }
+        assert!(owner.work_units() > 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn denied_path_ordering_keeps_the_original_owner_failure() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 10_000,
+        });
+        let result = evaluate_values(
+            &[invariant()],
+            vec![
+                pending(Value::Boolean(true)),
+                pending(Value::Boolean(false)),
+            ],
+            &mut evaluation_meter(),
+            &mut owner,
+            |_, _, _| panic!("no invariant runs after ordering stops"),
+        );
+        assert!(matches!(
+            result,
+            Err(ValueInvariantEvaluationFailure::PathComparison(
+                RuntimeValuePathCompareFailure::Admission(OutputAdmissionFailure::Work {
+                    limit: 0,
+                    consumed: 0,
+                    ..
+                })
+            ))
+        ));
+        assert_eq!(owner.work_units(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn incomparable_map_keys_stop_ordering_instead_of_becoming_equal() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000,
+            output_bytes: 10_000,
+        });
+        let result = evaluate_values(
+            &[invariant()],
+            vec![
+                pending(Value::Boolean(true)),
+                pending(Value::Integer(Integer::one())),
+            ],
+            &mut evaluation_meter(),
+            &mut owner,
+            |_, _, _| panic!("no invariant runs after an incomparable key"),
+        );
+        assert!(matches!(
+            result,
+            Err(ValueInvariantEvaluationFailure::PathComparison(
+                RuntimeValuePathCompareFailure::IncomparableMapKey
+            ))
+        ));
+    }
 }

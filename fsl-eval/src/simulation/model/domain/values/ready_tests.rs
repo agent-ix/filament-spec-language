@@ -193,11 +193,33 @@ fn native_support_parent_denial_follows_ready_child_without_future_slot_fees() {
                 None,
                 false,
             );
-            let Domain::Listed(values) = full.expect("native N/N+1 grants") else {
+            let Domain::Listed(ref values) = full.expect("native N/N+1 grants") else {
                 panic!("support domain");
             };
-            assert_eq!(values[0], input.items[0].value);
-            assert_eq!(values[1], input.items[1].value);
+            assert_eq!(values.len(), 2);
+            for (actual, expected) in values.iter().zip(&input.items) {
+                assert!(matches!(
+                    (actual, &expected.value),
+                    (Value::Integer(_), Value::Integer(_))
+                ));
+                {
+                    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: 1_000_000,
+                            output_bytes: 1_000_000,
+                        },
+                    );
+                    assert_eq!(
+                        filament_exact::compare_keys_with_funding(
+                            actual,
+                            &expected.value,
+                            &mut |request| owner.admit_value_funding(request)
+                        )
+                        .expect("the finite fixture comparison admits"),
+                        Some(std::cmp::Ordering::Equal)
+                    );
+                }
+            }
             assert_eq!(actual, cost);
             assert!(first.is_none() && stopped.is_none());
         }

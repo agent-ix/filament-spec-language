@@ -716,7 +716,7 @@ impl<S> ZoneObligation for ItemObligation<S> {}
 impl ZoneObligation for OccurrenceKey {}
 
 /// What [`check_zone_certificate`] returns.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ZoneCertificateVerdict {
     /// Every check passed: the item settles `Proved{ZoneCertified,
     /// Certified}` (FR-235).
