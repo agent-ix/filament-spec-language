@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-237-AC-15 and FR-217-AC-11: replay of a counterexample document over
+//! the checked item's own native subject.
+//!
+//! The document is not trusted for what it cannot say. A model undefined
+//! evaluation's locus, the instance an `over_binding` names and every
+//! protocol transition identity are not decodable from the wire, so each is
+//! found on the native subject instead: the trace is re-established step by
+//! step against the subject's own successors, written back with the writers
+//! FR-286 uses, and refused at the first member that differs from the
+//! supplied document. The settlement is then the typed executors', over the
+//! trace the native subject established.
+
+use super::*;
+use crate::limits::CallerLimits;
+use crate::model_check::counterexample::ModelStep;
+use crate::{ModelCounterexampleWire, ProtocolCounterexampleWire, ProtocolWire};
+use filament_exact::ObjectReference;
+use serde_json::Value as Json;
+
+/// The checked item a gate replays over: its own checked package, the model
+/// packages and snapshots the package was checked against, and the limits
+/// the run read. Nothing is recompiled.
+#[derive(Clone, Copy)]
+pub struct CheckedItemSource<'a> {
+    /// The checked source package.
+    pub package: &'a CheckedPackage,
+    /// The domain package bytes by the identity each declares.
+    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    /// The snapshot provision the subject's initial states are documents of.
+    pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
+    /// The resolved limits the run and the replay both read.
+    pub limits: &'a CallerLimits,
+}
+
+impl<'a> CheckedItemSource<'a> {
+    fn simulation(&self, subject: &ModelTraceSubject) -> ModelSimulationRequest<'a> {
+        ModelSimulationRequest {
+            input: fsl_eval::simulation::model::ModelCheckInput::source(self.package),
+            packages: self.packages,
+            normalization: self.limits.spine.model,
+            snapshots: self.snapshots,
+            initial: subject.initial.clone(),
+            universes: subject.universes.clone(),
+            observation: self.limits.observation,
+            expansion: subject.expansion,
+            meter: self.limits.accounting.0,
+            emit: self.limits.spine.package.emit(),
+        }
+    }
+
+    fn result(&self, settlement: ModelTraceSettlement) -> ModelTraceReplayResult {
+        ModelTraceReplayResult {
+            settlement,
+            hints: Vec::new(),
+            terminals: self.package.graph().terminal_keys(),
+        }
+    }
+}
+
+fn native(pointer: impl Into<String>) -> ReplayRefusal {
+    refused(ModelTraceRefusal::NativeWire {
+        pointer: pointer.into(),
+    })
+}
+
+/// A post-state mismatch from typed replay is an invalid supplied wire value
+/// at the member whose key failed to select a native successor.
+#[implements("FR-237-AC-15")]
+fn native_wire_refusal(refusal: ReplayRefusal) -> ReplayRefusal {
+    match refusal {
+        ReplayRefusal::ModelTrace(refusal) => match *refusal {
+            ModelTraceRefusal::PostState { step, .. } => {
+                native(format!("/prefix/{step}/post_state"))
+            }
+            other => ReplayRefusal::ModelTrace(Box::new(other)),
+        },
+        other => other,
+    }
+}
+
+/// The JSON pointer of the first member at which `supplied` and `written`
+/// differ.
+fn first_difference(supplied: &Json, written: &Json) -> String {
+    fn escape(name: &str) -> String {
+        name.replace('~', "~0").replace('/', "~1")
+    }
+    fn walk(supplied: &Json, written: &Json, at: &mut String) -> bool {
+        match (supplied, written) {
+            (Json::Object(left), Json::Object(right)) => {
+                let mut names: Vec<&String> = left.keys().chain(right.keys()).collect();
+                names.sort();
+                names.dedup();
+                for name in names {
+                    let length = at.len();
+                    at.push('/');
+                    at.push_str(&escape(name));
+                    match (left.get(name), right.get(name)) {
+                        (Some(left), Some(right)) => {
+                            if walk(left, right, at) {
+                                return true;
+                            }
+                        }
+                        _ => return true,
+                    }
+                    at.truncate(length);
+                }
+                false
+            }
+            (Json::Array(left), Json::Array(right)) => {
+                for (index, (left, right)) in left.iter().zip(right).enumerate() {
+                    let length = at.len();
+                    at.push_str(&format!("/{index}"));
+                    if walk(left, right, at) {
+                        return true;
+                    }
+                    at.truncate(length);
+                }
+                if left.len() != right.len() {
+                    at.push_str(&format!("/{}", left.len().min(right.len())));
+                    return true;
+                }
+                false
+            }
+            _ => supplied != written,
+        }
+    }
+    let mut at = String::new();
+    walk(supplied, written, &mut at);
+    if at.is_empty() {
+        "/".to_owned()
+    } else {
+        at
+    }
+}
+
+/// FR-237-AC-15: replay a model-arm counterexample document over the checked
+/// item's native model subject, as [`replay_model_trace`] replays the typed
+/// payload.
+///
+/// `item` is the item's occurrence key: the claim of an authored clause, or
+/// the generated anchor of a derived item. An `undefined-evaluation` locus is
+/// found by the subject's own search of the replayed positions; an
+/// `over_binding` is the claim instance whose typed reference the document
+/// names. A document the subject does not write back as supplied refuses
+/// [`ModelTraceRefusal::NativeWire`] at the first member that differs.
+///
+/// An undefined evaluation over a timed subject, and over a state constraint,
+/// is not found here and refuses at `/kind`.
+///
+/// # Errors
+///
+/// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample.
+#[implements("FR-237-AC-15")]
+pub fn replay_model_wire(
+    source: &CheckedItemSource<'_>,
+    subject: &ModelTraceSubject,
+    wire: &ModelCounterexampleWire,
+    item: &OccurrenceKey,
+    letters: &dyn ModelLetters,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let package = source.package;
+    let meter = source.limits.accounting.0;
+    refuse_model_alphabet_for_a_task_item(names_task_product_item(package, item))?;
+    let mut payload = wire.counterexample().clone();
+    let undefined = wire.undefined_claim().is_some();
+    // A kind the wire does not type names its item by the claim it is over.
+    let mut shell = payload.clone();
+    if undefined {
+        let authored = package
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .any(|candidate| candidate.identity() == *item.node());
+        if !authored {
+            shell.kind = CounterexampleKind::Deadlock;
+        }
+    }
+    let clause = resolve_item(
+        item.node(),
+        item,
+        &shell,
+        package,
+        DerivedAnchors::Model,
+        |clause| admit_replay_fairness(&payload.fairness, clause.fairness()),
+    )?;
+    let simulation = source.simulation(subject);
+    let system = if resolved_deadlock(&shell, clause.is_none()) {
+        ModelSystem::new_over_read_identities(simulation)
+    } else {
+        ModelSystem::new(simulation)
+    }
+    .map_err(ReplayRefusal::Admission)?;
+    let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+    let formula = || {
+        evaluator_clause.as_ref().map(|clause| FormulaReplay {
+            clause,
+            letters,
+            meter,
+        })
+    };
+    let mut over = None;
+    if let Some(written) = wire.over_binding() {
+        let (Some(clause), true) = (clause, payload.over_binding.is_none()) else {
+            return Err(native("/over_binding"));
+        };
+        let over_type = &clause.over().1;
+        let ValueType::Reference(effective) = over_type else {
+            return Err(native("/over_binding"));
+        };
+        let instances = claim_instances_for_replay(&system, over_type)?;
+        let found = instances.as_slice().iter().find_map(|instance| {
+            let reference = system.written_reference(effective.clone(), instance).ok()?;
+            let typed = crate::outcome::binding_wire(Some(&reference)).ok()?;
+            (typed == *written).then(|| (instance.clone(), reference))
+        });
+        let (instance, reference) = found.ok_or_else(|| native("/over_binding"))?;
+        payload.over_binding = Some(instance);
+        over = Some(reference);
+    }
+    if undefined {
+        if subject.timed.is_some() {
+            return Err(native("/kind"));
+        }
+        check_closure_stutters(&payload, subject.stutter_closure)?;
+        let formula = formula();
+        if let Some(formula) = &formula {
+            admitted_over(&system, formula.clause, payload.over_binding.as_ref())?;
+        }
+        let Some((positions, _)) =
+            replay_prefix(&system, &payload, &MODEL_STEPS).map_err(native_wire_refusal)?
+        else {
+            return Ok(source.result(no_value()));
+        };
+        if let Some(closure) = payload.closure_loop() {
+            close_closure_loop(&system, &positions, closure)?;
+        } else if let Some(lasso) = payload.lasso.as_ref() {
+            close_loop(&system, &positions, lasso.clone())?;
+        }
+        let reads = match &formula {
+            Some(formula) => match undefined_letter(&system, &payload, &positions, formula)? {
+                LetterRead::NoValue => return Ok(source.result(no_value())),
+                LetterRead::Read(first) => ItemReads::Authored(first),
+            },
+            None => ItemReads::Deadlock,
+        };
+        match first_undefined(&system, &system, &positions, &reads, None)? {
+            FirstUndefined::Found(found) => {
+                payload.kind = CounterexampleKind::UndefinedEvaluation(found);
+            }
+            FirstUndefined::Settled(settlement) => return Ok(source.result(settlement)),
+            FirstUndefined::None => {
+                return Ok(source.result(disagrees(Category::Success)));
+            }
+        }
+    }
+    let written =
+        crate::temporal_wire(&payload, over.as_ref(), Some(item)).map_err(|_| native("/"))?;
+    if &written != wire.document() {
+        return Err(native(first_difference(wire.document(), &written)));
+    }
+    let (settlement, hints) = match &subject.timed {
+        Some(reading) => timed::settle(
+            &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+            &payload,
+            formula(),
+            &reading.exploration,
+        )
+        .map_err(native_wire_refusal)?,
+        None => settle(&system, &payload, formula(), subject.stutter_closure)
+            .map_err(native_wire_refusal)?,
+    };
+    Ok(ModelTraceReplayResult {
+        settlement,
+        hints,
+        terminals: package.graph().terminal_keys(),
+    })
+}
+
+/// What one protocol wire replay holds beside its system.
+struct WireRun<'r> {
+    wire: &'r ProtocolCounterexampleWire,
+    subject: &'r ProtocolTraceSubject,
+    clause: Option<&'r CheckedTemporalClause>,
+    letters: &'r dyn ModelLetters,
+    meter: ScalarLimits,
+    item: &'r OccurrenceKey,
+    over: ObjectReference,
+}
+
+impl WireRun<'_> {
+    fn settle<M: MemoryModel>(
+        &self,
+        system: &ProtocolSystem<'_, M>,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+        let payload = self.establish(system)?;
+        ProtocolReplay {
+            payload: &payload,
+            clause: self.clause,
+            letters: self.letters,
+            meter: self.meter,
+        }
+        .settle(system)
+    }
+
+    /// The typed counterexample the document names, found step by step among
+    /// the system's own successors, and written back as the document.
+    fn establish<M: MemoryModel>(
+        &self,
+        system: &ProtocolSystem<'_, M>,
+    ) -> Result<TemporalCounterexample<ProtocolTransition>, ReplayRefusal> {
+        use crate::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
+        let wire = self.wire;
+        let initial = system
+            .try_initial()
+            .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
+        let count = initial.len();
+        let mut current = initial.into_iter().nth(wire.initial_state).ok_or_else(|| {
+            refused(ModelTraceRefusal::InitialState {
+                index: wire.initial_state,
+                count,
+            })
+        })?;
+        let mut prefix: Vec<ModelStep<ProtocolTransition>> = Vec::with_capacity(wire.steps.len());
+        for step in &wire.steps {
+            let expansion = match expand(system, &current)? {
+                Ok(expansion) => expansion,
+                Err(_) => return Err(native(&step.pointer)),
+            };
+            let mut named = false;
+            let mut matched = None;
+            for (transition, next) in expansion.successors {
+                if protocol_transition_wire(&transition).as_ref() != Some(&step.transition) {
+                    continue;
+                }
+                let record = transition.send_record().map(protocol_send_record_wire);
+                if record.flatten() != step.send_record {
+                    continue;
+                }
+                named = true;
+                let key = state_key_of(system, &next)?;
+                if key == step.post_state {
+                    matched = Some((transition, next, key));
+                    break;
+                }
+            }
+            let Some((transition, next, key)) = matched else {
+                return Err(native(format!(
+                    "{}/{}",
+                    step.pointer,
+                    if named { "post_state" } else { "transition" }
+                )));
+            };
+            prefix.push(ModelStep {
+                transition,
+                post_state: key,
+                delay: None,
+            });
+            current = next;
+        }
+        let kind = match wire.kind {
+            crate::outcome::ProtocolWireKind::Formula => CounterexampleKind::Formula,
+            crate::outcome::ProtocolWireKind::Deadlock => CounterexampleKind::Deadlock,
+        };
+        let fairness = match self.clause {
+            Some(clause) => system
+                .fairness_set_with_targets(clause.fairness(), clause.protocol_fairness())
+                .map_err(|error| match error {
+                    ProtocolFairnessError::UnknownOperation { name } => {
+                        refused(ModelTraceRefusal::UnknownFairnessOperation { name })
+                    }
+                    ProtocolFairnessError::UnknownProtocolTarget { .. } => {
+                        fault("s3-protocol-fairness-target-remains-resolved")
+                    }
+                    ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
+                })?,
+            None => Vec::new(),
+        };
+        let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
+            let steps = prefix
+                .iter()
+                .map(|step| &step.transition)
+                .collect::<Vec<_>>();
+            system
+                .blocked(&current, &steps)
+                .map_err(|_| native("/blocked"))?
+        } else {
+            Vec::new()
+        };
+        let lasso = wire.looped.then(|| crate::Lasso {
+            entry: if wire.terminal_stutter {
+                prefix.len()
+            } else {
+                wire.stem
+            },
+            terminal_stutter: wire.terminal_stutter,
+            terminal_stutter_delay: None,
+        });
+        let payload = TemporalCounterexample::<ProtocolTransition> {
+            initial_state: wire.initial_state,
+            prefix,
+            over_binding: wire.bound.then(|| self.subject.over.clone()),
+            fairness,
+            kind,
+            lasso,
+            blocked,
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let subject = ProtocolWire {
+            protocol: self.subject.protocol.clone(),
+            over: self.over.clone(),
+            roles: self
+                .subject
+                .roles
+                .iter()
+                .map(|binding| (binding.role.clone(), binding.model.clone()))
+                .collect(),
+            capacities: self
+                .subject
+                .capacities
+                .iter()
+                .map(|binding| (binding.name.clone(), binding.value))
+                .collect(),
+            max_live_instances: wire.subject().max_live_instances,
+        };
+        let written = crate::protocol_temporal_wire(&payload, &subject, Some(self.item))
+            .map_err(|_| native("/"))?;
+        if &written != wire.document() {
+            return Err(native(first_difference(wire.document(), &written)));
+        }
+        Ok(payload)
+    }
+}
+
+/// FR-217-AC-11: replay a protocol counterexample document over the checked
+/// item's native protocol subject, as [`replay_protocol_trace`] replays the
+/// typed payload.
+///
+/// A protocol transition identity is not decodable from the wire, so each step
+/// is found among the subject's own successors by its written transition,
+/// send record and post-state key. The fairness set, blocked threads and
+/// `over` reference are the subject's own. The re-established trace is
+/// written back with [`protocol_temporal_wire`](crate::protocol_temporal_wire)
+/// under the caller's subject, and any member that differs from the supplied
+/// document, the document's subject included, refuses
+/// [`ModelTraceRefusal::NativeWire`] at its pointer.
+///
+/// # Errors
+///
+/// [`ReplayRefusal`] as [`replay_protocol_trace`] refuses a counterexample.
+#[implements("FR-217-AC-11")]
+pub fn replay_protocol_wire(
+    source: &CheckedItemSource<'_>,
+    subject: &ProtocolTraceSubject,
+    wire: &ProtocolCounterexampleWire,
+    item: &OccurrenceKey,
+    letters: &dyn ModelLetters,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let package = source.package;
+    let meter = source.limits.accounting.0;
+    if wire
+        .subject()
+        .max_live_instances
+        .is_some_and(|bound| bound != live_instance_bound(subject.max_live_instances))
+    {
+        return Err(native("/max_live_instances"));
+    }
+    let shell = TemporalCounterexample::<ProtocolTransition> {
+        initial_state: wire.initial_state,
+        prefix: Vec::new(),
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: match wire.kind {
+            crate::outcome::ProtocolWireKind::Formula => CounterexampleKind::Formula,
+            crate::outcome::ProtocolWireKind::Deadlock => CounterexampleKind::Deadlock,
+        },
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let clause = resolve_item(
+        item.node(),
+        item,
+        &shell,
+        package,
+        DerivedAnchors::Protocol(&subject.protocol),
+        |_| Ok(()),
+    )?;
+    let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+    let simulation = source.simulation(&subject.model);
+    let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    admit_protocol_capacities(&model, &simulation, subject)?;
+    let over = fsl_eval::simulation::protocol::over_reference(
+        simulation.clone(),
+        &subject.protocol,
+        &subject.over,
+    )
+    .ok_or_else(|| native("/subject/over"))?;
+    let protocol_subject = ProtocolSubject {
+        model: ModelSubject {
+            simulation,
+            proof_bounds: Vec::new(),
+        },
+        protocol: subject.protocol.clone(),
+        over: subject.over.clone(),
+        roles: subject.roles.clone(),
+        capacities: subject.capacities.clone(),
+        memory: subject.memory.clone(),
+    };
+    let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
+    let run = WireRun {
+        wire,
+        subject,
+        clause: evaluator_clause.as_ref(),
+        letters,
+        meter,
+        item,
+        over,
+    };
+    let live_instances = live_instance_bound(subject.max_live_instances);
+    let settlement = match SubjectMemory::of(
+        &subject.memory,
+        subject.max_store_buffer,
+        subject.max_messages,
+    ) {
+        SubjectMemory::Sc => run.settle(
+            &ProtocolSystem::new_with_loop_proof(model, &protocol_subject, Sc, None)
+                .map_err(built)?
+                .with_max_live_instances(live_instances),
+        )?,
+        SubjectMemory::Tso(tso) => run.settle(
+            &ProtocolSystem::new_with_loop_proof(model, &protocol_subject, tso, None)
+                .map_err(built)?
+                .with_max_live_instances(live_instances),
+        )?,
+        SubjectMemory::Ra(ra) => run.settle(
+            &ProtocolSystem::new_with_loop_proof(model, &protocol_subject, ra, None)
+                .map_err(built)?
+                .with_max_live_instances(live_instances),
+        )?,
+    };
+    Ok(source.result(settlement))
+}

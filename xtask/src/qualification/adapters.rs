@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod decided_contracts;
 mod export;
 mod library_subjects;
 mod native_analyze;
@@ -128,7 +129,7 @@ fn guard_witness_alternatives(corpus: &mut Value) -> usize {
     guarded
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct Failure {
     code: &'static str,
     cause: Option<&'static str>,
@@ -170,6 +171,7 @@ impl Failure {
     }
 }
 
+#[derive(Debug)]
 pub(super) enum Partition {
     Result,
     Unsupported,
@@ -177,6 +179,7 @@ pub(super) enum Partition {
     ToolFailure,
 }
 
+#[derive(Debug)]
 pub(super) struct Execution {
     pub(super) actual: Deep,
     pub(super) bytes: Option<Vec<u8>>,

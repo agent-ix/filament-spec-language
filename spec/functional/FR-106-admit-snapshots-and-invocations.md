@@ -505,18 +505,21 @@ FSpec FR-829, using FR-230's canonical `place/v2` identity.
 > `invalid-value` (AC-80). An incomplete population tolerates an unlisted
 > owner, with the scope, template and selector checks still applied. Running
 > Source tests prove these refusals and the field and nested `maybe` and
-> `refs` locus for removed-place and scope-disagreement identities; AC-72,
-> AC-73 and AC-76 stay unmet as two-route criteria until Bare passes. The
+> `refs` locus for removed-place and scope-disagreement identities. AC-72
+> holds on the Source, Bare call-snapshot and Bare model-check routes for
+> model-owned populations; the AC-73 and AC-76 loci above are proven on the
+> Source route, and Bare is proven only for the declared-identity and
+> undeclared-target refusals of `raw_clock_data_admits_declared_and_refuses_undeclared_identities`. The
 > typed Rust `StateModel::observation` and `protocol_observation` interfaces
 > accept only states produced or already admitted within the same model run;
 > handcrafted Clock references are outside that trusted interface contract.
 > Map-keyed Clock-reference identities remain unsupported.
 >
 > The Clock-reference domain is built from the model system's declaration
-> table. A route that carries none (the package route, whose
-> `ModelCheckInput.clock_declarations` is `None`) refuses the domain as
-> `RequiresBound` with an empty slot rather than enumerating admitted seeds
-> alone; a candidate count above `max_candidates`, a declared maximum that is
+> table, which the package route supplies from its admitted package. A route
+> that carries none (`ModelCheckInput.clock_declarations` is `None`) refuses
+> the domain as `RequiresBound` with an empty slot rather than enumerating
+> admitted seeds alone; a candidate count above `max_candidates`, a declared maximum that is
 > not a machine integer, and an unbounded slot without a derived maximum each
 > refuse typed (`ClockDomainRefusal`). Every enumeration route reads this one
 > candidate set or refuses: field, parameter and result domains, the protocol
@@ -527,11 +530,12 @@ FSpec FR-829, using FR-230's canonical `place/v2` identity.
 > is refused `invalid_model_binding`, never run over absence alone. No route
 > ranges a Clock reference over an empty or partial set.
 >
-> The Bare route is unmet: the Contract IR object-field projection reads no
-> `Reference<Clock>` data member, so Bare admission refuses
-> `unknown_required_feature`/`unsupported-feature`, naming
-> `missing-type-representation`, before any snapshot is read (QSL-2776). The
-> QSL-2776 handoff must supply the package route's declaration table.
+> The Bare route over a model-owned `Call` admits raw Clock DATA and enumerates
+> the same Clock-reference domain as the Source route: the package route supplies
+> its declaration table and selects the `Call` model (`with_call_model`). A Bare
+> package built without that selection refuses `unknown_required_feature`/
+> `unsupported-feature`, naming `missing-type-representation`. Source-owned Bare
+> object materialization remains QSL-2178.
 
 > Current STEP2 implementation boundary: when two explicitly listed
 > populations have the same declared type and local object key, admission
@@ -558,12 +562,11 @@ FSpec FR-829, using FR-230's canonical `place/v2` identity.
 > SourceOwner declaration-path comparison do not establish that missing
 > materialization capability. QSL-2178 retains this named remainder.
 
-> Source admits transported Clock DATA. Bare refuses it earlier, at
-> `missing-type-representation`, and does not claim the same admission stage
-> or field locus. This covers raw scalar, present optional and sequence
-> Clock-reference values, not ordinary references or native-Clock timed
-> simulation. The five end-to-end acceptance tests stay ignored until the Bare
-> route reads a `Reference<Clock>` data member (QSL-2776).
+> Source and Bare admit transported Clock DATA over a model-owned population.
+> This covers raw scalar, present optional and sequence Clock-reference values,
+> not ordinary references or native-Clock timed simulation. A population the
+> unit declares itself admits on the Source route under AC-90 with the same
+> scope, template and selector checks.
 > `raw_clock_data_admits_declared_and_refuses_undeclared_identities` exercises
 > Source admission and its dangling and invalid-value refusals at the value
 > locus.
@@ -1655,6 +1658,7 @@ completeness.
 | FR-106-AC-87 | With TC-1045's `Pump` carrying `max` `3` on `ix://filament/unit/ms` and `ExpressLifecycle` declaring the context field `delay: ms`, `Bounded` selected by `Context` over `expedite` admits `3 ms` on both sides and refuses `4 ms` with `invalid_runtime_input`/`invalid-value`, naming the snapshot, entry `0`, the machine, the field `delay`, the constraint, `max` and `3`, at `/contexts/0/fields/delay`, in the pre snapshot on side `pre` and in the post snapshot on side `post`. | Test (TC-1045) |
 | FR-106-AC-88 | A unit bound is read from the type node that carries it, whichever kind it is: carried by a state machine it bounds that machine's operation's parameter and result as FR-106-AC-86 states; carried by a record value type it bounds an object field of its unit; and one whose `appliesTo` names an alias bounds the members typed by that alias and no other member of the unit. | Test (TC-465, TC-1045) |
 | FR-106-AC-89 | A unit bound reaches a quantity held by a field a record inherits from the record it specializes, and each value of a map: over `Span` specializing `Base { d: ms }` the bound applies at `d`, and over `Map<Text, ms>` holding `1 ms` and `4 ms` under `max` `3` the second entry violates it. | Test (TC-465) |
+| FR-106-AC-90 | Over a unit that declares `object Order { c: Clock; r: Reference<Clock>; population orders; }` under a dense `time Order` source and selects no domain package, a snapshot whose `orders` population lists `o1` with `r` holding the canonical `place/v2` identity of the declared clock `c` of `o1` (its population and scope each a SourceOwner declaration) admits on the Source route. The admitted `r` reads back as that exact clock-place reference; the identity is not an object key and its target is not resolved as a population member. | Test (`fsl-eval/tests/it/source_clock_scope.rs::source_route_admits_transported_clock_data_of_a_source_declared_population`) |
 
 ## Dependencies
 

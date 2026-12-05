@@ -113,10 +113,10 @@ pub fn unit<S: Sink + ?Sized>(
         writer.begin_array()?;
         for (node, exponent) in terms {
             writer.begin_object()?;
-            writer.name("unit")?;
-            crate::node_wire::encode_node_key(node, writer)?;
             writer.name("exponent")?;
             integer(exponent, writer)?;
+            writer.name("unit")?;
+            crate::node_wire::encode_node_key(node, writer)?;
             writer.end_object()?;
         }
         writer.end_array()?;

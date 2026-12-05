@@ -18,6 +18,9 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "read-result"),
     (ConsumerType::Tool, "refinement-gate"),
     (ConsumerType::Tool, "qualify-corpus"),
+    (ConsumerType::Tool, "attach-evidence"),
+    (ConsumerType::Tool, "lineage"),
+    (ConsumerType::Tool, "view"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -56,6 +59,11 @@ pub(super) fn execute(
             .and_then(|(file, bytes)| super::refinement_gate::execute(inputs, file, bytes)),
         (ConsumerType::Tool, "qualify-corpus") => super::qualify_corpus::request(inputs)
             .and_then(|(file, bytes)| super::qualify_corpus::execute(inputs, file, bytes, schemas)),
+        (ConsumerType::Tool, "attach-evidence") => {
+            super::decided_contracts::attach_evidence(inputs)
+        }
+        (ConsumerType::Tool, "lineage") => super::decided_contracts::counterexample_lineage(inputs),
+        (ConsumerType::Tool, "view") => super::decided_contracts::view(inputs),
         _ => return None,
     })
 }
