@@ -4343,6 +4343,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Ordering and equality, `not`, and field, attribute, history and
     /// presence reads.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
     fn apply_comparison_and_read(
         &mut self,
         node: N,

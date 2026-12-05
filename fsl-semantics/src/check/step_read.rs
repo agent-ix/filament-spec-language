@@ -109,6 +109,7 @@ pub(crate) fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
 /// The shared runtime declaration for an opaque identity: one slot holding
 /// its injective, length-framed occurrence encoding. The declaration key
 /// retains the identity kind, including inside options and equality plans.
+#[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
 pub fn identity_declaration(
     kind: StepIdentityKind,
     package: &str,

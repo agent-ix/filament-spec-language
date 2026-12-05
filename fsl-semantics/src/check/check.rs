@@ -4701,6 +4701,7 @@ impl<'a> Typer<'a> {
     /// is admitted or refused as such; the stored equality then compares the
     /// operands as they are typed, a converted operand being its own
     /// `ConvertScalar` node.
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-2")]
     fn equality(
         &mut self,
         operator: EqualityOperator,

@@ -2855,6 +2855,7 @@ pub(super) fn original_protocol_index(
         .unwrap_or(checked_index)
 }
 
+#[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
 pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
     checkout!(cx; checked_protocols,checked_task_sets,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,embedding,hybrid_bodies,limits,model_objects,models,nodes_used,object_types,package_name,pending_types,precondition_reads,refusals,scope,self_clock_reading,self_clock_units,self_dimension_equivalences,self_extension_forms,self_held_extensions,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_nominal_spans,self_probabilistic,self_profile_selections,self_source_owners,self_state_graph_claims,self_synthesis_forms,self_task_set_forms,self_temporal_clauses,self_temporal_selections,self_time_sources,self_units,signatures,source,state_clause_names,task_sets_admitted);
