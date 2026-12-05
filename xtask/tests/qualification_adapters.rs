@@ -1248,6 +1248,7 @@ fn compiler_refusal_vectors_distinguish_unit_mismatch_from_type_mismatch() {
     let mut positive = fixture.value["vectors"][0].clone();
     positive["id"] = json!("V1-TOOL-004-authored-positive");
     positive["class"] = json!("positive");
+    positive["expected"] = json!({"disposition":"value", "value":null});
     positive["applicability"] = json!({"consumer_types":["monitor"]});
     fixture.value["vectors"]
         .as_array_mut()
