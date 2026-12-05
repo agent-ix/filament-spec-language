@@ -771,7 +771,7 @@ pub(super) fn stage_scope(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusa
 pub(super) fn stage_signatures_and_models(
     cx: &mut Cx<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
-    checkout!(cx; contract_meter,limits,refusals,scope,self_clause_declaration_spans,self_declared_site_spans,self_declared_type_spans,self_dimension_equivalences,self_dispatch_tables,self_embedding,self_functions,self_header_layers,self_held_extensions,self_hybrids,self_hyper_clauses,self_model_clauses,self_model_inputs,self_models,self_package_name,self_pending_types,self_probabilistic,self_profile_selections,self_protocol_profile,self_refinements,self_resolved_signatures,self_source,self_source_object_identity_fields,self_source_owners,self_state_clauses,self_synthesis_forms,self_synthesized_spans,self_temporal_clauses,self_time_sources);
+    checkout!(cx; contract_meter,limits,refusals,scope,self_clause_declaration_spans,self_declared_site_spans,self_declared_type_spans,self_dimension_equivalences,self_dispatch_tables,self_embedding,self_functions,self_header_layers,self_held_extensions,self_hybrids,self_hyper_clauses,self_inductions,self_model_clauses,self_model_inputs,self_models,self_package_name,self_pending_types,self_probabilistic,self_profile_selections,self_protocol_profile,self_refinements,self_resolved_signatures,self_source,self_source_object_identity_fields,self_source_owners,self_state_clauses,self_synthesis_forms,self_synthesized_spans,self_temporal_clauses,self_time_sources);
     let symmetric_objects = self_models
         .iter()
         .flat_map(|model| model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup)))
@@ -935,6 +935,12 @@ pub(super) fn stage_signatures_and_models(
     let source = self_source;
     let package_name = self_package_name;
     let mut type_spans = self_declared_type_spans;
+    for induction in &self_inductions {
+        type_spans.insert(
+            super::induction::declaration_origin(&induction.name.name),
+            induction.name.span,
+        );
+    }
     for (index, equivalence) in self_dimension_equivalences.iter().enumerate() {
         type_spans.insert(lowering::equivalence_origin(index), equivalence.span);
     }
@@ -1147,7 +1153,7 @@ pub(super) fn stage_signatures_and_models(
         family::CheckedDeclarationBody,
         fsl_forms::DeclarationKind,
     )> = Vec::with_capacity(self_functions.len());
-    checkin!(cx; contract_meter,limits,refusals,scope,self_dimension_equivalences,self_functions,self_held_extensions,self_hybrids,self_hyper_clauses,self_probabilistic,self_profile_selections,self_refinements,self_resolved_signatures,self_source_owners,self_state_clauses,self_synthesis_forms,self_temporal_clauses,self_time_sources,checked_syntheses,clause_declaration_spans,declaration_keys,dispatch_tables,drafts,embedding,extension_definitions,extension_selections,form_spans,function_parameter_spans,header_layers,model_clauses,model_inputs,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,model_versions,models,object_nodes,object_types,operation_bodies,operation_effects,owner,owner_types,package_name,pending_types,population_bounds,population_keys,population_targets,predicate_names,protocol_population_types,protocol_profile,result_population_targets,signatures,site_spans,source,source_object_identity_fields,source_owners,source_packages,synthesis_nodes,synthesized_spans,temporal_subject_aliases,type_spans);
+    checkin!(cx; contract_meter,limits,refusals,scope,self_dimension_equivalences,self_functions,self_held_extensions,self_hybrids,self_hyper_clauses,self_inductions,self_probabilistic,self_profile_selections,self_refinements,self_resolved_signatures,self_source_owners,self_state_clauses,self_synthesis_forms,self_temporal_clauses,self_time_sources,checked_syntheses,clause_declaration_spans,declaration_keys,dispatch_tables,drafts,embedding,extension_definitions,extension_selections,form_spans,function_parameter_spans,header_layers,model_clauses,model_inputs,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,model_versions,models,object_nodes,object_types,operation_bodies,operation_effects,owner,owner_types,package_name,pending_types,population_bounds,population_keys,population_targets,predicate_names,protocol_population_types,protocol_profile,result_population_targets,signatures,site_spans,source,source_object_identity_fields,source_owners,source_packages,synthesis_nodes,synthesized_spans,temporal_subject_aliases,type_spans);
     Ok(())
 }
 
