@@ -3424,7 +3424,14 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
         "every scheduler",
         "probability >= rational(97, 100) [ eventually holds(k.delivered) ]",
     );
-    let world = World::new(&prob_world::link(&claim));
+    let equal = on_each_form(
+        "Equal",
+        "inf",
+        "every scheduler",
+        "probability >= rational(24, 25) [ eventually holds(k.delivered) ]",
+    );
+    let model = prob_world::link(&format!("{claim}\n{equal}"));
+    let world = World::new(&model);
     let claims = world.package.graph().probabilistic_model().claims();
     let item = claim_identity(world.claim("E")).expect("checked claim identity");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -3453,13 +3460,25 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
             .as_bytes(),
     )
     .expect("canonical optimum document");
-    for member in ["value", "identity"] {
+    for member in ["value", "identity", "optimization"] {
         let mut document = original.clone();
         if member == "value" {
+            assert_ne!(
+                document["conditional"]["post"]["values"][0]["value"],
+                json!({"numerator": "0", "denominator": "1"})
+            );
             document["conditional"]["post"]["values"][0]["value"] =
                 json!({"numerator": "0", "denominator": "1"});
-        } else {
+        } else if member == "identity" {
             document["identity"]["model"] = json!("foreign/model");
+            document["conditional"]["post"]["identity"]["model"] = json!("foreign/model");
+            document["conditional"]["reset"]["identity"]["model"] = json!("foreign/model");
+        } else {
+            document["objective"]["optimization"] = json!("workload-minimum");
+            document["conditional"]["post"]["objective"]["optimization"] =
+                json!("workload-minimum");
+            document["conditional"]["reset"]["objective"]["optimization"] =
+                json!("workload-minimum");
         }
         let mut changed = (*evidence).clone();
         changed.subsystem = Some(Box::new(
@@ -3478,6 +3497,68 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
             "changed {member} must not reproduce"
         );
     }
+    for part in ["top", "post", "reset"] {
+        let mut document = original.clone();
+        let objective = if part == "top" {
+            &mut document["objective"]
+        } else {
+            &mut document["conditional"][part]["objective"]
+        };
+        objective["optimization"] = json!("workload-minimum");
+        assert!(
+            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                &serde_json::to_vec(&document).expect("mismatched objective"),
+                limits,
+                &Cancel::new(),
+            )
+            .is_err(),
+            "mismatched {part} objective must refuse at admission"
+        );
+    }
+    let mut wrong_instance = (*evidence).clone();
+    wrong_instance.instance = Some(world.reference(&model, "foreign"));
+    assert!(matches!(
+        replay(&wrong_instance),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+    ));
+    let mut wrong_initial = (*evidence).clone();
+    wrong_initial.initial_key = ProbabilityProductKey::from_canonical_bytes(b"[]".to_vec());
+    assert!(matches!(
+        replay(&wrong_initial),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+    ));
+
+    let equal_item = claim_identity(world.claim("Equal")).expect("equality claim identity");
+    let equal_outcome = checker
+        .on_each_outcome(claims, &equal_item, limits, 64, &Cancel::new())
+        .expect("equality has an optimum document");
+    let fsl_replay::OnEachOutcome::Holds { document } = equal_outcome else {
+        panic!("the exact minimum equals 24/25");
+    };
+    assert!(matches!(
+        checker.check_document(claims, &equal_item, &document, limits, &Cancel::new()),
+        Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+    let mut equal_evidence = (*evidence).clone();
+    equal_evidence.item = equal_item.clone();
+    equal_evidence.subsystem = Some(Box::new(
+        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(&document, limits, &Cancel::new())
+            .expect("admitted equality evidence"),
+    ));
+    assert!(
+        matches!(
+            checker.replay_on_each_witness(
+                claims,
+                &equal_item,
+                &equal_evidence,
+                limits,
+                64,
+                &Cancel::new()
+            ),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+        ),
+        "equality never refutes"
+    );
 }
 
 /// FR-875-AC-4: free-delay optima remain outside the admitted profile.

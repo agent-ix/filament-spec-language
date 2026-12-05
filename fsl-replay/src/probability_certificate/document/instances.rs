@@ -3784,6 +3784,7 @@ enum Mode {
 struct Decoded {
     identity: ObligationIdentity,
     mode: Mode,
+    optimization: ProbabilityObjective,
 }
 
 fn identity_of(wire: WireIdentity) -> Result<ObligationIdentity, ProbabilityDocumentError> {
@@ -4157,7 +4158,19 @@ fn decode(
         }
         _ => return Err(ProbabilityDocumentError::MalformedMember("mode")),
     };
-    Ok(Decoded { identity, mode })
+    let optimization = match optimization {
+        "workload" => ProbabilityObjective::Workload,
+        "minimum" => ProbabilityObjective::Minimum,
+        "maximum" => ProbabilityObjective::Maximum,
+        "workload-minimum" => ProbabilityObjective::WorkloadMinimum,
+        "workload-maximum" => ProbabilityObjective::WorkloadMaximum,
+        _ => return Err(ProbabilityDocumentError::OptimizationMismatch),
+    };
+    Ok(Decoded {
+        identity,
+        mode,
+        optimization,
+    })
 }
 
 /// The canonical `[operation,receiver,arguments]` octets of a scheduled
@@ -5242,6 +5255,17 @@ fn check_in_role(
         ));
     }
     let subject = subject(system, claims, item, cancel)?;
+    if matches!(&document.mode, Mode::Optimum { .. }) {
+        let expected = match (subject.workload.is_some(), subject.bound) {
+            (false, Bound::AtLeast(_)) => ProbabilityObjective::Minimum,
+            (false, Bound::AtMost(_)) => ProbabilityObjective::Maximum,
+            (true, Bound::AtLeast(_)) => ProbabilityObjective::WorkloadMinimum,
+            (true, Bound::AtMost(_)) => ProbabilityObjective::WorkloadMaximum,
+        };
+        if document.optimization != expected {
+            return Err(ProbabilityDocumentError::OptimizationMismatch);
+        }
+    }
     let preliminary = rebuilt::build(system, &subject, limits, cancel)?;
     let mut reset_process = false;
     if matches!(&document.mode, Mode::Optimum { .. }) {
