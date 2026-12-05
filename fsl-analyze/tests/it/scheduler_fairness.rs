@@ -1314,12 +1314,16 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         &Cancel::new(),
     )
     .expect("the package-route closure producer runs");
-    let ModelCheckOutcome::Holds {
-        certificate: ProofCertificate::Closure(certificate),
-        ..
-    } = outcome
-    else {
-        panic!("the fair eventually claim produces a closure proof: {outcome:?}");
+    let certificate = match outcome {
+        ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Closure(certificate),
+            ..
+        } => certificate,
+        ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(certificate),
+            ..
+        } => certificate.closure,
+        other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
     let request = fsl_analyze::model_check::protocol_certificate_request(
         package_subject(),
