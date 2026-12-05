@@ -63,6 +63,7 @@ impl Translation {
 /// original reference ledger; this function creates no input, system or ledger.
 #[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-25", "FR-951-AC-1")]
 #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FR-338-AC-27")]
 pub(crate) fn instances_for(
     item: &CheckItem<'_>,
     clause: Option<&CheckedTemporalClause>,
@@ -73,6 +74,8 @@ pub(crate) fn instances_for(
     max_automaton_states: u64,
     identity: IdentityLimits,
     cancel: &Cancel,
+    capture_read: bool,
+    each_activate: bool,
 ) -> Result<Vec<(Option<ModelInstance>, Translation)>, ItemRefusal> {
     let derived = |translation| vec![(None, Translation::Safety(translation))];
     match item {
@@ -144,8 +147,18 @@ pub(crate) fn instances_for(
                         }
                         _ => Vec::new(),
                     };
-                    let context = context::clause(&evaluator_clause, (*claim).clone(), binding);
-                    let translation = if closure_shape(&evaluator_clause).is_some() {
+                    let mut context = context::clause(&evaluator_clause, (*claim).clone(), binding);
+                    if each_activate {
+                        context.activation = fsl_eval::automaton::ContextActivation::EachActivate;
+                    }
+                    let translation = if capture_read {
+                        Translation::Monitored(SafetyKeys::clause_with_limits(
+                            &evaluator_clause,
+                            &context,
+                            subject_kind,
+                            identity,
+                        )?)
+                    } else if closure_shape(&evaluator_clause).is_some() {
                         if matches!(clause.activation(), Activation::Each { .. })
                             && subject_kind == SubjectKind::Protocol
                         {

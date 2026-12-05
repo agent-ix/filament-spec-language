@@ -663,3 +663,43 @@ fn digital_clocks_read_past_operators_and_implies_in_normal_form() {
         assert_settled(&run.item(2 * at + 1), "en-1", value);
     }
 }
+
+/// FR-337-AC-12 (QSL-4251): the digital-clock route keeps no capture lanes,
+/// so a clause whose `holds` condition reads a capture is refused before
+/// any state is read.
+#[trace("TC-1267", "FR-337-AC-12")]
+#[test]
+fn a_capture_read_is_refused_by_the_digital_route() {
+    let world = timed_world::world_over(
+        &timed_world::document(
+            &["x"],
+            &[("first", &["phase", "x"]), ("second", &["phase"])],
+        ),
+        crate::zone_search::TIMED,
+        &format!(
+            "{}{TWO_STEP}{}",
+            timed_world::DENSE,
+            declaration("Window", "capture l: Boolean = c.late; always holds(c.late = l)")
+        ),
+        &["c"],
+    );
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("clause letters");
+    let refusal = check_digital(
+        &DigitalRequest {
+            subject: &timed,
+            clause: node.clause(),
+            letters: &letters,
+            limits: DigitalLimits {
+                max_states: u64::MAX,
+                max_transitions: u64::MAX,
+                max_automaton_states: u64::MAX,
+            },
+        },
+        &Cancel::new(),
+    )
+    .expect_err("a capture read is refused");
+    assert!(matches!(refusal, DigitalRefusal::UnsupportedForm), "{refusal:?}");
+}

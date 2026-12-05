@@ -336,6 +336,27 @@ impl Encode for ThreadPath {
     }
 }
 
+impl Encode for MessageOccurrence {
+    #[implements("FR-338-AC-27")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.enc().encode_into(writer)
+    }
+}
+
+impl Encode for DeliveryIdentity {
+    #[implements("FR-338-AC-27")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.enc().encode_into(writer)
+    }
+}
+
+impl Encode for BusinessEffectOccurrence {
+    #[implements("FR-338-AC-27")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.enc().encode_into(writer)
+    }
+}
+
 /// What a thread rests at (FSpec FR-425 `<rest>`).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum RestKind {
@@ -933,6 +954,9 @@ pub struct ProtocolTransition {
     message: Option<MessageOccurrence>,
     delivery: Option<DeliveryIdentity>,
     business_effect: Option<BusinessEffectOccurrence>,
+    /// The ordinal of the instance an `activate` step starts. Reporting
+    /// metadata, outside the identity (QSL-4251).
+    started: Option<u64>,
 }
 
 /// Resolver metadata for a shared RA load. It is deliberately outside the
@@ -1025,6 +1049,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1060,6 +1085,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1084,6 +1110,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1119,6 +1146,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1270,6 +1298,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1318,6 +1347,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1358,6 +1388,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1394,6 +1425,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1422,6 +1454,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1463,6 +1496,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1485,7 +1519,20 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
+    }
+
+    /// The `activate` step that starts instance `ordinal`.
+    pub(crate) fn activate_instance(record: Enc, ordinal: u64) -> Self {
+        let mut step = Self::activate(record);
+        step.started = Some(ordinal);
+        step
+    }
+
+    /// The ordinal of the instance an `activate` step starts.
+    pub fn started_instance(&self) -> Option<u64> {
+        self.started
     }
 
     /// `activate` by the environment of an `on each` clause with the trigger
@@ -1512,6 +1559,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1545,6 +1593,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 

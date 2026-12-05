@@ -459,6 +459,20 @@ impl FormulaShape {
     fn get(&self, path: &[u64]) -> Option<&Shaped> {
         self.nodes.get(path)
     }
+
+    /// A lowered core can also be named by its Boolean source aliases.
+    /// Capture obligations name only the actual future occurrence.
+    #[implements("FR-338-AC-27")]
+    pub(super) fn capture_future(&self, occurrence: &Occurrence) -> bool {
+        self.get(&occurrence.path).is_some_and(Shaped::is_future)
+    }
+
+    #[implements("FR-338-AC-27")]
+    pub(super) fn capture_shift(&self, occurrence: &Occurrence) -> bool {
+        self.get(&occurrence.path).is_some_and(|node| {
+            node.is_future() && node.interval.is_some_and(|bounds| bounds.upper.is_none())
+        })
+    }
 }
 
 fn shape_of(node: &FormulaNode) -> Option<Shaped> {
