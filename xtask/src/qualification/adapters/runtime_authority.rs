@@ -151,7 +151,7 @@ pub(super) fn request<'a>(
         native |= document
             .get("format")
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|format| matches!(format, "native-run/1" | "native-analyze/1"));
+            .is_some_and(super::native_run::is_native_request_label);
         other_fixture |= document.get("fixture").and_then(serde_json::Value::as_str)
             == Some(fsl_conformance::runtime_owner_input::CLOSED_POPULATION_QUERY);
         if document.get("fixture").and_then(serde_json::Value::as_str)
