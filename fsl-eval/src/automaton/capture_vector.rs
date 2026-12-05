@@ -496,7 +496,7 @@ mod tests {
             0,
         )
         .expect("identity type");
-        let absent = filament_exact::OptionValue::none(ValueType::Option(Box::new(
+        let absent = filament_exact::OptionValue::none(ValueType::Option(std::sync::Arc::new(
             ValueType::Composite(key),
         )));
         assert!(is_step_capture(&absent));
