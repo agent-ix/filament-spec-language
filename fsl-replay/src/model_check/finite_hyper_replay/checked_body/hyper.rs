@@ -374,10 +374,54 @@ pub(crate) fn evaluate_hyper_match_condition(
             )
             .map_err(CallFailure::Fault)
         }
-        // The native package match route has no checked condition projection.
-        // Preserve its pending capability refusal before evaluation/charges.
         SubjectPackage::Package(input) => {
-            Err(pending(input.package(), "needs-source-checked-form"))
+            let steps = clause.package_steps();
+            let packaged = match part {
+                MatchPart::Universal => steps.mu_universal(),
+                MatchPart::Existential => steps.mu_existential(),
+            };
+            let predicate = packaged
+                .get(index)
+                .ok_or_else(|| internal("step-predicate-conjunct-in-range"))?;
+            let (condition, count) = predicate.condition();
+            if count != arguments.len() {
+                return Err(internal("step-predicate-binds-one-value-per-slot"));
+            }
+            let claim = clause
+                .occurrence()
+                .ok_or_else(|| internal("hyper-clause-has-an-assembled-occurrence"))?;
+            let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
+            let package = input.package();
+            let projection = package
+                .project_hyper_match(&claim, condition)
+                .map_err(|failure| clause_failure(package, failure))?;
+            let world = package
+                .world()
+                .map_err(|failure| selection_failure(package, failure))?;
+            // A step label is a transition identity: the conjunct reads no
+            // state and runs over an empty object environment.
+            let objects = ObjectEnvironment::default();
+            let reads = BTreeMap::new();
+            let components = [&objects];
+            let context = Context {
+                environments: &components,
+                reads: &reads,
+                reference_bindings: None,
+                absent: Vec::new(),
+            };
+            let mut live = LiveContext::new(SessionLimits::default().live_occurrences);
+            Driver::hyper_root(
+                World::Bare(&world),
+                BareCursor::root(&projection),
+                projection.frame_slots(),
+                arguments,
+                &objects,
+                meter,
+                &mut live,
+                &context,
+                cancel,
+            )
+            .map_err(CallFailure::Fault)
         }
     }
 }

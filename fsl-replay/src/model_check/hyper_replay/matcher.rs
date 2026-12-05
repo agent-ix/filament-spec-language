@@ -92,58 +92,68 @@ impl<'r, 'p> MatchReader<'r, 'p> {
             {
                 continue;
             }
+            if labels.len() != expected {
+                return Ok(MatchReading::Fault(InternalFault::new(
+                    "S6a",
+                    "step-predicate-reads-one-label-per-trace",
+                )));
+            }
+            // A package holds its conjuncts in the package form; a source holds
+            // them source-checked. Each reads its labels through its own slots.
             let predicate = checked.get(conjunct);
-            // The package evaluator refuses this capability before inspecting
-            // labels or spending the expression meter.
-            let arguments = if matches!(self.package, SubjectPackage::Package(_)) {
-                Vec::new()
-            } else {
-                if labels.len() != expected {
-                    return Ok(MatchReading::Fault(InternalFault::new(
-                        "S6a",
-                        "step-predicate-reads-one-label-per-trace",
-                    )));
+            let slots: &[StepRead] = if matches!(self.package, SubjectPackage::Package(_)) {
+                match packaged.get(conjunct) {
+                    Some(packaged) => packaged.slots(),
+                    None => {
+                        return Ok(MatchReading::Fault(InternalFault::new(
+                            "S6a",
+                            "step-predicate-conjunct-in-range",
+                        )))
+                    }
                 }
-                let Some(predicate) = predicate else {
+            } else {
+                match predicate {
+                    Some(predicate) => predicate.slots(),
+                    None => {
+                        return Ok(MatchReading::Fault(InternalFault::new(
+                            "S6a",
+                            "step-predicate-conjunct-in-range",
+                        )))
+                    }
+                }
+            };
+            let mut arguments = Vec::with_capacity(slots.len());
+            for read in slots {
+                let trace = match read {
+                    StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
+                    StepRead::Argument(argument) => argument.trace(),
+                    StepRead::Stutter => {
+                        return Ok(MatchReading::Fault(InternalFault::new(
+                            "S6a",
+                            "step-predicate-slot-is-a-read",
+                        )))
+                    }
+                };
+                let Some(label) = self
+                    .clause
+                    .quantifiers()
+                    .iter()
+                    .position(|q| q.variable() == trace)
+                    .and_then(|index| labels.get(index))
+                else {
                     return Ok(MatchReading::Fault(InternalFault::new(
                         "S6a",
-                        "step-predicate-conjunct-in-range",
+                        "step-predicate-label-of-a-trace",
                     )));
                 };
-                let mut arguments = Vec::with_capacity(predicate.slots().len());
-                for read in predicate.slots() {
-                    let trace = match read {
-                        StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
-                        StepRead::Argument(argument) => argument.trace(),
-                        StepRead::Stutter => {
-                            return Ok(MatchReading::Fault(InternalFault::new(
-                                "S6a",
-                                "step-predicate-slot-is-a-read",
-                            )))
-                        }
-                    };
-                    let Some(label) = self
-                        .clause
-                        .quantifiers()
-                        .iter()
-                        .position(|q| q.variable() == trace)
-                        .and_then(|index| labels.get(index))
-                    else {
-                        return Ok(MatchReading::Fault(InternalFault::new(
-                            "S6a",
-                            "step-predicate-label-of-a-trace",
-                        )));
-                    };
-                    let Ok(value) = step_value::slot_value(read, label) else {
-                        return Ok(MatchReading::Fault(InternalFault::new(
-                            "S6a",
-                            "step-label-decodes-at-its-type",
-                        )));
-                    };
-                    arguments.push(value);
-                }
-                arguments
-            };
+                let Ok(value) = step_value::slot_value(read, label) else {
+                    return Ok(MatchReading::Fault(InternalFault::new(
+                        "S6a",
+                        "step-label-decodes-at-its-type",
+                    )));
+                };
+                arguments.push(value);
+            }
             let evaluation = match checked_body::evaluate_hyper_match_condition(
                 self.package,
                 self.clause,
@@ -345,7 +355,7 @@ mod tests {
 
     #[test]
     #[trace("FR-487-AC-5", "FR-172-AC-10")]
-    fn own_package_match_preserves_pending_before_malformed_label_arity() {
+    fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
         let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();
         let packages = fsl_semantics::model::intake::package_input([
@@ -392,32 +402,50 @@ mod tests {
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         )
         .expect("the original package metadata admits");
-        let Err(refusal) = input.hyper_clause(
-            clause.occurrence().expect("the claim has an occurrence"),
-            10_000,
-        ) else {
-            panic!("the package reader must retain its unsupported match fact");
-        };
-        assert_eq!(
-            refusal.pending_fact().map(|(fact, _)| fact),
-            Some("hyper-match")
-        );
+        let package_clause = input
+            .hyper_clause(
+                clause.occurrence().expect("the claim has an occurrence"),
+                10_000,
+            )
+            .expect("the package reader reads the match conjunct");
+        assert_eq!(package_clause.package_steps().mu_universal().len(), 1);
         let cancel = Cancel::new();
         let package = SubjectPackage::Package(&input);
-        // Exercise the private body boundary with the original checked clause
-        // of this emission. The public package route stops at the pending
-        // fact above, before constructing a match reader.
-        let reader = MatchReader::new(&package, &clause, &cancel);
-        for labels in [&[][..], &[StepLabel::Stutter, StepLabel::Stutter][..]] {
-            let mut meter =
-                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-            assert_eq!(
-                reader
-                    .universal(&[], labels, &mut meter)
-                    .expect("pending remains the native match fault"),
-                MatchReading::Fault(InternalFault::new("hyper-match", "a-conjunct-evaluates"))
-            );
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
-        }
+        let reader = MatchReader::new(&package, &package_clause, &cancel);
+        // A malformed label arity is refused before any expression charge.
+        let mut malformed =
+            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+        assert_eq!(
+            reader
+                .universal(&[], &[], &mut malformed)
+                .expect("the arity refusal is a reading"),
+            MatchReading::Fault(InternalFault::new(
+                "S6a",
+                "step-predicate-reads-one-label-per-trace"
+            ))
+        );
+        assert_eq!(malformed.consumed(LimitKind::WorkUnits), 0);
+        // The package conjunct evaluates over the labels as the source
+        // conjunct does over the same clause.
+        let labels = [StepLabel::Stutter, StepLabel::Stutter];
+        let source = SubjectPackage::Source {
+            package: &unit.package,
+            read: None,
+        };
+        let source_reader = MatchReader::new(&source, &clause, &cancel);
+        let mut source_meter =
+            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+        let expected = source_reader
+            .universal(&[], &labels, &mut source_meter)
+            .expect("the source conjunct completes");
+        let mut meter =
+            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+        assert_eq!(
+            reader
+                .universal(&[], &labels, &mut meter)
+                .expect("the package conjunct completes"),
+            expected
+        );
+        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
     }
 }

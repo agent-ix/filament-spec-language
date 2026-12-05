@@ -6,8 +6,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
-    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
-    V2ReadLimits,
+    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission,
+    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
@@ -53,25 +53,24 @@ pub(crate) fn over_for_run(
             .map(|root| root.over().cloned())
             .map_err(Into::into);
     }
-    let emission =
-        match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
-            AnalysisEmission::Complete(emission) => emission,
-            AnalysisEmission::GraphOnly { graph, .. } => {
-                let identity = graph
-                    .identity(EmissionIdentityKind::Temporal, claim)
-                    .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
-                    .ok_or_else(|| fsl_package::ClauseRootUnresolved {
-                        root: claim.clone(),
-                    })?;
-                return Ok(identity.over().cloned());
-            }
-            AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-                return Err(ClauseRootRefusal::Cancelled(cause));
-            }
-            AnalysisEmission::Refused(other) => {
-                return Err(ClauseRootRefusal::Package(other.to_string()));
-            }
-        };
+    let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
+        AnalysisEmission::Complete(emission) => emission,
+        AnalysisEmission::GraphOnly { graph, .. } => {
+            let identity = graph
+                .identity(EmissionIdentityKind::Temporal, claim)
+                .map_err(|error| ClauseRootRefusal::Package(error.to_string()))?
+                .ok_or_else(|| fsl_package::ClauseRootUnresolved {
+                    root: claim.clone(),
+                })?;
+            return Ok(identity.over().cloned());
+        }
+        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
+            return Err(ClauseRootRefusal::Cancelled(cause));
+        }
+        AnalysisEmission::Refused(other) => {
+            return Err(ClauseRootRefusal::Package(other.to_string()));
+        }
+    };
     let library = LibraryName::new(emission.package().name())
         .map_err(|error| ClauseRootRefusal::Package(format!("{error:?}")))?;
     let mut admitted = AdmittedPackages::default();
