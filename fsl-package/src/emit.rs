@@ -8634,6 +8634,7 @@ fn apply_model_occurrence_updates(
     });
     for update in updates.iter_mut().filter(|update| !update.inserted) {
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: update.node_id.clone(),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,

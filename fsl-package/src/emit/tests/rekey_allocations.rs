@@ -196,6 +196,7 @@ fn shared_holder_rebuilds_both_operands_from_one_snapshot() {
         node(holder("a", "b"), vec![id("a"), id("b")]),
     ];
     let mut rows = vec![CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: holder("a", "b"),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
@@ -234,6 +235,7 @@ fn shared_holder_rebuilds_both_operands_from_one_snapshot() {
     assert_eq!(
         rows,
         [CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: holder("c", "d"),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,

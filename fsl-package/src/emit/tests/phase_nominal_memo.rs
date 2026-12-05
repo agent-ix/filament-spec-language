@@ -46,6 +46,7 @@ fn generated(identity: &str, start: u64) -> SourceRegion {
 
 fn expected_row(identity: &str, start: u64) -> CheckedSourceMapEntry {
     CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: dimension_id(),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,

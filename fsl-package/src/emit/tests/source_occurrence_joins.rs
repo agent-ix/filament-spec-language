@@ -25,6 +25,7 @@ fn region(name: &str, start: u64) -> CheckedSourceRegion {
 
 fn entry(name: &str, role: CheckedOccurrenceRole, ordinal: u64) -> CheckedSourceMapEntry {
     CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id(name),
         role,
         ordinal,
@@ -98,6 +99,7 @@ fn normalized_node(name: &str, owner: &str) -> CheckedSemanticNodeV2 {
 
 fn normalized_row(name: &str, regions: Vec<CheckedSourceRegion>) -> CheckedSourceMapEntry {
     CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id(name),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
@@ -321,6 +323,7 @@ fn model_normalization_preserves_literal_rows_and_partial_refusals() {
 #[trace("FSpec-FR-322-AC-460")]
 #[test]
 fn declaration_regions_keep_the_first_matching_row_even_when_empty() {
+    let graph = root_graph();
     let occurrence = claim_occurrence(2);
     let span = fsl_foundation::Span { start: 4, end: 19 };
     for first_empty in [false, true] {
@@ -336,7 +339,14 @@ fn declaration_regions_keep_the_first_matching_row_even_when_empty() {
             later,
         ];
         let mut index = None;
-        let actual = declaration_region(&rows, &mut index, &id("claim"), &occurrence, span);
+        let actual = declaration_region(
+            &graph,
+            &rows,
+            &mut index,
+            &id("claim"),
+            &occurrence,
+            span,
+        );
         if first_empty {
             assert!(matches!(actual, Err(EmitRefusal::SourceMapInvariant)));
         } else {
@@ -350,11 +360,25 @@ fn declaration_regions_keep_the_first_matching_row_even_when_empty() {
             );
         }
         assert!(matches!(
-            declaration_region(&rows, &mut index, &id("missing"), &occurrence, span),
+            declaration_region(
+                &graph,
+                &rows,
+                &mut index,
+                &id("missing"),
+                &occurrence,
+                span,
+            ),
             Err(EmitRefusal::SourceMapInvariant)
         ));
         assert!(matches!(
-            declaration_region(&rows, &mut index, &id("claim"), &claim_occurrence(8), span),
+            declaration_region(
+                &graph,
+                &rows,
+                &mut index,
+                &id("claim"),
+                &claim_occurrence(8),
+                span,
+            ),
             Err(EmitRefusal::SourceMapInvariant)
         ));
     }
