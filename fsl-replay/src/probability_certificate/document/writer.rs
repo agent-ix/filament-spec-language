@@ -833,7 +833,6 @@ mod tests {
             filament_canonical::Limits::new(generous.bytes),
         )
         .unwrap();
-        let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
         let document_bytes = u64::try_from(expected.len()).expect("test document length fits u64");
         let storage_bytes = document_bytes.saturating_mul(2).saturating_add(64_000);
         assert!(
