@@ -1644,8 +1644,9 @@ pub(super) fn rekey_graph(
     Ok(())
 }
 
-/// A key of one activation's window product (FR-196): the binding member as the
-/// evaluation binding, the instance member `instance` and the phase read from the monitor.
+/// A key of one activation's window product (FR-196): the binding member null
+/// (the instance is the evaluation binding, not a key binding), the instance member
+/// `instance`, and the phase (`Active` when `activating`, else read from the monitor).
 pub(super) fn instance_window_key(
     key: &ProbabilityProductKey,
     instance: &filament_exact::ObjectReference,
