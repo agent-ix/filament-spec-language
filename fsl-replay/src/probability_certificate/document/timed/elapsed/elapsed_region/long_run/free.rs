@@ -197,7 +197,8 @@ fn qualify_with(
             // A dropped wait with no further wait or step under a strict upper
             // bound ends where time only approaches the bound: no lock, so the
             // source is incomplete.
-            if node.actions.is_empty() {
+            let raced = !graph.ready_plans.get(original).is_some_and(Vec::is_empty);
+            if raced && node.actions.is_empty() {
                 let invariants = budget.invariants(timed, &node.frame.state)?;
                 if !TimedSystem::upper_bounds_attained(&invariants) {
                     return Err(unavailable());
