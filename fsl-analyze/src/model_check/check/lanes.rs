@@ -277,6 +277,11 @@ where
             }
             next.push(stepped);
         }
+        // A new lane fixes its captures at the step into this position, not
+        // at the masked step a lane bound elsewhere just read.
+        if reads_steps {
+            letters.at_step(position.clone());
+        }
         let mut forks: Vec<Lane> = Vec::new();
         match captured {
             // `"each-activate"` (FR-338): one lane per `activate` step, its

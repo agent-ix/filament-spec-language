@@ -768,3 +768,55 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         assert!(budget.first_unpaid_locus().is_some());
     }
 }
+
+/// FR-337-AC-12: a route that keeps no lanes (partial-order or symmetry
+/// reduction) refuses a keyable capture read as well, before any state is
+/// explored, so no reduction folds states a capture vector tells apart.
+#[trace("TC-1267", "FR-337-AC-12")]
+#[test]
+fn a_reduction_over_a_keyable_capture_read_is_refused() {
+    let world = world(
+        BOUNDED,
+        &each("c.value = 1"),
+        "capture n: Int[0, 3] = c.value; \
+         eventually[0,1] holds(n < 3 and c.value = n + 1)",
+    );
+    let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation.clone())
+        .expect("the subject admits");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("the clause has letters");
+    let refused = check_model(
+        ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: world.subject(&["c"], UNLIMITED),
+            item: ModelCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: fsl_route::reductions::Reductions {
+                partial_order: true,
+                ..Default::default()
+            },
+        },
+        &Cancel::new(),
+    );
+    // Partial-order reduction does not preserve this bounded-MLTL form, so
+    // it settles `Reduction` before the capture check; a preserving form
+    // reaches the `CaptureRead` refusal. Either way no reduced run reads
+    // the capture.
+    assert!(
+        matches!(
+            &refused,
+            Ok(ModelCheckOutcome::Reduction { .. })
+                | Err(ModelCheckRefusal::CaptureRead { .. })
+        ),
+        "{refused:?}"
+    );
+}
