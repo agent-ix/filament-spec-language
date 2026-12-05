@@ -41,6 +41,29 @@ pub enum RefinementReplayOutput {
 }
 
 impl RefinementReplayOutput {
+    /// Validate shared cause syntax and the original limit owner's closed tuple.
+    /// This does not resolve witness declarations or authenticate the target;
+    /// those checks belong to the original bound replay operation.
+    ///
+    /// # Errors
+    /// Returns the shared cause refusal or an unknown/inconsistent limit tuple.
+    pub fn validate_shape(&self) -> Result<(), crate::CauseCodecError> {
+        match self {
+            Self::ReproducedWithEvaluatedWitness { .. } => Ok(()),
+            Self::Inconclusive { cause, .. } => {
+                crate::DisagreementCause::validate_json_shape(&serde_json::to_string(cause)?)
+            }
+            Self::Stopped {
+                limit,
+                value,
+                setting,
+                ..
+            } => crate::ReachedLimit::from_wire(limit, setting, *value)
+                .map(|_| ())
+                .ok_or(crate::CauseCodecError::Shape("replay limit")),
+        }
+    }
+
     /// Project the settlement returned by this invocation's real replay.
     ///
     /// # Errors
@@ -83,6 +106,9 @@ mod tests {
             value: 17,
         });
         let output = RefinementReplayOutput::from_settlement("CasTwice", &settlement).unwrap();
+        output
+            .validate_shape()
+            .expect("the actual limit tuple is admitted");
         let wire = serde_json::to_value(&output).unwrap();
         assert_eq!(wire["status"], "stopped");
         assert_eq!(wire["target"]["refinement"], "CasTwice");
@@ -94,6 +120,10 @@ mod tests {
             output
         );
         let mut contradicting = wire;
+        contradicting["setting"] = serde_json::json!("model_check.max_transitions");
+        let wrong: RefinementReplayOutput = serde_json::from_value(contradicting.clone()).unwrap();
+        assert!(wrong.validate_shape().is_err());
+        contradicting["setting"] = serde_json::json!(crate::ModelCheckLimit::MaxStates.setting());
         contradicting["status"] = serde_json::json!("reproduced-with-evaluated-witness");
         assert!(serde_json::from_value::<RefinementReplayOutput>(contradicting).is_err());
     }

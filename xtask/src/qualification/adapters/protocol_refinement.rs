@@ -114,6 +114,9 @@ pub(super) fn project(outcome: &Value) -> Result<Value, Failure> {
         .map(|replay| {
             let actual: RefinementReplayOutput = serde_json::from_value(replay.clone())
                 .map_err(|error| Failure::decode("/items/0/replay", error.to_string()))?;
+            actual
+                .validate_shape()
+                .map_err(|error| Failure::decode("/items/0/replay", error.to_string()))?;
             Ok::<_, Failure>(match actual {
                 RefinementReplayOutput::ReproducedWithEvaluatedWitness { .. } => {
                     ReplayProjection::ReproducedWithEvaluatedWitness

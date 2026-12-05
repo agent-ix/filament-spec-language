@@ -3872,12 +3872,16 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
                 .get("replay")
                 .filter(|replay| replay.get("status").is_some())
             {
-                let _: RefinementReplayOutput =
-                    serde_json::from_value(replay.clone()).map_err(|source| {
-                        OutcomeReadError::Member {
-                            path: format!("/items/{index}/replay"),
-                            source,
-                        }
+                let replay: RefinementReplayOutput = serde_json::from_value(replay.clone())
+                    .map_err(|source| OutcomeReadError::Member {
+                        path: format!("/items/{index}/replay"),
+                        source,
+                    })?;
+                replay
+                    .validate_shape()
+                    .map_err(|error| OutcomeReadError::Schema {
+                        pointer: format!("/items/{index}/replay"),
+                        message: error.to_string(),
                     })?;
             }
         }

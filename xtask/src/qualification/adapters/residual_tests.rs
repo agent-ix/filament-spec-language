@@ -313,6 +313,21 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
                 fsl_replay::read_outcome_document(&serde_json::to_vec(&wrong_target).unwrap())
                     .is_err()
             );
+            for replay in [
+                json!({"status":"inconclusive","target":{"refinement":"CasTwice"},"cause":{"cause":"invented"}}),
+                json!({"status":"inconclusive","target":{"refinement":"CasTwice"},"cause":{"cause":"verdicts","proved":"success","replayed":"violation","surprise":true}}),
+                json!({"status":"stopped","target":{"refinement":"CasTwice"},"limit":"invented","value":17,"setting":"model_check.max_states"}),
+                json!({"status":"stopped","target":{"refinement":"CasTwice"},"limit":"max_states","value":17,"setting":"model_check.max_transitions"}),
+            ] {
+                let mut changed = package.value.as_value().clone();
+                changed["items"][0]["replay"] = replay;
+                assert!(
+                    fsl_replay::read_outcome_document(&serde_json::to_vec(&changed).unwrap())
+                        .is_err(),
+                    "closed shared replay cause/limit shape is authoritative"
+                );
+                assert!(super::protocol_refinement::project(&changed).is_err());
+            }
         }
         let echoed = &package.value.as_value()["items"][0]["request"];
         let domains = echoed["extent"]["domains"]

@@ -2226,6 +2226,9 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
         let output =
             fsl_replay::outcome::RefinementReplayOutput::from_settlement("CasTwice", &settled)
                 .unwrap();
+        output
+            .validate_shape()
+            .expect("the original replay cause has closed syntax");
         assert!(
             matches!(output, fsl_replay::outcome::RefinementReplayOutput::Inconclusive {target,..} if target.refinement == "CasTwice")
         );
