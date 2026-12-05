@@ -12,10 +12,10 @@
 //! trace the native subject established.
 
 use super::*;
-use crate::model_check::counterexample::ModelStep;
-use filament_exact::ObjectReference;
 use crate::limits::CallerLimits;
+use crate::model_check::counterexample::ModelStep;
 use crate::{ModelCounterexampleWire, ProtocolCounterexampleWire, ProtocolWire};
+use filament_exact::ObjectReference;
 use serde_json::Value as Json;
 
 /// The checked item a gate replays over: its own checked package, the model
@@ -62,6 +62,21 @@ fn native(pointer: impl Into<String>) -> ReplayRefusal {
     refused(ModelTraceRefusal::NativeWire {
         pointer: pointer.into(),
     })
+}
+
+/// A post-state mismatch from typed replay is an invalid supplied wire value
+/// at the member whose key failed to select a native successor.
+#[implements("FR-237-AC-15")]
+fn native_wire_refusal(refusal: ReplayRefusal) -> ReplayRefusal {
+    match refusal {
+        ReplayRefusal::ModelTrace(refusal) => match *refusal {
+            ModelTraceRefusal::PostState { step, .. } => {
+                native(format!("/prefix/{step}/post_state"))
+            }
+            other => ReplayRefusal::ModelTrace(Box::new(other)),
+        },
+        other => other,
+    }
 }
 
 /// The JSON pointer of the first member at which `supplied` and `written`
@@ -212,7 +227,9 @@ pub fn replay_model_wire(
         if let Some(formula) = &formula {
             admitted_over(&system, formula.clause, payload.over_binding.as_ref())?;
         }
-        let Some((positions, _)) = replay_prefix(&system, &payload, &MODEL_STEPS)? else {
+        let Some((positions, _)) =
+            replay_prefix(&system, &payload, &MODEL_STEPS).map_err(native_wire_refusal)?
+        else {
             return Ok(source.result(no_value()));
         };
         if let Some(closure) = payload.closure_loop() {
@@ -248,8 +265,10 @@ pub fn replay_model_wire(
             &payload,
             formula(),
             &reading.exploration,
-        )?,
-        None => settle(&system, &payload, formula(), subject.stutter_closure)?,
+        )
+        .map_err(native_wire_refusal)?,
+        None => settle(&system, &payload, formula(), subject.stutter_closure)
+            .map_err(native_wire_refusal)?,
     };
     Ok(ModelTraceReplayResult {
         settlement,

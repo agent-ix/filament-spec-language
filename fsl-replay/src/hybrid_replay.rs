@@ -41,6 +41,7 @@ use fsl_semantics::check::{
     CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 pub use certificate::{
     box_advance, box_hull, box_tube, box_within, check_certificate, probe_flowpipe_claim,
@@ -244,7 +245,7 @@ impl HybridCounterexample {
     /// # Errors
     /// [`HybridWireRefusal`] at the first member that is not a formula
     /// counterexample of `model`.
-    #[ix_trace_rs::implements("FR-450-AC-21")]
+    #[implements("FR-450-AC-21")]
     pub fn from_wire(
         wire: &serde_json::Value,
         model: &CheckedHybridModel,
@@ -260,7 +261,7 @@ impl HybridCounterexample {
     /// # Errors
     /// [`HybridWireRefusal`] at the first member that is not a counterexample
     /// of `model`.
-    #[ix_trace_rs::implements("FR-450-AC-21")]
+    #[implements("FR-450-AC-21")]
     pub fn from_wire_with(
         wire: &serde_json::Value,
         model: &CheckedHybridModel,

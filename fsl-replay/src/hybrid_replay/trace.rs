@@ -9,6 +9,7 @@
 use filament_exact::Rational;
 use fsl_foundation::diagnostic::JsonPointer;
 use fsl_semantics::check::{CheckedHybridModel, ModeIndex};
+use ix_trace_rs::implements;
 
 /// An FR-331 `Interval` of exact rationals, `lower <= upper` once the trace
 /// is admitted ([`admit`]).
@@ -444,6 +445,7 @@ pub(super) fn read_interval(value: &serde_json::Value, at: &JsonPointer) -> Read
     ))
 }
 
+#[implements("FR-450-AC-21")]
 fn read_enclosure(
     value: &serde_json::Value,
     at: &JsonPointer,
@@ -464,7 +466,7 @@ fn read_enclosure(
             let name = variable.name.as_str();
             let pointer = at.clone().key(name);
             match map.get(name) {
-                None => shape(at, Kind::Invalid),
+                None => shape(&pointer, Kind::Missing),
                 Some(interval) => read_interval(interval, &pointer),
             }
         })
@@ -537,7 +539,7 @@ impl HybridTrace {
     /// # Errors
     /// [`HybridWireRefusal`] at the first member in trace order that is not
     /// a trace of `model`.
-    #[ix_trace_rs::implements("FR-450-AC-21")]
+    #[implements("FR-450-AC-21")]
     pub fn from_wire(
         wire: &serde_json::Value,
         model: &CheckedHybridModel,

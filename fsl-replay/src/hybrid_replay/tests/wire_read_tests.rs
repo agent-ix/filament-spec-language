@@ -92,7 +92,7 @@ fn each_trace_member_mutation_is_refused_at_its_pointer() {
         ),
         (
             remove("/start/enclosure/v"),
-            shape("/start/enclosure", Kind::Invalid),
+            shape("/start/enclosure/v", Kind::Missing),
         ),
         (
             remove("/jumps/0/before/time"),
