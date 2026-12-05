@@ -2176,7 +2176,7 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
             peek: false,
             ..Variant::LOST_UPDATE
         },
-        cas_twice(false, true),
+        &cas_twice(false, true),
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
     let outcome = check_refinement(
