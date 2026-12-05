@@ -991,6 +991,18 @@ impl OutcomeAccounting {
         matches!(&self.core, Ok(None))
     }
 
+    #[implements("FR-286-AC-3")]
+    pub(super) fn from_identity(
+        request_index: RequestIndex,
+        settled_by: AccountingSettlement,
+    ) -> Self {
+        Self {
+            core: ItemAccounting::new(request_index, settled_by).map(Some),
+            method: None,
+            unbounded_horizon: false,
+        }
+    }
+
     pub(super) fn empty() -> Self {
         Self {
             core: Ok(None),

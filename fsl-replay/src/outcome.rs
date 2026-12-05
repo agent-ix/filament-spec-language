@@ -1905,6 +1905,7 @@ impl OutcomeItem {
     ///
     /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record
     /// given no counterexample; no item is built.
+    #[implements("FR-286-AC-14")]
     pub fn from_analyze(
         record: &TerminalRecord,
         counterexample: Option<serde_json::Value>,
@@ -1912,7 +1913,9 @@ impl OutcomeItem {
     ) -> Result<Self, OutcomeItemError> {
         let mut item = match undefined {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                Self::undefined_evaluation(record.request_index(), at, cause)
+                let mut item = Self::undefined_evaluation(record.request_index(), at, cause);
+                item.accounting = accounting::OutcomeAccounting::from_terminal(record);
+                item
             }
             _ => Self::from_terminal(record),
         };
@@ -1998,6 +2001,7 @@ impl OutcomeItem {
 
     /// The item whose claim evaluated to an undefined value at `at` for
     /// `cause`: refuted, category violation, never labelled `undefined`.
+    #[implements("FR-286-AC-3")]
     pub fn undefined_evaluation(
         request_index: RequestIndex,
         at: impl Into<String>,
@@ -2018,7 +2022,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::OutcomeAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::from_identity(
+                request_index,
+                accounting::AccountingSettlement::Result,
+            ),
             measured: None,
             verdict: None,
             notes: Vec::new(),
