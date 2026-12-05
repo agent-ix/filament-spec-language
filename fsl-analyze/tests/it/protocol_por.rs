@@ -128,6 +128,10 @@ fn both_routes_over(run: &str, claim: &str, reductions: Value) -> (Run, Run) {
 }
 
 fn both_routes_with_declarations(body: &str, reductions: Value) -> (Run, Run) {
+    both_routes_on(body, "Independent", reductions)
+}
+
+fn both_routes_on(body: &str, protocol: &str, reductions: Value) -> (Run, Run) {
     let ws = Workspace::new("protocol-por");
     let (documents, package_document) = protocol_documents();
     let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
@@ -138,7 +142,7 @@ fn both_routes_with_declarations(body: &str, reductions: Value) -> (Run, Run) {
         &snapshots,
         json!({
             "subject": {"protocol": {
-                "protocol": "Independent",
+                "protocol": protocol,
                 "over": {"reference": {"population": format!("ix://{PACKAGE}/a_cells"), "key": "a"}},
                 "roles": {"left": binding(), "right": binding(), "waiting": binding()},
             }},
@@ -418,13 +422,19 @@ fn identity_equality_uses_the_selected_protocol_on_both_routes() {
     let end = body.find("temporal StableA").expect("claim declaration");
     let earlier = body[start..end].replace("Independent", "Earlier");
     let body = format!("{}{earlier}{}", &body[..start], &body[start..]);
-    let (source, package) = both_routes_with_declarations(&body, json!({}));
-    for route in [source, package] {
-        assert_eq!(
-            route.item(0)["record"]["result"],
-            "refuted",
-            "{}",
-            route.document()
+    for protocol in ["Earlier", "Independent"] {
+        let body = body.replace(
+            "effect(Independent::Paid)",
+            &format!("effect({protocol}::Paid)"),
         );
+        let (source, package) = both_routes_on(&body, protocol, json!({}));
+        for route in [source, package] {
+            assert_eq!(
+                route.item(0)["record"]["result"],
+                "refuted",
+                "{protocol}: {}",
+                route.document()
+            );
+        }
     }
 }
