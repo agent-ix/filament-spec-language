@@ -68,7 +68,7 @@
 //! kernels poll `cancel`. Remaining work: QSL-878 gives that search its own
 //! typed auxiliary-exhaustion limit (FR-338-AC-6).
 
-use crate::model_check::replay::{admit_capacity_rule, CapacityAdmissionRefusal};
+
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -84,19 +84,20 @@ use fsl_eval::automaton::{
     SubjectKind,
 };
 use fsl_eval::model_subject::{
-    refused_invariant, AtomStop, ModelLetters, ModelSubject, ProtocolSubject,
+    refused_invariant, AtomStop, CapacityBinding, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
+    ModelCheckInput, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, MemoryModel, ProtocolFairnessError,
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
+    CapacityRefusal, MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ResolvedMemory,
     ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, Sc, StepReads,
     SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
-    SubjectSystem, SubjectTransition, TransitionSystem,
+    SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -539,6 +540,69 @@ pub fn check_protocol_components(
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_protocol(request, Proof::components(certificate), limits, cancel)
+}
+
+/// A refusal of the one capacity-admission rule, before either route's
+/// system is built.
+#[derive(Debug)]
+pub(crate) enum CapacityAdmissionRefusal {
+    /// The bindings or the protocol did not admit.
+    Protocol(ProtocolRefusal),
+    /// A root or a `requires` bound did not admit.
+    NotSimulated(NotSimulated),
+}
+
+/// FSpec FR-785-AC-5: a protocol subject binds every capacity its protocol
+/// names and satisfies every `requires` bound, whether the protocol was read
+/// from source or from package bytes. The one checker-side function of that
+/// rule: the replay route and the closure route both call it. It returns
+/// whether the protocol activates `on each`, which binds a run by
+/// `max_live_instances`.
+#[implements("FR-217-AC-10")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+pub(crate) fn admit_capacity_rule(
+    model: &ModelSystem<'_>,
+    input: &ModelCheckInput<'_>,
+    protocol: &str,
+    bindings: &[CapacityBinding],
+    memory: &ResolvedMemory,
+) -> Result<bool, CapacityAdmissionRefusal> {
+    use CapacityAdmissionRefusal::{NotSimulated as Bound, Protocol};
+    let capacities = Capacities::admit_input(input, protocol, bindings).map_err(Protocol)?;
+    // A subject without a capacity its clause names lacks `capacities`.
+    if let Some(unbound) = capacities.unbound().first() {
+        return Err(Protocol(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
+            name: unbound.name.clone(),
+        })));
+    }
+    let definition = input
+        .protocol_definition(protocol)
+        .ok_or_else(|| {
+            Protocol(ProtocolRefusal::UnknownProtocol {
+                protocol: protocol.to_owned(),
+            })
+        })?;
+    // A source protocol's activation is read from its checked form; a
+    // package protocol's from its admitted trigger.
+    let on_each = match &definition {
+        ProtocolDefinition::Source(source) => {
+            on_each_activation(&source.obligations.activation)
+        }
+        ProtocolDefinition::Package(_) => input.protocol_activates_on_each(&definition),
+    };
+    match definition {
+        ProtocolDefinition::Source(source) => {
+            check_protocol_bounds(model, source, &capacities, input.evaluator, BOUND_POSITIONS)
+                .map_err(Bound)?;
+        }
+        ProtocolDefinition::Package(form) => {
+            let program = PackageProtocolProgram::with_memory(input, *form, memory.clone())
+                .map_err(|refusal| Protocol(refusal.into_protocol()))?;
+            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
+                .map_err(Bound)?;
+        }
+    }
+    Ok(on_each)
 }
 
 #[implements("FR-338-AC-31", "FR-339-AC-7")]

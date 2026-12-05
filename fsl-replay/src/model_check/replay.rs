@@ -40,6 +40,7 @@ use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
+use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -3018,69 +3019,6 @@ fn refuse_model_alphabet_for_a_task_item(task_item: bool) -> Result<(), ReplayRe
         }));
     }
     Ok(())
-}
-
-/// A refusal of the one capacity-admission rule, before either route's
-/// system is built.
-#[derive(Debug)]
-pub(crate) enum CapacityAdmissionRefusal {
-    /// The bindings or the protocol did not admit.
-    Protocol(ProtocolRefusal),
-    /// A root or a `requires` bound did not admit.
-    NotSimulated(NotSimulated),
-}
-
-/// FSpec FR-785-AC-5: a protocol subject binds every capacity its protocol
-/// names and satisfies every `requires` bound, whether the protocol was read
-/// from source or from package bytes. The one checker-side function of that
-/// rule: the replay route and the closure route both call it. It returns
-/// whether the protocol activates `on each`, which binds a run by
-/// `max_live_instances`.
-#[implements("FR-217-AC-10")]
-#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
-pub(crate) fn admit_capacity_rule(
-    model: &ModelSystem<'_>,
-    input: &ModelCheckInput<'_>,
-    protocol: &str,
-    bindings: &[CapacityBinding],
-    memory: &ResolvedMemory,
-) -> Result<bool, CapacityAdmissionRefusal> {
-    use CapacityAdmissionRefusal::{NotSimulated as Bound, Protocol};
-    let capacities = Capacities::admit_input(input, protocol, bindings).map_err(Protocol)?;
-    // A subject without a capacity its clause names lacks `capacities`.
-    if let Some(unbound) = capacities.unbound().first() {
-        return Err(Protocol(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
-            name: unbound.name.clone(),
-        })));
-    }
-    let definition = input
-        .protocol_definition(protocol)
-        .ok_or_else(|| {
-            Protocol(ProtocolRefusal::UnknownProtocol {
-                protocol: protocol.to_owned(),
-            })
-        })?;
-    // A source protocol's activation is read from its checked form; a
-    // package protocol's from its admitted trigger.
-    let on_each = match &definition {
-        ProtocolDefinition::Source(source) => {
-            crate::certificate::closure::on_each_activation(&source.obligations.activation)
-        }
-        ProtocolDefinition::Package(_) => input.protocol_activates_on_each(&definition),
-    };
-    match definition {
-        ProtocolDefinition::Source(source) => {
-            check_protocol_bounds(model, source, &capacities, input.evaluator, BOUND_POSITIONS)
-                .map_err(Bound)?;
-        }
-        ProtocolDefinition::Package(form) => {
-            let program = PackageProtocolProgram::with_memory(input, *form, memory.clone())
-                .map_err(|refusal| Protocol(refusal.into_protocol()))?;
-            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
-                .map_err(Bound)?;
-        }
-    }
-    Ok(on_each)
 }
 
 /// FSpec FR-785-AC-5 over a replayed protocol counterexample's subject.
