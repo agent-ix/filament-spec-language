@@ -80,8 +80,23 @@ fn with_case_routes(
         &[fsl_package::TemporalClockSelection],
     ),
 ) {
-    let source = case.subject(protocol);
-    let graph = case.checked.graph();
+    with_routes(&case.checked, || case.subject(protocol), protocol, inspect);
+}
+
+/// The source and package routes of `protocol` over `checked`, each given
+/// its own subject by `subject`.
+pub(crate) fn with_routes<'c>(
+    checked: &'c fsl_package::CheckedPackage,
+    subject: impl Fn() -> fsl_eval::model_subject::ProtocolSubject<'c>,
+    protocol: &str,
+    inspect: impl FnOnce(
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &[fsl_package::TemporalClockSelection],
+    ),
+) {
+    let source = subject();
+    let graph = checked.graph();
     let clocks = graph
         .protocols()
         .iter()
@@ -94,12 +109,9 @@ fn with_case_routes(
             )
         })
         .collect::<Vec<_>>();
-    let emission = fsl_package::emit_checked_with_temporal_selections(
-        &case.checked,
-        &clocks,
-        EmitLimits::fixture(),
-    )
-    .expect("the checked protocol emits");
+    let emission =
+        fsl_package::emit_checked_with_temporal_selections(checked, &clocks, EmitLimits::fixture())
+            .expect("the checked protocol emits");
     let mut evidence = emission.evidence().clone();
     for (identity, document) in source.model.simulation.packages {
         evidence
@@ -138,7 +150,7 @@ fn with_case_routes(
         source.model.simulation.normalization,
     )
     .expect("package model input");
-    let mut package = case.subject(protocol);
+    let mut package = subject();
     package.model.simulation.input = input.input();
     package.memory = ResolvedMemory::resolve_package(
         &bare
@@ -152,7 +164,7 @@ fn with_case_routes(
     inspect(&source, &package, &clocks);
 }
 
-fn copied_subject<'a>(
+pub(crate) fn copied_subject<'a>(
     route: &fsl_eval::model_subject::ProtocolSubject<'a>,
 ) -> fsl_eval::model_subject::ProtocolSubject<'a> {
     fsl_eval::model_subject::ProtocolSubject {
