@@ -1323,6 +1323,10 @@ mod tests {
             replay_target: crate::RequestTargetWire::function(function, declaration),
             source: ReplaySource::Input(assignments),
             invocation: Some(crate::test_invocation_ref()),
+            observation: Some(fsl_foundation::witness::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "call-site-observation".to_owned(),
+            }),
             source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),

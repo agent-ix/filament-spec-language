@@ -818,6 +818,12 @@ impl DeepSum {
                 .function
                 .as_ref()
                 .map(|_| crate::test_invocation_ref()),
+            observation: self.target.members.function.as_ref().map(|_| {
+                fsl_foundation::witness::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "composite-observation".to_owned(),
+                }
+            }),
             source_invocation: self
                 .target
                 .members

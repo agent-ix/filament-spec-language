@@ -873,6 +873,10 @@ mod tests {
             CallerLimits::default(),
             crate::test_invocation_ref(),
             crate::test_invocation_ref(),
+            ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "selected-observation".to_owned(),
+            },
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))
