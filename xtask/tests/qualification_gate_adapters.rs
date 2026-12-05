@@ -37,14 +37,20 @@ impl Corpus {
             fs::write(root.join(path), bytes).unwrap();
             listed.push(json!({"kind": kind, "path": path}));
         }
+        // A primary capability needs a positive and a refusal vector, so the
+        // same assertion is also carried as a refusal-class sibling.
+        let positive = json!({
+            "id": "V1-TOOL-011-case", "capability_id": "V1-TOOL-011", "class": "positive",
+            "subject": {"consumer_type": "tool", "operation": operation},
+            "applicability": {"consumer_types": ["tool"]},
+            "input": {"files": listed}, "expected": expected,
+        });
+        let mut refusal = positive.clone();
+        refusal["id"] = json!("V1-TOOL-011-case-refusal");
+        refusal["class"] = json!("refusal");
         let value = json!({
             "contract_version": "filament.conformance-corpus/v1",
-            "vectors": [{
-                "id": "V1-TOOL-011-case", "capability_id": "V1-TOOL-011", "class": "positive",
-                "subject": {"consumer_type": "tool", "operation": operation},
-                "applicability": {"consumer_types": ["tool"]},
-                "input": {"files": listed}, "expected": expected,
-            }],
+            "vectors": [positive, refusal],
             "results": [],
             "coverage": {
                 "primary": [{"capability_id": "V1-TOOL-011",

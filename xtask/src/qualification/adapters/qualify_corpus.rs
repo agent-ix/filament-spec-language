@@ -64,10 +64,9 @@ pub(super) fn execute(
         .find(|(listed, _)| listed.kind == InputKind::Input && listed.path == corpus_path)
         .map(|(_, bytes)| bytes.as_slice())
         .ok_or_else(|| Failure::decode("/corpus", "corpus is not a listed input file"))?;
-    let corpus: Value = Value::clone(
-        &fsl_command::unique_json::read(corpus_bytes)
-            .map_err(|message| Failure::decode("/corpus", message))?,
-    );
+    let deep = fsl_command::unique_json::read(corpus_bytes)
+        .map_err(|message| Failure::decode("/corpus", message))?;
+    let corpus: Value = Value::clone(&deep);
     let actual = match document.get("mode").and_then(Value::as_str) {
         Some("admit") => admit(&document, corpus, schemas)?,
         Some("scope-report") => scope_report(&document, &corpus)?,
