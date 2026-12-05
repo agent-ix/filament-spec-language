@@ -1220,8 +1220,9 @@ fn discrete_delays_are_emitted_as_delay_distribution_nodes() {
         "delay M::Call::send ~ discrete { 1 ms: 90, 3 ms: 10 };\n",
         &deadline_claim("Late", "under Both", ">= 0.5", "eventually"),
     );
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
+    let emission =
+        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
+            .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");
     let delays: Vec<&serde_json::Value> = wire["semantic_graph"]["nodes"]
@@ -1256,8 +1257,9 @@ fn delay_only_world(delays: &str) -> World {
 
 /// The `delay_distribution` nodes of the package `world` emits, as wire JSON.
 fn emitted_delays(world: &World) -> Vec<serde_json::Value> {
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
+    let emission =
+        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
+            .unwrap_or_else(|refusal| panic!("S4 emits the timed unit: {refusal:?}"));
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("JSON bytes");
     wire["semantic_graph"]["nodes"]
