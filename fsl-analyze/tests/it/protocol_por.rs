@@ -12,7 +12,10 @@ fn binding() -> Value {
     json!({"type": "model-binding", "selection": PACKAGE})
 }
 
-fn body(claim: &str) -> String {
+/// The `Independent` protocol's default run: three parallel branches.
+const BOTH_RUN: &str = "sequence Main { parallel Both memory sc {branch l sequence L { attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) { true }; event DoneA by left as (doneA: Boolean) { true }; }branch r sequence R { attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (outB: Boolean) { true }; event DoneB by right as (doneB: Boolean) { true }; }branch wait sequence W { attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) { true }; effect Paid of Main::Both::wait::W::C as (paid: Boolean) { true }; event DoneC by waiting as (doneC: Boolean) { true }; }} join all [l, r, wait]; }";
+
+fn body_over(run: &str, claim: &str) -> String {
     format!(
         "pre LeftPre using v on M::ACell::inc {{ self.w = 0 }}\n\
          post IncPostA using v on M::ACell::inc {{ self.v - pre(self.v) = 1 }}\n\
@@ -22,11 +25,7 @@ fn body(claim: &str) -> String {
          protocol Independent using pp over (k: M::ACell) on origin {{\
            role left on M::ACell; role right on M::BCell; role waiting on M::ACell;\
            scheduling adversarial;\
-           run sequence Main {{ parallel Both memory sc {{\
-             branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
-             branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (outB: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
-             branch wait sequence W {{ attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) {{ true }}; event DoneC by waiting as (doneC: Boolean) {{ true }}; }}\
-           }} join all [l, r, wait]; }}\
+           run {run}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
          temporal StableA using t0 over (a: M::ACell) clock \"model-steps\" on origin {{ {claim} }}\n"
@@ -121,12 +120,16 @@ fn protocol_documents() -> (Documents, Vec<u8>) {
 }
 
 fn both_routes(claim: &str, reductions: Value) -> (Run, Run) {
+    both_routes_over(BOTH_RUN, claim, reductions)
+}
+
+fn both_routes_over(run: &str, claim: &str, reductions: Value) -> (Run, Run) {
     let ws = Workspace::new("protocol-por");
     let (documents, package_document) = protocol_documents();
     let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
     let source_path = request_over(
         &ws,
-        &unit_text(&body(claim)),
+        &unit_text(&body_over(run, claim)),
         &package_document,
         &snapshots,
         json!({
@@ -298,4 +301,55 @@ fn nonpreserving_protocol_partial_order_is_refused_before_expansion() {
             "precheck expands no state: {item}"
         );
     }
+}
+
+/// QSL-4285: every replay of a step-reading claim's counterexample reads the
+/// step identity at the step into each position, whichever reduction found the
+/// violation and whichever claim form reads it.
+#[trace("TC-3303", "FSpec-FR-828-AC-3")]
+#[test]
+fn step_identity_reads_replay_across_claim_forms_and_reductions() {
+    let read = "present(filament::protocol::effect(Independent::Paid))";
+    let forms = [
+        format!("always holds(not {read})"),
+        format!("always (holds(a.v = 0) or holds(not {read}))"),
+    ];
+    for form in &forms {
+        for reductions in [json!({}), json!({"partial_order": true})] {
+            let (source, _) = both_routes(form, reductions.clone());
+            let item = source.item(0);
+            assert_eq!(
+                item["record"]["result"],
+                "refuted",
+                "{form} under {reductions}: {}",
+                source.document()
+            );
+            assert_eq!(item["replay"]["reproduced"], true, "{form}: {item}");
+        }
+    }
+}
+
+/// QSL-4285: a run that ends on the step that carries an identity. Its
+/// terminal stutter is a position of its own that carries none.
+const ENDS_ON_EFFECT: &str = "sequence Main { sequence Body { \
+    attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) { true }; \
+    effect Paid of Main::Body::A as (paid: Boolean) { true }; } }";
+
+/// FSpec FR-828 "Values at a position": the terminal stutter step reads no
+/// step identity, so "an effect is followed by an effect" fails after the
+/// last listed step only because the stutter position carries none. A replay
+/// that read the stutter at the last step's identity would find the claim
+/// true and disagree with the engine.
+#[trace("TC-3303", "FSpec-FR-828-AC-3")]
+#[test]
+fn a_terminal_stutter_reads_no_step_identity_in_replay() {
+    let read = "holds(present(filament::protocol::effect(Independent::Paid)))";
+    let (source, _) = both_routes_over(
+        ENDS_ON_EFFECT,
+        &format!("always ({read} implies eventually[1,1] {read})"),
+        json!({}),
+    );
+    let item = source.item(0);
+    assert_eq!(item["record"]["result"], "refuted", "{}", source.document());
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }

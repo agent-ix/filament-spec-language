@@ -407,6 +407,7 @@ fn is_symbol(production: Production) -> bool {
             | Production::VerificationPlan
             | Production::AbstractionDeclaration
             | Production::GuaranteeDeclaration
+            | Production::InductionDeclaration
             | Production::CompositionDeclaration
     )
 }

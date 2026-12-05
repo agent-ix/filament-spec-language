@@ -4,29 +4,42 @@
 use super::prefix::Position;
 use super::refused;
 use crate::execute::ReplayRefusal;
-use crate::model_check::counterexample::{TemporalCounterexample, UndefinedLocus};
+use crate::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
 use crate::model_check::replay::ModelTraceRefusal;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::SubjectSystem;
 use fsl_eval::temporal::{
-    AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalPosition, UndefinedCause,
+    AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalPosition, TemporalTrace,
+    UndefinedCause,
 };
 
-pub(super) struct ReplayedLetters<'a, S: SubjectSystem> {
-    pub(super) system: &'a S,
-    pub(super) letters: &'a dyn ModelLetters,
-    pub(super) instance: &'a ModelInstance,
-    pub(super) positions: &'a [Position<S::State>],
+fn position_of(index: usize) -> u64 {
+    u64::try_from(index).unwrap_or(u64::MAX)
+}
+
+pub(crate) struct ReplayedLetters<'a, S: SubjectSystem> {
+    pub(crate) system: &'a S,
+    pub(crate) letters: &'a dyn ModelLetters,
+    pub(crate) instance: &'a ModelInstance,
+    pub(crate) positions: &'a [Position<S::State>],
     /// The steps into the positions after the first.
-    pub(super) prefix: &'a [crate::ModelStep<S::TransitionId>],
+    pub(crate) prefix: &'a [crate::ModelStep<S::TransitionId>],
     /// Whether the step that closes the lasso's loop counts: the last step
     /// of the prefix, which returns to the loop entry, or the terminal
     /// stutter step, which counts.
-    pub(super) loop_edge_counts: bool,
+    pub(crate) loop_edge_counts: bool,
+    /// Whether the clause reads protocol step identities, so each reading
+    /// is taken at the step into its position.
+    pub(crate) reads_steps: bool,
+    /// Whether the terminal stutter is a position of its own: a lasso that
+    /// stutters at its last state, read for protocol step identities. The
+    /// checker reads the stutter step after the last listed step, at the
+    /// `none` step position, so the replay appends that position.
+    pub(crate) stutter_position: bool,
     /// The first undefined reading of a letter, by position and locus.
-    pub(super) undefined: Option<(u64, UndefinedLocus)>,
+    pub(crate) undefined: Option<(u64, UndefinedLocus)>,
 }
 
 impl<S: SubjectSystem> ReplayedLetters<'_, S> {
@@ -38,10 +51,23 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
         }
     }
 
-    /// The replayed state at the represented `position`.
+    /// The replayed state at the represented `position`, with the letters
+    /// set to read protocol step identities at the step into it (FSpec
+    /// FR-828 "Values at a position"): the initial position and the terminal
+    /// stutter position have none, and every other position is read at its
+    /// prefix step.
     fn state_at(&self, position: TemporalPosition) -> Result<&Position<S::State>, LetterStop> {
-        usize::try_from(position.index())
-            .ok()
+        let index = usize::try_from(position.index()).ok();
+        if self.reads_steps {
+            let step = index
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| self.prefix.get(index));
+            self.letters
+                .at_step(self.system.step_position(step.map(|step| &step.transition)));
+        }
+        let stutter = self.stutter_position && index == Some(self.positions.len());
+        index
+            .map(|index| if stutter { index - 1 } else { index })
             .and_then(|index| self.positions.get(index))
             .ok_or_else(|| {
                 LetterStop::Fault(InternalFault::new(
@@ -49,6 +75,32 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
                     "the-evaluator-reads-a-replayed-position",
                 ))
             })
+    }
+
+    /// The lasso `lasso` over a prefix of `positions` positions, as the
+    /// evaluator reads it, with the terminal stutter position appended when
+    /// the letters read it.
+    pub(crate) fn trace_of(&self, lasso: Lasso, closure: bool, positions: usize) -> TemporalTrace {
+        let steps = positions.saturating_sub(1);
+        let appended = usize::from(self.stutter_position);
+        TemporalTrace::Lasso {
+            prefix: position_of(lasso.entry + appended),
+            loop_len: if lasso.terminal_stutter || closure {
+                1
+            } else {
+                position_of(steps.saturating_sub(lasso.entry))
+            },
+        }
+    }
+
+    /// The replayed position that `index` reads: the terminal stutter
+    /// position reads the last state.
+    pub(crate) fn replayed_index(&self, index: usize) -> usize {
+        if self.stutter_position && index == self.positions.len() {
+            index - 1
+        } else {
+            index
+        }
     }
 }
 
@@ -120,7 +172,7 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     }
 }
 
-pub(super) fn replayed_letters<'a, S: SubjectSystem>(
+pub(crate) fn replayed_letters<'a, S: SubjectSystem>(
     system: &'a S,
     payload: &'a TemporalCounterexample<S::TransitionId>,
     positions: &'a [Position<S::State>],
@@ -130,6 +182,7 @@ pub(super) fn replayed_letters<'a, S: SubjectSystem>(
         .over_binding
         .as_ref()
         .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
+    let reads_steps = letters.step_reads().reads_any();
     Ok(ReplayedLetters {
         system,
         letters,
@@ -143,6 +196,12 @@ pub(super) fn replayed_letters<'a, S: SubjectSystem>(
                 .is_none_or(|step| system.counts_step(&step.transition)),
             Some(_) | None => true,
         },
+        reads_steps,
+        stutter_position: reads_steps
+            && payload
+                .lasso
+                .as_ref()
+                .is_some_and(|lasso| lasso.terminal_stutter),
         undefined: None,
     })
 }

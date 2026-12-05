@@ -1802,7 +1802,10 @@ impl<'a> ClauseState<'a> {
             }
         };
         let Advance { report, decided } = finish_advance(report, decided, meter);
-        if self.reading == Reading::Observed {
+        if matches!(
+            self.reading,
+            Reading::Observed | Reading::Snapshot | Reading::Subject
+        ) {
             if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
                 &report.disposition
             {
@@ -2267,6 +2270,14 @@ impl<'a> ClauseState<'a> {
         Arc::clone(&self.report)
     }
 
+    /// The position of the first snapshot whose FR-106 admission failed, as
+    /// distinct from the clause's own admit refusals (an `over` that names no
+    /// object). `None` for a state that holds no failed snapshot admission.
+    #[implements("FR-350-AC-35")]
+    pub fn failed_admission_position(&self) -> Option<u64> {
+        self.objects.failed.keys().next().copied()
+    }
+
     /// The newest exact stamp and completeness boundary of a timed state.
     /// Non-timed states carry neither and return `None`.
     #[implements("FR-643-AC-4")]
@@ -2659,7 +2670,16 @@ impl<'a> ClauseState<'a> {
             state.restore_snapshot(stream_text, object["stop"].as_u64(), &mut meter)?;
             if request.kind == ClauseTraceKind::Finite {
                 if !state.seen.is_empty() {
-                    state.report = Arc::new(state.snapshot_finite_report(&mut meter));
+                    let mut report = state.snapshot_finite_report(&mut meter);
+                    // A checkpoint whose original advance exhausted its
+                    // accounting limit must report that same incomplete
+                    // record after readback. Re-evaluating the snapshot can
+                    // encounter a different charge point before the saved
+                    // limit, so the persisted stop is authoritative.
+                    if let Some(incomplete) = &state.exhausted {
+                        cache_incomplete(&mut report, incomplete.clone());
+                    }
+                    state.report = Arc::new(report);
                     state.evaluated = Some((state.seen.len(), None));
                 }
                 cancelled(cancel)?;
@@ -2739,7 +2759,7 @@ impl<'a> ClauseState<'a> {
                 let trace = state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion))?;
                 state.run(&trace, seen, false, cancel, &mut meter)
             };
-            if state.reading == Reading::Observed {
+            if matches!(state.reading, Reading::Observed | Reading::Snapshot) {
                 if let Some(incomplete) = &state.exhausted {
                     cache_incomplete(&mut report, incomplete.clone());
                 }

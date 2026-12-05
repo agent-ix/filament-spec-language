@@ -283,6 +283,24 @@ pub enum ClosureRefusal {
         "unsupported_construct/not-yet-implemented: a refinement over an abstract protocol subject is not decided yet"
     )]
     ProtocolAbstractSide,
+    /// A `holds` condition of the clause reads a capture (FR-337 "Capture
+    /// observation"): FR-338's automaton-state keys carry no capture vector,
+    /// so the checker, like the search, certifies no such clause.
+    #[error("a `holds` condition of clause `{clause}` reads the capture `{capture}`")]
+    CaptureRead {
+        /// The clause's name.
+        clause: String,
+        /// The first capture, in source order, that a `holds` condition reads.
+        capture: String,
+    },
+    /// A clause that reads a protocol step identity runs over an
+    /// `activation on each` subject (FSpec FR-828 "Instance scope of an
+    /// obligation"), whose per-instance reads the checker does not evaluate.
+    #[error("clause `{clause}` reads a step identity over an `activation on each` subject")]
+    StepReadInstanceScope {
+        /// The clause's name.
+        clause: String,
+    },
     /// An invariant of the subject broke.
     #[error("the closure check broke invariant {0:?}")]
     Fault(InternalFault),
@@ -552,8 +570,21 @@ fn check_protocol(
             ClosureRefusal::from_not_simulated(refusal)
         }
     })?;
-    let step_reads = own_item_clause(&request.subject.model.package, &request.item.as_ref())?
+    let package_route = matches!(
+        input.protocol_definition(&request.subject.protocol),
+        Some(ProtocolDefinition::Package(_))
+    );
+    let own_clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
+    let step_reads = own_clause
+        .as_ref()
         .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
+    if package_route && on_each && !matches!(step_reads, StepReads::Unread) {
+        if let Some(clause) = &own_clause {
+            return Err(ClosureRefusal::StepReadInstanceScope {
+                clause: clause.clause().name().to_owned(),
+            });
+        }
+    }
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = on_each.then_some(InstanceBound {
@@ -747,6 +778,35 @@ fn check_protocol_system<M: MemoryModel>(
     )
 }
 
+/// The two reads the checker refuses before it explores a state, as the
+/// search does, each by its own reading of the checked clause: a `holds`
+/// condition that reads a capture (FR-337 "Capture observation"; FR-338's
+/// automaton-state keys carry no capture vector), and a step identity read
+/// over an `activation on each` subject (FSpec FR-828 "Instance scope of an
+/// obligation"; an `activation on each` subject has an instance bound).
+fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<(), ClosureRefusal> {
+    let ModelCheckItem::Clause { clause, letters } = item else {
+        return Ok(());
+    };
+    if let Some(index) = letters.captured_read() {
+        let capture = clause
+            .captures()
+            .nth(index)
+            .map(|(name, _)| name.to_owned())
+            .ok_or_else(|| fault("a-read-capture-is-declared"))?;
+        return Err(ClosureRefusal::CaptureRead {
+            clause: clause.name().to_owned(),
+            capture,
+        });
+    }
+    if bounds.instance.is_some() && !matches!(letters.step_reads(), StepReads::Unread) {
+        return Err(ClosureRefusal::StepReadInstanceScope {
+            clause: clause.name().to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// The method bounds a checked subject runs under (ADR-025 MB-2, ADR-027
 /// AE-4); `None` for a bound the subject has none of.
 #[derive(Clone, Copy, Default)]
@@ -779,6 +839,7 @@ fn check_system<S: ClauseConstraints>(
     cancel: &Cancel,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    refuse_unscoped_reads(item, bounds)?;
     let meter = subject.simulation.meter;
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
@@ -895,6 +956,7 @@ fn check_system<S: ClauseConstraints>(
     let mut check = Check {
         subject_kind,
         context,
+        package,
         stutter_closure,
         system,
         model,
@@ -1087,6 +1149,9 @@ struct Check<'c, S: ClauseConstraints> {
     system: &'c S,
     /// What the subject's clause constraints are resolved from beside it.
     context: &'c S::Context,
+    /// The checker's own package, which its step positions are read from
+    /// (FR-921 item on independent reconstruction; FSpec FR-828).
+    package: &'c SubjectPackage<'c>,
     /// The subject's model system, which reads an invariant item's letter
     /// over each reached state's model state (FR-951).
     model: &'c ModelSystem<'c>,
@@ -1119,6 +1184,36 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     fn poll(&self) -> Step<()> {
         poll(self.cancel)
+    }
+
+    /// Whether the item is a clause that reads a step identity, whose letter
+    /// then depends on the edge into a state and not on the state alone.
+    fn reads_steps(&self) -> bool {
+        matches!(
+            self.item,
+            ModelCheckItem::Clause { letters, .. }
+                if !matches!(letters.step_reads(), StepReads::Unread)
+        )
+    }
+
+    /// FSpec FR-828-AC-3: fix the protocol position the next
+    /// readings of the clause's letters are taken at, derived here from the
+    /// transition `step` into the state (`None` for an initial state or a
+    /// stutter) and the checker's own package. A clause that reads no step
+    /// identity is left as it is.
+    fn at_step(&self, step: Option<&S::TransitionId>) {
+        let ModelCheckItem::Clause { letters, .. } = self.item else {
+            return;
+        };
+        if !self.reads_steps() {
+            return;
+        }
+        letters.at_step(self.system.read_position(
+            self.context,
+            self.package,
+            step,
+            self.limits.identity.input_bytes,
+        ));
     }
 
     /// FR-339: the partition `components` of the closure the run accepted,
@@ -1209,6 +1304,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             let before = None;
+            self.at_step(None);
             if let Some(pending) = self.reach(
                 binding,
                 translation,
@@ -1236,6 +1332,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     let at = self.product(translation, state_key, SafetyState::Rejected)?;
                     return Err(Self::reject(CertificateRule::BadState, at));
                 }
+                self.at_step(Some(&transition));
                 if let Some(next) = self.reach(
                     binding,
                     translation,
@@ -1276,6 +1373,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             self.poll()?;
+            self.at_step(None);
             let Some(letter) = self.property_letter(
                 &translation.automaton,
                 *letters,
@@ -1357,6 +1455,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             for (transition, state_key, state) in self.ordered(expansion.successors)? {
                 self.poll()?;
                 let counted = self.system.counts_step(&transition);
+                self.at_step(Some(&transition));
                 let Some(letter) = self.property_letter(
                     &translation.automaton,
                     *letters,
@@ -1435,6 +1534,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             self.poll()?;
+            self.at_step(None);
             let letter = self.property_letter(
                 run.monitor.automaton(),
                 *letters,
@@ -1486,6 +1586,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 if cut.memory || cut.instances {
                     continue;
                 }
+                self.at_step(None);
                 queue.extend(self.monitored_step(&mut run, &pending, None, true)?.0);
                 continue;
             }
@@ -1494,6 +1595,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 self.charge_edge()?;
                 let counted = self.system.counts_step(&transition);
                 let edge = Some((&state, &state_key));
+                self.at_step(Some(&transition));
                 let (next, after) = self.monitored_step(&mut run, &pending, edge, counted)?;
                 queue.extend(next);
                 if owing && !counted && Self::owes(&run, after)? {
@@ -1651,6 +1753,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         visited: &mut Reached,
         queue: &mut VecDeque<LivenessPending<S>>,
     ) -> Step<()> {
+        self.at_step(None);
         let letter = self.property_letter(
             &translation.automaton,
             letters,
@@ -1906,6 +2009,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         let mut zero = ZeroEdges::<S, BoundedKey>::new();
         for (_, _, state_key, state) in initial {
+            self.at_step(None);
             let (pending, _, _) = self.reach_bounded(
                 &mut run,
                 state.clone(),
@@ -1947,6 +2051,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     // The infinite trace stutters the terminal state for
                     // ever: one counted step back into it (FR-125).
                     let state_key = pending.at.model_state.clone();
+                    self.at_step(None);
                     let (next, _, _) = self.reach_bounded(
                         &mut run,
                         pending.state.clone(),
@@ -1966,6 +2071,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 let counted = self.system.counts_step(&transition);
                 let holds_open =
                     owes && !counted && matches!(pending.automaton, BoundedState::Open { .. });
+                self.at_step(Some(&transition));
                 let (next, after, distance) = self.reach_bounded(
                     &mut run,
                     state,
@@ -2067,8 +2173,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if clause.activation() != (fsl_semantics::check::Activation::Each { guarded: true }) {
             return Ok(Some(true));
         }
-        if let Some(reading) = run.guards.get(state_key) {
-            return Ok(*reading);
+        if !self.reads_steps() {
+            if let Some(reading) = run.guards.get(state_key) {
+                return Ok(*reading);
+            }
         }
         self.poll()?;
         let mut meter = Meter::new(self.meter);
@@ -2168,8 +2276,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 let at = self.product_of(state_key.clone(), key)?;
                 return Err(Self::reject(CertificateRule::BadState, at));
             }
-            let reading = match run.readings.get(&state_key) {
-                Some(reading) => *reading,
+            // A reading that depends on the edge into the state is not kept
+            // by state (FSpec FR-828-AC-3).
+            let cached = if self.reads_steps() {
+                None
+            } else {
+                run.readings.get(&state_key).copied()
+            };
+            let reading = match cached {
+                Some(reading) => reading,
                 None => {
                     let reading = self.atom(
                         run.letters,
@@ -2290,7 +2405,11 @@ impl<S: ClauseConstraints> Check<'_, S> {
             let at = self.product(translation, state_key, SafetyState::Rejected)?;
             return Err(Self::reject(CertificateRule::BadState, at));
         }
-        if visited.contains(&state_key) {
+        // A clause that reads a step identity reads a state at each edge into
+        // it (FSpec FR-828-AC-3): a state reached before is read again, so a
+        // violation at a later edge is not hidden by the first.
+        let seen = visited.contains(&state_key);
+        if seen && !self.reads_steps() {
             return Ok(None);
         }
         let (after, expansion) = match translation.item() {
@@ -2376,6 +2495,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let at = self.product(translation, state_key.clone(), after)?;
         if after.is_rejecting() {
             return Err(Self::reject(CertificateRule::BadState, at));
+        }
+        if seen {
+            return Ok(None);
         }
         if self.reached >= self.limits.limits.max_states {
             return Err(stopped(

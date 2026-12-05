@@ -19,6 +19,7 @@ mod generate_public;
 mod inspect_handoff_locus;
 mod integer_division_request;
 mod missing_selection_schema;
+mod monitor_second_snapshot;
 mod model_systems_admission;
 mod model_unit_request;
 mod native_source_projection;

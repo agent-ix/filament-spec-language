@@ -127,6 +127,9 @@ pub enum CheckCause {
     PopulationFormNotChecked {
         what: &'static str,
     },
+    StepReadTargetKind {
+        node_kind: &'static str,
+    },
     IntegerOutsideI128(crate::check::type_form::IntegerOutsideI128),
     MalformedUuidLiteral {
         argument: String,
@@ -363,6 +366,9 @@ impl From<&native::CheckCause> for CheckCause {
             }
             native::CheckCause::PopulationFormNotChecked { what } => {
                 Self::PopulationFormNotChecked { what }
+            }
+            native::CheckCause::StepReadTargetKind { node_kind } => {
+                Self::StepReadTargetKind { node_kind }
             }
             native::CheckCause::IntegerOutsideI128(f0) => Self::IntegerOutsideI128(f0.clone()),
             native::CheckCause::MalformedUuidLiteral { argument } => Self::MalformedUuidLiteral {

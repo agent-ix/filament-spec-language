@@ -1,0 +1,149 @@
+---
+id: FR-1064
+title: "Carry and check an induction declaration: base, step and order"
+type: FR
+relationships:
+  - target: ix://agent-ix/filament-specification/FR-347
+    type: implements
+  - target: ix://agent-ix/filament-spec-language/FR-091
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-218
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-382
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-529
+    type: depends_on
+---
+# FR-1064: Carry and check an induction declaration: base, step and order
+
+## Description
+
+FSpec FR-347 admits an inductive proof over an unbounded or recursive domain
+from an authored base case, an authored inductive step and the well-founded
+order the step decreases under. FSpec FR-347 defines the proof obligation but
+does not prescribe its concrete source syntax. FSL therefore owns a native
+`induction` declaration that names the property and its three parts. Names
+resolve in the package namespace, consistently with FR-480; they need not be
+declared in the same source unit.
+S1 parses it, S2 builds its form, and S3 admits or refuses it and keeps the
+admitted declaration on the checked graph. It does not discharge the
+obligation: proving or refuting is the induction-capable backend's work
+(FSpec FR-347-AC-2).
+
+## Coverage
+
+| Intent | Existing requirement | This requirement |
+| --- | --- | --- |
+| Write the property over a domain | FR-091 `predicate` declarations | `induction N of P` names the property predicate |
+| Write the base case | FR-091 `predicate` declarations | `base B;` names a predicate that selects the minimal elements |
+| Write the inductive step | FR-091 `predicate` declarations | `step S;` names a predicate over two values of the domain |
+| Write the well-founded order | FSpec FR-218-AC-43 well-founded orders | `order O;` names an integer-valued rank; the backend establishes well-foundedness over values reachable in the proof obligation |
+| Parse and build the form | FR-382 builds the neighbouring `terminal` form | FR-1064-AC-1, FR-1064-AC-2 |
+| Refuse a missing or malformed part | FR-529 refuses a guarantee's unresolved names | FR-1064-AC-3 to FR-1064-AC-8 |
+| Prove or refute | FSpec FR-347 | out of scope here (backend) |
+
+## Use case
+
+An author proves a property of the integers by counting up from zero. The
+author writes the property as a predicate, the base case as the predicate
+that holds of the minimal element, the step as the predicate relating a value
+to the value built from it, and the order as a function returning an integer:
+
+```
+predicate Holds(x: Integer): Boolean { true }
+predicate IsBase(x: Integer): Boolean { x = 0 }
+predicate Extends(a: Integer, b: Integer): Boolean { b = a + 1 }
+function Measure(x: Integer): Integer pure { x }
+
+induction I of Holds {
+    base IsBase;
+    step Extends;
+    order Measure;
+}
+```
+
+## Inputs
+
+An `induction` declaration:
+
+```
+induction-decl   = 'induction', ident, 'of', ident, '{', { induction-member }, '}' ;
+induction-member = 'base', ident, ';' | 'step', ident, ';' | 'order', ident, ';' ;
+```
+
+`induction`, `base`, `step` and `order` are contextual words spelled only in
+these positions. The grammar admits each member any number of times so that S3
+refuses a missing or repeated member by name, at its own span.
+
+## Outputs
+
+- S1: one `InductionDeclaration` node holding one `InductionMember` node per
+  member.
+- S2: one `InductionDeclarationForm` with the declared name, the property
+  name, and each member in source order with its kind, its name and its span,
+  spelled and spanned as written.
+- S3: one checked induction per admitted declaration, in declaration order,
+  holding the declaration's name and the node of the property predicate, the
+  base predicate, the step predicate and the order function; or a typed
+  refusal. A missing member is located at the declaration name, a duplicate
+  member at its second occurrence, and a bad or unresolved reference at the
+  referenced name. Refusals use `invalid_model_binding`/`malformed-declaration`
+  or, when a name resolves to nothing, `missing_declaration`/`missing-name`.
+
+## Behavior
+
+Let `T` be the type of the property predicate's one parameter.
+
+- The property SHALL name a `predicate` with exactly one parameter.
+- The declaration SHALL carry exactly one `base`, one `step` and one `order`
+  member, in any order.
+- An induction name SHALL be unique in its package. S3 SHALL refuse a repeated
+  induction name as `conflicting_declaration`/`duplicate-declaration` at the
+  repeated name.
+- `base` SHALL name a `predicate` with one parameter of type `T`. It selects
+  the minimal elements of `T`: the property is obliged at each element it
+  holds of.
+- `step` SHALL name a `predicate` with two parameters, both of type `T`. It
+  holds of a pair `(smaller, next)` when `next` is built from `smaller`: the
+  property is obliged at `next` from the property at `smaller`.
+- `order` SHALL name a function with one parameter of type `T` whose result is
+  an integer type used as the rank for comparing the step's `next` and
+  `smaller`. S3 checks only the result type. Before returning `proved`, the
+  backend SHALL establish that the rank is well-founded over values reachable
+  in the proof obligation; an integer result type alone is insufficient
+  (FR-171).
+- S3 SHALL refuse a name that resolves to no function, a name where the
+  declaration needs a predicate and it resolves to a function that is not
+  one, a function where the declaration needs one whose result is not an
+  integer type, and a parameter list that does not have the arity and types
+  above.
+- S3 SHALL NOT discharge the obligation, enumerate the domain or classify the
+  domain as unbounded or recursive. The authored rank carries the order
+  choice; the backend remains responsible for establishing well-foundedness
+  before returning `proved` (FSpec FR-347 Inputs; FR-171).
+- Package emission of the checked induction is not part of this requirement.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-1064-AC-1 | `induction I of P { base B; step S; order O; }` parses as one `InductionDeclaration` holding three `InductionMember` nodes; a member word outside the declaration, and a declaration with a member that has no name or no `;`, refuse `invalid_syntax` at the first token the grammar does not admit. | Test (TC-3304) |
+| FR-1064-AC-2 | S2 builds one `InductionDeclarationForm` per declaration with the written name, property name and each member in source order with its kind and the span of its name; a member omitted from the source is absent from the form, never filled in. | Test (TC-3304) |
+| FR-1064-AC-3 | A declaration whose predicate and functions have the shapes under Behavior is admitted and the checked graph holds one checked induction naming the property, base, step and order nodes. | Test (TC-3304) |
+| FR-1064-AC-4 | A declaration with no `base` member refuses `invalid_model_binding`/`malformed-declaration`, naming the missing member `base` at the declaration; the same for `step` and for `order`. | Test (TC-3304) |
+| FR-1064-AC-5 | A declaration with two members of one kind refuses `invalid_model_binding`/`malformed-declaration` at the second member's span, naming the kind. | Test (TC-3304) |
+| FR-1064-AC-6 | A property, base, step or order name that resolves to no function refuses `missing_declaration`/`missing-name` at that name; a base, step or property name that resolves to a function that is not a `predicate` refuses `invalid_model_binding`/`malformed-declaration` at that name. | Test (TC-3304) |
+| FR-1064-AC-7 | An `order` function whose result is not an integer type (a `Boolean` predicate, a text-valued function) refuses `invalid_model_binding`/`malformed-declaration`, naming the order as not well-founded, at the order name. | Test (TC-3304) |
+| FR-1064-AC-8 | A property with other than one parameter, a base or order whose parameter list is not one parameter of the property's type, or a step whose parameter list is not two parameters of the property's type, refuses `invalid_model_binding`/`malformed-declaration` naming the member whose shape is wrong, at its name. | Test (TC-3304) |
+| FR-1064-AC-9 | Two induction declarations in one package with the same name refuse `conflicting_declaration`/`duplicate-declaration` at the repeated name. | Test (TC-3304) |
+
+## Dependencies
+
+- FSpec FR-347 states the obligation this form carries; FSpec FR-144 and
+  FR-143 name the domains it may range over.
+- FR-091 (`predicate` and `function` declarations) and FSpec FR-218-AC-43
+  supply the member contracts; FR-382 and FR-529 supply S2 and S3 precedents.
+- FSpec FR-347 specifies the induction obligation without prescribing syntax
+  or adding a production to the shared grammar. This FSL-owned contextual
+  `induction` form is the native carrier for that obligation and is recorded
+  in the FSL-only parser allow-list for V1-EXPR-028 (FR-600).

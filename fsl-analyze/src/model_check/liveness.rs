@@ -4006,7 +4006,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             .iter()
             .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
             .collect();
-        let anchor_reads = super::check::protocol_anchor_reads(self.clause, &source_atoms);
+        let anchor_reads = super::check::protocol_anchor_reads(
+            self.clause,
+            &source_atoms,
+            &self.letters.step_reads(),
+        );
         let mut product = LassoSystem {
             identity: self.request.limits.identity,
             system: self.system,

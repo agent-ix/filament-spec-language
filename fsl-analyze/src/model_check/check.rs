@@ -947,7 +947,7 @@ pub(super) fn refuse_instance_scoped_step_read(
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    if on_each && !matches!(letters.step_reads(), StepReads::Unread) {
+    if on_each && letters.step_reads().reads_any() {
         return Err(ModelCheckRefusal::StepReadInstanceScope {
             clause: clause.name().to_owned(),
         });
@@ -3243,7 +3243,13 @@ where
 pub(super) fn protocol_anchor_reads(
     clause: &CheckedTemporalClause,
     atoms: &[FormulaNodeId],
+    step_reads: &StepReads,
 ) -> Option<BTreeSet<AnchorName>> {
+    // The value read at a position is the incoming step's, so a claim that
+    // reads a step identity sees every protocol step (FSL FR-894 "Visibility").
+    if step_reads.reads_any() {
+        return None;
+    }
     atoms
         .iter()
         .all(|atom| {
@@ -3541,7 +3547,7 @@ fn prepare(
         .iter()
         .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
         .collect();
-    let anchor_reads = protocol_anchor_reads(clause, &atoms);
+    let anchor_reads = protocol_anchor_reads(clause, &atoms, &letters.step_reads());
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
@@ -5646,7 +5652,7 @@ where
         // parent becomes `Reconstruct`, so that edge's read is evaluated with
         // its step; a node reached only by reconstruction has no position and
         // its read stays refused rather than guessed.
-        let reads_steps = !matches!(letters.step_reads(), StepReads::Unread);
+        let reads_steps = letters.step_reads().reads_any();
         if reads_steps {
             letters.at_step(match &node.parent {
                 Some((_, ParentStep::Stored(transition))) => {
@@ -6878,4 +6884,24 @@ mod atom_reading_cache_tests {
         assert!(readings.is_empty());
         assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
     }
+}
+
+/// Whether EN-1's partial-order reduction treats every protocol step as
+/// visible to `item`'s claim (FSL FR-894 "Visibility"): the claim names no
+/// bounded set of anchors it reads. Used by focused integration tests.
+///
+/// # Errors
+/// The refusal `prepare` gives the item.
+#[cfg(feature = "test-support")]
+pub fn every_protocol_step_is_visible_for_test(
+    item: ModelCheckItem<'_>,
+) -> Result<bool, ModelCheckRefusal> {
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind)?;
+    Ok(matches!(
+        prepared,
+        Item::Clause {
+            anchor_reads: None,
+            ..
+        }
+    ))
 }
