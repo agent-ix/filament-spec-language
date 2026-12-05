@@ -57,7 +57,23 @@ fn request_with_model(
     let body =
         crate::fill::contracts("self.v = 0") + function + &crate::fill::protocol("P", "", run, "d");
     let mut documents = crate::fill::Documents::new();
-    documents.start("s0", &[("c", 0)]);
+    let start = documents.start("s0", &[("c", 0)]);
+    if model != crate::fill::document() {
+        // `reaches` reads a complete relationship extent from the current
+        // observation. An absent extent is undecidable and makes the source
+        // proof fail before we can compare the two routes.
+        let snapshot = documents
+            .snapshots
+            .get_mut(&start)
+            .expect("the initial snapshot is provisioned");
+        let mut document: Value = serde_json::from_slice(snapshot).expect("snapshot JSON");
+        document["relationships"] = json!([{
+            "relationship": "ix://test/fill/relationship/Cell-next",
+            "complete": true,
+            "instances": []
+        }]);
+        *snapshot = serde_json::to_vec(&document).expect("encode complete relationship extent");
+    }
     request_over(
         ws,
         &crate::fill::unit_text(&body),
