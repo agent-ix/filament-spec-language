@@ -3251,6 +3251,26 @@ where
     Chooser::choose(&ample, state, enabled, fresh)
 }
 
+/// Whether EN-1's partial-order reduction treats every protocol step as
+/// visible to `item`'s claim (FSpec FR-828 "Visibility"): the claim names no
+/// bounded set of anchors it reads. Used by focused integration tests.
+///
+/// # Errors
+/// The refusal `prepare` gives the item.
+#[cfg(feature = "test-support")]
+pub fn every_protocol_step_is_visible_for_test(
+    item: ModelCheckItem<'_>,
+) -> Result<bool, ModelCheckRefusal> {
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind)?;
+    Ok(matches!(
+        prepared,
+        Item::Clause {
+            anchor_reads: None,
+            ..
+        }
+    ))
+}
+
 #[implements("FR-162-AC-8")]
 fn protocol_candidate(
     seed: usize,

@@ -59,7 +59,10 @@ pub(crate) use check::{
     check_protocol_retaining_with_accounting,
 };
 #[cfg(feature = "test-support")]
-pub use check::{check_protocol_with_cycle_reads, choose_protocol_ample_for_test};
+pub use check::{
+    check_protocol_with_cycle_reads, choose_protocol_ample_for_test,
+    every_protocol_step_is_visible_for_test,
+};
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{

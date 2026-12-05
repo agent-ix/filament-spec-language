@@ -64,7 +64,10 @@ impl Typer<'_> {
                     location: argument_location.clone(),
                     cause: Box::new(CheckCause::MissingName(spelled)),
                 },
-                TargetRefusal::Kind(_) => ineligible(&argument_location),
+                TargetRefusal::Kind(node_kind) => SemanticCheckRefusal {
+                    location: argument_location.clone(),
+                    cause: Box::new(CheckCause::StepReadTargetKind { node_kind }),
+                },
             })?;
         let identity = identity_value_type(identity_of_field(field), targets.package())
             .ok_or_else(|| ineligible(location))?;
