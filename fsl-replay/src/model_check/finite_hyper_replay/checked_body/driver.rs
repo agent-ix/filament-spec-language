@@ -728,6 +728,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             | NodeKind::Not(..)
             | NodeKind::Field { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::Present(..)
             | NodeKind::Value(..)

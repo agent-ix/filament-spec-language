@@ -5236,6 +5236,7 @@ impl<'a> Lowering<'a> {
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65", "FSpec-FR-322-AC-659")]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -5474,6 +5475,22 @@ impl<'a> Lowering<'a> {
                     Operands::One(operand),
                 )
             }
+            NodeKind::StepIdentityProject { operand, member } => (
+                Keyed::Application(
+                    Operator::Query,
+                    Operation {
+                        member: Some(Member::StepIdentityComponent {
+                            name: Identifier::new(match member {
+                                filament_checked::node::StepIdentityMember::Index => "index",
+                                filament_checked::node::StepIdentityMember::Message => "message",
+                            })
+                            .map_err(|_| fault(node.location(), KeyFault::UnbuiltLiteral))?,
+                        }),
+                        ..plain("filament.op.step_identity.project")
+                    },
+                ),
+                Operands::One(operand),
+            ),
             NodeKind::Index {
                 collection, index, ..
             } => (
@@ -9420,6 +9437,7 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 Some(Member::Element { declaration }) => {
                     walk.push(PathSegment::Node(declaration.clone()));
                 }
+                Some(Member::StepIdentityComponent { name }) => walk.text(name.as_str()),
                 // FSpec FR-322: an operator name is a string operand.
                 Some(Member::ProfileOperator { operator }) => walk.text(operator.as_str()),
                 // FSpec FR-322: a field member's operands are its declaring
@@ -10166,6 +10184,7 @@ mod stack_safe {
                     Some(Member::Element { declaration }) => {
                         walk.push(PathSegment::Node(declaration.clone()));
                     }
+                    Some(Member::StepIdentityComponent { name }) => walk.text(name.as_str()),
                     // FSpec FR-322: an operator name is a string operand.
                     Some(Member::ProfileOperator { operator }) => walk.text(operator.as_str()),
                     // FSpec FR-322: a field member's operands are its declaring
