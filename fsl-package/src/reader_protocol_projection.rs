@@ -5697,7 +5697,7 @@ pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &Che
     Some((parameters?, body?))
 }
 
-#[implements("FR-940-AC-70")]
+#[implements("FR-940-AC-70", "FSpec-FR-828-AC-3")]
 fn literal_value(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
@@ -5829,6 +5829,7 @@ fn bounded_rational_literal_type(
     rational_range_type(range).ok()
 }
 
+#[implements("FSpec-FR-828-AC-1")]
 fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Option<ValueType> {
     match index.projections.get(type_id)?.as_ref() {
         Ok(projection) => Some(projection.value_type().clone()),

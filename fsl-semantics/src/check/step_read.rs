@@ -72,6 +72,7 @@ pub(crate) const fn identity_field(kind: StepIdentityKind) -> StepIdentityField 
 }
 
 /// The checker-local type of `kind` in `package`.
+#[implements("FSpec-FR-828-AC-1")]
 pub fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<ValueType> {
     let key = NodeKey::new(
         package,
