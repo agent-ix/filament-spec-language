@@ -2175,7 +2175,6 @@ fn admitted_simulation(item: &ItemSelection) -> bool {
         && item.effect_decisions.is_none()
         && item.population.is_none()
         && item.assessment.is_none()
-        && item.simulation.is_none()
 }
 
 /// Whether `items` select only state-graph claims over a timed model of
@@ -2249,7 +2248,6 @@ fn selects_only_timed_claims(
                 && item.assessment.is_none()
                 && item.simulation.is_none()
         })
-}
 }
 
 /// Whether `item` names the probabilistic claim `claim` of `graph` and asks for
