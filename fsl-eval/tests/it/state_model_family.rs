@@ -689,6 +689,7 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
+    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -703,7 +704,7 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut meter,
         &mut run,
         &filament_exact::Cancel::new(),
     )?;

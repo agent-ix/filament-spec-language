@@ -77,6 +77,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
+    let mut meter = Meter::new(UNLIMITED);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -88,7 +89,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut filament_exact::Meter::new(UNLIMITED),
+        &mut meter,
         &mut run,
         &Cancel::new(),
     )
