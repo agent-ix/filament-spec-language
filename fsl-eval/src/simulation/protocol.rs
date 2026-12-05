@@ -3445,7 +3445,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .evaluator
             .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
             .map_err(|_| broken())?;
-        Ok(loop_value_outcome(evaluation.outcome, &mut meter))
+        loop_value_outcome(evaluation.outcome, &mut meter)
     }
 
     /// Read a checker-owned admitted proof with the live binder frame and
@@ -3483,7 +3483,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
         };
-        Ok(loop_value_outcome(evaluation.outcome, &mut meter))
+        loop_value_outcome(evaluation.outcome, &mut meter)
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
@@ -3959,24 +3959,33 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 fn loop_value_outcome(
     outcome: FamilyOutcome<Value>,
     meter: &mut filament_exact::Meter,
-) -> Result<Value, ProtocolLoopProofFailure> {
+) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
     match outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(Ok(value)),
         FamilyOutcome::Evaluated(Outcome::Undefined(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-            Err(ProtocolLoopProofFailure::Undefined)
+            Ok(Err(ProtocolLoopProofFailure::Undefined))
         }
         FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
-            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+            Ok(Err(ProtocolLoopProofFailure::EvaluationIncomplete))
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-            let outcome = ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, None);
-            Err(family_incomplete_failure(&outcome)
-                .expect("family incomplete outcome maps to a protocol proof failure"))
+            match ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, None) {
+                ClauseOutcome::FamilyIncomplete(snapshot) => {
+                    Ok(Err(ProtocolLoopProofFailure::FamilyIncomplete(snapshot)))
+                }
+                ClauseOutcome::Incomplete(_) => {
+                    Ok(Err(ProtocolLoopProofFailure::EvaluationIncomplete))
+                }
+                ClauseOutcome::Allocation { requested, .. } => {
+                    Err(ExpansionStop::allocation(requested))
+                }
+                _ => Err(broken()),
+            }
         }
         FamilyOutcome::Evaluated(Outcome::Refused(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
-            Err(ProtocolLoopProofFailure::EvaluationRefused)
+            Ok(Err(ProtocolLoopProofFailure::EvaluationRefused))
         }
         // FR-063: the probe arm is only in builds of downstream crates.
         #[cfg(seam_probe_eval_downstream)]
@@ -3984,14 +3993,9 @@ fn loop_value_outcome(
     }
 }
 
-#[implements("FR-090-AC-27")]
-fn family_incomplete_failure(outcome: &ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
-    outcome.map_family_incomplete(|cause| ProtocolLoopProofFailure::FamilyIncomplete(cause.clone()))
-}
-
 /// Preserve value and typed non-value outcomes for both expression routes.
 #[deny(clippy::wildcard_enum_match_arm)]
-#[implements("FR-063-AC-7")]
+#[implements("FR-063-AC-7", "FR-090-AC-27")]
 fn value_outcome(
     evaluation: filament_eval::Evaluation,
     meter: &mut filament_exact::Meter,
@@ -4603,9 +4607,30 @@ impl PackageProgramRefusal {
 #[cfg(test)]
 mod tests {
     use filament_canonical::Limits;
+    use filament_exact::{LimitKind, Meter};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[derive(Debug)]
+    struct ProjectedCause;
+
+    impl IncompleteCoded for ProjectedCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "missing-required-artifact")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
 
     #[trace("FR-090-AC-27", "FR-1048-AC-4")]
     #[test]
@@ -4615,7 +4640,8 @@ mod tests {
         let result = loop_value_outcome(
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
             &mut meter,
-        );
+        )
+        .expect("funded semantic projection remains a loop proof outcome");
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
@@ -4649,6 +4675,45 @@ mod tests {
             ClauseOutcome::FamilyIncomplete(actual),
             "the value route shares the same typed clause outcome"
         );
+    }
+
+    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[test]
+    fn loop_proof_projection_exhaustion_stays_typed() {
+        let mut limits = crate::test_support::scalar_limits();
+        limits.projection_bytes = 0;
+        let mut meter = Meter::new(limits);
+        let result = loop_value_outcome(
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause))),
+            &mut meter,
+        )
+        .expect("meter exhaustion is a typed loop-proof result");
+
+        assert!(matches!(
+            result,
+            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+        ));
+        assert_eq!(meter.consumed(LimitKind::ProjectionBytes), 0);
+    }
+
+    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[test]
+    fn loop_proof_projection_preserves_fields_when_funded() {
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
+        let result = loop_value_outcome(
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause))),
+            &mut meter,
+        )
+        .expect("funded projection remains a loop-proof result");
+
+        let Err(ProtocolLoopProofFailure::FamilyIncomplete(snapshot)) = result else {
+            panic!("funded loop-proof projection keeps its semantic cause");
+        };
+        assert_eq!(
+            snapshot.fields,
+            Some([("member".to_owned(), "sender".to_owned())].into())
+        );
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
     }
 
     /// The same root fault is reported within budget and never constructed

@@ -2281,8 +2281,7 @@ impl PackageLetters<'_> {
             }
         };
         let mut refused = None;
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let reading = observed_aggregate::reading(evaluation, &mut refused, &mut meter);
+        let reading = observed_aggregate::reading(evaluation, &mut refused, meter);
         if let Some(evaluation) = refused {
             self.stopped = Some(if self.context.is_some() {
                 HoldsStop::RefusedUse {
