@@ -6494,7 +6494,7 @@ impl<'a> Typer<'a> {
         false
     }
 
-    /// `e.f` over the typed record `e`.
+    /// `e.f` over a typed record or a Delivery identity.
     #[implements("FR-230-AC-67")]
     #[ix_trace_rs::string_edge]
     #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]

@@ -141,6 +141,7 @@ fn delivery_components_have_integer_and_message_types() {
 fn identity_components_refuse_wrong_members_and_operand_kinds() {
     for expression in [
         "value(filament::protocol::delivery(P::Rcv)).ordinal = 0",
+        "value(filament::protocol::delivery(P::Rcv)).message.ordinal = 0",
         "value(filament::protocol::message(P::Snd)).index = 0",
         "value(filament::protocol::effect(P::Paid)).message = value(filament::protocol::message(P::Snd))",
     ] {
