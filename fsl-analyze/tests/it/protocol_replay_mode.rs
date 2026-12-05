@@ -320,7 +320,7 @@ fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
         "compensate Refund for Main::Paid",
         &format!("{second_definition}\ncompensate Refund for Main::Paid"),
     );
-    let checked = crate::litmus::package_called("analysis-unit", &body);
+    let checked = crate::fill::package(&body);
     let protocol = checked
         .graph()
         .protocol("Pay")
