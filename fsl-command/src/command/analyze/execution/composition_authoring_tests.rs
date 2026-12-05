@@ -58,7 +58,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
             std::fs::write(directory.path().join(name), bytes).unwrap();
         }
     }
-    let inspect = |execution: super::AnalyzeExecution<'_>| {
+    let inspect = |execution: super::super::AnalyzeExecution<'_>| {
         let meaning = execution
             .canonical_request(16_777_216)
             .expect("explicit root plus actual derived echoes has canonical meaning");
