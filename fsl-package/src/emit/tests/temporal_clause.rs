@@ -633,20 +633,22 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let source = package.graph().source().clone();
     let refusal = package
         .original_source_operation()
-        .and_then(|mut operation| operation.emit_package(
-        move |_| {
-            Some(
-                fsl_foundation::source::provenance::SourceRegion::new(
-                    source.clone(),
-                    0,
-                    source_len,
-                )
-                .unwrap(),
+        .and_then(|mut operation| {
+            operation.emit_package(
+                move |_| {
+                    Some(
+                        fsl_foundation::source::provenance::SourceRegion::new(
+                            source.clone(),
+                            0,
+                            source_len,
+                        )
+                        .unwrap(),
+                    )
+                },
+                crate::EmitLimits::fixture(),
             )
-        },
-        crate::EmitLimits::fixture(),
-    ))
-    .expect_err("caller-placed emission also requires an explicit clock configuration");
+        })
+        .expect_err("caller-placed emission also requires an explicit clock configuration");
     assert!(
         matches!(
             refusal,
@@ -697,19 +699,18 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let ordinary_refusal = emit_selected(&package, &[], crate::EmitLimits::fixture())
         .expect_err("ordinary emission still requires every configured clock selection");
-    let partial =
-        match emit_analysis(&package, &[], crate::EmitLimits::fixture()) {
-            crate::AnalysisEmission::GraphOnly { graph, refusal } => {
-                assert_eq!(
-                    refusal, ordinary_refusal,
-                    "the original cause, declaration and source span are retained"
-                );
-                assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
-                assert_eq!(refusal.cause(), Some("missing-selection"));
-                graph
-            }
-            _ => panic!("the complete graph is retained without emitting package bytes"),
-        };
+    let partial = match emit_analysis(&package, &[], crate::EmitLimits::fixture()) {
+        crate::AnalysisEmission::GraphOnly { graph, refusal } => {
+            assert_eq!(
+                refusal, ordinary_refusal,
+                "the original cause, declaration and source span are retained"
+            );
+            assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
+            assert_eq!(refusal.cause(), Some("missing-selection"));
+            graph
+        }
+        _ => panic!("the complete graph is retained without emitting package bytes"),
+    };
     for declaration in declarations {
         assert!(partial.unavailable().contains_key(&declaration));
     }
@@ -990,12 +991,8 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
         ] {
             let mut substituted = selected.clone();
             substituted.definition = definition;
-            let refusal = emit_selected(
-                &package,
-                &[substituted],
-                crate::EmitLimits::fixture(),
-            )
-            .expect_err("a substituted definition identity cannot produce a package");
+            let refusal = emit_selected(&package, &[substituted], crate::EmitLimits::fixture())
+                .expect_err("a substituted definition identity cannot produce a package");
             assert!(
                 matches!(
                     &refusal,
@@ -2913,11 +2910,9 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
             }
         ));
         let package = package.expect("the denial occurs after original source preparation");
-        assert!(
-            matches!(emit_analysis(&package, &[], limits),
+        assert!(matches!(emit_analysis(&package, &[], limits),
             crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
-                if limit.setting() == setting && limit.configured_bound() == bound)
-        );
+                if limit.setting() == setting && limit.configured_bound() == bound));
     }
     for (work, storage) in [(0, total.1), (total.0, 0)] {
         let limits = EmitLimits::fixture().with_use_location_limits(work, storage);

@@ -249,12 +249,8 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
         },
     ] {
         let selection = TemporalClockSelection::new(source.clone(), span, clock);
-        let refusal = emit_selected(
-            &package,
-            &[selection],
-            crate::EmitLimits::fixture(),
-        )
-        .expect_err("a Timed clause takes no clock selection");
+        let refusal = emit_selected(&package, &[selection], crate::EmitLimits::fixture())
+            .expect_err("a Timed clause takes no clock selection");
         match &refusal {
             EmitRefusal::SurplusTemporalClockSelection {
                 source_ref,

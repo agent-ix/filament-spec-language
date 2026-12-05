@@ -11329,8 +11329,18 @@ pub(crate) fn source_enum_rows(
                 member_key.clone(),
                 filament_contract_model::SelectedEnumMemberRow::new(
                     node.clone(),
-                    owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).0,
-                    owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).1,
+                    owner_spelling(
+                        graph,
+                        declaration.owner.authority(),
+                        declaration.owner.identity(),
+                    )
+                    .0,
+                    owner_spelling(
+                        graph,
+                        declaration.owner.authority(),
+                        declaration.owner.identity(),
+                    )
+                    .1,
                     structural_node.clone(),
                     declaration.qualified_declaration.clone(),
                     member.case(),
@@ -11343,8 +11353,18 @@ pub(crate) fn source_enum_rows(
             key.clone(),
             filament_contract_model::SelectedEnumDeclarationRow::new(
                 structural_node.clone(),
-                owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).0,
-                owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).1,
+                owner_spelling(
+                    graph,
+                    declaration.owner.authority(),
+                    declaration.owner.identity(),
+                )
+                .0,
+                owner_spelling(
+                    graph,
+                    declaration.owner.authority(),
+                    declaration.owner.identity(),
+                )
+                .1,
                 declaration.qualified_declaration.clone(),
                 key,
                 shape,
@@ -11560,8 +11580,12 @@ fn source_record_rows_over<'d>(
             node_key.clone(),
             SelectedSourceRecordRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
-                source_identity: owner_spelling(graph, owner.authority(), owner.identity()).1.into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                    .0
+                    .into(),
+                source_identity: owner_spelling(graph, owner.authority(), owner.identity())
+                    .1
+                    .into(),
                 qualified_declaration: qualified
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -11941,7 +11965,9 @@ fn source_object_rows(
         rows.push((
             filament_contract_model::SelectedSourceObjectRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                    .0
+                    .into(),
                 source_identity: source_identity.as_str().into(),
                 is_abstract: object.abstract_type,
                 supertypes,
@@ -11986,7 +12012,9 @@ fn source_operation_rows(
             .owner(graph)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         rows.push(filament_contract_model::SelectedSourceOperationRow {
-            source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
+            source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                .0
+                .into(),
             source_identity: format!("{}::{}", operation.type_name, operation.operation_name)
                 .into(),
             anchor_id: structural_node.clone(),
@@ -12055,8 +12083,12 @@ fn source_tuple_rows_over<'d>(
             node_key.clone(),
             filament_contract_model::SelectedSourceTupleRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
-                source_identity: owner_spelling(graph, owner.authority(), owner.identity()).1.into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                    .0
+                    .into(),
+                source_identity: owner_spelling(graph, owner.authority(), owner.identity())
+                    .1
+                    .into(),
                 qualified_declaration: qualified
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -12896,20 +12928,18 @@ fn claim_name_rows(
                 .and_then(|entries| entries.first().copied())
                 .and_then(|entry| entry.regions.first())
                 .map(|region| {
-                    graph
-                        .mapped_body_region(span)
-                        .map_or_else(
-                            || CheckedSourceRegion {
-                                source: region.source.clone(),
-                                start,
-                                end,
-                            },
-                            |mapped| CheckedSourceRegion {
-                                source: source_artifact(mapped.source()),
-                                start: mapped.start(),
-                                end: mapped.end(),
-                            },
-                        )
+                    graph.mapped_body_region(span).map_or_else(
+                        || CheckedSourceRegion {
+                            source: region.source.clone(),
+                            start,
+                            end,
+                        },
+                        |mapped| CheckedSourceRegion {
+                            source: source_artifact(mapped.source()),
+                            start: mapped.start(),
+                            end: mapped.end(),
+                        },
+                    )
                 })
                 .ok_or(EmitRefusal::SourceMapInvariant)?
         };

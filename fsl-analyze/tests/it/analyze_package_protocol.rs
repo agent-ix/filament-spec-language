@@ -3026,8 +3026,11 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     &ws.path(crate::analyze_cli_support::HANDOFF),
                 )
                 .expect("the original mixed fixture compiles");
-                let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
-                    .expect("genuine mixed emission");
+                let emission = fsl_package::emit_checked_for_fixture(
+                    compiled.checked(),
+                    EmitLimits::fixture(),
+                )
+                .expect("genuine mixed emission");
                 let identities = emission
                     .identity_rows(
                         compiled.admitted(),
