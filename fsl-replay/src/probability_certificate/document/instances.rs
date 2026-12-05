@@ -3359,25 +3359,25 @@ impl Events<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
-        writer.name("node_id")?;
-        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("model")?;
         match self.identity.model() {
             Some(model) => writer.string(model.as_str())?,
             None => writer.null()?,
         }
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("ordinal")?;
         writer.integer(i128::from(self.identity.ordinal()))?;
         writer.end_object()?;
+        writer.name("kind")?;
+        writer.string(kind)?;
         writer.name("objective")?;
         writer.begin_object()?;
-        writer.name("profile")?;
-        writer.string(PROFILE)?;
         writer.name("optimization")?;
         writer.string(self.optimization)?;
-        writer.end_object()?;
-        writer.name("kind")?;
-        writer.string(kind)
+        writer.name("profile")?;
+        writer.string(PROFILE)?;
+        writer.end_object()
     }
 
     fn part<S: filament_canonical::Sink + ?Sized>(
@@ -3390,31 +3390,15 @@ impl Events<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head(kind, writer)?;
-        writer.name("values")?;
-        writer.begin_array()?;
-        for row in rows {
-            writer.begin_object()?;
-            writer.name("state")?;
-            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
-            writer.name("value")?;
-            writer.begin_object()?;
-            writer.name("numerator")?;
-            writer.string(&row.value.numerator().to_string())?;
-            writer.name("denominator")?;
-            writer.string(&row.value.denominator().to_string())?;
-            writer.end_object()?;
-            writer.end_object()?;
-        }
-        writer.end_array()?;
         if let Some(policy) = policy {
             writer.name("policy")?;
             writer.begin_array()?;
             for (state, choice) in policy {
                 writer.begin_object()?;
-                writer.name("state")?;
-                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.name("choice")?;
                 choice.encode_into(writer)?;
+                writer.name("state")?;
+                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.end_object()?;
             }
             writer.end_array()?;
@@ -3430,6 +3414,22 @@ impl Events<'_> {
             writer.end_object()?;
         }
         writer.end_array()?;
+        writer.name("values")?;
+        writer.begin_array()?;
+        for row in rows {
+            writer.begin_object()?;
+            writer.name("state")?;
+            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
+            writer.name("value")?;
+            writer.begin_object()?;
+            writer.name("denominator")?;
+            writer.string(&row.value.denominator().to_string())?;
+            writer.name("numerator")?;
+            writer.string(&row.value.numerator().to_string())?;
+            writer.end_object()?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
         writer.end_object()
     }
 }
@@ -3439,27 +3439,31 @@ impl filament_canonical::Encode for Events<'_> {
         &self,
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
+        // RFC 8785 member order: `conditional` precedes `identity`.
         writer.begin_object()?;
+        writer.name("conditional")?;
+        writer.begin_object()?;
+        match &self.parts {
+            Some(parts) => {
+                writer.name("denominator")?;
+                self.part("exact", parts.denominator, parts.ranking, None, writer)?;
+                writer.name("mode")?;
+                writer.string("ratio")?;
+                writer.name("numerator")?;
+                self.part("exact", parts.numerator, parts.ranking, None, writer)?;
+            }
+            None => {
+                writer.name("mode")?;
+                writer.string("vacuous")?;
+            }
+        }
+        writer.end_object()?;
         self.head("conditional", writer)?;
         if self.parts.is_none() {
             writer.name("values")?;
             writer.begin_array()?;
             writer.end_array()?;
         }
-        writer.name("conditional")?;
-        writer.begin_object()?;
-        writer.name("mode")?;
-        match &self.parts {
-            Some(parts) => {
-                writer.string("ratio")?;
-                writer.name("numerator")?;
-                self.part("exact", parts.numerator, parts.ranking, None, writer)?;
-                writer.name("denominator")?;
-                self.part("exact", parts.denominator, parts.ranking, None, writer)?;
-            }
-            None => writer.string("vacuous")?,
-        }
-        writer.end_object()?;
         writer.end_object()
     }
 }
@@ -3505,25 +3509,25 @@ impl OptimumEvents<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
-        writer.name("node_id")?;
-        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("model")?;
         match self.identity.model() {
             Some(model) => writer.string(model.as_str())?,
             None => writer.null()?,
         }
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("ordinal")?;
         writer.integer(i128::from(self.identity.ordinal()))?;
         writer.end_object()?;
+        writer.name("kind")?;
+        writer.string(kind)?;
         writer.name("objective")?;
         writer.begin_object()?;
-        writer.name("profile")?;
-        writer.string(PROFILE)?;
         writer.name("optimization")?;
         writer.string(self.optimization)?;
-        writer.end_object()?;
-        writer.name("kind")?;
-        writer.string(kind)
+        writer.name("profile")?;
+        writer.string(PROFILE)?;
+        writer.end_object()
     }
 
     fn part<S: filament_canonical::Sink + ?Sized>(
@@ -3536,31 +3540,15 @@ impl OptimumEvents<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head(kind, writer)?;
-        writer.name("values")?;
-        writer.begin_array()?;
-        for row in rows {
-            writer.begin_object()?;
-            writer.name("state")?;
-            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
-            writer.name("value")?;
-            writer.begin_object()?;
-            writer.name("numerator")?;
-            writer.string(&row.value.numerator().to_string())?;
-            writer.name("denominator")?;
-            writer.string(&row.value.denominator().to_string())?;
-            writer.end_object()?;
-            writer.end_object()?;
-        }
-        writer.end_array()?;
         if let Some(policy) = policy {
             writer.name("policy")?;
             writer.begin_array()?;
             for (state, choice) in policy {
                 writer.begin_object()?;
-                writer.name("state")?;
-                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.name("choice")?;
                 choice.encode_into(writer)?;
+                writer.name("state")?;
+                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.end_object()?;
             }
             writer.end_array()?;
@@ -3576,6 +3564,22 @@ impl OptimumEvents<'_> {
             writer.end_object()?;
         }
         writer.end_array()?;
+        writer.name("values")?;
+        writer.begin_array()?;
+        for row in rows {
+            writer.begin_object()?;
+            writer.name("state")?;
+            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
+            writer.name("value")?;
+            writer.begin_object()?;
+            writer.name("denominator")?;
+            writer.string(&row.value.denominator().to_string())?;
+            writer.name("numerator")?;
+            writer.string(&row.value.numerator().to_string())?;
+            writer.end_object()?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
         writer.end_object()
     }
 }
@@ -3586,7 +3590,6 @@ impl filament_canonical::Encode for OptimumEvents<'_> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        self.head("conditional", writer)?;
         writer.name("conditional")?;
         writer.begin_object()?;
         writer.name("mode")?;
@@ -3607,6 +3610,7 @@ impl filament_canonical::Encode for OptimumEvents<'_> {
             writer,
         )?;
         writer.end_object()?;
+        self.head("conditional", writer)?;
         writer.end_object()
     }
 }
