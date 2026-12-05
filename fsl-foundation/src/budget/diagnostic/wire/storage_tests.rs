@@ -162,13 +162,14 @@ fn known_byte_allocation_and_unmeasured_size_overflow_keep_original_legacy_paths
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
 #[test]
 fn native_identity_copy_keeps_original_record_and_byte_capacity_sentinel() {
-    for original in [
+    let originals: [filament_exact::IdentityCopyError<std::convert::Infallible>; 3] = [
         filament_exact::IdentityCopyError::Allocation { requested: 20 },
         filament_exact::IdentityCopyError::Capacity { requested: 24 },
         filament_exact::IdentityCopyError::Capacity {
             requested: usize::MAX,
         },
-    ] {
+    ];
+    for original in originals {
         let (cause, field, amount, allocation, original) = match original {
             filament_exact::IdentityCopyError::Policy(never) => match never {},
             filament_exact::IdentityCopyError::Allocation { requested } => {
