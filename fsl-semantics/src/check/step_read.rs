@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::StepIdentityField;
+use filament_contract_model::StepIdentityKind;
 use filament_exact::{NodeKey, PathSegment, ValueType};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::implements;
@@ -41,93 +42,68 @@ pub(crate) const fn field_wire(field: StepIdentityField) -> &'static str {
     }
 }
 
-/// A step identity type (FSpec FR-322 "Protocol step identity reads").
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) enum IdentityKind {
-    /// `filament::protocol::Message`.
-    Message,
-    /// `filament::protocol::Delivery`.
-    Delivery,
-    /// `filament::protocol::EffectOccurrence`.
-    EffectOccurrence,
+/// The kind a reserved type name spells.
+#[ix_trace_rs::string_edge]
+pub(crate) fn identity_named(name: &str) -> Option<StepIdentityKind> {
+    Some(match name.strip_prefix("filament::protocol::")? {
+        "Message" => StepIdentityKind::Message,
+        "Delivery" => StepIdentityKind::Delivery,
+        "EffectOccurrence" => StepIdentityKind::EffectOccurrence,
+        _ => return None,
+    })
 }
 
-impl IdentityKind {
-    /// The kind a reserved type name spells.
-    #[ix_trace_rs::string_edge]
-    pub(crate) fn named(name: &str) -> Option<Self> {
-        Some(match name.strip_prefix("filament::protocol::")? {
-            "Message" => Self::Message,
-            "Delivery" => Self::Delivery,
-            "EffectOccurrence" => Self::EffectOccurrence,
-            _ => return None,
-        })
+/// The kind a read of `field` yields.
+pub(crate) const fn identity_of_field(field: StepIdentityField) -> StepIdentityKind {
+    match field {
+        StepIdentityField::Message => StepIdentityKind::Message,
+        StepIdentityField::Delivery => StepIdentityKind::Delivery,
+        StepIdentityField::Effect => StepIdentityKind::EffectOccurrence,
     }
+}
 
-    /// The kind a read of `field` yields.
-    pub(crate) const fn of_field(field: StepIdentityField) -> Self {
-        match field {
-            StepIdentityField::Message => Self::Message,
-            StepIdentityField::Delivery => Self::Delivery,
-            StepIdentityField::Effect => Self::EffectOccurrence,
-        }
+/// The field whose reads yield `kind`.
+pub(crate) const fn identity_field(kind: StepIdentityKind) -> StepIdentityField {
+    match kind {
+        StepIdentityKind::Message => StepIdentityField::Message,
+        StepIdentityKind::Delivery => StepIdentityField::Delivery,
+        StepIdentityKind::EffectOccurrence => StepIdentityField::Effect,
     }
+}
 
-    /// The field whose reads yield this kind.
-    pub(crate) const fn field(self) -> StepIdentityField {
-        match self {
-            Self::Message => StepIdentityField::Message,
-            Self::Delivery => StepIdentityField::Delivery,
-            Self::EffectOccurrence => StepIdentityField::Effect,
-        }
-    }
+/// The checker-local type of `kind` in `package`.
+pub(crate) fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<ValueType> {
+    let key = NodeKey::new(
+        package,
+        vec![
+            PathSegment::Text("protocol".to_owned()),
+            PathSegment::Text("step_identity_type".to_owned()),
+            PathSegment::Text(kind.as_wire().to_owned()),
+        ],
+        0,
+    )
+    .ok()?;
+    Some(ValueType::Composite(key))
+}
 
-    /// The kind's wire spelling, the last segment of its node path.
-    pub(crate) const fn wire(self) -> &'static str {
-        match self {
-            Self::Message => "message",
-            Self::Delivery => "delivery",
-            Self::EffectOccurrence => "effect-occurrence",
-        }
-    }
+/// The kind `value_type` is the checker-local type of, if it is one.
+pub(crate) fn identity_of_type(value_type: &ValueType) -> Option<StepIdentityKind> {
+    let ValueType::Composite(key) = value_type else {
+        return None;
+    };
+    identity_of_key(key)
+}
 
-    /// The checker-local type of this kind in `package`.
-    pub(crate) fn value_type(self, package: &str) -> Option<ValueType> {
-        let key = NodeKey::new(
-            package,
-            vec![
-                PathSegment::Text("protocol".to_owned()),
-                PathSegment::Text("step_identity_type".to_owned()),
-                PathSegment::Text(self.wire().to_owned()),
-            ],
-            0,
-        )
-        .ok()?;
-        Some(ValueType::Composite(key))
+/// The kind whose identity type node `key` is.
+pub(crate) fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
+    let path = key.path();
+    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
+        return None;
+    };
+    if a != "protocol" || b != "step_identity_type" {
+        return None;
     }
-
-    /// The kind `value_type` is the checker-local type of, if it is one.
-    pub(crate) fn of_type(value_type: &ValueType) -> Option<Self> {
-        let ValueType::Composite(key) = value_type else {
-            return None;
-        };
-        Self::of_key(key)
-    }
-
-    /// The kind whose identity type node `key` is.
-    pub(crate) fn of_key(key: &NodeKey) -> Option<Self> {
-        let path = key.path();
-        let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice()
-        else {
-            return None;
-        };
-        if a != "protocol" || b != "step_identity_type" {
-            return None;
-        }
-        [Self::Message, Self::Delivery, Self::EffectOccurrence]
-            .into_iter()
-            .find(|kind| kind.wire() == c)
-    }
+    StepIdentityKind::from_wire(c)
 }
 
 /// The step an identity read reaches, once resolved.

@@ -1158,7 +1158,10 @@ impl CheckedHyperClause {
         let fairness_spans = vec![Vec::new(); quantifiers.len()];
         // FR-174 detects swaps among the universal variables of a form with
         // no existential one, as S3 does: any other form has none.
-        let copy_group = if matches!(hyper_form, HyperForm::Universal | HyperForm::ProjectionAligned) {
+        let copy_group = if matches!(
+            hyper_form,
+            HyperForm::Universal | HyperForm::ProjectionAligned
+        ) {
             form.copy_group
         } else {
             CopyGroup::default()
