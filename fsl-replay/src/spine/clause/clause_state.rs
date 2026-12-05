@@ -201,7 +201,11 @@ fn finish_advance(
             if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
                 &open.disposition
             {
-                cache_incomplete(&mut report, incomplete.clone());
+                // A report that already names its first incomplete cause keeps it,
+                // so the state written from it reads back the same report.
+                if report.category() != filament_semantic_value::catalog::Category::Incomplete {
+                    cache_incomplete(&mut report, incomplete.clone());
+                }
                 None
             } else {
                 Some(ClauseDecision::Open(open))
