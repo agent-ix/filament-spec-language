@@ -251,8 +251,19 @@ struct Tp4 {
 /// route's cancellation handle and bounds nothing else, as the route holds no
 /// accounting limits of its own.
 fn automaton_meter(cancel: &Cancel) -> filament_exact::Meter {
-    filament_exact::Meter::new(crate::spine::default_accounting(u64::MAX))
-        .with_cancel(cancel.clone())
+    let unbounded = filament_exact::ScalarLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+        work_units: u64::MAX,
+        result_units: u64::MAX,
+    };
+    filament_exact::Meter::new(unbounded).with_cancel(cancel.clone())
 }
 
 /// Why an item has no canonical translation.
