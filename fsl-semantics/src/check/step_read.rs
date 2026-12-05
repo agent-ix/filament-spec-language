@@ -106,6 +106,37 @@ pub(crate) fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
     StepIdentityKind::from_wire(c)
 }
 
+/// The operand a same-kind identity equality compares (FSpec FR-828
+/// "Comparisons"): an identity value, bare or `Option`, as its `Bytes`
+/// encoding with the `Option` kept. The checker types the comparison over
+/// `Bytes` because the identity type has no declaration; every other value is
+/// returned unchanged.
+#[must_use]
+pub fn identity_equality_operand(value: &filament_exact::Value) -> filament_exact::Value {
+    use filament_exact::{OptionValue, Value};
+    let bytes_of = |composite: &filament_exact::CompositeValue| match composite.slots() {
+        [filament_exact::FieldValue::Present(Value::Bytes(bytes))]
+            if identity_of_key(&composite.declaration()).is_some() =>
+        {
+            Some(Value::Bytes(bytes.clone()))
+        }
+        _ => None,
+    };
+    match value {
+        Value::Composite(composite) => bytes_of(composite).unwrap_or_else(|| value.clone()),
+        Value::Option(option) if matches!(option.payload_type(), ValueType::Composite(key) if identity_of_key(key).is_some()) => {
+            match option.payload() {
+                None => OptionValue::none(ValueType::Bytes),
+                Some(Value::Composite(composite)) => bytes_of(composite)
+                    .and_then(|bytes| OptionValue::present(ValueType::Bytes, bytes).ok())
+                    .unwrap_or_else(|| value.clone()),
+                Some(_) => value.clone(),
+            }
+        }
+        _ => value.clone(),
+    }
+}
+
 /// The step an identity read reaches, once resolved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ResolvedStep {

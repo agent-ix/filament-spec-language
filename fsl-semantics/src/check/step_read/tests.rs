@@ -305,7 +305,11 @@ fn an_identity_is_not_comparable_with_bytes() {
         "filament::protocol::message(P::Snd)",
         "filament::protocol::delivery(P::Rcv)",
     ] {
-        for body in [format!("{read} = n"), format!("n = {read}"), format!("{read} != n")] {
+        for body in [
+            format!("{read} = n"),
+            format!("n = {read}"),
+            format!("{read} != n"),
+        ] {
             let text = with_captures("Bad", &body).replace(
                 "always holds",
                 "capture n: Option<Bytes> = none;\n always holds",

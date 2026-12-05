@@ -3208,6 +3208,29 @@ where
     })
 }
 
+/// Whether `reads` names at least one step identity (an empty source or
+/// package read set reads none).
+fn reads_any_step(reads: &StepReads) -> bool {
+    match reads {
+        StepReads::Unread => false,
+        StepReads::Source(reads) => {
+            !(reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty())
+        }
+        StepReads::Package {
+            message,
+            delivery,
+            effect,
+            ..
+        } => !(message.is_empty() && delivery.is_empty() && effect.is_empty()),
+        StepReads::Unknown => true,
+        StepReads::Explicit(reads) => {
+            !reads.message.is_empty()
+                || !reads.delivery.is_empty()
+                || !matches!(&reads.effect, fsl_eval::simulation::protocol::EffectReads::Nodes(nodes) if nodes.is_empty())
+        }
+    }
+}
+
 /// Derive the protocol-anchor reads of the checked atoms used by the model
 /// checker. Constants and `holds` expressions are model-state atoms; an
 /// aggregate or any other atom form has no anchor derivation here.
@@ -3482,7 +3505,13 @@ fn prepare(
         .iter()
         .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
         .collect();
-    let anchor_reads = protocol_anchor_reads(clause, &atoms);
+    // FSpec FR-828 "Visibility": the value read at a position is the incoming
+    // step's, so a claim that reads a step identity sees every protocol step.
+    let anchor_reads = if reads_any_step(&letters.step_reads()) {
+        None
+    } else {
+        protocol_anchor_reads(clause, &atoms)
+    };
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
@@ -6804,4 +6833,24 @@ mod atom_reading_cache_tests {
         assert!(readings.is_empty());
         assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
     }
+}
+
+/// Whether EN-1's partial-order reduction treats every protocol step as
+/// visible to `item`'s claim (FSpec FR-828 "Visibility"): the claim names no
+/// bounded set of anchors it reads. Used by focused integration tests.
+///
+/// # Errors
+/// The refusal `prepare` gives the item.
+#[cfg(feature = "test-support")]
+pub fn every_protocol_step_is_visible_for_test(
+    item: ModelCheckItem<'_>,
+) -> Result<bool, ModelCheckRefusal> {
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind)?;
+    Ok(matches!(
+        prepared,
+        Item::Clause {
+            anchor_reads: None,
+            ..
+        }
+    ))
 }

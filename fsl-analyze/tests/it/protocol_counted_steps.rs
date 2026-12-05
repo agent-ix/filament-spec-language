@@ -3010,3 +3010,120 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
     let initial = system.step_position(None).expect("a position");
     assert_eq!(text(&initial, Message, send), None);
 }
+
+/// `case`'s `Charge` clause through the production check, depth bound 8.
+fn check_charge(
+    case: &Case,
+) -> Result<
+    ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
+    fsl_analyze::model_check::ModelCheckRefusal,
+> {
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: Some(8),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+}
+
+/// FSpec FR-828 "Comparisons" and FSL FR-894-AC-6 through the production
+/// check: an identity read compares equal to itself and unequal to `none` exactly where the step carries it. Each
+/// claim fails under the matching mutant of the equality route: a `!=` that
+/// answers `=`, an equality that is always true, or one that is always false.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn identity_equality_decides_through_the_production_check() {
+    let read = "filament::protocol::effect(Charge::Paid)";
+    let violated = |formula: &str| {
+        matches!(
+            production_check(&claim(formula)),
+            ModelCheckOutcome::Violated { .. }
+        )
+    };
+    assert!(
+        violated(&format!("always holds({read} = none)")),
+        "the read is `some` at the Paid step, so `= none` fails there"
+    );
+    assert!(
+        violated(&format!("always holds({read} != none)")),
+        "the read is `none` at position 0, so `!= none` fails there"
+    );
+    assert!(
+        !violated(&format!("always holds({read} = {read})")),
+        "an identity equals itself at every position"
+    );
+    assert!(
+        !violated(&format!("always holds(not ({read} != {read}))")),
+        "an identity is never unequal to itself"
+    );
+}
+
+/// FSL FR-894: a read of a protocol other than the checked subject's is never
+/// answered `none`: the check does not prove the claim. This is not the typed
+/// pre-run refusal that names the read (FSpec FR-828-AC-6), which main does
+/// not give yet.
+#[trace("FR-894")]
+#[test]
+fn a_read_of_another_protocol_is_never_answered_none() {
+    let other = protocol("Other", "", CHARGE_RUN, "d");
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", CHARGE_RUN, "d")
+        + &other
+        + &claim("always holds(not present(filament::protocol::effect(Other::Paid)))")
+            .replace("using tb over", "using t0 over");
+    let case = Case::new(&unit);
+    let outcome = check_charge(&case);
+    assert!(
+        !matches!(outcome, Ok(ModelCheckOutcome::Holds { .. })),
+        "{outcome:?}"
+    );
+}
+
+/// FSpec FR-828 "Visibility" (FSL FR-894): the identity read at a position is
+/// the incoming step's, so a claim that reads a step identity sees every
+/// protocol step, and the same claim with no read keeps its bounded anchor
+/// set. Fails if a step-reading claim leaves steps invisible to partial-order
+/// reduction.
+#[trace("FR-894")]
+#[test]
+fn a_step_reading_claim_sees_every_protocol_step() {
+    let visible = |formula: &str| {
+        let case = charge_case(&claim(formula).replace("using tb over", "using t0 over"));
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("Charge").model.simulation.clone(),
+        )
+        .expect("the subject admits");
+        let letters = model
+            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .expect("the clause has letters");
+        fsl_analyze::model_check::every_protocol_step_is_visible_for_test(ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        })
+        .expect("the item prepares")
+    };
+    assert!(visible(READ_TAUTOLOGY));
+    assert!(!visible("always[0,2] holds(k.v = 0)"));
+}
