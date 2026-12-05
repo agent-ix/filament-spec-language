@@ -4054,6 +4054,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 #[implements("FR-226-AC-13", "FR-276-AC-4")]
 #[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-941-AC-8")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,

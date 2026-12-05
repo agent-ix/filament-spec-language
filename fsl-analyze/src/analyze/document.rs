@@ -6703,6 +6703,7 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-941-AC-8")]
 fn generic_finite_replay_disposition(
     record: &Map<String, Value>,
     detail: Option<&super::ItemDetail>,
@@ -6778,6 +6779,7 @@ fn generic_finite_replay_disposition(
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-941-AC-8")]
 fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
         accounting,

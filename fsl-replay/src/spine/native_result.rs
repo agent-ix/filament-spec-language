@@ -860,6 +860,7 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-941-AC-8")]
 fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
     let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
     temporal::refuse_temporal_only_outcome(value.outcome.as_ref())?;
@@ -3568,6 +3569,7 @@ impl TryFrom<crate::admitted::AdmittedRefusal> for ItemRunOutcome {
 }
 
 // Keep full native results and embedded item dispositions on one mapping.
+#[implements("FR-267-AC-41", "FR-100-AC-26", "FR-941-AC-8")]
 fn item_run_parts(
     outcome: &ItemRunOutcome,
 ) -> Result<(Disposition, SettlementBasis, crate::OutcomeAxes), NativeRunResultError> {
@@ -3652,6 +3654,7 @@ fn item_run_parts(
 ///
 /// # Errors
 /// Returns a catalog, disposition-validation or serialization error.
+#[implements("FR-941-AC-8")]
 pub fn item_run_disposition_value(
     outcome: &ItemRunOutcome,
 ) -> Result<serde_json::Value, NativeRunResultError> {
@@ -3668,6 +3671,7 @@ pub fn item_run_disposition_value(
 /// # Errors
 /// Returns a disposition-validation error for a temporal-only reason, or a
 /// serialization error.
+#[implements("FR-941-AC-8")]
 pub fn undefined_item_disposition_value(
     cause: &fsl_eval::temporal::UndefinedCause,
 ) -> Result<serde_json::Value, NativeRunResultError> {
