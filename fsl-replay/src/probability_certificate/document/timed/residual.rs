@@ -1413,14 +1413,12 @@ pub(super) fn lift(
         .chain(owed.dues().iter().map(|due| due.rank))
         .max()
         .unwrap_or(0);
-    let parts = u64::from(classes).checked_add(1)?;
+    let parts = Integer::from(u64::from(classes)).add(&Integer::from(1_u64));
     let value = |whole: u64, rank: u32| -> Option<Rational> {
-        let numerator = whole.checked_mul(parts)?.checked_add(u64::from(rank))?;
-        Rational::new(
-            Integer::from(numerator),
-            Integer::from(parts.checked_mul(base)?),
-        )
-        .ok()
+        let numerator = Integer::from(whole)
+            .mul(&parts)
+            .add(&Integer::from(u64::from(rank)));
+        Rational::new(numerator, parts.mul(&Integer::from(base))).ok()
     };
     let mut model = Vec::with_capacity(places.len());
     for (place, cap) in places.iter().zip(caps) {
