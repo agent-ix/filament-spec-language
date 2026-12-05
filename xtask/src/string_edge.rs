@@ -40,6 +40,7 @@ pub(crate) fn crate_roots() -> Vec<PathBuf> {
         "fsl-source/src",
         "fsl-forms/src",
         "fsl-semantics/src",
+        "fsl-model-intake/src",
         "fsl-package/src",
         "fsl-eval/src",
         "fsl-route/src",
