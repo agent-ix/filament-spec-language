@@ -508,9 +508,13 @@ fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
         let none = projected_nodes(projection).into_iter().find(|node| matches!(projection.kind(*node),
             Some(filament_checked::node::NodeKind::Literal(CheckedLiteral(filament_exact::Value::Option(value))))
             if value.payload().is_none())).expect("reference option none literal");
-        assert!(
-            matches!(projection.value_type(none), Some(ValueType::Option(payload))
-            if matches!(payload.as_ref(), ValueType::Reference(_)))
-        );
+        let Some(ValueType::Option(payload)) = projection.value_type(none) else {
+            panic!("the absent reference retains its option type");
+        };
+        let ValueType::Reference(identity) = payload.as_ref() else {
+            panic!("the option retains the selected reference identity");
+        };
+        assert_eq!(identity.original().package(), "acme/orders");
+        assert_eq!(identity.original().node(), "ix://acme/orders/OrderView");
     });
 }
