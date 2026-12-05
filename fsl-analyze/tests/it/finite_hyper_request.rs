@@ -9,7 +9,7 @@ use crate::analyze_cli_support::{
 };
 
 const POPULATION: &str = "population";
-const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
+pub(crate) const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
 const OTHER_RUN_NAME: &str = r#"{"node":"Other","package":"analyze-unit"}"#;
 
 fn run_items(
@@ -83,7 +83,7 @@ fn trace(identity: &str, states: &[(u64, u64)]) -> Value {
     })
 }
 
-fn canonical_state(record_name: &str, inp: &str, res: &str) -> Value {
+pub(crate) fn canonical_state(record_name: &str, inp: &str, res: &str) -> Value {
     json!({
         "type": "record",
         "name": record_name,
@@ -254,7 +254,7 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
 /// FSpec FR-739-AC-3: a repeated trace identity in a finite population is
 /// refused at `/traces/1/identity`, whether or not the records match; the
 /// population is never folded.
-#[trace("TC-2535", "FR-898-AC-8", "FSpec-FR-739-AC-3", "FR-520-AC-15")]
+#[trace("TC-2535", "FR-898-AC-8", "FSpec-FR-739-AC-3", "FSpec-FR-520-AC-15")]
 #[test]
 fn repeated_trace_identities_are_refused_whether_or_not_records_match() {
     let ws = Workspace::new("finite-hyper-identical-duplicate");
@@ -278,6 +278,24 @@ fn repeated_trace_identities_are_refused_whether_or_not_records_match() {
         ),
     );
     assert_invalid_at(&conflicting, "/traces/1/identity");
+}
+
+/// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.
+#[trace("TC-2535", "FR-898-AC-5")]
+#[test]
+fn missing_aligned_record_is_inconclusive() {
+    let ws = Workspace::new("finite-hyper-incomplete");
+    let clause = "hyper Det using ep over t in Obs bounded 3 \
+        forall trace a forall trace b { a.res = b.res }";
+    let run = request(
+        &ws,
+        clause,
+        population(
+            "closed",
+            json!([trace("a", &[(0, 0)]), trace("b", &[(0, 0), (1, 1)]),]),
+        ),
+    );
+    assert_eq!(label(&run.item(0)), "inconclusive");
 }
 
 /// FR-898-AC-8 (FSpec FR-739-AC-1): finite populations admit canonical tagged
