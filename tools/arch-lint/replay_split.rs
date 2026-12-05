@@ -14,7 +14,9 @@
 //! file's own module path) in a `use` tree or an expression, type or pattern
 //! path, outside `#[cfg(test)]` items and outside test-only files. Paths that
 //! start with a root re-export name are resolved through `lib.rs`'s `pub use`
-//! list. Paths inside macro bodies are not read.
+//! list, and through the `pub use` chains of the modules they pass (glob
+//! re-exports are not followed). A bare `child::Item` path is a path into a
+//! child module. Paths inside macro bodies are not read.
 //!
 //! `--print-surface` lists the root names and public modules of `lib.rs`;
 //! the committed snapshot `spec/architecture/replay-root-surface.txt` must equal
@@ -83,7 +85,7 @@ struct Classified {
     note: String,
 }
 
-const CLASSES: [&str; 4] = ["move-down", "remap-up", "invert", "wait-4737"];
+const CLASSES: [&str; 3] = ["move-down", "remap-up", "invert"];
 
 /// One module-path prefix and the planned crate that owns it.
 struct Owner {
@@ -453,7 +455,10 @@ fn module_set(sources: &[Source]) -> BTreeSet<Vec<String>> {
 
 fn reexports(sources: &[Source], known: &BTreeSet<Vec<String>>) -> Result<Reexports> {
     let mut found = Reexports::new();
-    for source in sources.iter().filter(|source| !is_test_file(&source.relative)) {
+    for source in sources
+        .iter()
+        .filter(|source| !is_test_file(&source.relative))
+    {
         let parsed = syn::parse_file(&source.text)
             .map_err(|error| Error::source_parse(&source.relative, error))?;
         let collector = Collector::new(&source.module).with_known(known);
@@ -482,7 +487,7 @@ fn through_reexports(mut path: Vec<String>, reexports: &Reexports) -> Vec<String
         for end in 0..path.len() {
             let key = (path[..end].to_vec(), path[end].clone());
             if let Some(target) = reexports.get(&key) {
-                if target[..] == path[..=end] {
+                if target.starts_with(&path[..=end]) {
                     continue;
                 }
                 let mut next = target.clone();
@@ -1293,7 +1298,6 @@ paths = ["top"]
         assert_eq!(found.cross, 2);
     }
 
-
     #[test]
     fn a_bare_child_path_resolves_to_the_child_module() {
         let dir = fixture(&[
@@ -1324,7 +1328,10 @@ paths = ["top"]
         ]);
         let found = counts(&dir);
         assert!(
-            found.upward.iter().any(|pair| pair.contains("split/down.rs")),
+            found
+                .upward
+                .iter()
+                .any(|pair| pair.contains("split/down.rs")),
             "{:?}",
             found.upward
         );
