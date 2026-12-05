@@ -950,9 +950,10 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
         population: world.domain.key(world.domain.population),
         key: "c".to_owned(),
     };
-    let state = system.initial_states().expect("initial domain").remove(0);
+    let states = system.initial_states().expect("initial domain");
+    let state = states.first().expect("initial state");
     let (reading, values) = letters
-        .capture_values(&instance, &state, &mut Meter::new(UNLIMITED))
+        .capture_values(&instance, state, &mut Meter::new(UNLIMITED))
         .expect("captures fixed");
     assert_eq!(reading, CaptureReading::Fixed);
     let tiny = system
