@@ -324,7 +324,7 @@ fn an_identity_is_not_comparable_with_bytes() {
 }
 
 /// The tuple slot used by equality is private to the identity encoding.
-#[trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
+#[trace("FSpec-TC-2068", "FSpec-FR-322-AC-482")]
 #[test]
 fn an_identity_encoding_is_not_a_public_tuple_projection() {
     for body in [

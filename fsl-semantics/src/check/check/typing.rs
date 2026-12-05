@@ -3898,6 +3898,7 @@ impl<'a> Typer<'a> {
     /// Type the index form's source and static selector constraints. Tuple
     /// projections require a literal in-range position; map and collection
     /// indexes are checked and lowered through their own forms.
+    #[implements("FSpec-FR-322-AC-482")]
     fn accept_index<'e, 'r>(
         &mut self,
         frame: IndexFrame<'e>,
