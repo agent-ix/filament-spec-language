@@ -149,6 +149,7 @@ mod task_product_certificate;
 mod task_product_producer;
 mod terminal_two_models;
 mod time_lock_item;
+mod timed_admitted_program_route;
 mod timed_hidden_candidates;
 mod timed_product_certificate;
 mod timed_refinement_certificate;

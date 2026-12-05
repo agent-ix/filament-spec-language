@@ -9,7 +9,7 @@
 //! refusal codes, and runs its own ordered member checks over the type's
 //! `MEMBERS` first where its refusal order is specified.
 
-mod bound;
+pub(crate) mod bound;
 mod dbm;
 pub mod graph_evidence;
 mod rational;
@@ -123,4 +123,78 @@ fn unique_object<'de, D: Deserializer<'de>>(decoder: D) -> Result<Value, D::Erro
         }
     }
     decoder.deserialize_map(Object)
+}
+
+/// Any JSON value a deserializer holds, refusing a member written twice at
+/// any depth, which a [`Value`] would silently keep once.
+pub(crate) fn unique_value<'de, D: Deserializer<'de>>(decoder: D) -> Result<Value, D::Error> {
+    use serde::de::{Deserialize, SeqAccess};
+    struct Unique(Value);
+    struct Walk;
+    impl<'de> Visitor<'de> for Walk {
+        type Value = Unique;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a JSON value")
+        }
+
+        fn visit_bool<E>(self, value: bool) -> Result<Unique, E> {
+            Ok(Unique(Value::Bool(value)))
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Unique, E> {
+            Ok(Unique(value.into()))
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Unique, E> {
+            Ok(Unique(value.into()))
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Unique, E> {
+            Ok(Unique(
+                serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number),
+            ))
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Unique, E> {
+            Ok(Unique(Value::String(value.to_owned())))
+        }
+
+        fn visit_string<E>(self, value: String) -> Result<Unique, E> {
+            Ok(Unique(Value::String(value)))
+        }
+
+        fn visit_unit<E>(self) -> Result<Unique, E> {
+            Ok(Unique(Value::Null))
+        }
+
+        fn visit_none<E>(self) -> Result<Unique, E> {
+            Ok(Unique(Value::Null))
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Unique, A::Error> {
+            let mut items = Vec::new();
+            while let Some(Unique(item)) = access.next_element()? {
+                items.push(item);
+            }
+            Ok(Unique(Value::Array(items)))
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Unique, A::Error> {
+            let mut map = Map::new();
+            while let Some((name, Unique(value))) = access.next_entry::<String, Unique>()? {
+                if map.contains_key(&name) {
+                    return Err(A::Error::custom(format!("duplicate member `{name}`")));
+                }
+                map.insert(name, value);
+            }
+            Ok(Unique(Value::Object(map)))
+        }
+    }
+    impl<'de> Deserialize<'de> for Unique {
+        fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+            decoder.deserialize_any(Walk)
+        }
+    }
+    Unique::deserialize(decoder).map(|Unique(value)| value)
 }

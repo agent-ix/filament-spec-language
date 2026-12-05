@@ -10,18 +10,21 @@
 //! (QSL-381: depth is unbounded).
 //!
 //! [`sorted_by_key`] instead ranks every distinct key reachable from the
-//! input once, children before parents. A key's place among ranked keys is
-//! decided by its own package, texts and ordinal and by its children's
-//! ranks, so ranking one key costs its own width times a logarithmic rank
+//! input once in Exact's batch [`NodeRankTable`], children before parents,
+//! so ranking one key costs its own width times a logarithmic rank
 //! comparison, never its depth. The order it produces is exactly
 //! `NodeKey::cmp`'s.
 
+use std::alloc::Layout;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use filament_contract_model::NativeJoinChargeKind;
-use filament_exact::{NodeKey, NodeKeyView, PathSegmentView};
+use filament_exact::{
+    NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, RankError, RankRequest,
+};
 use ix_trace_rs::implements;
 
 use super::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
@@ -63,13 +66,9 @@ impl<'k> SourceUseKeyOrder<'k> {
             return Err(SourceUseRefusal::Inconsistent(first));
         }
         self.failed = Some(locus);
-        let result = self.ranking.class_using(
-            key.view(),
-            &mut Payment {
-                budget: Some(budget),
-                locus,
-            },
-        );
+        let result = self
+            .ranking
+            .class_using(key.view(), &mut Payment { budget, locus });
         if result.is_ok() {
             self.failed = None;
         }
@@ -93,13 +92,9 @@ impl<'k> SourceUseKeyOrder<'k> {
             return Err(SourceUseRefusal::Inconsistent(locus));
         }
         self.failed = Some(locus);
-        let result = self.ranking.rank_using(
-            class,
-            &mut Payment {
-                budget: Some(budget),
-                locus,
-            },
-        );
+        let result = self
+            .ranking
+            .rank_using(class, &mut Payment { budget, locus });
         if result.is_ok() {
             self.failed = None;
         }
@@ -116,28 +111,11 @@ pub fn source_use_text_order<B: SourceUseBudget>(
     budget: &mut B,
     locus: SourceUseLocus,
 ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
-    Payment {
-        budget: Some(budget),
-        locus,
-    }
-    .compare_text(left, right)
-}
-
-struct Unmetered;
-impl SourceUseBudget for Unmetered {
-    type Error = std::convert::Infallible;
-    fn charge(
-        &mut self,
-        _: NativeJoinChargeKind,
-        _: u128,
-        _: SourceUseLocus,
-    ) -> Result<(), Self::Error> {
-        Ok(())
-    }
+    Payment { budget, locus }.compare_text(left, right)
 }
 
 struct Payment<'a, B: SourceUseBudget> {
-    budget: Option<&'a mut B>,
+    budget: &'a mut B,
     locus: SourceUseLocus,
 }
 
@@ -148,12 +126,9 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         kind: NativeJoinChargeKind,
         amount: u128,
     ) -> Result<(), SourceUseRefusal<B::Error>> {
-        if let Some(budget) = &mut self.budget {
-            budget
-                .charge(kind, amount, self.locus)
-                .map_err(SourceUseRefusal::Budget)?;
-        }
-        Ok(())
+        self.budget
+            .charge(kind, amount, self.locus)
+            .map_err(SourceUseRefusal::Budget)
     }
 
     #[implements("FR-531-AC-68")]
@@ -167,7 +142,7 @@ impl<B: SourceUseBudget> Payment<'_, B> {
             self.charge(NativeJoinChargeKind::Storage, 1)?;
         }
         self.charge(NativeJoinChargeKind::Storage, 1)?;
-        if self.budget.is_some() && values.len() == values.capacity() {
+        if values.len() == values.capacity() {
             let required = values
                 .len()
                 .checked_add(1)
@@ -203,24 +178,21 @@ impl<B: SourceUseBudget> Payment<'_, B> {
             self.charge(NativeJoinChargeKind::Storage, 1)?;
         }
         self.charge(NativeJoinChargeKind::Storage, 1)?;
-        if self.budget.is_some() {
-            entries
-                .len()
-                .checked_add(1)
-                .and_then(|len| len.checked_mul(std::mem::size_of::<(K, V)>()))
-                .ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
-            if entries.len() == entries.capacity() && !entries.is_empty() {
-                self.work(entries.len() as u128)?;
-            }
-            entries
-                .try_reserve(1)
-                .map_err(|source| SourceUseRefusal::EntryAllocation {
-                    additional: 1,
-                    source,
-                    locus: self.locus,
-                })?;
+        entries
+            .len()
+            .checked_add(1)
+            .and_then(|len| len.checked_mul(std::mem::size_of::<(K, V)>()))
+            .ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
+        if entries.len() == entries.capacity() && !entries.is_empty() {
+            self.work(entries.len() as u128)?;
         }
-        Ok(())
+        entries
+            .try_reserve(1)
+            .map_err(|source| SourceUseRefusal::EntryAllocation {
+                additional: 1,
+                source,
+                locus: self.locus,
+            })
     }
 
     #[implements("FR-531-AC-68")]
@@ -229,9 +201,6 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         left: &str,
         right: &str,
     ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
-        if self.budget.is_none() {
-            return Ok(left.cmp(right));
-        }
         // Pay the actual compared byte prefix, including the first differing
         // byte; equal prefixes do not cause another scan of the full strings.
         for index in 0..left.len().min(right.len()) {
@@ -248,38 +217,140 @@ impl<B: SourceUseBudget> Payment<'_, B> {
 
 /// `items` ascending by `key` in `NodeKey` order; items with equal keys keep
 /// their relative order.
+#[implements("FR-356-AC-5")]
 pub(crate) fn sorted_by_key<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
     if items.len() < 2 {
         return items;
     }
-    let mut ranking = Ranking::new();
-    let classes: Vec<usize> = items.iter().map(|item| ranking.class(key(item))).collect();
-    let positions = ranking.positions();
-    drop(ranking);
-    let mut keyed: Vec<(usize, T)> = classes
-        .into_iter()
-        .map(|class| positions[class])
-        .zip(items)
-        .collect();
-    keyed.sort_by_key(|(position, _)| *position);
+    let (ranks, _) = batch_ranks(items.iter().map(&key));
+    let mut keyed: Vec<(usize, T)> = ranks.into_iter().zip(items).collect();
+    keyed.sort_by_key(|(rank, _)| *rank);
     keyed.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Whether every key of `subset` equals some key of `superset`, in time
-/// independent of how deep the keys nest: both are ranked once, equal keys
-/// sharing a class, so no comparison of two keys walks a shared chain
-/// (FR-356-AC-5).
+/// independent of how deep the keys nest: both are ranked in one batch table,
+/// equal keys sharing a rank, so no comparison of two keys walks a shared
+/// chain (FR-356-AC-5).
+#[implements("FR-356-AC-5")]
 pub fn node_keys_within<'a>(
     subset: impl IntoIterator<Item = &'a NodeKey>,
     superset: impl IntoIterator<Item = &'a NodeKey>,
 ) -> bool {
-    let mut ranking = Ranking::new();
-    let mut present =
-        std::collections::HashSet::with_hasher(BuildHasherDefault::<IdentityHasher>::default());
-    present.extend(superset.into_iter().map(|key| ranking.class(key)));
-    subset
+    let subset: Vec<&NodeKey> = subset.into_iter().collect();
+    let superset: Vec<&NodeKey> = superset.into_iter().collect();
+    let (ranks, distinct) = batch_ranks(subset.iter().chain(&superset).copied());
+    let (wanted, held) = ranks.split_at(subset.len());
+    let mut present = vec![false; distinct];
+    for &rank in held {
+        present[rank] = true;
+    }
+    wanted.iter().all(|&rank| present[rank])
+}
+
+/// The dense rank of each of `keys` in `NodeKey` order, in input order; equal
+/// keys, built apart or shared, have one rank. Also the number of distinct
+/// ranks, which bounds every rank. If Exact's u32 node-index capacity is
+/// exceeded, the original usize-based `Ranking` handles the batch instead.
+///
+/// Both paths admit every logical reservation. A physical allocation failure
+/// remains the same abort as the infallible vectors and maps these helpers
+/// replace, so callers such as `FromIterator` and iterator getters stay
+/// infallible.
+#[implements("FR-356-AC-5")]
+fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
+    let mut admit = |_: RankRequest| Ok::<(), Infallible>(());
+    let built = NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit);
+    batch_ranks_from_build(keys, built)
+}
+
+/// Use Exact's dense ranks when representable; keep the original usize-based
+/// ranking for inputs beyond Exact's u32 node-index limit.
+#[implements("FR-356-AC-5")]
+fn batch_ranks_from_build<'k>(
+    keys: impl Iterator<Item = &'k NodeKey> + Clone,
+    built: Result<NodeRankTable<'k, NodeKey>, RankError<Infallible>>,
+) -> (Vec<usize>, usize) {
+    match built {
+        Ok(table) => {
+            let ranks = keys
+                .map(|key| {
+                    // Every input of `build` is recorded under its sharing address,
+                    // even when an equal key already held the entry, so the lookup
+                    // finds it.
+                    table
+                        .rank_index(key)
+                        .expect("every key the table was built from has a rank")
+                })
+                .collect();
+            (ranks, table.len())
+        }
+        Err(RankError::Capacity { .. }) => fallback_ranks(keys),
+        Err(RankError::Allocation { requested }) => storage_allocation_failed(requested as u128),
+        Err(RankError::Policy(never)) => match never {},
+    }
+}
+
+#[implements("FR-356-AC-5")]
+fn fallback_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
+    let mut ranking = SourceUseKeyOrder::new();
+    let mut budget = UnmeteredBudget;
+    let locus = SourceUseLocus::Root(0);
+    let classes: Vec<usize> = keys
+        .clone()
+        .map(|key| {
+            ranking
+                .class(key, &mut budget, locus)
+                .unwrap_or_else(|error| unmetered_ranking_failed(error))
+        })
+        .collect();
+    let ranks = classes
         .into_iter()
-        .all(|key| present.contains(&ranking.class(key)))
+        .map(|class| {
+            ranking
+                .rank(class, &mut budget, locus)
+                .unwrap_or_else(|error| unmetered_ranking_failed(error))
+        })
+        .collect();
+    (ranks, ranking.ranking.representative.len())
+}
+
+struct UnmeteredBudget;
+
+impl SourceUseBudget for UnmeteredBudget {
+    type Error = Infallible;
+
+    fn charge(
+        &mut self,
+        _: NativeJoinChargeKind,
+        _: u128,
+        _: SourceUseLocus,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+fn unmetered_ranking_failed(error: SourceUseRefusal<Infallible>) -> ! {
+    match error {
+        SourceUseRefusal::Budget(never) => match never {},
+        SourceUseRefusal::Allocation { requested, .. } => storage_allocation_failed(requested),
+        SourceUseRefusal::EntryAllocation { .. } => {
+            std::alloc::handle_alloc_error(Layout::new::<u8>())
+        }
+        SourceUseRefusal::MissingRoot
+        | SourceUseRefusal::Inconsistent(_)
+        | SourceUseRefusal::SizeOverflow(_) => {
+            panic!("the usize key-order fallback could not rank a valid key")
+        }
+    }
+}
+
+fn storage_allocation_failed(requested: u128) -> ! {
+    let requested = usize::try_from(requested).unwrap_or(usize::MAX);
+    let size = requested.min(isize::MAX as usize);
+    std::alloc::handle_alloc_error(
+        Layout::from_size_align(size, 1).unwrap_or_else(|_| Layout::new::<u8>()),
+    )
 }
 
 /// No tree link.
@@ -414,18 +485,6 @@ impl<'k> Ranking<'k> {
         payment.reserve_entry(&mut self.ids)?;
         self.ids.insert(identity(key), shape);
         Ok(())
-    }
-
-    /// The class of `key`, retaining the existing unmetered helper contract.
-    fn class(&mut self, key: &'k NodeKey) -> usize {
-        self.class_using(
-            key.view(),
-            &mut Payment::<Unmetered> {
-                budget: None,
-                locus: SourceUseLocus::Root(0),
-            },
-        )
-        .expect("unmetered key ranking has no admission refusal")
     }
 
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
@@ -779,27 +838,6 @@ impl<'k> Ranking<'k> {
             .insert(pair, if reverse { order.reverse() } else { order });
         Ok(order)
     }
-
-    /// Every class's rank, by an in-order walk.
-    fn positions(&self) -> Vec<usize> {
-        let mut positions = vec![0; self.representative.len()];
-        let mut stack = Vec::new();
-        let mut current = self.root;
-        let mut next = 0;
-        while current != NIL || !stack.is_empty() {
-            while current != NIL {
-                stack.push(current);
-                current = self.left[current];
-            }
-            let Some(node) = stack.pop() else {
-                break;
-            };
-            positions[node] = next;
-            next += 1;
-            current = self.right[node];
-        }
-        positions
-    }
 }
 
 impl<'k> Frame<'k> {
@@ -947,10 +985,7 @@ mod tests {
             locus: SourceUseLocus,
         ) -> (Ranking<'a>, usize, usize) {
             let mut ranking = Ranking::new();
-            let mut payment = Payment {
-                budget: Some(budget),
-                locus,
-            };
+            let mut payment = Payment { budget, locus };
             // Reverse native order so class-index order cannot satisfy the oracle.
             for key in [right, left] {
                 ranking
@@ -986,7 +1021,7 @@ mod tests {
                 a,
                 b,
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -998,7 +1033,7 @@ mod tests {
             .rank_using(
                 ranking.class_of[a],
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -1007,7 +1042,7 @@ mod tests {
             .class_using(
                 before_both.view(),
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -1016,7 +1051,7 @@ mod tests {
             .rank_using(
                 ranking.class_of[a],
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -1029,7 +1064,7 @@ mod tests {
                     a,
                     b,
                     &mut Payment {
-                        budget: Some(&mut budget),
+                        budget: &mut budget,
                         locus,
                     },
                 )
@@ -1047,7 +1082,7 @@ mod tests {
                     a,
                     b,
                     &mut Payment {
-                        budget: Some(&mut short),
+                        budget: &mut short,
                         locus,
                     },
                 )
@@ -1090,7 +1125,7 @@ mod tests {
                 .text_using(
                     value,
                     &mut Payment {
-                        budget: Some(&mut budget),
+                        budget: &mut budget,
                         locus,
                     },
                 )
@@ -1107,7 +1142,7 @@ mod tests {
                     a,
                     b,
                     &mut Payment {
-                        budget: Some(&mut budget),
+                        budget: &mut budget,
                         locus,
                     },
                 )
@@ -1300,25 +1335,102 @@ mod tests {
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
-        let mut ranking = Ranking::new();
-        let child = ranking.class(&shared);
-        assert_eq!(
-            ranking.class(&shared_clone),
-            child,
-            "a clone is its key's class"
+        let (ranks, _) = batch_ranks(
+            [
+                &shared,
+                &shared_clone,
+                &parents[0],
+                &parents[1],
+                &parents[2],
+                &parent_clone,
+            ]
+            .into_iter(),
         );
-        let classes: Vec<usize> = parents.iter().map(|key| ranking.class(key)).collect();
-        assert_eq!(ranking.class(&parent_clone), classes[0]);
-        assert_eq!(
-            ranking.class(&shared),
-            child,
-            "the shared child is ranked once"
-        );
-        drop(ranking);
+        assert_eq!(ranks[0], ranks[1], "a clone has its key's rank");
+        assert_eq!(ranks[2], ranks[5], "a parent's clone has its rank");
+        let mut distinct = ranks.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 4, "shared child once, three parents");
         let sorted = sorted_by_key(parents.clone(), |key| key);
         let mut expected = parents;
         expected.sort();
         assert_eq!(sorted, expected);
+    }
+
+    /// A synthetic Exact capacity refusal selects the usize-based fallback.
+    #[test]
+    fn exact_rank_capacity_uses_usize_fallback() {
+        let leaf = |package: &str, name: &str, ordinal| {
+            NodeKey::new(package, vec![text(name)], ordinal).unwrap()
+        };
+        let nested = chain(32, "p");
+        let keys = [
+            leaf("q", "a", 0),
+            leaf("p", "a", 1),
+            NodeKey::new("p", vec![PathSegment::Node(nested.clone())], 0).unwrap(),
+            leaf("p", "a", 0),
+            leaf("p", "a", 0),
+            nested,
+        ];
+        let capacity = RankError::Capacity {
+            requested: u32::MAX as usize,
+        };
+
+        let (ranks, distinct) =
+            batch_ranks_from_build(keys.iter(), Err::<NodeRankTable<'_, NodeKey>, _>(capacity));
+
+        for (left, a) in keys.iter().enumerate() {
+            for (right, b) in keys.iter().enumerate() {
+                assert_eq!(ranks[left].cmp(&ranks[right]), a.cmp(b));
+            }
+        }
+        assert!(ranks.iter().all(|&rank| rank < distinct));
+        assert_eq!(
+            ranks[3], ranks[4],
+            "equal independently built keys share a rank"
+        );
+    }
+
+    /// Shared-prefix, nested and duplicate-owner shapes sort to the order the
+    /// token stream defines: package, then segments (text before a nested
+    /// key, a shorter path first), then ordinal; equal keys keep input order.
+    #[trace("NFR-141-AC-14")]
+    #[test]
+    fn shape_table_sorts_in_token_stream_order() {
+        let leaf = |package: &str, name: &str, ordinal| {
+            NodeKey::new(package, vec![text(name)], ordinal).unwrap()
+        };
+        let inner = leaf("p", "a", 0);
+        let wrap = |name: &str, ordinal| {
+            NodeKey::new(
+                "p",
+                vec![text(name), PathSegment::Node(inner.clone())],
+                ordinal,
+            )
+            .unwrap()
+        };
+        let nested_only = NodeKey::new("p", vec![PathSegment::Node(inner.clone())], 0).unwrap();
+        // (key, owner): owner 1 and 4 hold equal keys built apart.
+        let table = [
+            (nested_only.clone(), 0),
+            (wrap("a", 1), 1),
+            (leaf("q", "a", 0), 2),
+            (leaf("p", "ab", 0), 3),
+            (wrap("a", 1).try_clone().unwrap(), 4),
+            (leaf("p", "a", 1), 5),
+            (inner.clone(), 6),
+            (leaf("p", "", 0), 7),
+            (wrap("a", 0), 8),
+            (leaf("p", "a", 0), 9),
+        ];
+        let owners: Vec<i32> = sorted_by_key(table.to_vec(), |(key, _)| key)
+            .into_iter()
+            .map(|(_, owner)| owner)
+            .collect();
+        // "" (empty text), "a"#0 (6, 9 equal, input order), "a"#1, "a"+node#0,
+        // "a"+node#1 (1, 4 equal), "ab", node-only, package q.
+        assert_eq!(owners, vec![7, 6, 9, 5, 8, 1, 4, 3, 0, 2]);
     }
 
     fn text(value: &str) -> PathSegment {

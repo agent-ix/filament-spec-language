@@ -808,7 +808,31 @@ pub enum ClaimActivation {
         guard_slot_names: Vec<String>,
         /// The guard's stable normal-form encoding.
         guard_normal_form: Option<Vec<u8>>,
+        /// The admitted package guard node, when the claim was read from a
+        /// checked package: its source body is then absent.
+        package_guard: Option<Box<PackageGuard>>,
     },
+}
+
+/// An `on each` guard read from an admitted package: the owning claim and
+/// the predicate node, evaluated by its package projection.
+#[derive(Debug)]
+pub struct PackageGuard {
+    claim: OccurrenceKey,
+    node: NodeKey,
+}
+
+/// The admitted `on each` activation of a package claim.
+#[derive(Debug)]
+pub struct PackageEachActivation {
+    /// The activation binder's name.
+    pub binder: String,
+    /// The binder's admitted object type.
+    pub value_type: ValueType,
+    /// The binder's admitted `parameter` node.
+    pub trigger: NodeKey,
+    /// The guard predicate node and its evaluation slots, when written.
+    pub guard: Option<(NodeKey, usize)>,
 }
 
 impl ClaimActivation {
@@ -830,10 +854,20 @@ impl ClaimActivation {
                 guard_slots,
                 ..
             } => Some(ActivationGuard {
-                body,
+                body: Some(body),
+                package: None,
                 slots: *guard_slots,
             }),
-            Self::Origin | Self::Each { guard: None, .. } => None,
+            Self::Each {
+                package_guard: Some(package),
+                guard_slots,
+                ..
+            } => Some(ActivationGuard {
+                body: None,
+                package: Some(package),
+                slots: *guard_slots,
+            }),
+            Self::Origin | Self::Each { .. } => None,
         }
     }
 }
@@ -842,13 +876,22 @@ impl ClaimActivation {
 /// the claim's `over` parameter, when it has one, and the activation binder.
 #[derive(Clone, Copy, Debug)]
 pub struct ActivationGuard<'a> {
-    body: &'a CheckedBody,
+    body: Option<&'a CheckedBody>,
+    package: Option<&'a PackageGuard>,
     slots: usize,
 }
 
 impl StatePredicate for ActivationGuard<'_> {
     fn body(&self) -> Option<CheckedNode<'_>> {
-        Some(self.body.root())
+        self.body.map(CheckedBody::root)
+    }
+
+    fn package_claim(&self) -> Option<&OccurrenceKey> {
+        self.package.map(|package| &package.claim)
+    }
+
+    fn package_predicate_node(&self) -> Option<&NodeKey> {
+        self.package.map(|package| &package.node)
     }
 
     fn slots(&self) -> usize {
@@ -885,6 +928,10 @@ pub struct PackageProbabilityClaimForm {
     pub over_node: Option<NodeKey>,
     /// The timed subject's nominal unit, when the form measures elapsed time.
     pub time_unit: Option<NodeKey>,
+    /// The admitted `on each` activation, absent for `on origin`.
+    pub activation: Option<PackageEachActivation>,
+    /// The confidence parameters the claim states, absent when it states none.
+    pub confidence: Option<Confidence>,
     /// The admitted claim form and its already typed package predicates.
     pub form: PackageProbabilityClaimBody,
 }
@@ -951,7 +998,7 @@ impl CheckedProbabilisticClaim {
     /// Read an admitted exact claim without constructing a source body or
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
@@ -966,6 +1013,8 @@ impl CheckedProbabilisticClaim {
             over,
             over_node,
             time_unit,
+            activation: package_activation,
+            confidence,
             form,
         } = form;
         let package_predicate =
@@ -1028,9 +1077,25 @@ impl CheckedProbabilisticClaim {
             scheduler,
             fairness,
             fairness_declaring,
-            activation: ClaimActivation::Origin,
+            activation: match package_activation {
+                None => ClaimActivation::Origin,
+                Some(each) => ClaimActivation::Each {
+                    binder: each.binder,
+                    value_type: Box::new(each.value_type),
+                    guard: None,
+                    guard_slots: each.guard.as_ref().map_or(0, |(_, slots)| *slots),
+                    guard_slot_names: Vec::new(),
+                    guard_normal_form: None,
+                    package_guard: each.guard.map(|(node, _)| {
+                        Box::new(PackageGuard {
+                            claim: occurrence.clone(),
+                            node,
+                        })
+                    }),
+                },
+            },
             form,
-            confidence: None,
+            confidence,
             over: over.map(|(name, object)| OverBinding {
                 name,
                 value_type: ValueType::Reference(object),
@@ -1756,6 +1821,7 @@ impl Pass<'_, '_> {
                 guard_slots: 0,
                 guard_slot_names: Vec::new(),
                 guard_normal_form: None,
+                package_guard: None,
             });
         };
         let location = claim.location(guard)?;
@@ -1811,6 +1877,7 @@ impl Pass<'_, '_> {
             guard: Some(Box::new(body)),
             guard_slots: slots,
             guard_slot_names,
+            package_guard: None,
         })
     }
 

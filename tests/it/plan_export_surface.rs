@@ -2816,7 +2816,10 @@ fn the_transfer_unit_emits_and_strict_reads_its_package() {
     .unwrap_or_else(|refusal| panic!("the transfer unit checks: {refusal}"));
     let package = checked.package();
     let emit = fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT);
-    if let Err(refusal) = fsl_package::emit_checked(package, emit) {
+    let emitted = package
+        .original_source_operation()
+        .and_then(|mut operation| operation.emit_checked(emit));
+    if let Err(refusal) = emitted {
         panic!("the transfer unit's package is not emitted: {refusal:?}");
     }
     let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name())

@@ -137,8 +137,6 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    /// FR-254-AC-7: every dense-tail completion agrees for this flat formula
-    /// even though its interval bounds create more than twelve pieces.
     #[test]
     fn timed_idle_errors_display_the_text_the_string_errors_carried() {
         assert_eq!(
@@ -152,6 +150,8 @@ mod tests {
         );
     }
 
+    /// FR-254-AC-7: every dense-tail completion agrees for this flat formula
+    /// even though its interval bounds create more than twelve pieces.
     #[trace("FR-254-AC-7")]
     #[test]
     fn flat_invariant_dense_tail_formula_is_decided_above_piece_cap() {

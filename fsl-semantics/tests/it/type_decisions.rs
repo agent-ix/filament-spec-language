@@ -513,13 +513,9 @@ fn a_source_map_literal_lowers_to_a_map_value_node() {
             panic!("each map entry is a key/value group: {member:?}");
         };
         assert_eq!(pair.members.len(), 2, "each entry keeps key then value");
-        for (member, expected_name) in pair.members.iter().zip(["key", "value"]) {
-            let GroupMember::Binding(binding) = member else {
-                panic!("each map entry has a named key/value binding: {member:?}");
-            };
-            assert_eq!(binding.name, expected_name);
-            let LeafTerm::Reference { target } = &binding.value else {
-                panic!("each {expected_name} binding references its value node: {binding:?}");
+        for member in &pair.members {
+            let GroupMember::Leaf(LeafTerm::Reference { target }) = member else {
+                panic!("each source key and value references its value node: {member:?}");
             };
             assert_eq!(
                 graph

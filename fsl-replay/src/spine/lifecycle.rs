@@ -2816,22 +2816,21 @@ fn package_with_temporal_selections_impl(
                 .cloned()
                 .collect();
             let protocol_emission = charged(cancel, &mut work.e4, || {
+                // E4 is an explicit independent request: it supplies its own
+                // owner under the caller's limits and cancellation, borrows the
+                // retained source captures, and pays its own traversal.
+                let mut owner = pkg::UseEmissionBudget::new(limits.emit(), cancel);
+                let mut operation = checked.package.source_emission_operation(&mut owner)?;
                 #[cfg(feature = "test-support")]
                 if let Some(probe) = probe {
-                    return fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe(
-                        &checked.package,
+                    return operation.emit_protocol_results_with_probe(
                         &own,
                         cancel,
                         limits.emit(),
                         probe,
                     );
                 }
-                fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
-                    &checked.package,
-                    &own,
-                    cancel,
-                    limits.emit(),
-                )
+                operation.emit_protocol_results(&own, cancel, limits.emit())
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
@@ -3741,13 +3740,10 @@ fn emit_unit(
     cancel: &Cancel,
     limits: PackageLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
-    let emission = fsl_package::emit_dependency_with_temporal_selections_and_cancel(
-        package,
-        selections,
-        cancel,
-        limits.emit(),
-    )
-    .map_err(emit_refusal)?;
+    let emission = package
+        .original_source_operation()
+        .and_then(|mut operation| operation.emit_dependency(selections, cancel, limits.emit()))
+        .map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
         return Err(Box::new(CompileRefusal::Omitted(
             emission.omitted().to_vec(),
@@ -4371,6 +4367,7 @@ impl<'a> Resolution<'a> {
     }
 
     /// One unit through S3 and S4 once its imports are resolved.
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
     fn finish_unit(
         &mut self,
         frame: &mut Frame,
@@ -4513,24 +4510,23 @@ impl<'a> Resolution<'a> {
         let by_name_clocks = self
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
+        let mut source_use = pkg::UseEmissionBudget::new(limits.package.emit(), cancel);
         let graph = charged(cancel, &mut self.work.s3, || {
-            if frame.raw == self.continuation_source {
-                declarations.check_with_protocol_continuation_and_cancel(
-                    self.check_mode,
-                    limits.checking,
-                    &S6aRewardEvaluator,
-                    cancel,
-                )
-            } else {
-                declarations.check_with_cancel(
-                    self.check_mode,
-                    limits.checking,
-                    &S6aRewardEvaluator,
-                    cancel,
-                )
-            }
+            source_use.check_source(
+                declarations,
+                self.check_mode,
+                limits.checking,
+                &S6aRewardEvaluator,
+                frame.raw == self.continuation_source,
+            )
         })
-        .map_err(|refusals| {
+        .map_err(|failure| {
+            let refusals = match failure {
+                fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+                fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                    return emit_refusal(pkg::UseEmissionBudget::source_refusal(refusal))
+                }
+            };
             let refusals = pending.report(refusals);
             if let Some(clocks) = by_name_clocks {
                 if let Some(refusal) = refusals.iter().find_map(|refusal| {
@@ -4579,8 +4575,13 @@ impl<'a> Resolution<'a> {
             graph.with_unit_refusals(refusals, region)
         };
         charged(cancel, &mut self.work.s4, || {
-            pkg::CheckedPackage::link_with(graph, links, self.limits.package.emit())
-                .map_err(Box::new)
+            pkg::CheckedPackage::link_with_prepared(
+                graph,
+                links,
+                self.limits.package.emit(),
+                source_use,
+            )
+            .map_err(Box::new)
         })
         .map_err(|refusal| Box::new(CompileRefusal::Link(*refusal)))
     }

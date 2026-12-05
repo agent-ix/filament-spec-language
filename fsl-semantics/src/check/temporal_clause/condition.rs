@@ -144,10 +144,11 @@ pub(crate) fn check_conditions(
     form: &fsl_forms::TemporalClauseForm,
     checked: &CheckedTemporalClause,
     input: &ClauseDeclarations<'_>,
+    step_targets: &super::super::step_read::StepReadTargets,
     cx: &mut CheckContext<'_, Scope>,
 ) -> Result<(TypedConditions, u64), Vec<SemanticCheckRefusal>> {
     let mut refused = Vec::new();
-    match check_conditions_into(clause, form, checked, input, cx, &mut refused) {
+    match check_conditions_into(clause, form, checked, input, step_targets, cx, &mut refused) {
         Ok(typed) if refused.is_empty() => Ok(typed),
         Ok(_) => Err(refused),
         Err(first) => {
@@ -164,6 +165,7 @@ fn check_conditions_into(
     form: &fsl_forms::TemporalClauseForm,
     checked: &CheckedTemporalClause,
     input: &ClauseDeclarations<'_>,
+    step_targets: &super::super::step_read::StepReadTargets,
     cx: &mut CheckContext<'_, Scope>,
     refused: &mut Vec<SemanticCheckRefusal>,
 ) -> Result<(TypedConditions, u64), SemanticCheckRefusal> {
@@ -195,6 +197,7 @@ fn check_conditions_into(
             &bound,
             &location,
             input,
+            step_targets,
             &named,
             &mut nodes,
             cx,
@@ -211,6 +214,7 @@ fn check_conditions_into(
             &visible,
             &location,
             input,
+            step_targets,
             &named,
             &mut nodes,
             cx,
@@ -235,6 +239,7 @@ fn check_conditions_into(
                     &bound,
                     &location,
                     input,
+                    step_targets,
                     &named,
                     &mut nodes,
                     cx,
@@ -251,6 +256,7 @@ fn check_conditions_into(
                         &bound,
                         &at(part),
                         input,
+                        step_targets,
                         &named,
                         &mut nodes,
                         cx,
@@ -394,6 +400,7 @@ pub(crate) fn guard_refusal(
     clause: usize,
     form: &fsl_forms::TemporalClauseForm,
     input: &ClauseDeclarations<'_>,
+    step_targets: &super::super::step_read::StepReadTargets,
     cx: &mut CheckContext<'_, Scope>,
 ) -> Option<SemanticCheckRefusal> {
     let ActivationForm::Each {
@@ -429,6 +436,7 @@ pub(crate) fn guard_refusal(
         &bound,
         &location,
         input,
+        step_targets,
         &named,
         &mut nodes,
         cx,
@@ -551,6 +559,7 @@ fn type_condition(
     bound: &[(String, ValueType)],
     location: &Location,
     input: &ClauseDeclarations<'_>,
+    step_targets: &super::super::step_read::StepReadTargets,
     named: &crate::check::check::NamedScope,
     nodes: &mut u64,
     cx: &mut CheckContext<'_, Scope>,
@@ -567,7 +576,10 @@ fn type_condition(
         .with_cancel(input.cancel)
         .with_context(cx.reborrow(input.scope))
         // FR-391: a `holds` atom and a guard are population positions.
-        .with_named_populations(named.clone());
+        .with_named_populations(named.clone())
+        // FSpec FR-828: a step identity read is legal in a `holds` atom, a
+        // capture initialiser and the `when` guard.
+        .with_step_reads(step_targets);
         bind_parameters(&mut typer, bound, &location)?;
         typer.enter_state_clause(StateContext {
             parent_projections: BTreeMap::new(),

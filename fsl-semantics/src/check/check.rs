@@ -59,6 +59,7 @@ use std::sync::Arc;
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
+mod identity_read;
 mod integer_division_range;
 mod modulo_interval;
 mod native_literal;
@@ -2870,6 +2871,12 @@ pub(crate) struct Typer<'a> {
     /// The guarded clock places `present(r.f)` reads by the owner `r`
     /// (FR-230 "Presence is derived"); empty outside a timed predicate.
     pub(super) presence_places: Vec<super::timed_model::PresencePlace>,
+    /// The targets a step identity read resolves against, only in temporal
+    /// clause expressions.
+    step_targets: Option<&'a super::step_read::StepReadTargets>,
+    /// Whether a step identity read (FSpec FR-828) is legal here: only in a
+    /// temporal clause's `holds` atom, capture initialiser and `when` guard.
+    step_reads: bool,
 }
 
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
@@ -3605,6 +3612,8 @@ impl<'a> Typer<'a> {
             history: Vec::new(),
             hyper: None,
             presence_places: Vec::new(),
+            step_targets: None,
+            step_reads: false,
         }
     }
 
@@ -3689,6 +3698,18 @@ impl<'a> Typer<'a> {
     #[must_use]
     pub(crate) fn with_populations(mut self, populations: PopulationScope) -> Self {
         self.populations = Some(populations);
+        self
+    }
+
+    /// This pass typing a temporal clause's own expression, where a step
+    /// identity read is legal (FSpec FR-828 "Where a read is legal").
+    #[must_use]
+    pub(crate) fn with_step_reads(
+        mut self,
+        targets: &'a super::step_read::StepReadTargets,
+    ) -> Self {
+        self.step_targets = Some(targets);
+        self.step_reads = true;
         self
     }
 
@@ -4301,6 +4322,10 @@ impl<'a> Typer<'a> {
                 // owner stopped at an ordinary refusal (for example, the
                 // synthetic Clock reference), so other invalid leaves
                 // remain detectable without another successful full walk.
+                // A step identity type (FSpec FR-828) is checker-local: it names
+                // no declaration to admit.
+                ValueType::Composite(key)
+                    if crate::check::step_read::IdentityKind::of_key(key).is_some() => {}
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
                     self.scope
                         .types

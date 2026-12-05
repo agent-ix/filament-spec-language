@@ -243,6 +243,22 @@ impl ProviderLimits {
 pub struct ProviderOptions {
     /// The run's FSpec FR-462 limits.
     pub provider_limits: ProviderLimits,
+    /// The registry the run starts from, before the caller's providers
+    /// register beside it.
+    pub engine_set: EngineSet,
+}
+
+/// The registry a provider-routing run starts from (FR-964).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EngineSet {
+    /// FSL's linked engines, `Engines::fsl()`: EN-1 and EN-6 advertise
+    /// `temporal-satisfaction`, so an infinite-trace item has a candidate.
+    #[default]
+    Linked,
+    /// No preloaded engine: the registry holds exactly the caller's providers.
+    /// With none, an infinite-trace item has no candidate and settles
+    /// `unsupported`, naming `temporal-satisfaction` (FR-332).
+    Empty,
 }
 
 impl Default for ProviderLimits {
@@ -1564,7 +1580,7 @@ pub(crate) fn read_package_with_graph<'p>(
     let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
         return (Err(NotAdmitted::Other(None)), None);
     };
-    let emission = match fsl_package::emit_checked_for_analysis(package, selections, emit) {
+    let emission = match emit_selected_for_analysis(package, selections, emit) {
         fsl_package::AnalysisEmission::Complete(emission) => emission,
         fsl_package::AnalysisEmission::GraphOnly { graph, refusal } => {
             return (
@@ -2368,4 +2384,44 @@ fn read_contract(
             EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
         }
     }
+}
+
+/// Emit `package`'s source with its clock selections. A package linked from a
+/// prepared source owner is an explicit independent operation: it supplies a
+/// new caller-owned E4 budget, borrows the retained source captures, and pays its
+/// own traversal. A completed remembered emission is still reused.
+pub(crate) fn emit_selected(
+    package: &CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: EmitLimits,
+) -> Result<fsl_package::Emission, fsl_package::EmitRefusal> {
+    if !package.has_original_source_operation() {
+        return fsl_package::emit_checked_with_temporal_selections(package, selections, limits);
+    }
+    if selections.is_empty() && package.remembered_emission().is_some() {
+        return fsl_package::emit_checked(package, limits);
+    }
+    let cancel = Cancel::new();
+    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+    let mut operation = package.source_emission_operation(&mut owner)?;
+    operation.emit_with_temporal_selections(selections, limits)
+}
+
+/// The analysis pass of [`emit_selected`], over an explicit independent owner.
+pub(crate) fn emit_selected_for_analysis(
+    package: &CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: EmitLimits,
+) -> fsl_package::AnalysisEmission {
+    if !package.has_original_source_operation() {
+        return fsl_package::emit_checked_for_analysis(package, selections, limits);
+    }
+    let cancel = Cancel::new();
+    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+    // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
+    let emission = match package.source_emission_operation(&mut owner) {
+        Ok(mut operation) => operation.emit_for_analysis(selections, limits),
+        Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
+    };
+    emission
 }

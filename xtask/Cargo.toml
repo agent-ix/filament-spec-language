@@ -27,6 +27,7 @@ logos = "0.16.1"
 fsl-route = { path = "../fsl-route" }
 fsl-replay = { path = "../fsl-replay" }
 fsl-command = { path = "../fsl-command" }
+fsl-inspect = { path = "../fsl-inspect" }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
@@ -57,6 +58,21 @@ test-support = ["fsl-conformance/test-support"]
 [[test]]
 name = "qualification_adapters"
 path = "tests/qualification_adapters.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "qualification_library_subjects"
+path = "tests/qualification_library_subjects.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "qualification_read_result"
+path = "tests/qualification_read_result.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "qualification_gate_adapters"
+path = "tests/qualification_gate_adapters.rs"
 required-features = ["test-support"]
 
 # FR-765-AC-3: needs the sibling driver and examples checkouts; run by

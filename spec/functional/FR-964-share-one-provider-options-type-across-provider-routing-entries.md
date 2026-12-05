@@ -33,11 +33,26 @@ driver's `prove`, `replay` and `generate` call.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProviderOptions {
     pub provider_limits: ProviderLimits,
+    pub engine_set: EngineSet,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EngineSet {
+    #[default]
+    Linked,
+    Empty,
 }
 ```
 
 `ProviderLimits` is the existing type holding the seven FR-462 limits by
 FR-287's names, with FR-287's defaults.
+
+`engine_set` is the run's starting registry. `Linked` is `Engines::fsl()`,
+which holds EN-1 and EN-6, the engines advertising `temporal-satisfaction`.
+`Empty` starts with no preloaded engine, so the run's registry holds
+exactly the `providers` the caller passes. A caller supplies a
+liveness backend in `providers` and declares the liveness
+registry empty by passing `Empty` and none.
 
 ### Decision: the limits belong to the run, not to an engine
 
@@ -73,15 +88,26 @@ One `ProviderOptions` value per entry call.
   file.
 - A linked provider SHALL receive `deadline_ms` in its request and ignore the
   transport limits.
+- `ProviderOptions::default()` SHALL hold `EngineSet::Linked`, so an entry
+  given the default value registers `Engines::fsl()` as before.
+- When a caller requests an infinite-trace temporal item with `EngineSet::Empty`
+  and no provider, the routing entry SHALL settle it `unsupported` with a
+  diagnostic naming `temporal-satisfaction` (FR-332).
+- When a supplied provider repeats a registered `BackendId`, the routing
+  entry SHALL refuse the request `invalid-request` naming `providers`, for
+  either starting registry.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-964-AC-1 | `analyze_with_providers` and `run_with_providers`, each given a recording provider and `ProviderOptions { provider_limits: ProviderLimits { deadline_ms: 250, max_frame_bytes: 1048576, ..Default::default() } }`, send that provider a `ProviderRequest` whose `deadline_ms()` is 250 and whose limits hold `max_frame_bytes` 1048576 and FR-287's defaults for the other five; both entries given `ProviderOptions::default()` send `deadline_ms` 600000. | Test (TC-2704) |
+| FR-964-AC-1 | `analyze_with_providers` and `run_with_providers`, each given a recording provider and `ProviderOptions { provider_limits: ProviderLimits { deadline_ms: 250, max_frame_bytes: 1048576, ..Default::default() }, ..Default::default() }`, send that provider a `ProviderRequest` whose `deadline_ms()` is 250 and whose limits hold `max_frame_bytes` 1048576 and FR-287's defaults for the other five; both entries given `ProviderOptions::default()` send `deadline_ms` 600000. | Test (TC-2704) |
 | FR-964-AC-2 | `Engine::external` takes a descriptor, a tool and a provider and no limits, and two recording providers of one run receive requests with equal limits, the run's. | Test (TC-2704) |
+| FR-964-AC-3 | `analyze_with_providers` given `ProviderOptions { engine_set: EngineSet::Empty, .. }` and no provider, over a request whose item is an infinite-trace `always holds(..)` clause, settles the item `unsupported` with a diagnostic naming `temporal-satisfaction` and exit 21; the same request given `ProviderOptions::default()` settles it by EN-1. | Test (TC-2704) |
+| FR-964-AC-4 | For AC-3's request with `EngineSet::Empty` and EN-1 supplied by the caller, the registry contains only EN-1 and EN-1 settles the item. With EN-1 supplied twice, `analyze_with_providers` refuses `invalid-request` naming `providers`, exit 20. | Test (TC-2704) |
 
 ## Dependencies
 
+- FR-332: the empty-registry settlement the `Empty` set exposes.
 - FR-287: the option and defaults. FR-635, FR-950, FR-961: the entries.
 - FSpec FR-462: the limits; FSpec FR-777: one limit set per run.

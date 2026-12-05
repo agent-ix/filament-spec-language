@@ -1334,6 +1334,18 @@ impl<'a> CheckedNode<'a> {
             .collect()
     }
 
+    /// Every protocol declaration index a `NodeKind::StepRead` in this
+    /// subtree reads (FSpec FR-828).
+    pub(crate) fn step_read_protocols(self) -> Vec<usize> {
+        self.descendants()
+            .into_iter()
+            .filter_map(|node| match node.kind() {
+                NodeKind::StepRead { protocol, .. } => Some(*protocol),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Every protocol declaration index a `NodeKind::ProtocolReference` in
     /// this subtree names, in pre-order: the protocols whose clause keys this
     /// subtree's own key hashes.

@@ -100,13 +100,10 @@ fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failu
     .expect("the models are admitted");
     let assembled = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, Vec::new())
         .map_err(Failure::Assembly)?;
-    assembled
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .map(CheckedPackage::link)
+    check_prepared(assembled, CheckMode::Linked, CheckingLimits::default())
+        .map(|(graph, owner)| {
+            CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
+        })
         .map_err(Failure::Check)
 }
 

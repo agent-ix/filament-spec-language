@@ -1929,9 +1929,8 @@ fn replay_instance(
     let node = occurrence.node().clone();
     let (bytes, dependencies, byte_provision) = match read.source {
         Source::Checked { package, provision } => {
-            let emission =
-                fsl_package::emit_checked_with_temporal_selections(package, &[], read.limits.emit)
-                    .map_err(|_| fault("package-emission"))?;
+            let emission = crate::provider::emit_selected(package, &[], read.limits.emit)
+                .map_err(|_| fault("package-emission"))?;
             (
                 emission.package().bytes().to_vec(),
                 super::request::dependency_wires(package),
