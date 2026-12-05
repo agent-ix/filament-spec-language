@@ -9,7 +9,7 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Outcome, ScalarLimits, Value};
+use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_conformance::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
@@ -199,9 +199,9 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        let mut evaluation = self
-            .0
-            .call(entry, arguments, environment, limits, meter, run, cancel)?;
+        let mut evaluation =
+            self.0
+                .call(entry, arguments, environment, limits, meter, run, cancel)?;
         if matches!(
             &evaluation.outcome,
             filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
@@ -264,9 +264,9 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        let mut result = self
-            .inner
-            .call(entry, arguments, environment, limits, meter, run, cancel)?;
+        let mut result =
+            self.inner
+                .call(entry, arguments, environment, limits, meter, run, cancel)?;
         if matches!(
             &result.outcome,
             filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
@@ -483,15 +483,17 @@ impl PreparedEntries for MutationPrepared<'_> {
                 ),
             ));
         }
-        let mut adjusted_limits = *limits;
+        let mut adjusted_meter = None;
         if matches!(self.mutation, Mutation::IncompleteChargePoint) {
-            adjusted_limits.accounting.work_units =
-                adjusted_limits.accounting.work_units.saturating_add(1);
+            let mut accounting = *meter.limits();
+            accounting.work_units = accounting.work_units.saturating_add(1);
+            adjusted_meter = Some(Meter::new(accounting).with_cancel(cancel.clone()));
         }
+        let meter = adjusted_meter.as_mut().unwrap_or(meter);
         let mut evaluation =
             match self
                 .inner
-                .call(entry, arguments, environment, &adjusted_limits, meter, run, cancel)
+                .call(entry, arguments, environment, limits, meter, run, cancel)
             {
                 Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
                     return Err(CallFailure::Fault(
@@ -689,10 +691,18 @@ impl PreparedEntries for UnmeteredCallPrepared<'_> {
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        let mut unmetered = *limits;
-        unmetered.accounting.work_units = u64::MAX;
-        self.0
-            .call(entry, arguments, environment, &unmetered, run, cancel)
+        let mut accounting = *meter.limits();
+        accounting.work_units = u64::MAX;
+        let mut unmetered = Meter::new(accounting).with_cancel(cancel.clone());
+        self.0.call(
+            entry,
+            arguments,
+            environment,
+            limits,
+            &mut unmetered,
+            run,
+            cancel,
+        )
     }
 
     fn evaluate(

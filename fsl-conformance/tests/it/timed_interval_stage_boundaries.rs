@@ -58,8 +58,13 @@ fn forms(text: &str) -> fsl_forms::ParsedUnit {
 
 fn model_bytes() -> Vec<u8> {
     let base = fsl_model_intake::package_input([MODEL]).expect("the base domain model admits");
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&base["acme/timed-counter"]).expect("model JSON");
+    let mut document: serde_json::Value = serde_json::from_slice(
+        &base
+            .get("acme/timed-counter")
+            .expect("the model package is present")
+            .to_json_bytes(),
+    )
+    .expect("model JSON");
     let mut milliseconds = document["units"][0].clone();
     milliseconds["identity"] = serde_json::json!("ix://acme/timed-counter/unit/ms");
     milliseconds["name"] = serde_json::json!("ms");
