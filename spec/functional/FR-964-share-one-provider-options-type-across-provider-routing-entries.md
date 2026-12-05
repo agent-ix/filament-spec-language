@@ -71,6 +71,12 @@ limits, they name `ProviderOptions.provider_limits`.
 
 ## Inputs
 
+The public `native-analyze/1` request may select `engine_set` as `linked` or
+`empty`. A present selector determines the run's starting registry; an absent
+selector preserves the entry caller's `ProviderOptions.engine_set`. It does
+not alter provider limits or remove supplied external providers. The selector
+is analyze-specific and is not a shared prove or generate request member.
+
 The limits the driver resolves from `--provider-limit` before any stage runs
 and any plugin starts (FR-287).
 
@@ -105,8 +111,11 @@ One `ProviderOptions` value per entry call.
 | FR-964-AC-2 | `Engine::external` takes a descriptor, a tool and a provider and no limits, and two recording providers of one run receive requests with equal limits, the run's. | Test (TC-2704) |
 | FR-964-AC-3 | `analyze_with_providers` given `ProviderOptions { engine_set: EngineSet::Empty, .. }` and no provider, over a request whose item is an infinite-trace `always holds(..)` clause, settles the item `unsupported` with a diagnostic naming `temporal-satisfaction` and exit 21; the same request given `ProviderOptions::default()` settles it by EN-1. | Test (TC-2704) |
 | FR-964-AC-4 | For AC-3's request with `EngineSet::Empty` and EN-1 supplied by the caller, the registry contains only EN-1 and EN-1 settles the item. With EN-1 supplied twice, `analyze_with_providers` refuses `invalid-request` naming `providers`, exit 20. | Test (TC-2704) |
+| FR-964-AC-5 | A public `native-analyze/1` request containing `engine_set: "empty"`, using AC-3's infinite-trace item and no external provider, settles `unsupported` with `temporal-satisfaction`, exit 21. The same request with `engine_set: "linked"` settles through the linked registry. An absent selector preserves the entry's existing options. Source and admitted-package requests use the same selector and retain their provider limits. | Test (TC-2704) |
+| FR-964-AC-6 | A present `engine_set` that is null, non-string or neither `linked` nor `empty` refuses `invalid-request`, exit 20, naming `engine_set` before any stage or registry registration. Prove and generate requests do not admit this analyze-specific member. | Test (TC-2704) |
 
 ## Dependencies
+
 
 - FR-332: the empty-registry settlement the `Empty` set exposes.
 - FR-287: the option and defaults. FR-635, FR-950, FR-961: the entries.
