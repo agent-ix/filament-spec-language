@@ -417,8 +417,7 @@ fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
     let Ok(document) = filament_canonical::read(emitted.package().bytes(), u64::MAX) else {
         return PackageLimits::default();
     };
-    let Ok(encoded) =
-        filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+    let Ok(encoded) = filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
     else {
         return PackageLimits::default();
     };

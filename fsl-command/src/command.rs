@@ -5390,7 +5390,8 @@ fn prepare_run_bytes_with_sources(
     // FR-100, FR-1039: a selected checked package runs from its own records,
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
-        let prepared = package_run::prepare(
+        let prepared =
+            package_run::prepare(
             directory,
             &request,
             package,

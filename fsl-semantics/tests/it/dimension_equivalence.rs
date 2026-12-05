@@ -1010,7 +1010,13 @@ fn two_domains() -> [Package; 2] {
 /// typed by a package dimension and targeting the package's root joins the
 /// package node's graph, and the checked package holds it with the package's
 /// unit and dimension as model-owned nodes, so a function using it checks.
-#[trace("TC-483", "FR-091-AC-55", "FSpec-TC-187", "FSpec-FR-142-AC-18")]
+#[trace(
+    "TC-483",
+    "FR-091-AC-55",
+    "FSpec-TC-187",
+    "FSpec-FR-142-AC-18"
+)]
+
 #[test]
 fn a_local_unit_targeting_a_package_unit_checks_with_model_owned_nodes() {
     let units = unit_nodes(
@@ -1157,7 +1163,13 @@ fn a_source_unit_over_an_affine_package_unit_carries_its_offset_into_step_five()
 /// local unit (row 4 beside the package root, row 6 over a cycle of local
 /// units, the base-dimension rule) is located at the `model` selection of
 /// its package; rows 1 to 3 and row 5 are located at the local unit.
-#[trace("TC-483", "FR-091-AC-55", "FSpec-TC-187", "FSpec-FR-142-AC-18")]
+#[trace(
+    "TC-483",
+    "FR-091-AC-55",
+    "FSpec-TC-187",
+    "FSpec-FR-142-AC-18"
+)]
+
 #[test]
 fn a_package_node_refusal_is_located_at_its_model_selection() {
     let packages = two_domains();

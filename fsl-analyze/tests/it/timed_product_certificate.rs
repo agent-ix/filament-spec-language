@@ -4013,15 +4013,7 @@ fn fair_world(
     declarations: &str,
     claims: &str,
 ) -> World {
-    fair_world_over(
-        &["c"],
-        law,
-        send_pre,
-        send_post,
-        extra,
-        declarations,
-        claims,
-    )
+    fair_world_over(&["c"], law, send_pre, send_post, extra, declarations, claims)
 }
 
 fn fair_world_over(

@@ -1132,7 +1132,8 @@ fn profile_dispatch(
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        })?;
+        },
+    )?;
     Ok(
         match parsed
             .root()

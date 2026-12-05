@@ -125,33 +125,6 @@ fn run_with(case: &Case, letters: &dyn ModelLetters, spill: Option<u64>) -> Chec
     )
 }
 
-/// FR-828: the clause reads the identity of the step into each position, so
-/// the claim over the `send` node is refuted at the position the `send`
-/// enters and holds at the positions before it.
-#[trace("FSpec-FR-828-AC-3")]
-#[test]
-fn a_clause_reads_the_identity_of_the_step_into_each_position() {
-    let case = case();
-    let letters = Reads {
-        protocol: 0,
-        watched: node_of(&case, "Tx"),
-    };
-    let outcome = run(&case, &letters).expect("the check runs");
-    assert!(
-        matches!(outcome, ModelCheckOutcome::Violated { .. }),
-        "the send's position reads a message identity: {outcome:?}"
-    );
-    let other = Reads {
-        protocol: 0,
-        watched: node_of(&case, "Rx"),
-    };
-    let outcome = run(&case, &other).expect("the check runs");
-    assert!(
-        matches!(outcome, ModelCheckOutcome::Violated { .. }),
-        "the receive's position reads the delivered message's identity: {outcome:?}"
-    );
-}
-
 /// FR-828 "Refusals before the run": a read of another protocol is refused
 /// before any state is explored, naming the read.
 #[trace("FSpec-FR-828-AC-6")]
@@ -188,7 +161,7 @@ fn cause_of(refusal: &ModelCheckRefusal) -> StepReadCause {
 
 /// FR-828 "Refusals before the run": a step read over an exact spill run is
 /// refused naming the engine.
-#[trace("FSpec-FR-828-AC-6")]
+#[trace("FSpec-TC-2068")]
 #[test]
 fn a_step_read_under_spill_is_refused() {
     let case = case();
@@ -202,7 +175,7 @@ fn a_step_read_under_spill_is_refused() {
 
 /// FR-828 "Refusals before the run": a step read in a liveness clause is
 /// refused naming the engine.
-#[trace("FSpec-FR-828-AC-6")]
+#[trace("FSpec-TC-2068")]
 #[test]
 fn a_step_read_in_a_liveness_clause_is_refused() {
     let case = Case::new(
@@ -221,7 +194,7 @@ fn a_step_read_in_a_liveness_clause_is_refused() {
 
 /// FR-828 "Refusals before the run": a step read over a protocol activated
 /// `on each` is refused as instance-scoped (QSL-4251).
-#[trace("FSpec-FR-828-AC-6")]
+#[trace("FSpec-TC-2068")]
 #[test]
 fn a_step_read_over_an_on_each_protocol_is_refused() {
     let each = format!(
@@ -300,8 +273,10 @@ impl ModelLetters for Plain {
 /// FR-828 "Visibility": the identity read at a position is the incoming
 /// step's, so a claim that holds a step read sees every step; one that reads
 /// none keeps its bounded anchor set. Fails if the steps of a step-reading
-/// claim are left invisible to partial-order reduction.
-#[trace("FSpec-FR-828-AC-3")]
+/// claim are left invisible to partial-order reduction. The refutation of a
+/// real claim under reduction is
+/// `a_real_clause_reads_each_identity_at_the_position_its_step_enters`.
+#[trace("FR-894")]
 #[test]
 fn a_step_reading_claim_sees_every_protocol_step() {
     let case = case();
@@ -315,4 +290,155 @@ fn a_step_reading_claim_sees_every_protocol_step() {
     };
     assert!(every_protocol_step_is_visible_for_test(item(&reading)).expect("prepares"));
     assert!(!every_protocol_step_is_visible_for_test(item(&Plain)).expect("prepares"));
+}
+
+fn real_case(formula: &str) -> Case {
+    Case::new(&(contracts("self.v = 0") + &protocol("Chat", CHANNEL, RUN, "true") + &claim(formula)))
+}
+
+/// The outcome of `case`'s clause, read through the production letters.
+fn run_real(case: &Case) -> Checked {
+    use fsl_eval::simulation::model::ModelSystem;
+    let model = ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
+    let node = &case.checked.graph().temporal_clauses()[0];
+    let letters = model.clause_letters(node).expect("the production letters build");
+    assert!(
+        !letters.step_reads().is_empty(),
+        "the production letters report the clause's step reads"
+    );
+    run(case, &letters)
+}
+
+fn read(kind: &str, node: &str) -> String {
+    format!("filament::protocol::{kind}(Chat::{node})")
+}
+
+fn holds(case: &str) -> bool {
+    match run_real(&real_case(case)).expect("the check runs") {
+        ModelCheckOutcome::Holds { .. } => true,
+        ModelCheckOutcome::Violated { .. } => false,
+        other => panic!("{case}: {other:?}"),
+    }
+}
+
+/// FSpec FR-828-AC-3 (presence half): through the production letters and the
+/// evaluator's `StepRead` arm, every read is `none` at position 0, the `send`
+/// position reads the `Tx` message and not `Rx`'s, and the `receive` position
+/// reads `Rx`'s message and delivery. Windows are `[0,1]` and `[0,2]`: a longer
+/// window is false-extended past the end of a run and refutes every claim.
+/// Fails if the arm refuses as before, if `ClauseLetters::step_reads` is empty,
+/// if an `Option<Bytes>` value does not conform to the `Option<identity>` node
+/// type, or if the node match in `StepPosition::read` is dropped.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
+    let never = |kind: &str, node: &str, to: u32| {
+        format!("always[0,{to}] holds(not present({}))", read(kind, node))
+    };
+    assert!(holds(&never("message", "Tx", 0)), "position 0 reads none");
+    assert!(!holds(&never("message", "Tx", 1)), "the send enters position 1");
+    assert!(holds(&never("message", "Rx", 1)), "the send is not the receive");
+    assert!(holds(&never("delivery", "Rx", 1)));
+    assert!(!holds(&never("message", "Rx", 2)), "the receive enters position 2");
+    assert!(!holds(&never("delivery", "Rx", 2)));
+    assert!(
+        holds("always[0,1] holds(not (present(filament::protocol::message(Chat::Tx)) and \
+               present(filament::protocol::message(Chat::Rx))))"),
+        "no position reads both"
+    );
+}
+
+/// Letters that record, at every position the check visits, the three reads
+/// of the `Chat` fixture as bytes.
+struct Recorder {
+    nodes: [usize; 2],
+    seen: std::sync::Mutex<BTreeSet<[Option<Vec<u8>>; 3]>>,
+}
+
+impl ModelLetters for Recorder {
+    crate::units::unguarded!();
+
+    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+        crate::units::unread()
+    }
+
+    fn step_reads(&self) -> BTreeSet<StepReadTarget> {
+        [
+            (StepIdentityField::Message, self.nodes[0]),
+            (StepIdentityField::Message, self.nodes[1]),
+            (StepIdentityField::Delivery, self.nodes[1]),
+        ]
+        .into_iter()
+        .map(|(field, node)| StepReadTarget {
+            field,
+            protocol: 0,
+            node: ProtocolNodeId(node),
+        })
+        .collect()
+    }
+
+    fn atom(
+        &self,
+        _atom: FormulaNodeId,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        let bytes = |field, node| match read_step_identity(field, 0, node).expect("in scope") {
+            filament_exact::Value::Option(option) => option.payload().map(|payload| match payload {
+                filament_exact::Value::Bytes(bytes) => bytes.clone(),
+                other => panic!("an identity is bytes: {other:?}"),
+            }),
+            other => panic!("a read is an option: {other:?}"),
+        };
+        self.seen.lock().unwrap().insert([
+            bytes(StepIdentityField::Message, self.nodes[0]),
+            bytes(StepIdentityField::Message, self.nodes[1]),
+            bytes(StepIdentityField::Delivery, self.nodes[1]),
+        ]);
+        Ok(AtomReading::True)
+    }
+}
+
+/// FSpec FR-828-AC-3 (value half): along send, duplicate, receive the reads
+/// are the independently spelled canonical encodings: `Tx`'s message is
+/// (instance 0, `Main/Tx`, path (0), ordinal 0); at the receive `Rx`'s message
+/// is that same message and `Rx`'s delivery is that message with the index of
+/// the copy received (0, or 1 after a duplicate), never the payload. A mutant
+/// that returns the payload, drops the index, or reads a node that did not
+/// step fails it.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn the_values_read_along_a_send_a_duplicate_and_a_receive_are_the_identities() {
+    let case = case();
+    let letters = Recorder {
+        nodes: [node_of(&case, "Tx"), node_of(&case, "Rx")],
+        seen: Default::default(),
+    };
+    run(&case, &letters).expect("the check runs");
+    let message = br#"{"instance":"0","node":"Main/Tx","ordinal":"0","path":{"instance":"0","steps":[],"type":"thread-path"},"type":"message-occurrence"}"#.to_vec();
+    let delivery = |index: u8| {
+        format!(
+            r#"{{"index":"{index}","message":{},"type":"delivery-identity"}}"#,
+            String::from_utf8(message.clone()).unwrap()
+        )
+        .into_bytes()
+    };
+    let seen = letters.seen.lock().unwrap().clone();
+    let show = || format!("{:?}", seen.iter().map(|row| row.clone().map(|b| b.map(String::from_utf8)))
+        .collect::<Vec<_>>());
+    assert!(seen.contains(&[None, None, None]), "position 0 and a duplicate read none: {}", show());
+    assert!(
+        seen.contains(&[Some(message.clone()), None, None]),
+        "the send reads only its message: {}",
+        show()
+    );
+    for index in [0, 1] {
+        assert!(
+            seen.contains(&[None, Some(message.clone()), Some(delivery(index))]),
+            "the receive of copy {index} reads the send's message and its delivery: {}",
+            show()
+        );
+    }
+    assert_eq!(seen.len(), 4, "no other combination is read: {}", show());
 }

@@ -2394,16 +2394,8 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                (
-                    "fsl-eval/src/any_test.rs".to_owned(),
-                    2,
-                    "any_test".to_owned()
-                ),
-                (
-                    "fsl-eval/src/not_test.rs".to_owned(),
-                    2,
-                    "not_test".to_owned()
-                ),
+                ("fsl-eval/src/any_test.rs".to_owned(), 2, "any_test".to_owned()),
+                ("fsl-eval/src/not_test.rs".to_owned(), 2, "not_test".to_owned()),
             ],
             "only the `cfg(any(test, ..))` and `cfg(not(test))` items are reported"
         );

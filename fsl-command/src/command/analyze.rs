@@ -2273,10 +2273,11 @@ fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) ->
     matches!(
         hyper.form(),
         Some(HyperForm::Universal | HyperForm::ProjectionAligned)
-    ) && matches!(
-        hyper.profile(),
-        TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
     )
+        && matches!(
+            hyper.profile(),
+            TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
+        )
 }
 
 /// A package-route refusal that only says the admitted forms do not cover the

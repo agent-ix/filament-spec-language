@@ -16,8 +16,8 @@ use filament_contract_model::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     AtomSlot, BinaryTemporal, HyperForm, PackageAlignSkip, PackageFormulaNode, PackageHyperForm,
-    PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct, StepRead, TemporalProfile,
-    UnaryTemporal,
+    PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct, StepRead,
+    TemporalProfile, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 
@@ -576,10 +576,9 @@ impl BarePackage<'_> {
                 slots,
                 universal: !reads.iter().any(|read| {
                     read_trace(read).is_some_and(|trace| {
-                        quantifiers.iter().any(|q| {
-                            q.variable == trace
-                                && q.kind == fsl_semantics::check::QuantifierKind::Exists
-                        })
+                        quantifiers
+                            .iter()
+                            .any(|q| q.variable == trace && q.kind == fsl_semantics::check::QuantifierKind::Exists)
                     })
                 }),
             });

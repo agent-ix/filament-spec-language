@@ -1537,9 +1537,7 @@ fn build_corpus_case(
         .ok_or(MissingMember("/input/files"))?;
     match native_request::build(root, files, schemas, inputs, cancel)? {
         native_request::NativeCase::Absent => {}
-        native_request::NativeCase::Clause | native_request::NativeCase::NotSelected => {
-            return Ok(None)
-        }
+        native_request::NativeCase::Clause | native_request::NativeCase::NotSelected => return Ok(None),
         native_request::NativeCase::Function(case) => return Ok(Some(*case)),
     }
     if names_a_clause(root, files) {

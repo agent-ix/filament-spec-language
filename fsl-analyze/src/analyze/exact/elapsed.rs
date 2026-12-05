@@ -211,14 +211,17 @@ fn refute_symbolic(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_state =
-        match super::model_initial_state(request.system, request.product, request.start) {
-            Ok(Some(initial)) => initial,
-            Ok(None) => return broken(),
-            Err(stop) => {
-                return EngineReport::Refused(crate::analyze::items::native_construction(stop))
-            }
-        };
+    let initial_state = match super::model_initial_state(
+        request.system,
+        request.product,
+        request.start,
+    ) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let initial_key = match key_of(&request.product.states[request.start.index()]) {
         Ok(key) => key,
         Err(error) => return document_failure(error, request.subject),

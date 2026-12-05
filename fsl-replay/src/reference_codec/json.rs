@@ -178,7 +178,8 @@ impl Admission<'_> {
                     | ReadError::NumberOutOfRange { .. }
                     | ReadError::DuplicateName { .. } => ModelKeyError::Unsupported(MALFORMED),
                     _ => ModelKeyError::Unsupported(MALFORMED),
-                })?;
+                },
+            )?;
         self.build_json(Input::Parsed(document.root()), usize::MAX)
     }
 

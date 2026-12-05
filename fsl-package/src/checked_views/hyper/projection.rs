@@ -2,8 +2,8 @@
 //! FR-940: an admitted hyper atom projected over its ordered atom slots.
 
 use filament_checked::node::NodeKind;
-use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::implements;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
 use super::{group_member, integer, malformed, reference, text, BTreeMap, BTreeSet};
 use crate::bare_term::walk_failure;

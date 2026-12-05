@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-828-AC-6 end to end over the package: a clause that captures a
+//! FSpec FR-828 "Comparisons" (TC-2068) end to end over the package: a clause that captures a
 //! message identity and compares a read of it to the capture emits, reads
 //! back, and its equality is admitted with the bytes schedule for the
 //! identity operands.
@@ -16,7 +16,7 @@ temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
 }
 "#;
 
-#[ix_trace_rs::trace("FSpec-FR-828-AC-6")]
+#[ix_trace_rs::trace("FSpec-TC-2068")]
 #[test]
 fn an_identity_equality_emits_reads_back_and_is_admitted() {
     let document = document();

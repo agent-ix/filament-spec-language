@@ -5566,9 +5566,6 @@ fn a_decimal_charge_past_the_field_type_has_no_successor_and_no_finding() {
     assert_eq!(exit, 10, "{value}");
     assert_eq!(outcome["status"], "infeasible", "{value}");
     assert_eq!(outcome["certification"], "certified", "{value}");
-    assert!(
-        outcome["cause"].is_null() && outcome["plan"].is_null(),
-        "{value}"
-    );
+    assert!(outcome["cause"].is_null() && outcome["plan"].is_null(), "{value}");
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
 }

@@ -256,7 +256,7 @@ fn with_captures(name: &str, body: &str) -> String {
     )
 }
 
-/// FSpec FR-828-AC-6 and FSL FR-894-AC-6: an identity is compared with an
+/// FSpec FR-828 "Comparisons" (TC-2068): an identity is compared with an
 /// identity of the same kind, `Option` kept, and with `none`.
 #[trace("FSpec-TC-2068")]
 #[test]
@@ -291,6 +291,31 @@ fn identities_of_different_kinds_or_a_non_identity_refuse() {
             found.iter().any(|(code, _)| code == "ill_typed"),
             "{body}: {found:?}"
         );
+    }
+}
+
+/// FSpec FR-828 "Comparisons" (TC-2068): an identity is never comparable with
+/// `Bytes`, though its evaluator value is bytes. Without the same-kind guard
+/// `read = n` with `n: Option<Bytes>` would type as `Option<Bytes>` against
+/// `Option<Bytes>` and be admitted.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn an_identity_is_not_comparable_with_bytes() {
+    for read in [
+        "filament::protocol::message(P::Snd)",
+        "filament::protocol::delivery(P::Rcv)",
+    ] {
+        for body in [format!("{read} = n"), format!("n = {read}"), format!("{read} != n")] {
+            let text = with_captures("Bad", &body).replace(
+                "always holds",
+                "capture n: Option<Bytes> = none;\n always holds",
+            );
+            let found = refusals(&text);
+            assert!(
+                found.iter().any(|(code, _)| code == "ill_typed"),
+                "{body}: {found:?}"
+            );
+        }
     }
 }
 

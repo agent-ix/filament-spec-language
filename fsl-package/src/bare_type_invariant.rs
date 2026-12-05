@@ -11,7 +11,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_canonical::Node;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::type_invariant::TypeSlot;
 use filament_contract_model::{
@@ -22,6 +21,7 @@ use filament_contract_model::{
 use filament_exact::Cancel;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
+use filament_canonical::Node;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;

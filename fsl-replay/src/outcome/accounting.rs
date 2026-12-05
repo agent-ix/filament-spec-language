@@ -907,9 +907,9 @@ impl<W: Serialize> AccountingRecord<W> {
     ) -> Result<(), AccountingReadError> {
         let value = serde_json::to_value(self)?;
         validate_native_node_shapes(&value)?;
-        graph.structural_value(&value).map_err(|message| {
-            AccountingReadError::Reference(message.to_string().into_boxed_str())
-        })?;
+        graph
+            .structural_value(&value)
+            .map_err(|message| AccountingReadError::Reference(message.to_string().into_boxed_str()))?;
         Ok(())
     }
 }

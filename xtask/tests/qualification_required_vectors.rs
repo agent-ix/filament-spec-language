@@ -153,10 +153,7 @@ fn unmodified_fixture_has_no_required_vector_gap() {
 fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
     let (fspec, corpus) = published_corpus();
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
-    assert!(
-        row(&report, "V1-TOOL-010").get("gaps").is_none(),
-        "{report}"
-    );
+    assert!(row(&report, "V1-TOOL-010").get("gaps").is_none(), "{report}");
 }
 
 #[test]
