@@ -1150,6 +1150,34 @@ fn with_package_settlement<R>(
         negotiate,
         &ItemReads {
             admit: &admit,
+            extent: &|item| {
+                let owner = if package.package().name() == item.claim.node().package() {
+                    Some(package)
+                } else {
+                    component_packages.iter().find_map(|component| {
+                        (component.artifact.identity == item.claim.node().package())
+                            .then_some(component.package)
+                    })
+                };
+                let Some(owner) = owner else { return Ok(None) };
+                let role = fsl_package::occurrence_role(item.claim.origin().role().as_str());
+                let row = owner.package().requirement_items().iter().find(|row| {
+                    owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
+                        && Some(row.occurrence.role) == role
+                        && row.occurrence.ordinal == item.claim.origin().ordinal()
+                        && serde_json::to_value(row.kind).ok().as_ref()
+                            == Some(&json!(item.kind.to_wire()))
+                });
+                row.map(|row| {
+                    let extent = super::package_value::extent(owner, row).ok_or_else(|| {
+                        <serde_json::Error as serde::ser::Error>::custom(
+                            "original requirement extent is unreadable",
+                        )
+                    })?;
+                    super::native_requirement_extent(&extent)
+                })
+                .transpose()
+            },
             owner: &owner,
             family: &family,
             engines: limits.engines,

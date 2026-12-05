@@ -5270,6 +5270,7 @@ fn with_settlement<'a, R>(
         negotiate,
         &ItemReads {
             admit: &|item| admit_reductions(&analysis.model, &binding, &limits, item),
+            extent: &|item| source_request_extent(package, item),
             owner: &|claim| {
                 package
                     .graph()
@@ -5897,12 +5898,52 @@ mod composition_gate_tests {
     }
 }
 
+/// The original checked requirement's extent, without deriving a new request.
+fn source_request_extent(
+    package: &CheckedPackage,
+    item: &ClaimItem,
+) -> Result<Option<Value>, serde_json::Error> {
+    let owner = if package.graph().package_name() == item.claim.node().package() {
+        Some(package)
+    } else {
+        fsl_semantics::library::LibraryName::new(item.claim.node().package())
+            .ok()
+            .and_then(|name| package.dependencies().get(&name).map(AsRef::as_ref))
+    };
+    owner
+        .and_then(|owner| {
+            owner
+                .graph()
+                .requirements()
+                .get_kind(&item.claim, item.kind)
+        })
+        .map(|record| native_requirement_extent(record.requirements().extent()))
+        .transpose()
+}
+
+/// Encode the domains of an admitted requirement using the native identity form.
+fn native_requirement_extent(
+    extent: &fsl_semantics::family::ClaimExtent,
+) -> Result<Value, serde_json::Error> {
+    use fsl_semantics::family::ClaimExtent;
+    match extent {
+        ClaimExtent::Bounded => Ok(json!({"classification": "bounded", "bounds": []})),
+        ClaimExtent::Unbounded(domains) => crate::provider::unbounded_extent_wire(
+            domains.iter(),
+            domains.all_boundable(),
+            |node| serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone())),
+        ),
+    }
+}
+
 /// What a run reads of its package while it negotiates its items: the
 /// source route reads its checked package, the package route (FR-850) the
 /// package forms of its items' claims.
 struct ItemReads<'r> {
     /// FR-623's admission of an item's pending `reductions`.
     admit: &'r dyn Fn(&mut ClaimItem) -> Result<(), super::reduction_item::ReductionIssue>,
+    /// Extent facts from this item's original checked requirement owner.
+    extent: &'r dyn Fn(&ClaimItem) -> Result<Option<Value>, serde_json::Error>,
     /// The model package owning an item's claim, which its certificate
     /// identity names.
     owner: &'r dyn Fn(&OccurrenceKey) -> Option<String>,
@@ -5976,9 +6017,12 @@ fn negotiate_items(
             unrouted,
         } = claim;
         let admitted = (reads.admit)(&mut item);
-        let echo = item
+        let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
+        if let Some(extent) = (reads.extent)(&item).map_err(|_| AnalyzeDocumentError::Fault)? {
+            echo["extent"] = extent;
+        }
         let owning = match &owner {
             Some(owner) => owner.owning_model.clone(),
             None => (reads.owner)(&item.claim),

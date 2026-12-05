@@ -41,7 +41,7 @@ impl Negotiate for NativeOnly {
 }
 
 #[test]
-#[trace("FSpec-FR-492-AC-18", "FSpec-FR-520-AC-18")]
+#[trace("FSpec-FR-492-AC-18", "FSpec-FR-520-AC-18", "FR-621-AC-39", "FSpec-FR-331-AC-11")]
 fn original_composition_context_authors_structural_keys_without_settlement() {
     let directory = tempfile::tempdir().unwrap();
     let prefix = "proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/";
@@ -77,6 +77,16 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
             for request in execution.selection().requests() {
                 let index = request["request_index"].as_u64().and_then(|index| usize::try_from(index).ok()).unwrap();
                 assert_eq!(execution.selection().required(fsl_foundation::RequestIndex::new(index)), Some(true));
+                if matches!(index, 1 | 2) {
+                    assert_eq!(request["extent"]["classification"], "unbounded");
+                    assert_eq!(request["extent"]["finite_bound_available"], false);
+                    let domains = request["extent"]["domains"].as_array().expect("original requirement domains survive native echo");
+                    assert_eq!(domains.len(), 1);
+                    assert_eq!(domains[0]["kind"], "infinite-trace");
+                    assert_eq!(domains[0]["domain"]["type"], "node");
+                    assert_eq!(domains[0]["domain"]["node"], request["claim"]["node"]);
+                    assert_eq!(domains[0]["domain"]["path"], json!([]));
+                }
             }
             let authored: Value = json!({
                 "package": declaration.package(), "item": {"role": declaration.role().as_str(), "node": fsl_foundation::node_wire::node_key_to_json(declaration.node()).unwrap()},
