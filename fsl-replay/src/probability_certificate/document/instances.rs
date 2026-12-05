@@ -6100,4 +6100,68 @@ mod window_root_tests {
         };
         assert!(map_window_roots(vec![decoded(value(1, 4)), decoded(value(3, 4))]).is_err());
     }
+
+    /// The conditional ratio, vacuous and optimum documents are written through
+    /// the in-order canonical writer, which refuses any member that is not in
+    /// RFC 8785 order, and the bytes are canonical (they re-read byte for byte).
+    #[trace("FR-201-AC-9", "FR-255-AC-1", "FR-196-AC-28")]
+    #[test]
+    fn conditional_documents_are_written_in_rfc_8785_member_order() {
+        let cancel = Cancel::new();
+        let limits = super::super::tests::limits();
+        let identity = ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
+        let state = super::super::tests::fixture_key(0);
+        let rows = vec![ExactProbabilityValue {
+            state: state.clone(),
+            value: Rational::new(
+                filament_exact::Integer::from(1_u64),
+                filament_exact::Integer::from(2_u64),
+            )
+            .expect("nonzero denominator"),
+        }];
+        let ranks = vec![(state.clone(), 3_u64)];
+        let policy = vec![(state, serde_json::json!(["deterministic", "act"]))];
+
+        let ratio = encode(
+            &identity,
+            Some(Parts {
+                numerator: &rows,
+                denominator: &rows,
+                ranking: &ranks,
+            }),
+            limits,
+            &cancel,
+        )
+        .expect("the ratio document is in RFC 8785 order");
+        let vacuous = encode(&identity, None, limits, &cancel)
+            .expect("the vacuous document is in RFC 8785 order");
+        let optimum = encode_optimum(
+            OptimumDocumentRows {
+                identity: &identity,
+                optimization: "maximum",
+                post: &rows,
+                post_ranks: &ranks,
+                reset: &rows,
+                reset_ranks: &ranks,
+                reset_policy: &policy,
+            },
+            limits,
+            &cancel,
+        )
+        .expect("the optimum document is in RFC 8785 order");
+
+        for bytes in [&ratio, &vacuous, &optimum] {
+            let document = filament_canonical::read(bytes, u64::MAX).expect("canonical text");
+            assert_eq!(
+                &filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+                    .expect("re-encodes"),
+                bytes,
+                "the written bytes are the canonical bytes"
+            );
+        }
+    }
 }
