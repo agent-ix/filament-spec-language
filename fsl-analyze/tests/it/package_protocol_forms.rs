@@ -1283,3 +1283,72 @@ fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
         );
     });
 }
+
+/// FR-1051-AC-20, FR-1051-AC-21: the closure checker admits a protocol's
+/// symbolic capacities by one rule on both routes. A subject that leaves a
+/// capacity its channel names unbound is refused by the source route and by
+/// the package route with the same refusal; a subject that binds it is not
+/// refused by either, and the two routes agree.
+#[test]
+#[trace("FR-1051-AC-20", "FR-1051-AC-21")]
+fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
+    use filament_exact::Cancel;
+    use fsl_replay::{check_protocol_closure, ClosureCertificate, ModelCheckItem, ModelCheckLimits};
+
+    let members = "channel Order from w to w carries Boolean ordering unordered
+                   delivery exactly-once-premise capacity symbolic(Bound) overflow block;";
+    let run = "sequence Main {
+        send First via Order as (txone: Boolean) { txone };
+        receive GotFirst via Order of First as (gotfirst: Boolean) { gotfirst };
+    }";
+    let body = crate::fill::protocol("P", members, run, "true");
+    let outcomes = |bindings: &[(&str, u64)]| {
+        let case = crate::protocol_system::Case::new(&body, &[0]).bound(bindings);
+        let mut seen = Vec::new();
+        with_case_routes(&case, "P", |source, package, clocks| {
+            for route in [source, package] {
+                let request = fsl_analyze::model_check::protocol_certificate_request(
+                    copied_subject(route),
+                    if route.model.simulation.source_package().is_some() {
+                        clocks
+                    } else {
+                        &[]
+                    },
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package");
+                seen.push(format!(
+                    "{:?}",
+                    check_protocol_closure(
+                        &request,
+                        &ClosureCertificate { states: Vec::new() },
+                        &ModelCheckLimits::default(),
+                        &Cancel::new(),
+                    )
+                ));
+            }
+        });
+        seen
+    };
+    let unbound = outcomes(&[]);
+    assert!(
+        unbound[0].contains("Capacity") && unbound[0].contains("Missing"),
+        "the source route refuses the unbound capacity: {}",
+        unbound[0]
+    );
+    assert_eq!(
+        unbound[1], unbound[0],
+        "the package route refuses with the same refusal"
+    );
+    let bound = outcomes(&[("Bound", 2)]);
+    assert!(
+        !bound[0].contains("Capacity"),
+        "an honest binding is not refused for its capacity: {}",
+        bound[0]
+    );
+    assert_eq!(bound[1], bound[0], "the honest control agrees across routes");
+}
