@@ -2715,7 +2715,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let artifacts = artifacts();
         let libraries: Vec<&str> = artifacts.doc_libraries.keys().map(String::as_str).collect();
         assert_eq!(libraries, ["empty_suite", "fsl_analyze", "fsl_cst"]);
-        assert_eq!(artifacts.executables.len(), 2);
+        assert_eq!(artifacts.executables.len(), 3);
     }
 
     #[test]
