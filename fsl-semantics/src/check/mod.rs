@@ -2708,6 +2708,7 @@ impl PackageDeclarations {
     )]
     #[implements("FSpec-FR-322-AC-267")]
     #[implements("FR-397-AC-10")]
+    #[implements("FR-212-AC-3")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,

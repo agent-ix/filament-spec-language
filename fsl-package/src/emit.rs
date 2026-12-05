@@ -3177,6 +3177,7 @@ fn operation_term(
 /// that the wire writes inside the member (IR FR-038-AC-644; FR-105-AC-12 for
 /// the point).
 #[implements("IR-FR-038-AC-644", "FR-105-AC-12")]
+#[implements("FR-212-AC-3")]
 fn member_value(
     ids: &StructuralIds,
     member: &Member,

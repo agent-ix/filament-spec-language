@@ -527,6 +527,7 @@ impl Lowering<'_> {
     /// placeholder in a mixed function/protocol recursion component; its
     /// final key is resolved when every member of that component has been
     /// lowered. Dependencies outside the component are keyed first (FR-093).
+    #[implements("FR-212-AC-3")]
     pub(crate) fn protocol_node_step(
         &mut self,
         index: usize,
@@ -620,6 +621,7 @@ impl Lowering<'_> {
     /// Retain attempt and compensation nodes and write clauses that hold an
     /// `attempt` once their state clauses and operation anchors are keyed.
     /// The mixed dependency order has already keyed temporal requirements.
+    #[implements("FR-212-AC-3")]
     pub(crate) fn protocol_nodes_with_attempts(
         &mut self,
         protocols: &[ProtocolInput<'_>],
@@ -2205,6 +2207,7 @@ impl Lowering<'_> {
     }
 }
 
+#[implements("FR-212-AC-3")]
 fn resolve_temporal_requirement_keys<'n>(
     requirements: impl IntoIterator<Item = (usize, &'n str)>,
     temporal_keys: &BTreeMap<usize, NodeRef>,
@@ -2511,13 +2514,13 @@ mod requirement_key_tests {
             0,
         )
         .expect("a fixture key");
-        let keys = BTreeMap::from([(1, one.clone())]);
+        let keys = BTreeMap::from([(1, NodeRef::Admitted(one.clone()))]);
         let refused = BTreeSet::from([7]);
         let resolved =
             resolve_temporal_requirement_keys([(1, "A"), (7, "Due")], &keys, &refused, &location());
         assert!(matches!(resolved, Ok(None)), "{resolved:?}");
         let resolved = resolve_temporal_requirement_keys([(1, "A")], &keys, &refused, &location());
-        assert!(matches!(resolved, Ok(Some(found)) if found == [one.clone()]));
+        assert!(matches!(resolved, Ok(Some(found)) if found == [NodeRef::Admitted(one.clone())]));
     }
 }
 
