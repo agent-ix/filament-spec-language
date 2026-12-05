@@ -649,7 +649,7 @@ fn check_protocol(
     let step_reads = own_clause
         .as_ref()
         .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
-    if package_route && on_each && !matches!(step_reads, StepReads::Unread) {
+    if package_route && on_each && step_reads.reads_any() {
         if let Some(clause) = &own_clause {
             return Err(ClosureRefusal::StepReadInstanceScope {
                 clause: clause.clause().name().to_owned(),
@@ -875,7 +875,7 @@ fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<()
         });
     }
     if bounds.instance.is_some()
-        && !matches!(letters.step_reads(), StepReads::Unread)
+        && letters.step_reads().reads_any()
         && letters.captured_reads().is_empty()
     {
         return Err(ClosureRefusal::StepReadInstanceScope {
@@ -1291,7 +1291,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         matches!(
             self.item,
             ModelCheckItem::Clause { letters, .. }
-                if !matches!(letters.step_reads(), StepReads::Unread)
+                if letters.step_reads().reads_any()
         )
     }
 

@@ -3701,6 +3701,25 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
         let letters = model
             .clause_letters(&case.checked.graph().temporal_clauses()[0])
             .expect("the clause has letters");
+        if !letters.step_reads().reads_any() {
+            crate::package_protocol_forms::with_routes(
+                &case.checked,
+                || case.subject("Charge"),
+                "Charge",
+                |source, package, _| {
+                    for route in [source, package] {
+                        let checked = checker_refusal_over(
+                            &case,
+                            crate::package_protocol_forms::copied_subject(route),
+                        );
+                        assert!(
+                            matches!(checked, Ok(TemporalCertificateCheck::Rejected(_))),
+                            "the state-only clause admits before its empty proof is rejected: {checked:?}"
+                        );
+                    }
+                },
+            );
+        }
         let request = ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
