@@ -128,7 +128,7 @@ fn an_identity_equality_emits_reads_back_and_is_admitted() {
     );
 }
 
-#[ix_trace_rs::trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[ix_trace_rs::trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
 #[test]
 fn delivery_components_emit_and_read_back_with_typed_members() {
     let clause = r#"

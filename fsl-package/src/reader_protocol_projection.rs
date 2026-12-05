@@ -4093,7 +4093,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     }
 
     /// Project a reader-admitted Delivery component with its typed member.
-    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
     fn step_identity_projection(
         &mut self,
         id: &CheckedNodeId,
