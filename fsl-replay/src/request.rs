@@ -1561,6 +1561,7 @@ mod tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 
@@ -2025,7 +2026,7 @@ mod tests {
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("registry", "pkg-a"),
             crate::CallSiteUnit::new("fixture", "unit.native", source),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &crate::DependencyInput::default(),
             &crate::RequestClocks::default(),
             &QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
@@ -2703,6 +2704,7 @@ mod tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         });
         packet.declared_domains = Some(Vec::new());
         packet.family_payload = Some(crate::NoPayload);

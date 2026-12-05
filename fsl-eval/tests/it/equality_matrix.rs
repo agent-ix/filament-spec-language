@@ -70,6 +70,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 const ZERO: ScalarLimits = ScalarLimits {
@@ -83,6 +84,7 @@ const ZERO: ScalarLimits = ScalarLimits {
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 // ---- fixtures --------------------------------------------------------------
@@ -1220,6 +1222,7 @@ fn e16a_references_admit_a_conforming_upcast_in_either_order() {
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 1,
         ..ZERO
     });
     assert_eq!(
@@ -1474,6 +1477,7 @@ const E21: ScalarLimits = ScalarLimits {
     value_occurrences: 17,
     work_units: 51,
     result_units: 1,
+    projection_bytes: 1,
     ..ZERO
 };
 
@@ -1683,6 +1687,7 @@ fn e24_quantity_leaf_charges_only_its_pair() {
         value_occurrences: 2,
         work_units: 8,
         result_units: 1,
+        projection_bytes: 1,
         ..ZERO
     };
     let mut meter = Meter::new(limits);
@@ -1732,6 +1737,7 @@ fn e25_top_level_scalar_and_reference_equality_is_a_one_pair_plan() {
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 1,
         ..ZERO
     };
     let decimal_type = decimal_type(0, 100, 1, 2);
@@ -1833,6 +1839,7 @@ fn e30_uuid_and_timestamp_compare_by_payload_as_one_terminal_pair() {
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 1,
         ..ZERO
     };
     let rows = [
@@ -2181,6 +2188,7 @@ fn e29_integer_to_decimal_conversion_charges_its_decimal_schedule() {
         value_occurrences: 1,
         work_units: 9,
         result_units: 2,
+        projection_bytes: 2,
         ..ZERO
     };
     let mut meter = Meter::new(limits);

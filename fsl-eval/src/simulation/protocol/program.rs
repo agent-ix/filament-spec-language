@@ -542,7 +542,7 @@ fn templates<'p>(
 }
 
 /// Project admitted compensation facts and each stage's explicit binder frame.
-#[implements("FR-1048-AC-3", "FR-1048-AC-5")]
+#[implements("FR-1048-AC-3", "FR-1048-AC-5", "FR-940-AC-74")]
 pub(super) fn package_templates<'a>(
     package: &super::PackageProtocolProgram<'a>,
     admitted: &fsl_package::CheckedPackageV2,
@@ -551,33 +551,19 @@ pub(super) fn package_templates<'a>(
     use super::PackageProgramRefusal;
     use fsl_package::CheckedTerm;
 
-    let mut nodes = package.form.protocol.compensations().to_vec();
-    // Template ordinals follow authored declaration order, independent of the
-    // package's canonical node-key ordering. The admitted source map survives
-    // deletion of source bytes.
-    nodes.sort_by_key(|id| {
-        admitted
-            .source_map()
-            .iter()
-            .filter(|entry| &entry.node_id == *id)
-            .flat_map(|entry| &entry.regions)
-            .map(|region| (region.source.clone(), region.start, region.end))
-            .min()
-    });
+    let nodes = fsl_package::protocol_view::compensation_declarations(admitted, &package.form)
+        .map_err(|_| {
+            PackageProgramRefusal::MissingIdentity(package.form.protocol.clause().clone())
+        })?;
     let protocol_captures = package
         .captures
         .iter()
         .map(|capture| capture.binder.clone())
         .collect::<Vec<_>>();
     let mut templates = Vec::with_capacity(nodes.len());
-    for id in nodes {
+    for node in nodes {
+        let id = &node.node_id;
         let absent = || PackageProgramRefusal::MissingIdentity(id.clone());
-        let node = admitted
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| &node.node_id == id)
-            .ok_or_else(absent)?;
         let reference = |term: Option<&CheckedTerm>| match term {
             Some(CheckedTerm::Reference { target }) => Ok(target.clone()),
             _ => Err(absent()),

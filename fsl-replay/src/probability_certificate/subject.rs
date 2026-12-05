@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 use fsl_package::CheckedPackage;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -38,7 +38,7 @@ use ix_trace_rs::implements;
 /// What a subject is built from besides the checked package.
 pub struct ProbabilitySubjectInput<'a> {
     /// FR-056's package input.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The FR-106 normalization limits.
     pub normalization: ModelNormalizationLimits,
     /// The snapshot provision.

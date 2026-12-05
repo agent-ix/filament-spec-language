@@ -342,7 +342,7 @@ mod source_journeys {
 pub(super) struct Built {
     unit: fsl_replay::spine::CheckedUnit,
     pub(super) emission: Emission,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 impl Built {
@@ -457,7 +457,7 @@ fn selections(
 fn emit(
     unit: fsl_replay::spine::CheckedUnit,
     clocks: &[(String, ClockConfiguration)],
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 ) -> Built {
     let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         unit.package(),
@@ -494,7 +494,7 @@ pub(super) fn recipe_naming(kind: &str, clock_unit: Option<&str>) -> Built {
             bytes: read(path),
         })
         .collect();
-    let packages = fsl_semantics::model::intake::package_input(models.iter().map(Vec::as_slice))
+    let packages = fsl_model_intake::package_input(models.iter().map(Vec::as_slice))
         .expect("the recipe's model");
     let unit = crate::support::front_end::checked(
         SourceIdentity::new("local", format!("source:{}", emit_request.source.display())),
@@ -777,7 +777,7 @@ fn boundary_clause(
     clause: &str,
     ordinal: usize,
 ) -> Result<Built, Box<fsl_replay::spine::CompileRefusal>> {
-    let packages = fsl_semantics::model::intake::package_input([
+    let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("the ConfigVersion model");
@@ -1275,7 +1275,7 @@ pub(super) fn event_clauses_over(
     clauses: &str,
     authorities: &[(&str, &str)],
 ) -> Built {
-    let packages = fsl_semantics::model::intake::package_input([
+    let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("the ConfigVersion model");
@@ -1585,7 +1585,7 @@ pub(super) fn edited(built: Built, edit: impl FnOnce(&mut Value)) -> Built {
 /// Two clauses of one name, `Same`, with their own formulas and clocks. The
 /// checker admits them, so the clock selections are joined by position.
 pub(super) fn same_named_clauses() -> Built {
-    let packages = fsl_semantics::model::intake::package_input([
+    let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("the ConfigVersion model");

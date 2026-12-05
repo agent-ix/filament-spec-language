@@ -42,7 +42,7 @@ use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, OperationEffect};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
-    admit, meaning, read_domain_package, read_records, PackageDocument, PackageInput,
+    admit, meaning, read_domain_package, read_records, ModelPackageDocument, ModelPackageInput,
 };
 use fsl_semantics::model::normalize::{
     normalize_shared, EffectiveView, ModelRefusal, NormalizeOutcome,
@@ -295,16 +295,26 @@ pub struct Offer {
     /// The offered `{identity}` selection.
     pub selection: DomainPackageRef,
     /// The package bytes, keyed by the identity they declare.
-    pub packages: PackageInput,
+    pub packages: ModelPackageInput,
 }
 
 /// Offer `document` under its own identity.
 pub fn offer(document: Vec<u8>) -> Offer {
+    let source_bytes = document.len() as u64;
+    let value = serde_json::from_slice(&document).expect("generated benchmark package is JSON");
+    let mut packages = ModelPackageInput::new();
+    packages
+        .insert(
+            PACKAGE.to_owned(),
+            ModelPackageDocument::from_value(value),
+            source_bytes,
+        )
+        .expect("one benchmark package is supplied");
     Offer {
         selection: DomainPackageRef {
             identity: PACKAGE.to_owned(),
         },
-        packages: PackageInput::from([(PACKAGE.to_owned(), document)]),
+        packages,
     }
 }
 
@@ -324,7 +334,7 @@ pub enum IntakeFailure {
 /// and the package document it parsed.
 pub fn admit_offer(
     offer: &Offer,
-) -> Result<(DomainPackageRef, std::sync::Arc<PackageDocument>), Box<ModelRefusal>> {
+) -> Result<(DomainPackageRef, std::sync::Arc<ModelPackageDocument>), Box<ModelRefusal>> {
     admit(
         offer.selection.identity.as_str(),
         &offer.packages,
@@ -333,13 +343,15 @@ pub fn admit_offer(
     .map_err(Box::new)
 }
 
-/// Parse package bytes the way `admit` does (`PackageDocument::parse`).
-pub fn parse_document(bytes: &[u8]) -> Result<PackageDocument, Box<ModelRefusal>> {
-    PackageDocument::parse(bytes, IntakeLimits::default()).map_err(Box::new)
+/// Parse package bytes the way `admit` does (`fsl_model_intake::parse_document`).
+pub fn parse_document(bytes: &[u8]) -> Result<ModelPackageDocument, Box<ModelRefusal>> {
+    fsl_model_intake::parse_document(bytes, IntakeLimits::default()).map_err(Box::new)
 }
 
 /// The per-node reader (`intake::read_records`) over an admitted document.
-pub fn read(document: &PackageDocument) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
+pub fn read(
+    document: &ModelPackageDocument,
+) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
     read_records(PACKAGE, document)
 }
 

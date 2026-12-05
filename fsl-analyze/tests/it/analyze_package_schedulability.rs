@@ -255,7 +255,7 @@ fn package_release_backing_admits_task_product_candidates() {
 
     selected["items"] = json!([{"claim": "PairFp", "backend": "en-6"}]);
     let model_bytes = crate::counter::document(false);
-    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
         .expect("the counter model package is admitted");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in package["lock"]["required_features"]
@@ -264,11 +264,11 @@ fn package_release_backing_admits_task_product_candidates() {
     {
         evidence.support_feature(feature.as_str().expect("feature name"));
     }
-    for (identity, domain) in &packages {
+    for (identity, domain) in packages.iter() {
         evidence
             .insert_domain_package_document(
                 identity.clone(),
-                domain.as_ref().clone().into_boxed_slice(),
+                domain.to_json_bytes().into_boxed_slice(),
             )
             .expect("one evidence package per identity");
     }

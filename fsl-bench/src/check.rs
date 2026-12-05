@@ -20,7 +20,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal};
 use fsl_semantics::check::{EnumBinding, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, package_input, SelectedModels};
+use fsl_semantics::model::intake::{admit_units_with_cancel, SelectedModels};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -46,7 +46,8 @@ pub struct WideningAssemblyFixture {
 /// cannot be parsed and selected.
 pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let bytes = crate::model::widening_redefinitions_document(types);
-    let packages = package_input([bytes.as_slice()]).expect("the benchmark package reads");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("the benchmark package reads");
     let text = b"language \"ix:native\" edition \"1-draft\";\nmodel Bench = \"bench/model\";\n";
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = parser_context
@@ -150,6 +151,7 @@ pub const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The source reference every benchmark package is declared under: the

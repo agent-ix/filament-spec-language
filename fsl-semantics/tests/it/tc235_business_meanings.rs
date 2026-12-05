@@ -12,9 +12,7 @@ use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ProcessStepKind};
-use fsl_semantics::model::intake::{
-    admit, admit_unit, meaning, package_input, read_domain_package, read_records,
-};
+use fsl_semantics::model::intake::{admit, admit_unit, meaning, read_domain_package, read_records};
 use fsl_semantics::model::normalize::{
     normalize_with_meter, EffectiveView, MemberPath, ModelRefusal, ModelRefusalCause,
     NormalizeOutcome,
@@ -34,7 +32,7 @@ fn package_key(node: &str) -> DeclarationKey {
 
 fn read_k2(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> {
     let bytes = serde_json::to_vec(document).expect("K2 serializes");
-    let offered = package_input([bytes.as_slice()]).unwrap();
+    let offered = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: PACKAGE.to_owned(),
     };
@@ -301,8 +299,8 @@ fn tc213_retains_exact_key_origin_map_across_order_selection_and_origin_controls
 fn assemble_k2_unit(document: &Value, declarations: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("K2-derived fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
-    assert_eq!(packages.len(), 1, "one K2-derived model package");
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
+    assert_eq!(packages.iter().count(), 1, "one K2-derived model package");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -342,7 +340,7 @@ fn assemble_k2_unit(document: &Value, declarations: &str) -> PackageDeclarations
 fn admitted_original_keys_survive_normalization() {
     let document = k2();
     let bytes = serde_json::to_vec(&document).expect("K2 serializes");
-    let offered = package_input([bytes.as_slice()]).unwrap();
+    let offered = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: PACKAGE.to_owned(),
     };
@@ -509,7 +507,7 @@ fn scalar_original_has_no_effective_entry_or_extra_charge() {
 
 fn read_refusals(document: &Value) -> Vec<ModelRefusal> {
     let bytes = serde_json::to_vec(document).expect("fixture serializes");
-    let offered = package_input([bytes.as_slice()]).unwrap();
+    let offered = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: PACKAGE.to_owned(),
     };
@@ -706,7 +704,7 @@ fn record_charges(
 fn tc235_m01_literal_k2_is_admitted_as_declared() {
     let document = k2();
     let bytes = serde_json::to_vec(&document).expect("K2 serializes");
-    let offered = package_input([bytes.as_slice()]).unwrap();
+    let offered = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: PACKAGE.to_owned(),
     };

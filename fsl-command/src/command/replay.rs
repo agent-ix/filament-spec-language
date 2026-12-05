@@ -136,7 +136,10 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
-    let result = fsl_replay::replay(request, limits);
+    let packages =
+        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
+            .map_err(|refusal| fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)));
+    let result = packages.and_then(|packages| fsl_replay::replay(request, &packages, limits));
     match result {
         Ok(result) => {
             let row = result

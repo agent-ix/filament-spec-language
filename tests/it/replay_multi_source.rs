@@ -7,16 +7,16 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, PathSegment, ScalarLimits};
 use fsl_cst::Limits as SourceLimits;
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
-    call_site, replay, replay_state_clause, DependencyEntryWire, DependencyInput, EnvelopeSource,
+    call_site, replay_state_clause, DependencyEntryWire, DependencyInput, EnvelopeSource,
     QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplaySource,
     ReplayTargetMembers, RequestTargetWire, StateClauseCounterexample, StateEnvironment,
     SuppliedLibrary, WitnessEnvelope, WitnessPacket,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -32,6 +32,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 const FIRST: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -111,7 +112,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
         .collect();
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-    let packages = package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let models = spine::select_units(
         &admitted,
         &packages,
@@ -145,7 +146,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         &fsl_cst::ParserContext::new(),
         first_identity,
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, CALL_SITE_SEED.as_bytes()),
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &selected(),
@@ -306,7 +307,7 @@ fn d10_units(reverse: bool) -> D10Units {
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).expect("units admit");
     let model = d10_model_document();
-    let packages = package_input([model.as_slice()]).expect("D10 model inputs");
+    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("D10 model inputs");
     let models = spine::select_units(
         &admitted,
         &packages,
@@ -518,7 +519,8 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         byte_provision,
         documents: vec![model, snapshot],
     };
-    let replayed = replay_state_clause(wire, &envelope, ReplayLimits::default())
+    let packages = crate::support::replay_model_packages(&wire);
+    let replayed = replay_state_clause(wire, &packages, &envelope, ReplayLimits::default())
         .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
 }
@@ -553,7 +555,7 @@ fn multi_source_dependency_request(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, FIRST_ID),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, LIBRARY_CALLER.as_bytes()),
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &selected(),
@@ -633,7 +635,7 @@ fn multi_source_dependency_replay(reverse: bool) -> (fsl_replay::ReplayResult, V
         ]
     };
     let (wire, package) = multi_source_dependency_request(sources, Vec::new(), None);
-    let replayed = replay(wire, ReplayLimits::default())
+    let replayed = crate::support::replay_with_model_input(wire, ReplayLimits::default())
         .expect("multi-unit dependency recompiles and replays");
     (replayed, package)
 }
@@ -656,7 +658,7 @@ fn replay_accepts_canonical_and_reversed_dependency_unit_sources() {
 
 fn assert_dependency_source_list_refusal(mut wire: ReplayRequestWire) {
     wire.byte_provision[0].2 = b"not valid FSL".to_vec();
-    let refusal = replay(wire, ReplayLimits::default())
+    let refusal = crate::support::replay_with_model_input(wire, ReplayLimits::default())
         .expect_err("invalid dependency source lists refuse before source parsing");
     assert!(matches!(
         &refusal,
@@ -720,8 +722,8 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
 fn duplicate_unit_source_refuses_before_recompile() {
     let mut wire = request(vec![FIRST_ID, FIRST_ID], Vec::new());
     wire.byte_provision[0].2 = b"not valid FSL".to_vec();
-    let refusal =
-        replay(wire, ReplayLimits::default()).expect_err("a repeated unit owner is refused");
+    let refusal = crate::support::replay_with_model_input(wire, ReplayLimits::default())
+        .expect_err("a repeated unit owner is refused");
     assert!(matches!(refusal, ReplayRefusal::PackageSources(_)));
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidPackage);
     assert_eq!(refusal.cause(), Some("invalid-value"));
@@ -741,7 +743,7 @@ fn definition_document_source_refuses_before_recompile() {
         "example/config-version".to_owned(),
         b"not valid FSL".to_vec(),
     ));
-    let refusal = replay(wire, ReplayLimits::default())
+    let refusal = crate::support::replay_with_model_input(wire, ReplayLimits::default())
         .expect_err("a definition document cannot be a source unit");
     assert!(matches!(refusal, ReplayRefusal::PackageSources(_)));
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidPackage);
@@ -810,9 +812,13 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             sequence_authority: "none".into(),
         },
     );
-    let refused =
-        fsl_replay::replay_with_temporal_selections(wire, &[selection], ReplayLimits::default())
-            .expect_err("a selection naming no temporal declaration is surplus");
+    let refused = fsl_replay::replay_with_temporal_selections(
+        wire,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &[selection],
+        ReplayLimits::default(),
+    )
+    .expect_err("a selection naming no temporal declaration is surplus");
     assert!(
         matches!(refused, ReplayRefusal::Recompile { .. }),
         "{refused:?}"

@@ -19,15 +19,14 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationForm, OutOfRange,
     PostStateRange, Provisions,
 };
 use ix_trace_rs::implements;
 
-use super::{
-    check_envelope_target, consumed, domain_packages, recompile, wrong_target, ReplayRefusal,
-};
+use super::{check_envelope_target, consumed, recompile, wrong_target, ReplayRefusal};
 use crate::bounds::ReplayLimits;
 use crate::identity::DefinitionSourceRef;
 use crate::request::{ReplayRequest, ReplayRequestWire};
@@ -185,6 +184,7 @@ impl StateClauseReplayResult {
 #[implements("FR-122-AC-1")]
 pub fn replay_state_clause(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
@@ -195,7 +195,7 @@ pub fn replay_state_clause(
         sources,
         selection,
         check,
-    } = prepare_state_clause(wire, envelope, replay_limits)?;
+    } = prepare_state_clause(wire, packages, envelope, replay_limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let ClauseCheck {
@@ -384,6 +384,7 @@ pub fn replay_state_clause(
 /// evaluation used by both replay and FR-269's public witness derivation.
 pub(crate) fn prepare_state_clause(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<PreparedStateClause, ReplayRefusal> {
@@ -404,7 +405,7 @@ pub(crate) fn prepare_state_clause(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, &limits)?;
+    let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().graph();
@@ -458,7 +459,7 @@ pub(crate) fn prepare_state_clause(
                 "checked-clause-source-is-in-package-reference",
             ))
         })?;
-    let packages = domain_packages(&request)?;
+    let packages = packages;
     // FR-106 reads every document only from the byte provision, by its
     // identity labels.
     let documents = request.byte_provision().snapshots();
@@ -693,10 +694,12 @@ pub(crate) fn separate(
         Separation::Holds => Ok(SeparationOutcome::Holds),
         Separation::Unmet(step) => Ok(SeparationOutcome::Failed(step, SeparationReason::Unmet)),
         Separation::Stopped(step, evaluation) => {
-            stopped_reason(*evaluation, package.graph(), sources).map(|reason| match reason {
-                Some(reason) => SeparationOutcome::Failed(step, reason),
-                None => SeparationOutcome::Exhausted,
-            })
+            stopped_reason(*evaluation, package.graph(), sources, meter).map(
+                |reason| match reason {
+                    Some(reason) => SeparationOutcome::Failed(step, reason),
+                    None => SeparationOutcome::Exhausted,
+                },
+            )
         }
     }
 }
@@ -778,11 +781,12 @@ pub(crate) fn stopped_reason(
     evaluation: filament_eval::Evaluation,
     graph: &CheckedGraph,
     sources: &[Source],
+    meter: &mut Meter,
 ) -> Result<Option<SeparationReason>, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     let location = evaluation.location.clone();
     let outcome =
-        convert_outcome(evaluation, graph, sources).map_err(|refusal| match *refusal {
+        convert_outcome(evaluation, graph, sources, meter).map_err(|refusal| match *refusal {
             crate::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
             _ => fault("separation-evaluation-maps-to-an-outcome"),
         })?;

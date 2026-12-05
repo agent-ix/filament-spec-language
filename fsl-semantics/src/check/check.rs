@@ -3127,6 +3127,7 @@ pub(super) const NO_CHARGE: filament_exact::ScalarLimits = filament_exact::Scala
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
@@ -6494,9 +6495,10 @@ impl<'a> Typer<'a> {
         false
     }
 
-    /// `e.f` over the typed record `e`.
+    /// `e.f` over a typed record or a Delivery identity.
     #[implements("FR-230-AC-67")]
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
     fn field(
         &mut self,
         operand: Node,
@@ -6510,6 +6512,32 @@ impl<'a> Typer<'a> {
         let ValueType::Composite(key) = &operand.value_type else {
             return Err(mismatch(location));
         };
+        if let Some(kind) = super::step_read::identity_of_key(key) {
+            use filament_checked::node::StepIdentityMember;
+            if kind != filament_contract_model::StepIdentityKind::Delivery {
+                return Err(ineligible(location));
+            }
+            let (member, value_type) = match field {
+                "index" => (StepIdentityMember::Index, ValueType::Integer),
+                "message" => (
+                    StepIdentityMember::Message,
+                    super::step_read::identity_value_type(
+                        filament_contract_model::StepIdentityKind::Message,
+                        key.package(),
+                    )
+                    .ok_or_else(|| mismatch(location))?,
+                ),
+                _ => return Err(ineligible(location)),
+            };
+            return Ok(node(
+                NodeKind::StepIdentityProject {
+                    operand: self.push(operand),
+                    member,
+                },
+                value_type,
+                location,
+            ));
+        }
         let Some(declaration) = self.scope.types.composite(key.clone()) else {
             return Err(mismatch(location));
         };

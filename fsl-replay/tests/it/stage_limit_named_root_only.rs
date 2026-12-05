@@ -54,7 +54,7 @@ fn admit(
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         stages,
         replay,

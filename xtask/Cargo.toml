@@ -49,6 +49,7 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 serde_json_canonicalizer = "0.3.2"
 tempfile = "3.27.0"
 
+fsl-model-intake = { path = "../fsl-model-intake" }
 [features]
 # FR-567: a test may replace the matrix cell set; the command line cannot.
 test-support = ["fsl-conformance/test-support"]

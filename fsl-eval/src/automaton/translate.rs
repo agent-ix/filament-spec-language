@@ -678,6 +678,37 @@ pub fn translate_counted(
     )
 }
 
+/// Translate `clause` as ONE activation of it: the formula read from the
+/// activation's own position, as an `on origin` clause is, whatever the
+/// clause's activation. A run that keeps one obligation lane per activation
+/// (QSL-4251) starts each lane from this automaton, so an unguarded `on each`
+/// clause's formula is not re-checked at every later position of every lane.
+///
+/// # Errors
+///
+/// As [`translate`].
+pub fn translate_per_activation(
+    clause: &CheckedTemporalClause,
+    by_kind: bool,
+    max_states: u64,
+    meter: Meter,
+) -> Result<PropertyAutomaton, AutomatonError> {
+    translate_formula(
+        clause.formula(),
+        clause.profile(),
+        Activation::Origin,
+        Selection::Clause,
+        if by_kind {
+            Counting::ByKind
+        } else {
+            Counting::Every
+        },
+        max_states,
+        None,
+        meter,
+    )
+}
+
 /// Translate the negation of a hyper clause's `body` to a generalized Büchi
 /// automaton, whatever the body's fragment (ADR-023 HC-4): a safety body's
 /// violation is a fair accepting cycle through the automaton's rejecting
@@ -1036,6 +1067,7 @@ pub(crate) const UNMETERED: filament_exact::ScalarLimits = filament_exact::Scala
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The Work charge point of the translation: one `ChargePoint::GraphExpand`

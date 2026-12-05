@@ -112,6 +112,7 @@ fn an_exponent_above_u64_max_checks_and_is_incomplete_before_it_is_computed() {
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 1,
     };
     let evaluation = package
         .call(
@@ -228,6 +229,7 @@ fn kernel_mode_evaluates_a_zero_base_under_a_negative_exponent_to_division_by_ze
         value_occurrences: 1,
         work_units,
         result_units: 0,
+        projection_bytes: 0,
     };
     assert!(matches!(
         run(budget(1)),

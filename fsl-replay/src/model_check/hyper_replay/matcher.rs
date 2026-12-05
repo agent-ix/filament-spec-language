@@ -178,7 +178,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                 Some(predicate) => Some(predicate.condition().0.root().location()),
                 None => evaluation.location.as_ref(),
             };
-            match verdict(&evaluation.outcome, location) {
+            match verdict(&evaluation.outcome, location, meter) {
                 Verdict::True => {}
                 Verdict::False => return Ok(MatchReading::Fails),
                 Verdict::Undecided(outcome) => {
@@ -247,7 +247,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn fixture(condition: &str) -> ComposedUnit {
-        let packages = fsl_semantics::model::intake::package_input([
+        let packages = fsl_model_intake::package_input([
             crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])
         .expect("the original ConfigVersion domain admits");
@@ -361,7 +361,7 @@ mod tests {
     fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
         let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();
-        let packages = fsl_semantics::model::intake::package_input([
+        let packages = fsl_model_intake::package_input([
             crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])
         .expect("the original domain admits");

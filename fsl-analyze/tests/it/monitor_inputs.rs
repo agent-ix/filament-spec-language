@@ -1102,7 +1102,7 @@ fn window_run(
     world: &World,
     trace: &TraceInput,
     selections: &[TemporalClockSelection],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
     let request = MonitorRequest {
         clauses: vec![model_clause("Window")],
@@ -1227,17 +1227,35 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     // Each supplied-document defect of a unit with no library dependency
     // reaches the strict read: the closure of a package with no
     // `dependency_selections` is empty, so `Closure` has no input here.
-    let missing = fsl_semantics::model::intake::PackageInput::default();
+    let missing = fsl_semantics::model::intake::ModelPackageInput::default();
     let mut truncated = world.documents.packages.clone();
-    let mut truncated_document = truncated
+    let original = truncated
         .get(&identity)
         .expect("the package is supplied")
-        .as_ref()
         .clone();
-    truncated_document.truncate(1);
-    truncated.insert(identity.clone(), truncated_document.into());
+    let mut invalid_value = original.tree().clone();
+    invalid_value["domain_package"] = serde_json::Value::Null;
+    truncated
+        .insert(
+            identity.clone(),
+            fsl_semantics::model::intake::ModelPackageDocument::from_value(invalid_value),
+            world
+                .documents
+                .packages
+                .source_bytes(&identity)
+                .unwrap_or(0),
+        )
+        .expect("identity is unique");
     let mut another = world.documents.packages.clone();
-    another.insert(identity, document(true).into());
+    let mut another_value = original.tree().clone();
+    another_value["types"] = serde_json::json!("not-an-array");
+    another
+        .insert(
+            identity,
+            fsl_semantics::model::intake::ModelPackageDocument::from_value(another_value),
+            1,
+        )
+        .expect("identity is unique");
     for (name, packages) in [
         ("missing", missing),
         ("truncated", truncated),
@@ -1435,7 +1453,7 @@ fn run_clauses(
     clauses: &[&str],
     trace: &TraceInput,
     selections: &[TemporalClockSelection],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
     let request = MonitorRequest {
         clauses: clauses.iter().map(|name| model_clause(name)).collect(),
@@ -1488,7 +1506,7 @@ fn request_defects_name_the_owner_or_the_first_clause() {
     );
 
     // Empty `packages` fails the strict read, naming the first selected.
-    let empty = fsl_semantics::model::intake::PackageInput::default();
+    let empty = fsl_semantics::model::intake::ModelPackageInput::default();
     let strict = run_clauses(
         &world,
         &world.window,
@@ -1534,7 +1552,7 @@ fn a_missing_library_domain_package_is_refused_at_the_closure_stage() {
     let refs = world.refs("c", &[0, 2, 0]);
     let trace = window(refs, &[0, 2, 5], 5, binding("model-steps"));
     let selections = unit.selections.clone();
-    let empty = fsl_semantics::model::intake::PackageInput::default();
+    let empty = fsl_semantics::model::intake::ModelPackageInput::default();
     let result = run_clauses(&world, &unit, &["Window"], &trace, &selections, &empty);
     assert_eq!(
         request_defect(result),

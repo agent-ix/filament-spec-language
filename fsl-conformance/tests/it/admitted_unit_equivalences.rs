@@ -27,7 +27,7 @@ fn compile(source: &str) -> fsl_replay::AdmittedCompilation {
             path: "units.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -293,5 +293,6 @@ fn conversion_meter() -> Meter {
         value_occurrences: 4096,
         work_units: 4096,
         result_units: 4096,
+        projection_bytes: 4096,
     })
 }

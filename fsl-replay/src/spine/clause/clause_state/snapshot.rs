@@ -25,11 +25,12 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
 };
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::super::temporal::{
-    decisive_over, resolve_over, streamed_sample_report, with_decisive_by, OverMiss, SnapshotTape,
-    TraceInput,
+    complete_population_over_failure, decisive_over, resolve_over, streamed_sample_report,
+    with_decisive_by, OverMiss, SnapshotTape, TraceInput,
 };
 use super::super::NativeConstructionFailure;
 use super::super::{
@@ -140,23 +141,20 @@ impl<'a> ClauseState<'a> {
     /// holds as environments in trace order, into their letters and the
     /// stream, resolving `over` at position 0, and drop the bytes no decisive
     /// record can read any more.
+    #[implements("FR-350-AC-35")]
     pub(super) fn read_pending(
         &mut self,
         from: u64,
         meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
-        if let Some((first, _)) = self.objects.failed.first_key_value() {
-            // FR-330: the first failed admission is the report; the bytes of
-            // every later position, and of every other failure, are dropped.
-            let first = *first;
-            self.objects.failed.retain(|position, _| *position == first);
-            self.objects
-                .bytes
-                .retain(|position, _| *position == first || *position == 0);
-            return Ok(());
-        }
+        let admission_failure_at = self
+            .objects
+            .failed
+            .first_key_value()
+            .map(|(position, _)| *position);
         let len = u64::try_from(self.tape.len()).unwrap_or(u64::MAX);
-        for index in from..len {
+        let end = admission_failure_at.map_or(len, |position| position.min(len));
+        for index in from..end {
             let Some(position) = usize::try_from(index).ok() else {
                 return Ok(());
             };
@@ -178,13 +176,18 @@ impl<'a> ClauseState<'a> {
                 self.objects.over = Some(resolved);
             }
             let Some(Ok(over)) = self.objects.over.clone() else {
-                // `over` did not resolve: nothing is read, and only position
-                // 0 is kept, to resolve it again from the state's bytes.
-                self.objects.bytes.retain(|position, _| *position == 0);
+                // `over` did not resolve: nothing is read. Keep position 0
+                // and any later FR-106 failure so its refusal remains first.
+                self.objects.bytes.retain(|position, _| {
+                    *position == 0 || Some(*position) == admission_failure_at
+                });
                 self.tape.truncate(position);
                 for _ in position..usize::try_from(len).unwrap_or(usize::MAX) {
                     self.tape
                         .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
+                }
+                if let Some(first) = admission_failure_at {
+                    self.retain_failed_position(first);
                 }
                 return Ok(());
             };
@@ -192,6 +195,25 @@ impl<'a> ClauseState<'a> {
             else {
                 continue;
             };
+            if index > 0 && matches!(self.objects.over.as_ref(), Some(Ok(_))) {
+                if let Some(over) = self.open.over.as_ref() {
+                    let provision = DocumentProvision::new();
+                    if let Some(failure) = complete_population_over_failure(
+                        &self.compiled(&provision),
+                        &self.node.clause().over().1,
+                        over,
+                        &environment,
+                    ) {
+                        self.objects.failed.insert(index, failure);
+                        self.tape.replace(
+                            position,
+                            TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                        );
+                        self.retain_failed_position(index);
+                        return Ok(());
+                    }
+                }
+            }
             if let (Some(stream), None) = (self.stream.as_mut(), self.exhausted.as_ref()) {
                 match push_object(
                     self.package,
@@ -223,8 +245,36 @@ impl<'a> ClauseState<'a> {
             );
             self.tape.replace(position, entry);
         }
+        if let Some(first) = admission_failure_at {
+            self.retain_failed_position(first);
+            return Ok(());
+        }
         self.drop_unread_bytes();
         Ok(())
+    }
+
+    /// FR-820: retain only the first refusal's bytes and replace later
+    /// unread environments with empty letters so the checkpoint can restore.
+    #[implements("FR-350-AC-35")]
+    fn retain_failed_position(&mut self, first: u64) {
+        self.objects.failed.retain(|position, _| *position == first);
+        self.objects
+            .bytes
+            .retain(|position, _| *position == first || *position == 0);
+        let Some(start) = usize::try_from(first.saturating_add(1)).ok() else {
+            return;
+        };
+        for position in start..self.tape.len() {
+            if matches!(
+                self.tape.entries().get(position),
+                Some(TapeEntry::Object(_))
+            ) {
+                self.tape.replace(
+                    position,
+                    TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                );
+            }
+        }
     }
 
     /// The first position a decisive descent can still read: the stream's
@@ -374,6 +424,7 @@ impl<'a> ClauseState<'a> {
     }
 
     /// The tape input of a snapshot state's run, handed to `body`.
+    #[implements("FR-350-AC-35")]
     pub(super) fn with_snapshot_tape<T>(&self, body: impl FnOnce(SnapshotTape<'_>) -> T) -> T {
         let missing = OverMiss::Missing;
         let descend = |at: u64, len: u64, silent: Option<u64>, meter: &mut Meter| {
@@ -384,6 +435,7 @@ impl<'a> ClauseState<'a> {
         };
         body(SnapshotTape {
             failure: self.objects.failed.values().next(),
+            failure_at: self.objects.failed.first_key_value().map(|(at, _)| *at),
             over: match self.objects.over.as_ref() {
                 Some(Ok(over)) => Ok(over),
                 Some(Err(miss)) => Err(miss),
@@ -398,6 +450,7 @@ impl<'a> ClauseState<'a> {
     /// outcome: the first failed admission, then a `over` that did not
     /// resolve, then the stream's verdict with its counterexample and, for a
     /// violation, its decisive record.
+    #[implements("FR-350-AC-35")]
     pub(super) fn snapshot_finite_report(&self, meter: &mut Meter) -> ClauseRunReport {
         let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
             binding: None,
@@ -414,8 +467,10 @@ impl<'a> ClauseState<'a> {
             usage: ClauseRunUsage::from_meter(meter, Default::default()),
             ..super::pending_report()
         };
-        if let Some(failure) = self.objects.failed.values().next() {
-            return finish(ClauseDisposition::Admit(failure.clone()), meter);
+        if let Some((at, failure)) = self.objects.failed.first_key_value() {
+            let mut report = finish(ClauseDisposition::Admit(failure.clone()), meter);
+            report.refused_at = Some(*at);
+            return report;
         }
         let over = match (self.objects.over.as_ref(), self.open.over.as_ref()) {
             (Some(Ok(over)), _) => over,
@@ -467,6 +522,7 @@ impl<'a> ClauseState<'a> {
             self.node,
             observed,
             usage,
+            meter,
             || TraceInput::Finite(self.seen.iter().map(|p| p.reference.clone()).collect()),
         );
         if let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = report.disposition {
@@ -496,6 +552,7 @@ impl<'a> ClauseState<'a> {
 impl ClauseState<'_> {
     /// Read back position `index` of a snapshot state's bytes: its letter, or
     /// its environment admitted again from the snapshot the bytes hold.
+    #[implements("FR-350-AC-35")]
     pub(super) fn restore_snapshot_position(
         &mut self,
         index: u64,
@@ -504,12 +561,46 @@ impl ClauseState<'_> {
         letter: &serde_json::Value,
     ) -> Result<(), ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
-        let admitted = document.map(|text| {
+        let mut admitted = document.map(|text| {
             let bytes = text.into_bytes();
             let admitted = self.admit_snapshot(reference, &bytes);
             self.objects.bytes.insert(index, bytes);
             admitted
         });
+        let failure =
+            if let Some(environment) = admitted.as_ref().and_then(|result| result.as_ref().ok()) {
+                if index == 0 {
+                    if let Some(over) = self.open.over.as_ref() {
+                        let provision = DocumentProvision::new();
+                        self.objects.over = Some(resolve_over(
+                            &self.compiled(&provision),
+                            &self.node.clause().over().1,
+                            over,
+                            Some(environment),
+                        ));
+                    }
+                    None
+                } else if !letter.is_null() && matches!(self.objects.over.as_ref(), Some(Ok(_))) {
+                    if let Some(over) = self.open.over.as_ref() {
+                        let provision = DocumentProvision::new();
+                        complete_population_over_failure(
+                            &self.compiled(&provision),
+                            &self.node.clause().over().1,
+                            over,
+                            environment,
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        if let Some(failure) = failure {
+            admitted = Some(Err(failure));
+        }
         let entry = match (letter, admitted) {
             (serde_json::Value::Null, Some(Ok(environment))) => {
                 TapeEntry::Object(Box::new(environment))

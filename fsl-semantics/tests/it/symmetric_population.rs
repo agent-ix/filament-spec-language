@@ -11,12 +11,12 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::{IntakeLimits, Span};
+use fsl_foundation::Span;
 use fsl_semantics::check::{
     CheckCause, IdentityForm, IdentityNode, IdentityObserving, SemanticCheckRefusal,
 };
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{read_records, PackageDocument};
+use fsl_semantics::model::intake::{read_records, ModelPackageDocument};
 use fsl_semantics::model::refusal::{MemberSegment, ModelRefusalCause};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -241,7 +241,8 @@ fn an_annotated_population_checks_and_changes_the_package_selection() {
     assert_eq!(plain.model_selections(), marked.model_selections());
 
     for (bytes, symmetric) in [(document(), false), (annotated(&document()), true)] {
-        let package = PackageDocument::parse(&bytes, IntakeLimits::default()).expect("parses");
+        let package =
+            ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
         let records = read_records(PACKAGE_IDENTITY, &package).expect("reads");
         let flags: Vec<bool> = records
             .iter()
@@ -651,7 +652,8 @@ fn a_malformed_marker_and_another_extra_member_refuse() {
             serde_json::from_slice(&document()).expect("valid JSON");
         envelope["populations"][0][member] = value;
         let bytes = serde_json::to_vec(&envelope).expect("valid JSON");
-        let package = PackageDocument::parse(&bytes, IntakeLimits::default()).expect("parses");
+        let package =
+            ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
         let refusals =
             read_records(PACKAGE_IDENTITY, &package).expect_err(&format!("{member} refuses"));
         let [refusal] = &refusals[..] else {

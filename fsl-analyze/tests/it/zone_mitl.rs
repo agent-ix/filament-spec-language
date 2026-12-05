@@ -319,7 +319,7 @@ mod interval_boundaries {
     };
     use fsl_semantics::check::{CheckCause, PackageDeclarations, TemporalCause};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_unit, package_input};
+    use fsl_semantics::model::intake::admit_unit;
 
     // A pulse is true only in phase 1. Entry is forced at x=event and its
     // location is urgent, so clearing cannot leave it true at a later instant.
@@ -456,7 +456,7 @@ temporal NestedIntervals using tt over (c: M::Call) clock \"model-time\" on orig
         )
     }
 
- /// the admission instance reads no claim, so an atom undefined
+    /// the admission instance reads no claim, so an atom undefined
     /// at a state only the subject's own product reaches does not reject a
     /// certificate the search proved.
     #[test]
@@ -464,7 +464,7 @@ temporal NestedIntervals using tt over (c: M::Call) clock \"model-time\" on orig
         checked_verdict(&nested_with_a_late_phase(), true);
     }
 
- /// the admission instance is evidence for `admitted` alone. A
+    /// the admission instance is evidence for `admitted` alone. A
     /// certificate whose witness is moved off its initial node, ends on a
     /// node that is not quiescent, or whose admission nodes are relabelled
     /// as the claim's own is rejected, never accepted on trust.
@@ -661,7 +661,8 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
             .expect("source read");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
             let built = fsl_forms::build_unit(&parsed).expect("interval syntax builds");
-            let packages = package_input([model.as_slice()]).expect("model input");
+            let packages =
+                fsl_model_intake::package_input([model.as_slice()]).expect("model input");
             let models = admit_unit(
                 &built.selections().models,
                 &packages,

@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::{
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 
@@ -35,9 +35,10 @@ fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -
 }
 
 /// The `test/counters` fixture package, checked with an empty unit.
-fn counters() -> (CheckedPackage, PackageInput) {
-    let packages = package_input([counters_document(Vec::new(), false).as_slice()])
-        .expect("the fixture document admits");
+fn counters() -> (CheckedPackage, ModelPackageInput) {
+    let packages =
+        fsl_model_intake::package_input([counters_document(Vec::new(), false).as_slice()])
+            .expect("the fixture document admits");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
          model M = \"{PACKAGE}\";\nfunction Noop using v(): Boolean pure {{ true }}\n",
@@ -123,6 +124,7 @@ fn a_deep_result_type_has_a_native_domain_on_a_small_stack() {
                 value_occurrences: 1 << 20,
                 work_units: 1 << 30,
                 result_units: 1 << 30,
+                projection_bytes: 1 << 30,
             },
         })
         .expect("the system admits");

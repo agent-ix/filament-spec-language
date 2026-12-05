@@ -2024,13 +2024,18 @@ fn replay_instance(
         },
         stutter_closure: false,
     };
+    let packages = read.binding.packages;
     let replayed = match read.source {
         Source::Checked { .. } => {
-            fsl_replay::replay_model_graph(wire, &subject, read.limits.replay)
+            fsl_replay::replay_model_graph(wire, packages, &subject, read.limits.replay)
         }
-        Source::Bytes { supply, .. } => {
-            fsl_replay::replay_model_graph_from_package(wire, supply, &subject, read.limits.replay)
-        }
+        Source::Bytes { supply, .. } => fsl_replay::replay_model_graph_from_package(
+            wire,
+            packages,
+            supply,
+            &subject,
+            read.limits.replay,
+        ),
     };
     match replayed.map_err(Box::new)? {
         ReplayResult::ModelGraph(replayed) => Ok(replayed),

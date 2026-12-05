@@ -72,6 +72,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn package() -> CheckedPackage {
@@ -92,7 +93,7 @@ fn package_from_source(source: &str) -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_semantics::model::intake::package_input([MODEL]).unwrap(),
+        &fsl_model_intake::package_input([MODEL]).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
@@ -131,7 +132,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_semantics::model::intake::package_input([FR400_AC8_MODEL]).unwrap(),
+        &fsl_model_intake::package_input([FR400_AC8_MODEL]).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
@@ -642,7 +643,7 @@ fn compensation_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
+    let package_input = fsl_model_intake::package_input([model.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1582,7 +1583,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         }],
     });
     let model_bytes = crate::state_model_family::model_document();
-    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
         .expect("the source model remains an FR-106 package input");
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()

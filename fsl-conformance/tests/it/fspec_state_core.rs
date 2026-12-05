@@ -34,7 +34,7 @@ use fsl_replay::spine::{
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, ParseRequest,
     RunRefusal, SpineLimits, SuppliedObservation,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
     DocumentRef, ObservationLimits, SelectedAnchor, SelectedObject,
@@ -480,9 +480,9 @@ struct Run {
 
 fn run(run: Run) -> Result<Observed, String> {
     let packages = match &run.model {
-        Some(model) => fsl_semantics::model::intake::package_input([model.as_bytes()])
+        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
             .map_err(|refusal| format!("the model package: {refusal:?}"))?,
-        None => PackageInput::new(),
+        None => ModelPackageInput::new(),
     };
     let request = ClauseRunRequest {
         clocks: Default::default(),
@@ -685,9 +685,9 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
 /// refusal's code or `Completed(true)` for a unit that checks.
 fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
     let packages = match &model {
-        Some(model) => fsl_semantics::model::intake::package_input([model.as_bytes()])
+        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
             .map_err(|refusal| format!("the model package: {refusal:?}"))?,
-        None => PackageInput::new(),
+        None => ModelPackageInput::new(),
     };
     let cancel = Cancel::new();
     let limits = SpineLimits::default();

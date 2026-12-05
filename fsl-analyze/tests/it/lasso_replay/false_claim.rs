@@ -79,9 +79,8 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    let packages =
-        fsl_semantics::model::intake::package_input([fixture.documents.document.as_slice()])
-            .expect("the domain document admits");
+    let packages = fsl_model_intake::package_input([fixture.documents.document.as_slice()])
+        .expect("the domain document admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &packages,
@@ -99,7 +98,7 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         .expect("equality rows")
         .to_bytes(&admitted)
         .expect("equality.json");
-    let result = fsl_replay::replay_model_trace_from_package(
+    let result = crate::model_intake_support::replay_model_trace_from_package(
         wire,
         fsl_replay::HandoffSupply {
             dependencies: &[],

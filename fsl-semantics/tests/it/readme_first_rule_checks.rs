@@ -6,7 +6,7 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::{diagnostic::Code, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -58,7 +58,7 @@ fn check(source: &str) -> Result<CheckedGraph, Vec<(Code, Option<&'static str>)>
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the README rule");
     let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-    let packages = package_input([document.as_slice()]).expect("the named model admits");
+    let packages = crate::package_input([document.as_slice()]).expect("the named model admits");
     let models = admit_unit(
         &unit.selections().models,
         &packages,

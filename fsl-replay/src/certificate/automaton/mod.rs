@@ -25,7 +25,8 @@ pub(crate) use fsl_eval::automaton::{BoundedKind, BoundedState};
 pub(crate) use fsl_eval::automaton::{Letter, StateId};
 pub(crate) use monitor::Monitor;
 pub(crate) use translate::{
-    translate, translate_body, translate_counted, translate_negation, PropertyAutomaton,
+    translate, translate_body, translate_counted, translate_negation, translate_per_activation,
+    PropertyAutomaton,
 };
 
 #[cfg(test)]

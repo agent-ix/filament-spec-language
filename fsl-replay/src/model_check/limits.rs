@@ -295,6 +295,18 @@ pub enum ModelCheckLimit {
     MaxRelationTuples,
     /// FR-636's per-channel `temporal.limits.max_messages` bound.
     ProtocolMaxMessages,
+    /// FSpec FR-059's recording compensation definition bound.
+    CompensationMaxDefinitions,
+    /// FSpec FR-059's recording compensation registry bound.
+    CompensationMaxRegistrations,
+    /// FSpec FR-059's authored compensation causal-order node bound.
+    CompensationMaxOrderNodes,
+    /// FSpec FR-059's authored compensation causal-order edge bound.
+    CompensationMaxOrderEdges,
+    /// FSpec FR-059's per-registration compensation-attempt bound.
+    CompensationMaxAttempts,
+    /// FSpec FR-059's offered protocol-identity byte bound.
+    CompensationMaxIdentityBytes,
     /// FR-194: the values a window aggregate of a required clause may hold
     /// (FR-941); setting `monitor.max_window_values`.
     MaxWindowValues,
@@ -366,6 +378,7 @@ impl ModelCheckLimit {
     /// The limit's name, snake_case per FR-255-AC-12
     /// (`^[a-z][a-z0-9_]*$`): the FR-331 member name for a model-check limit,
     /// or the FR-315 solver and encoding setting name.
+    #[implements("FSpec-FR-059-AC-11")]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MaxStates => "max_states",
@@ -394,6 +407,7 @@ impl ModelCheckLimit {
                 LimitKind::ValueOccurrences => "value_occurrences",
                 LimitKind::WorkUnits => "work_units",
                 LimitKind::ResultUnits => "result_units",
+                LimitKind::ProjectionBytes => "projection_bytes",
                 LimitKind::LiveOccurrences => "live_occurrences",
             },
             Self::MaxCandidates => "max_candidates",
@@ -411,6 +425,12 @@ impl ModelCheckLimit {
             Self::MaxWitnessSet => "max_witness_set",
             Self::MaxRelationTuples => "max_relation_tuples",
             Self::ProtocolMaxMessages => "max_messages",
+            Self::CompensationMaxDefinitions => "max_compensation_definitions",
+            Self::CompensationMaxRegistrations => "max_compensation_registrations",
+            Self::CompensationMaxOrderNodes => "max_compensation_order_nodes",
+            Self::CompensationMaxOrderEdges => "max_compensation_order_edges",
+            Self::CompensationMaxAttempts => "max_compensation_attempts",
+            Self::CompensationMaxIdentityBytes => "max_compensation_identity_bytes",
             Self::MaxWindowValues => "max_window_values",
             Self::Statistical(limit) => limit.as_str(),
             Self::ZoneMaxSymbolicStates => "max_symbolic_states",
@@ -459,9 +479,10 @@ impl ModelCheckLimit {
         }
     }
 
-    /// The request setting name that raises this limit: `model_check.*`,
+    /// The request setting name for this limit: `model_check.*`,
     /// `expansion.max_candidates`, solver/encoding settings, `accounting.*`,
     /// `hybrid.max_solver_steps`, `statistical.*`, `exact_prob.*`, or `identity.input_bytes`.
+    #[implements("FSpec-FR-059-AC-11")]
     pub fn setting(self) -> &'static str {
         match self {
             Self::MaxStates => "model_check.max_states",
@@ -497,6 +518,12 @@ impl ModelCheckLimit {
             Self::MaxWitnessSet => "model_check.max_witness_set",
             Self::MaxRelationTuples => "model_check.max_relation_tuples",
             Self::ProtocolMaxMessages => "temporal.limits.max_messages",
+            Self::CompensationMaxDefinitions => "conformance.max_compensation_definitions",
+            Self::CompensationMaxRegistrations => "conformance.max_compensation_registrations",
+            Self::CompensationMaxOrderNodes => "conformance.max_compensation_order_nodes",
+            Self::CompensationMaxOrderEdges => "conformance.max_compensation_order_edges",
+            Self::CompensationMaxAttempts => "conformance.max_compensation_attempts",
+            Self::CompensationMaxIdentityBytes => "conformance.max_compensation_identity_bytes",
             Self::MaxWindowValues => "monitor.max_window_values",
             Self::Statistical(limit) => limit.setting(),
             Self::ZoneMaxSymbolicStates => "zone_check.max_symbolic_states",
@@ -538,6 +565,7 @@ pub fn meter_bound(limits: &ScalarLimits, counter: LimitKind) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         // The live-occurrence cap is session-level and is not in ScalarLimits.
         LimitKind::LiveOccurrences => 1_048_576,
     }
@@ -715,6 +743,9 @@ mod tests {
                 }
                 LimitKind::WorkUnits => ("work_units", "accounting.work_units"),
                 LimitKind::ResultUnits => ("result_units", "accounting.result_units"),
+                LimitKind::ProjectionBytes => {
+                    ("projection_bytes", "accounting.projection_bytes")
+                }
                 LimitKind::LiveOccurrences => ("live_occurrences", "evaluation.live_occurrences"),
             },
             ModelCheckLimit::MaxCandidates => ("max_candidates", "expansion.max_candidates"),

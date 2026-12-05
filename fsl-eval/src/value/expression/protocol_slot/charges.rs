@@ -44,7 +44,9 @@ impl ChargeAmounts {
         *held = match kind {
             // Interval sums never exceed the meter's checked global totals, so
             // the saturation is unreachable and only keeps the add total.
-            LimitKind::WorkUnits | LimitKind::ResultUnits => held.saturating_add(amount),
+            LimitKind::WorkUnits | LimitKind::ResultUnits | LimitKind::ProjectionBytes => {
+                held.saturating_add(amount)
+            }
             LimitKind::IntegerBits
             | LimitKind::DecimalDigits
             | LimitKind::ScaleExpansion
@@ -87,6 +89,7 @@ fn position(kind: LimitKind) -> Option<usize> {
         LimitKind::ValueOccurrences => Some(7),
         LimitKind::WorkUnits => Some(8),
         LimitKind::ResultUnits => Some(9),
+        LimitKind::ProjectionBytes => Some(10),
         LimitKind::LiveOccurrences => None,
     }
 }

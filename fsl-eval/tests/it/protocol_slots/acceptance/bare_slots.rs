@@ -655,7 +655,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
 /// The strict read of `package` under the library name it was compiled as.
 fn read_named<'p>(package: &'p CheckedPackage, name: &str) -> fsl_package::AdmittedPackageRead<'p> {
     let bytes = serde_json::to_vec(&document()).unwrap();
-    let domain_packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let domain_packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     fsl_package::read_evaluation_package(
         package,
         fsl_semantics::library::LibraryName::new(name).unwrap(),
@@ -2123,7 +2123,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     assert_eq!(without_location(&source), without_location(&bytes_result));
     charges_and_usage_match("variant trigger guard", &source_meter, &bare_meter);
 
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let (_, selected, snapshots) =
         ep_snapshot(Some((true, &["ghost", "option-1"])), true, None, None, &[]);
     let model_ref = package.graph().model_selections()[0].clone();
@@ -2313,7 +2313,7 @@ fn a_snapshot_object_of_an_unselected_type_is_a_missing_type_representation() {
     }));
     snapshots.insert(selected.clone(), serde_json::to_vec(&snapshot).unwrap());
     let bytes = serde_json::to_vec(&document).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let ObservationAdmission::Refused(record) = bare.admit_protocol_observation(
         &model_ref,
         &packages,

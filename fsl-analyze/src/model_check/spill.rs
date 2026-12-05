@@ -82,6 +82,10 @@ const INITIAL_SEEN_SLOTS: u64 = 64;
 const SEEN_SLOT_BYTES: u64 = 32;
 
 impl SeenSet {
+    /// Resident identity buffers retained before this set spills.
+    pub(crate) fn resident_bytes(&self) -> u64 {
+        self.memory_bytes
+    }
     /// Create an in-memory set; it remains file-free until it spills.
     pub(crate) fn new() -> Self {
         Self {
@@ -271,6 +275,12 @@ impl SeenSet {
 }
 
 impl Frontier {
+    /// Resident handles; spilled handles are held in the segment instead.
+    pub(crate) fn resident_bytes(&self) -> u64 {
+        u64::try_from(self.memory.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(std::mem::size_of::<usize>() as u64)
+    }
     /// Create an in-memory frontier; it remains file-free until it spills.
     pub(crate) fn new(memory_ceiling_bytes: Option<u64>) -> Self {
         Self {

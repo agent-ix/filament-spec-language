@@ -860,7 +860,7 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
     let view = record_charges(&package, 27);
 
     let bytes = serde_json::to_vec(&document).expect("M22 package serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let unit = format!(
         concat!(
             "language \"ix:native\" edition \"1-draft\";\n",
@@ -1507,6 +1507,7 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let equal = filament_exact::planned_equality(
         &child,

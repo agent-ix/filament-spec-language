@@ -43,12 +43,13 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// A checked unit, its packages and the snapshots its tests add.
 struct Unit {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     invocations: fsl_semantics::model::observation::DocumentProvision,
 }

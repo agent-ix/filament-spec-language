@@ -645,6 +645,9 @@ fn execute(
                 return compile_native_request(inputs, request_file, request_bytes);
             }
             let (source, bytes) = inputs.one(InputKind::Source)?;
+            let packages = fsl_model_intake::package_input(inputs.models()).map_err(|refusal| {
+                Failure::decode("/input/files", format!("model package intake: {refusal:?}"))
+            })?;
             match fsl_replay::compile_package(
                 fsl_replay::CompileUnit {
                     source: fsl_foundation::SourceIdentity::new("agent-ix", &source.path),
@@ -652,7 +655,7 @@ fn execute(
                     path: &source.path,
                     bytes,
                 },
-                inputs.models(),
+                &packages,
                 &spine::DependencyInput::default(),
                 fsl_replay::StageLimits::from_iter(limits.spine.bounds()),
                 limits.replay,
@@ -751,27 +754,12 @@ fn run(
     let call_input = document(call_bytes, schema)?;
     let function = text(&call_input["function"], "/function")?;
     let source_identity = fsl_foundation::SourceIdentity::new("agent-ix", &source.path);
-    let packages = match intake::package_input(inputs.models()) {
+    let packages = match fsl_model_intake::package_input(inputs.models()) {
         Ok(packages) => packages,
-        Err(_) => {
-            return match fsl_replay::compile_package(
-                fsl_replay::CompileUnit {
-                    source: source_identity,
-                    package_name: "qualification".to_owned(),
-                    path: &source.path,
-                    bytes,
-                },
-                inputs.models(),
-                &spine::DependencyInput::default(),
-                fsl_replay::StageLimits::from_iter(limits.spine.bounds()),
-                limits.replay,
-            ) {
-                Err(refusal) => compile_refusal(&refusal),
-                Ok(_) => Err(Failure::decode(
-                    "/input/files",
-                    "model input changed during admission",
-                )),
-            };
+        Err(refusal) => {
+            return compile_refusal(&fsl_replay::ReplayRefusal::DomainPackages(Box::new(
+                refusal,
+            )))
         }
     };
     let cancel = Cancel::new();

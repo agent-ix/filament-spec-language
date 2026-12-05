@@ -7,7 +7,7 @@ use fsl_replay::{
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayRefusal, ProofBound,
     ScalarLimits, SourceIdentity, TerminalValue, Value, WitnessValue,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
 const R: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -45,6 +45,7 @@ fn call() -> Call {
             value_occurrences: u64::MAX,
             work_units: 1_000_000,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
@@ -58,7 +59,7 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         "fixture".to_owned(),
         "unit.native",
         source.as_bytes(),
-        &PackageInput::new(),
+        &ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
         invocation_ref("source"),

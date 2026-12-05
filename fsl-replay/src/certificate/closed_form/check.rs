@@ -5,6 +5,7 @@
 use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{self as checked, ScheduleClaim as CheckedScheduleClaim};
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use crate::execute::{self, ReplayRefusal};
@@ -58,6 +59,7 @@ pub enum CertificateRefusal {
 #[implements("FR-248-AC-1", "FR-201-AC-87")]
 pub fn check_closed_form(
     request: ReplayRequest,
+    packages: &ModelPackageInput,
     item: &fsl_package::ObligationIdentity,
     claim: &ClaimTriple,
     result: &ClosedFormResult,
@@ -79,7 +81,7 @@ pub fn check_closed_form(
     )
     .map_err(CertificateRefusal::Recompile)?;
     let recompiled =
-        execute::recompile(&request, &caller).map_err(CertificateRefusal::Recompile)?;
+        execute::recompile(&request, packages, &caller).map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
     let model = checked.graph().task_sets();
     let checked_claim = model

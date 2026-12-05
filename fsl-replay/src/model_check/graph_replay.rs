@@ -44,28 +44,32 @@ use crate::result::{DisagreementCause, Verdict};
 use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 /// Replay a model-graph evidence request through FR-120's `ModelSystem`.
 /// Claim identity comes from the model-graph envelope, not a generic
 /// `ReplayTarget` member.
 pub fn replay_model_graph(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     replay_limits: ReplayLimits,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_temporal_selections(wire, subject, &[], replay_limits)
+    replay_model_graph_with_temporal_selections(wire, packages, subject, &[], replay_limits)
 }
 
 /// Replay a model-graph witness while recompiling with explicit temporal clock
 /// selections for every configured clause in the checked package.
 pub fn replay_model_graph_with_temporal_selections(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     temporal_clock_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     replay_model_graph_with_cancel_and_temporal_selections(
         wire,
+        packages,
         subject,
         temporal_clock_selections,
         replay_limits,
@@ -76,12 +80,14 @@ pub fn replay_model_graph_with_temporal_selections(
 /// [`replay_model_graph`] with the caller's cancellation handle.
 pub fn replay_model_graph_with_cancel(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     replay_model_graph_with_cancel_and_temporal_selections(
         wire,
+        packages,
         subject,
         &[],
         replay_limits,
@@ -96,6 +102,7 @@ pub fn replay_model_graph_with_cancel(
 #[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     temporal_clock_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -128,7 +135,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         replay_limits,
     )?;
     let compiled =
-        recompile_with_temporal_selections(&request, &caller, temporal_clock_selections)?;
+        recompile_with_temporal_selections(&request, packages, &caller, temporal_clock_selections)?;
     let package = compiled.checked.package();
     if envelope.claim_node() != envelope.occurrence_key().node() {
         return Err(ReplayRefusal::ModelGraphMismatch {
@@ -320,6 +327,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 #[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     supply: crate::HandoffSupply<'_>,
     subject: &ModelTraceSubject,
     replay_limits: ReplayLimits,
@@ -361,10 +369,6 @@ pub fn replay_model_graph_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages = fsl_semantics::model::intake::package_input_shared(
-        request.byte_provision().package_documents(),
-    )
-    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = caller.spine.imports;
     let mut budget = read_limits

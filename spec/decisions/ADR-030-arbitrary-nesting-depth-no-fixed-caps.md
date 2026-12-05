@@ -105,7 +105,6 @@ wire format.
    `filament-exact`, a leaf with no dependency, keeps hand-written iterative
    traits (D-4.7).
 3. **Heap stacks and retained state are charged.** Every heap stack, and
-   every recursion through the `maybe_grow` wrapper (item 6), grows by at most
    a constant per node already charged against a node, byte or work limit.
    Retained exploration state is charged against a byte or count limit before
    it is allocated. So the configured limits bound memory.
@@ -120,14 +119,8 @@ wire format.
    input that does not fit them runs under limits the caller raises to fit.
 6. **The qualified core is iterative only.** In the qualified core (the S0 to
    S4 checker, the prove path and the certificate checkers; ADR-029 CB-2) no
-   walk grows or switches the native stack. Outside the core, a walk whose
-   conversion to the toolkit is awkward may grow the stack on demand as a
-   justified exception, only through FSL's one `maybe_grow` wrapper. The
-   wrapper is the std-only crate `fsl-walk-grow` (ADR-011 layer WG), outside
-   the core, which no core crate depends on; `filament-walk` stays `no_std`
-   with no features, so no feature unification can bring `stacker` into the
-   core. The wrapper is a plain call under `cfg(kani)`. Each use has a test
-   at 100,000 depth on a thread with a small fixed stack.
+   walk grows or switches the native stack. No core crate depends on `stacker`,
+   directly or through a feature; `filament-walk` remains `no_std`.
 7. **Every public core entry point is tested deep.** Each public entry point
    of the qualified core has a test that drives a 100,000-deep input through
    it on a thread with a small fixed stack, so leftover or hidden recursion
@@ -333,23 +326,16 @@ fixed-depth path or the event API as D-4.4 states.
 
 #### D-4.6 Semantic-IR intake
 
-- **Redesign.**
-  - Intake reads the document once, through `filament-canonical`'s reader
-    (D-4.5), under the caller's intake byte limit.
-  - `ByteScan` and `IntakeLimit::NestingDepth` are deleted. The reader
-    refuses a lone surrogate escape itself.
-  - The derived view (`PackageDocument::tree`) is the reader's arena tree,
-    in place of a `serde_json::Value`, whose own `Drop` recurses.
-  - The canonical-bytes encoding of that tree goes through the event API.
-  - The semantic-IR crate's checks take the same tree (overlap item O-4), so
-    the document is parsed once. FSL's lock on that crate moves to the
-    revision that does this.
-- **Limit.** The intake byte limit, caller-configurable with a published
-  default, refused as `resource_exhausted`/`intake-limit-exceeded` with the
-  limit, its value and its setting (D-3). Tree size, and so memory, is linear in bytes.
-- **Criterion.** A 100,000-deep package document is admitted or refused on
-  its content, never on depth. Composite cycles of 300 and of 100,000 types
-  are reported as cycles.
+- **Redesign.** The `fsl-model-intake` adapter parses and validates input
+  bytes with FCD, converts them to one neutral `ModelPackageDocument` holding
+  a `serde_json::Value`, and passes that value inward. `fsl-semantics` owns
+  the model read index and performs its own selection and read checks. The
+  adapter has no semantic-index authority, and no FCD type crosses into the
+  core.
+- **Limit.** The adapter's input-byte limit is caller-configurable with a
+  published default and refuses excess input as
+  `resource_exhausted`/`intake-limit-exceeded`. Adapter conversion, core walks
+  and neutral-value drop use explicit stacks; memory remains linear in bytes.
 
 #### D-4.7 Evaluator
 
@@ -456,7 +442,6 @@ requirements work that follows this record.
 - Each criterion in D-4 is one test on a thread with a small fixed stack
   (`fsl-cst`'s parser test is the existing example), so a pass shows that
   stack use does not grow with depth.
-- Each public entry point of the qualified core, and each `maybe_grow` call
   site outside it, has a test at 100,000 depth on a thread with a small
   fixed stack (D-1 items 6 and 7; FR-356, TC-902). The walker toolkit has
   its own small-stack tests and Kani harnesses (TC-898, TC-899, in
@@ -484,8 +469,6 @@ it waits on.
 
 - **Slice 1. Waits on nothing outside FSL.**
   - The walker toolkit `filament-walk` (its own repository,
-    `agent-ix/filament-walk`) and the `maybe_grow` wrapper crate
-    `fsl-walk-grow` (FR-356), landing first,
     since the walks below run on it.
   - Forms arena and iterative `control_anchors` (D-4.2).
   - Checked `Node` arena, and `LeafWalk` and the remaining checker walks on
@@ -598,13 +581,6 @@ The owner ruled on the questions the draft left open, on 2026-10-01.
 - **Run deep work on a fixed large-stack thread.** Rejected. It moves the
   constant to the thread size. A Rust stack overflow aborts and cannot be
   caught, and `no_std` targets have no such thread.
-- **Grow the stack on demand.** Rejected in the qualified core. Growing the
-  stack switches stacks with `unsafe` code that Kani cannot verify, so a
-  core walk that relied on it would leave the core's proofs. Outside the
-  core it is a justified exception where conversion to the walker toolkit
-  is awkward, through the one `maybe_grow` wrapper and a 100,000-depth test
-  for each use (D-1 item 6). A grown stack has no fixed size, so it is not
-  the fixed-thread alternative above.
 - **Keep an optional caller depth knob.** Rejected (RU-1). Once every walk
   is iterative, memory and time are linear in nodes and bytes, so a depth
   knob bounds nothing those limits do not. It would also keep depth as a

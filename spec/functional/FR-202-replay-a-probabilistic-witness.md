@@ -130,8 +130,14 @@ race gives that post-key and elapsed amount.
   under a `>= θ` bound or `Pr(E)` under `<= θ`, with value past the bound,
   or an `Upper` certificate on `Pr(E)` below `θ`. Long-run and
   expected-reward refutations SHALL use certificate evidence.
-  (Current: the subsystem-certificate fallback is not built for an on-each
-  claim; see FR-875 and QSL-3004.)
+  For FR-875's admitted untimed every-scheduler reachability profile, a
+  refuted instance SHALL carry its conditional `Optimum` document as
+  subsystem evidence. Replay SHALL independently validate the original
+  claim identity, all post/reset equations, rankings and policy conditions,
+  the named initial state and instance, and a strict violation of the
+  original threshold. Equality SHALL NOT refute. This refutation role does
+  not relax the proof-role threshold check. The path-count fallback for
+  other on-each forms remains unbuilt (FR-875, QSL-3004).
 - For an unwindowed `eventually holds(E)`, `always holds(P)` or
   `holds(A) until holds(B)` claim under `INFINITE-TRACE`, EN-5 SHALL run
   the path-set entry's original-graph acyclicity admission (Acyclic

@@ -1682,6 +1682,22 @@ mod tests {
     use fsl_command::unique_json::{self, Deep};
     use ix_trace_rs::trace;
 
+    #[trace("FR-350-AC-48")]
+    #[test]
+    fn published_tool010_fixture_authors_both_required_vector_classes() {
+        let fspec = super::fspec_dir();
+        let corpus_path = fspec
+            .path()
+            .join("proposals/conformance-corpus-v1/fixtures/complete-v1.json");
+        let bytes = std::fs::read(corpus_path).expect("published complete-v1 fixture");
+        let corpus: super::Corpus =
+            serde_json::from_slice(&bytes).expect("published corpus has the declared shape");
+        assert!(
+            super::required_vector_gaps(&corpus.vectors, "V1-TOOL-010").is_empty(),
+            "the published fixture authors both required classes for V1-TOOL-010"
+        );
+    }
+
     fn monitor_only_corpus(fspec: &std::path::Path) -> tempfile::TempDir {
         let fixtures = fspec.join("proposals/conformance-corpus-v1/fixtures");
         let corpus_root = tempfile::tempdir().expect("a corpus scratch directory");

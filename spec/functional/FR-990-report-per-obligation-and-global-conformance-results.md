@@ -67,7 +67,19 @@ order and then by instance key. Each entry has these members:
 | `verdict` | `satisfied`, `violated` or `pending` |
 | `cause` | only with `violated`. Over a recording it is FSpec FR-059's cause: `unexpected`, `missing`, `misordered`, `duplicated` or `wrongly-correlated`. Over every behaviour it is `counterexample` |
 | `basis` | `observed` over a recording. Over every behaviour it is `explored` for an obligation the model check decided, and `by-construction` for causal order, enabledness and the channel premises, which hold in the protocol system because it steps only enabled steps (FR-896) |
-| `witness` | with `violated`, the evidence: over a recording, the indices of the observations that show the violation; over every behaviour, the index of the protocol counterexample (FSpec FR-433) in the item's `counterexample` member |
+| `witness` | the evidence: over a recording, the indices of the observations that show the violation; over every behaviour, the index of the protocol counterexample (FSpec FR-433) in the item's `counterexample` member. Compensation and window obligations over a recording carry their judged observation indices with every verdict. |
+| `violations` | on a violated compensation entry only, the ordered, distinct FR-059 compensation ordering or retry violations: `registration-after-commit`, `compensation-before-forward-effect`, `compensation-after-commit`, `retry-bound-exceeded` |
+| `awaiting` | on a pending compensation entry that lacks one or more ordering inputs, the nonempty ordered subset: `registration`, `forward-effect`, `compensation-effect`, `commit` |
+
+For recording compensation entries, `violations` is absent when the entry is
+violated for another reason, and `awaiting` is absent for every verdict other
+than `pending`; a pending entry for which only recovery state is unavailable
+also omits `awaiting` (FR-057-AC-4). These members are not admitted on other
+obligation kinds.
+Each compensation entry retains its exact registration identity and
+compensation definition for assessment and ordering, while publishing no
+registration key and no `created` member. The registration identity is not an
+ordering input beyond FR-990's exact subject and occurrence rules.
 
 ### Canonical obligation publication order
 
@@ -352,6 +364,7 @@ instead of reporting a closure that nothing established.
 | FR-990-AC-12 | Recording, prefix and every-behaviour publication use the checked structural node-first order defined above; source and package adapters agree even when facade control handles differ. Both the communication and Message-edge causal-order rows remain, the item and terminal record arrays agree, and semantic/global/closure/first-violation/replay facts are unchanged by publication sorting. | Test |
 | FR-990-AC-13 | Repeated observed constraints, compensation registrations, compensation-attempt windows and await windows at one subject and instance are ordered by their actual numeric observation position even when verdicts, clocks and witnesses differ. A missing-observation row precedes observed rows; static declaration rows precede missing-observation rows. Distinct compiled-edge observation pairs retain their numeric source/target occurrence. | Test |
 | FR-990-AC-14 | Same-anchor rows compare instance, role-instance, typed subject class, exact declaring/member subject and occurrence in that order. A case retains its containing checked control and admitted label, communication precedes compiled edge for an otherwise equal subject, and unanchored instance closure follows all anchored subjects. No rendered name, graph position, facade ordinal, verdict, cause or witness determines this order; equal-looking rows are retained. | Test |
+| FR-990-AC-15 | A recording-mode compensation entry publishes `violations` only for its ordered violation set and `awaiting` only for a pending entry with its ordered missing-input set; other kinds reject these members. Compensation and window entries carry their judged observation indices in `witness` for every verdict, while all remaining obligation entries retain their existing witness rules. | Test |
 
 ## Dependencies
 

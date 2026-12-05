@@ -357,10 +357,10 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
     // leaves `models` empty in `request.json`.
     let packages = if case.spec().include_model {
         let package = std::fs::read(directory.join("spine-model.semantic-ir.json"))?;
-        fsl_semantics::model::intake::package_input([package.as_slice()])
+        fsl_model_intake::package_input([package.as_slice()])
             .map_err(|refusal| io::Error::other(format!("{refusal:?}")))?
     } else {
-        fsl_semantics::model::intake::PackageInput::new()
+        fsl_semantics::model::intake::ModelPackageInput::new()
     };
     let written = written(directory, case)?;
     Ok(ClauseRunRequest {

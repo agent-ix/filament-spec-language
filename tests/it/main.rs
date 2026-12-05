@@ -200,5 +200,5 @@ mod timed_clock_unit;
 mod typed_size_run;
 mod unbounded_declarations;
 mod union_nodes;
-mod value_invariants_run;
+pub(crate) mod value_invariants_run;
 mod verb_limits;

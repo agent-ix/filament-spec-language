@@ -300,6 +300,62 @@ fn root() -> Obligation {
 const FUTURE: &str = "always (holds(c.level = 1) implies eventually[0,3] holds(c.level = 2))";
 const SHIFTED: &str = "always (holds(c.level = 1) implies eventually[1,3] holds(c.level = 2))";
 
+/// NNF shares the temporal core with its Boolean-not source alias. Only
+/// the actual future occurrence can carry an interval or current cv debt.
+#[trace("FR-338-AC-27")]
+#[test]
+fn captured_open_shift_and_current_keys_drop_boolean_source_aliases() {
+    use filament_exact::{NodeKey, PathSegment};
+    use fsl_eval::automaton::{CaptureVector, CapturedLane};
+    let capture_node =
+        NodeKey::new("fixture", vec![PathSegment::Text("capture".into())], 0).unwrap();
+    let keys = states("not eventually[1,*] holds(c.level = 1)")
+        .with_capture_nodes(vec![capture_node.clone()]);
+    let mut lanes = vec![CapturedLane {
+        branches: vec![Configuration {
+            windows: vec![
+                Window::Shift(at(&[], Polarity::Positive), 0),
+                Window::Shift(at(&[0], Polarity::Negative), 0),
+            ],
+            ..Configuration::default()
+        }],
+        captures: CaptureVector {
+            values: vec![(
+                capture_node,
+                Some(serde_json::json!({"type":"integer","value":"0"})),
+            )],
+            bound: None,
+        },
+    }];
+    assert_eq!(
+        text_of(
+            &keys
+                .key_lanes(&lanes)
+                .expect("the source interval resolves")
+        ),
+        states_key(
+            r#"["safety",[[[[["0"],"negative","1","open",["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"type":"integer","value":"0"}]],null]]],[],[],[]]]]"#
+        ),
+    );
+    lanes[0].branches[0] = Configuration {
+        obligations: vec![
+            Obligation::Current(at(&[], Polarity::Positive)),
+            Obligation::Current(at(&[0], Polarity::Negative)),
+        ],
+        ..Configuration::default()
+    };
+    assert_eq!(
+        text_of(
+            &keys
+                .key_lanes(&lanes)
+                .expect("the completed shift resolves")
+        ),
+        states_key(
+            r#"["safety",[[[[["0"],"negative",["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"type":"integer","value":"0"}]],null]]],[],[],[]]]]"#
+        ),
+    );
+}
+
 /// Each member kind a key can carry is admitted back as the facts that
 /// were written, sorted, whatever order they were written in.
 #[trace("TC-525")]
@@ -1218,6 +1274,7 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
     let mut different_ids_for_same_key = BTreeMap::new();
     for body in [
         "always eventually (holds(p) and once[1,1] holds(q))",
+        "always (holds(p) implies eventually always[0,2] holds(q))",
         "eventually (always[0,2] eventually[0,1] holds(p))",
         "eventually (holds(p) and eventually holds(q))",
         "eventually holds(p) and eventually holds(q)",

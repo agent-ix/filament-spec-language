@@ -84,7 +84,11 @@ pub(crate) fn replay(
     world: &World,
     payload: &TemporalCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    replay_on(world, payload, false, &Limits::default())
+    let derived = matches!(
+        payload.kind,
+        CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
+    );
+    replay_on(world, payload, derived, &Limits::default())
 }
 
 pub(crate) fn reproduced(settlement: &ModelTraceSettlement) -> bool {
@@ -317,7 +321,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
     let node = &world.package.graph().temporal_clauses()[0];
     let request = world.request();
     for selected in [false, true] {
-        let refused = fsl_replay::replay_model_trace(
+        let refused = crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
                 &[],

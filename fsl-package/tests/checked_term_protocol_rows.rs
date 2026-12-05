@@ -9,7 +9,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{emit_checked, CheckedPackage, EmitLimits};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -29,9 +29,10 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-    let packages: PackageInput = match package {
-        Some(bytes) => package_input([bytes]).expect("the model package admits"),
-        None => package_input(std::iter::empty::<&[u8]>()).expect("empty models admit"),
+    let packages: ModelPackageInput = match package {
+        Some(bytes) => fsl_model_intake::package_input([bytes]).expect("the model package admits"),
+        None => fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("empty models admit"),
     };
     let admitted = admit_unit(
         &unit.selections().models,

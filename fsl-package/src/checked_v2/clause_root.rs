@@ -33,6 +33,7 @@ use fsl_semantics::check::wire_id::WireGraph;
 pub struct ClauseRoot {
     occurrence: OccurrenceKey,
     over: Option<NodeKey>,
+    captures: Vec<Option<NodeKey>>,
 }
 
 impl ClauseRoot {
@@ -47,6 +48,64 @@ impl ClauseRoot {
     pub fn over(&self) -> Option<&NodeKey> {
         self.over.as_ref()
     }
+
+    /// Capture parameter identities in declaration order. An unread parameter
+    /// absent from the clause's reachable graph has no identity here.
+    pub fn captures(&self) -> &[Option<NodeKey>] {
+        &self.captures
+    }
+}
+
+/// Resolve capture binders through the admitted temporal and predicate views.
+/// Those views expand node-held operand slots before following references.
+#[implements("FR-338-AC-27")]
+fn capture_parameters(
+    package: &CheckedPackageV2,
+    declaration: &filament_contract_model::CheckedNodeId,
+) -> Result<Vec<Option<NodeKey>>, InternalFault> {
+    use crate::checked_views::{
+        checked_predicate, temporal_subject, Activation, PredicateSelection,
+    };
+    let subject = temporal_subject(package, declaration).map_err(|_| NODE_ID_FAULT)?;
+    let mut captures = vec![None; subject.capture_names().len()];
+    if captures.is_empty() {
+        return Ok(captures);
+    }
+    let first = match subject.activation() {
+        Activation::Origin => 1,
+        Activation::Each { .. } => 2,
+    };
+    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
+    for leaf in subject.predicate_leaves() {
+        let predicate = checked_predicate(
+            package,
+            &PredicateSelection {
+                clause: declaration.clone(),
+                leaf: leaf.clone(),
+            },
+        )
+        .map_err(|_| NODE_ID_FAULT)?;
+        for binder in predicate.binders() {
+            let parameter = package
+                .parameter_declaration(binder)
+                .map_err(|_| NODE_ID_FAULT)?;
+            for (index, name) in subject.capture_names().iter().enumerate() {
+                if parameter.name.as_ref() == name
+                    && parameter.level.as_ref() == (first + index).to_string()
+                {
+                    let key = graph.key(binder).map_err(|_| NODE_ID_FAULT)?;
+                    if captures[index]
+                        .as_ref()
+                        .is_some_and(|previous| previous != &key)
+                    {
+                        return Err(NODE_ID_FAULT);
+                    }
+                    captures[index] = Some(key);
+                }
+            }
+        }
+    }
+    Ok(captures)
 }
 
 /// `clause-root-unresolved`: a looked-up clause root names no `claim`
@@ -118,7 +177,12 @@ pub(crate) fn emitted_identity(
 }
 
 /// The clause root of `node`'s `claim` occurrence `occurrence`.
-fn root(node: NodeKey, occurrence: &CheckedOccurrence, over: Option<NodeKey>) -> ClauseRoot {
+fn root(
+    node: NodeKey,
+    occurrence: &CheckedOccurrence,
+    over: Option<NodeKey>,
+    captures: Vec<Option<NodeKey>>,
+) -> ClauseRoot {
     ClauseRoot {
         occurrence: OccurrenceKey::new(
             node,
@@ -128,6 +192,7 @@ fn root(node: NodeKey, occurrence: &CheckedOccurrence, over: Option<NodeKey>) ->
             ),
         ),
         over,
+        captures,
     }
 }
 
@@ -148,11 +213,12 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
         .filter(|(node, _)| is_clause(node) && !wrappers.contains(&node.node_id))
     {
         let over = over_of(&graph, node)?;
+        let captures = capture_parameters(package, &node.node_id)?;
         roots.extend(
             node.occurrences
                 .iter()
                 .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
-                .map(|occurrence| root(id.clone(), occurrence, over.clone())),
+                .map(|occurrence| root(id.clone(), occurrence, over.clone(), captures.clone())),
         );
     }
     Ok(roots)
@@ -160,7 +226,7 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
 
 /// Resolve the clause root `triple` in `package`: the declaration it names,
 /// or [`ClauseRootUnresolved`] at `triple`.
-pub fn resolve_clause_root(
+pub(crate) fn resolve_clause_root_base(
     package: &CheckedPackageV2,
     triple: &OccurrenceKey,
 ) -> Result<ClauseRoot, ClauseRootUnresolved> {
@@ -197,5 +263,32 @@ pub fn resolve_clause_root(
         triple.node().clone(),
         occurrence,
         over_of(&graph, node).map_err(|_| unresolved())?,
+        Vec::new(),
     ))
+}
+
+/// Resolve an admitted clause occurrence and its read capture parameters.
+/// The occurrence-only lookup also serves the temporal view's own validation,
+/// keeping capture projection from recursively resolving the same view.
+#[implements("FR-338-AC-27")]
+pub fn resolve_clause_root(
+    package: &CheckedPackageV2,
+    triple: &OccurrenceKey,
+) -> Result<ClauseRoot, ClauseRootUnresolved> {
+    let mut root = resolve_clause_root_base(package, triple)?;
+    let graph = super::wire_graph(package).map_err(|_| ClauseRootUnresolved {
+        root: triple.clone(),
+    })?;
+    let node = graph
+        .index_of(triple.node())
+        .and_then(|slot| usize::try_from(slot).ok())
+        .and_then(|slot| package.resolved_graph().nodes.get(slot))
+        .ok_or_else(|| ClauseRootUnresolved {
+            root: triple.clone(),
+        })?;
+    root.captures =
+        capture_parameters(package, &node.node_id).map_err(|_| ClauseRootUnresolved {
+            root: triple.clone(),
+        })?;
+    Ok(root)
 }

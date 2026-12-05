@@ -123,6 +123,8 @@ use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBou
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package::TemporalClockSelection;
 use ix_trace_rs::implements;
+
+mod captures;
 use zero_progress::{ZeroGraph, ZeroProgressStop};
 
 mod zero_progress;
@@ -283,9 +285,8 @@ pub enum ClosureRefusal {
         "unsupported_construct/not-yet-implemented: a refinement over an abstract protocol subject is not decided yet"
     )]
     ProtocolAbstractSide,
-    /// A `holds` condition of the clause reads a capture (FR-337 "Capture
-    /// observation"): FR-338's automaton-state keys carry no capture vector,
-    /// so the checker, like the search, certifies no such clause.
+    /// A `holds` condition reads an unkeyable capture, or its liveness
+    /// translation has no capture-vector implementation.
     #[error("a `holds` condition of clause `{clause}` reads the capture `{capture}`")]
     CaptureRead {
         /// The clause's name.
@@ -612,6 +613,7 @@ pub(crate) fn admit_capacity_rule(
 }
 
 #[implements("FR-338-AC-31", "FR-339-AC-7")]
+#[implements("FSpec-FR-828-AC-8")]
 fn check_protocol(
     request: &ProtocolCertificateRequest<'_>,
     proof: Proof<'_>,
@@ -648,7 +650,7 @@ fn check_protocol(
     let step_reads = own_clause
         .as_ref()
         .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
-    if package_route && on_each && !matches!(step_reads, StepReads::Unread) {
+    if package_route && on_each && step_reads.reads_any() {
         if let Some(clause) = &own_clause {
             return Err(ClosureRefusal::StepReadInstanceScope {
                 clause: clause.clause().name().to_owned(),
@@ -848,17 +850,22 @@ fn check_protocol_system<M: MemoryModel>(
     )
 }
 
-/// The two reads the checker refuses before it explores a state, as the
-/// search does, each by its own reading of the checked clause: a `holds`
-/// condition that reads a capture (FR-337 "Capture observation"; FR-338's
-/// automaton-state keys carry no capture vector), and a step identity read
-/// over an `activation on each` subject (FSpec FR-828 "Instance scope of an
-/// obligation"; an `activation on each` subject has an instance bound).
+/// Refuse unkeyable or liveness captures before exploration. Scoped step
+/// identities are admitted on the capture-lane route only; other routes
+/// retain their explicit instance-scope refusal.
+#[implements("FSpec-FR-828-AC-8")]
 fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<(), ClosureRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    if let Some(index) = letters.captured_read() {
+    if let Some(index) = letters.captured_reads().into_iter().find(|index| {
+        clause
+            .captures()
+            .nth(*index)
+            .is_none_or(|(_, ty)| !captures::keyable(ty))
+            || clause.property_form()
+                == Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+    }) {
         let capture = clause
             .captures()
             .nth(index)
@@ -869,7 +876,10 @@ fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<()
             capture,
         });
     }
-    if bounds.instance.is_some() && !matches!(letters.step_reads(), StepReads::Unread) {
+    if bounds.instance.is_some()
+        && letters.step_reads().reads_any()
+        && letters.captured_reads().is_empty()
+    {
         return Err(ClosureRefusal::StepReadInstanceScope {
             clause: clause.name().to_owned(),
         });
@@ -913,7 +923,7 @@ fn check_system<S: ClauseConstraints>(
     let meter = subject.simulation.meter;
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
-        let over = match (check_item, clause) {
+        let (over, capture_nodes) = match (check_item, clause) {
             (CheckItem::Clause { claim }, Some(clause)) => over_for_run(
                 &subject.simulation,
                 package,
@@ -923,9 +933,9 @@ fn check_system<S: ClauseConstraints>(
                 cancel,
             )
             .map_err(ItemRefusal::ClauseRoot)?,
-            _ => None,
+            _ => (None, Vec::new()),
         };
-        instances_for(
+        let instances = instances_for(
             check_item,
             clause.map(OwnClause::clause),
             over.as_ref(),
@@ -935,9 +945,15 @@ fn check_system<S: ClauseConstraints>(
             limits.max_automaton_states,
             limits.identity,
             cancel,
-        )
+            matches!(item, ModelCheckItem::Clause { letters, .. } if !letters.captured_reads().is_empty()),
+            bounds.instance.is_some()
+                && matches!(item, ModelCheckItem::Clause { clause, letters }
+                if matches!(clause.activation(), fsl_semantics::check::Activation::Origin)
+                    && letters.step_reads().reads_any()),
+        )?;
+        Ok((instances, capture_nodes))
     })();
-    let mut instances = match prepared {
+    let (mut instances, capture_nodes) = match prepared {
         Ok(instances) => instances,
         Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
             return Ok(TemporalCertificateCheck::Stopped(
@@ -989,7 +1005,18 @@ fn check_system<S: ClauseConstraints>(
         }
         let mut admitted = false;
         for (_, translation) in &instances {
-            match translation.admit(state.automaton_state.as_bytes()) {
+            let admission = if matches!(item, ModelCheckItem::Clause { letters, .. } if !letters.captured_reads().is_empty())
+            {
+                match translation {
+                    Translation::Monitored(keys) => {
+                        keys.admit_lanes(state.automaton_state.as_bytes())
+                    }
+                    _ => Err(fsl_eval::automaton::KeyRefusal::Members),
+                }
+            } else {
+                translation.admit(state.automaton_state.as_bytes())
+            };
+            match admission {
                 Ok(()) => {
                     admitted = true;
                     break;
@@ -1043,6 +1070,8 @@ fn check_system<S: ClauseConstraints>(
         limited: StateKeySet::default(),
         instance_limited: StateKeySet::default(),
         recording: proof.components.map(|_| Recording::new(limits.identity)),
+        scoped_captures: bounds.instance.is_some(),
+        capture_nodes,
     };
     let run = check.run(&mut instances);
     // ADR-025 MB-4: a reached set closed only because the memory bound cut
@@ -1245,6 +1274,8 @@ struct Check<'c, S: ClauseConstraints> {
     /// states, the edges computed between them and each state's enabled
     /// transitions. Only a component certificate's check records it.
     recording: Option<Recording<S>>,
+    scoped_captures: bool,
+    capture_nodes: Vec<Option<filament_exact::NodeKey>>,
 }
 
 impl<S: ClauseConstraints> Check<'_, S> {
@@ -1258,11 +1289,12 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     /// Whether the item is a clause that reads a step identity, whose letter
     /// then depends on the edge into a state and not on the state alone.
+    #[implements("FR-205-AC-17")]
     fn reads_steps(&self) -> bool {
         matches!(
             self.item,
             ModelCheckItem::Clause { letters, .. }
-                if !matches!(letters.step_reads(), StepReads::Unread)
+                if letters.step_reads().reads_any()
         )
     }
 
@@ -1351,7 +1383,12 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     self.run_bounded(binding, translation, &initial)?;
                 }
                 Translation::Monitored(keys) => {
-                    self.run_monitored(binding, keys, &initial)?;
+                    if matches!(self.item, ModelCheckItem::Clause { letters, .. } if !letters.captured_reads().is_empty())
+                    {
+                        self.run_capture_lanes(binding, keys, &initial)?;
+                    } else {
+                        self.run_monitored(binding, keys, &initial)?;
+                    }
                 }
                 Translation::Liveness(translation) => {
                     self.run_liveness(binding, translation, &initial)?;

@@ -111,6 +111,8 @@ struct ScalarsWire {
     work_units: Count,
     #[serde(deserialize_with = "result_units")]
     result_units: Count,
+    #[serde(deserialize_with = "projection_bytes")]
+    projection_bytes: Count,
 }
 
 #[implements("FSpec-FR-520-AC-11")]
@@ -179,6 +181,11 @@ fn result_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error
     named_count(decoder, "scalar_limits.result_units")
 }
 
+#[implements("FSpec-FR-520-AC-11")]
+fn projection_bytes<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.projection_bytes")
+}
+
 impl From<DiagnosticGrant> for GrantWire {
     #[implements("FSpec-FR-331-AC-78")]
     fn from(grant: DiagnosticGrant) -> Self {
@@ -196,6 +203,7 @@ impl From<DiagnosticGrant> for GrantWire {
                 value_occurrences: Count(limits.value_occurrences),
                 work_units: Count(limits.work_units),
                 result_units: Count(limits.result_units),
+                projection_bytes: Count(limits.projection_bytes),
             },
             expansion_limits: ExpansionWire {
                 max_candidates: Count(grant.max_candidates),
@@ -221,6 +229,7 @@ impl From<GrantWire> for DiagnosticGrant {
                 value_occurrences: limits.value_occurrences.0,
                 work_units: limits.work_units.0,
                 result_units: limits.result_units.0,
+                projection_bytes: limits.projection_bytes.0,
             },
             max_candidates: grant.expansion_limits.max_candidates.0,
         }
@@ -240,7 +249,7 @@ mod tests {
                 "integer_bits": "0", "decimal_digits": "1", "scale_expansion": "2",
                 "text_input_bytes": "3", "text_scalars": "4", "normalized_scalars": "5",
                 "unit_edges": "6", "value_occurrences": "7", "work_units": "8",
-                "result_units": "9007199254740993"
+                "result_units": "9007199254740993", "projection_bytes": "10"
             },
             "expansion_limits": {"max_candidates": "0"}
         })
@@ -254,6 +263,7 @@ mod tests {
         assert_eq!(grant.retained_bytes, u64::MAX);
         assert_eq!(grant.scalar_limits.integer_bits, 0);
         assert_eq!(grant.scalar_limits.result_units, 9_007_199_254_740_993);
+        assert_eq!(grant.scalar_limits.projection_bytes, 10);
         assert_eq!(grant.max_candidates, 0);
         assert_eq!(serde_json::to_value(grant).unwrap(), document);
         let request = Cancel::new();

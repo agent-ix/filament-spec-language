@@ -8,7 +8,7 @@ use fsl_cst::HostCause;
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_package::{emit_checked, read_import_view};
+use fsl_package::read_import_view;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -39,12 +39,13 @@ fn view_of(
     identity: &str,
 ) -> Result<fsl_semantics::library::ImportView, Box<fsl_package::ImportViewRefusal>> {
     let emission =
-        emit_checked(package, fsl_package::EmitLimits::fixture()).expect("the package emits");
+        fsl_package::emit_checked_for_fixture(package, fsl_package::EmitLimits::fixture())
+            .expect("the package emits");
     read_import_view(
         package,
         &emission,
         lib(identity),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
@@ -77,7 +78,7 @@ fn compile_as(
         SourceIdentity::new("a", identity),
         &format!("{identity}.native"),
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         SpineLimits::default(),
     )
@@ -477,7 +478,7 @@ fn compile_under(
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &input(libraries),
         SpineLimits {
             dependencies,
@@ -615,7 +616,7 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         geometry.source.clone(),
         &geometry.path,
         &geometry.bytes,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -711,7 +712,7 @@ fn spine_model() -> Vec<u8> {
 #[test]
 fn an_imported_name_whose_signature_is_package_dependent_refuses() {
     let document = spine_model();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let body = format!(
         "model M = \"acme/orders\";\n\
          record R {{ datum: Int[0, 9]; }}\n\
@@ -819,6 +820,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let p = QualifiedName::unqualified("p").unwrap();
     for (y, expected) in [(3_i64, true), (1, false), (7, false)] {
@@ -931,6 +933,7 @@ fn a_halt_inside_an_imported_body_is_located_at_the_callers_call() {
             value_occurrences: u64::MAX,
             work_units,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         };
         let evaluation = compiled
             .package

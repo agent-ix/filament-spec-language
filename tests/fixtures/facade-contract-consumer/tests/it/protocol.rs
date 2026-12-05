@@ -21,7 +21,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
     .expect("protocol parses");
     let raw_source = parsed.source().reference().clone();
     let built = fsl_forms::build_unit(&parsed).expect("protocol forms build");
-    let models = fsl_semantics::model::intake::package_input([model]).expect("model intake");
+    let models = fsl_model_intake::package_input([model]).expect("model intake");
     let selected = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &models,

@@ -27,7 +27,7 @@ struct CallOutput {
     function: String,
     requirements: Option<super::requirements::Requirements>,
     certification_override: Option<fsl_replay::CertificationPolicy>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
 }
 

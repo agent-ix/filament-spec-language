@@ -8,22 +8,12 @@ use crate::analyze_cli_support::{analyze, label, package_selection, request_over
 
 /// Protocol POR now settles preserving safety/liveness; intervals are still
 /// refused by the preservation table before expansion.
-#[trace(
-    "FR-159-AC-2",
-    "FR-159-AC-4",
-    "FR-337-AC-5",
-    "FR-940-AC-6"
-)]
+#[trace("FR-159-AC-2", "FR-159-AC-4", "FR-337-AC-5", "FR-940-AC-6")]
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
     for (name, formula, expected_label, expected_form) in [
         ("safety", "always holds(c.value <= 3)", "proved", None),
-        (
-            "liveness",
-            "eventually holds(c.value = 0)",
-            "proved",
-            None,
-        ),
+        ("liveness", "eventually holds(c.value = 0)", "proved", None),
         (
             "interval",
             "always (holds(c.value = 0) implies eventually[0,1] holds(c.value = 1))",

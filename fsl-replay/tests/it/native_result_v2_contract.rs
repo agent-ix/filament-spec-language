@@ -34,6 +34,7 @@ fn accounting(work_units: u64) -> ScalarLimits {
         value_occurrences: u64::MAX,
         work_units,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     }
 }
 
@@ -99,7 +100,7 @@ fn report_bytes() -> Vec<u8> {
             bytes: source().into_bytes(),
         },
         package_name: "fixture".to_owned(),
-        packages: fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+        packages: fsl_model_intake::package_input([MODEL.as_bytes()])
             .expect("the checked-in model is valid"),
         dependencies: DependencyInput::default(),
         snapshots: BTreeMap::from([(snapshot_ref, snapshot)]),

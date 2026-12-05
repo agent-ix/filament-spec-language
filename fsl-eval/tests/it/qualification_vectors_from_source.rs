@@ -32,6 +32,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1101,6 +1102,7 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                     value_occurrences: 1,
                     work_units: 4,
                     result_units: 0,
+                    projection_bytes: 0,
                 },
                 Expected::Refused {
                     code: "decimal_out_of_domain".to_owned(),
@@ -1129,6 +1131,7 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                     value_occurrences: 1,
                     work_units: 3,
                     result_units: 0,
+                    projection_bytes: 0,
                 },
                 Expected::Incomplete {
                     limit_kind: LimitKind::WorkUnits,
@@ -1289,6 +1292,7 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 value_occurrences: 2,
                 work_units: 4,
                 result_units: 1,
+                projection_bytes: 1,
             },
             Expected::Incomplete {
                 limit_kind: LimitKind::DecimalDigits,
@@ -1458,6 +1462,7 @@ fn text_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
         value_occurrences: occurrences,
         work_units: work,
         result_units: results,
+        projection_bytes: results,
     };
     let decomposed = "é";
     Some(match vector.id {
@@ -2104,6 +2109,7 @@ fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>>
         value_occurrences: occurrences,
         work_units: work,
         result_units: results,
+        projection_bytes: results,
     };
     let float = |bits, flags: &[&str]| Expected::Float {
         bits,
@@ -2461,6 +2467,7 @@ fn division_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceC
         value_occurrences: 2,
         work_units: work,
         result_units: results,
+        projection_bytes: results,
     };
     let division_points = [
         ChargePoint::IntegerDivisionOperands,
@@ -2746,6 +2753,7 @@ fn unit_limits(
         value_occurrences: occurrences,
         work_units: work,
         result_units: result,
+        projection_bytes: result,
     }
 }
 
@@ -4511,6 +4519,7 @@ fn t16_direct_text_type_admission_covers_each_profile_boundary() {
         value_occurrences: 1,
         work_units,
         result_units: 1,
+        projection_bytes: 1,
     };
     let stop = |limit_kind, consumed, charge_point| Incomplete {
         limit_kind,
@@ -4804,6 +4813,7 @@ fn source_runner_applies_node_budget_after_function_call() {
             value_occurrences: 2,
             work_units: 5,
             result_units: 1,
+            projection_bytes: 1,
         },
         Expected::Decimal {
             value: DecimalRepresentation::new(Integer::from(67_i64), 2).normalized(),

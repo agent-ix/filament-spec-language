@@ -591,6 +591,7 @@ pub(super) fn replay_over(
     let (wire, envelope) = replay_wire(inputs, shape, payload)?;
     replay_model_trace_with_temporal_selections(
         wire,
+        inputs.binding.packages,
         &ModelTraceSubject {
             timed: inputs.timed.clone(),
             initial: inputs.binding.initial.clone(),
@@ -1022,6 +1023,7 @@ pub(crate) fn replay_protocol_over(
     .map_err(|error| envelope_refusal(error, fault("envelope")))?;
     fsl_replay::replay_protocol_trace_with_temporal_selections(
         wire,
+        inputs.binding.packages,
         &inputs.subject,
         &envelope,
         inputs.reference_budget.clone(),
@@ -1519,6 +1521,7 @@ impl<'a> PackageClauseSubject<'a> {
         )?;
         fsl_replay::replay_model_trace_from_package(
             wire,
+            self.binding.packages,
             self.supply,
             &ModelTraceSubject {
                 timed,
@@ -1952,6 +1955,7 @@ impl<'a> PackageProtocolWork<'a> {
         )?;
         replay_protocol_trace_from_package(
             wire,
+            self.binding.packages,
             self.supply,
             trace,
             &envelope,
@@ -2066,7 +2070,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
         ));
-        let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
+        let packages = fsl_model_intake::package_input([model.as_slice()])
             .expect("the existing Widget model admits");
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";

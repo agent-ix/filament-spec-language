@@ -1234,7 +1234,7 @@ mod tests {
     use fsl_eval::simulation::TransitionSystem;
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_unit, package_input};
+    use fsl_semantics::model::intake::admit_unit;
     use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -1310,7 +1310,7 @@ mod tests {
             "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
         )
         .expect("FSpec publishes the planning counter model");
-        let packages = package_input([domain]).expect("the model package admits");
+        let packages = fsl_model_intake::package_input([domain]).expect("the model package admits");
         let unit = b"language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             model M = \"example/plan-counter\";\n\
@@ -1412,6 +1412,7 @@ mod tests {
                 value_occurrences: 1 << 20,
                 work_units: 1 << 30,
                 result_units: 1 << 30,
+                projection_bytes: 1 << 30,
             },
             emit: fsl_package::EmitLimits::fixture(),
         })

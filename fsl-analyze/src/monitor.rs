@@ -27,7 +27,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::TemporalClauseNode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, AdmissionRecord, DocumentProvision, DocumentRef,
     ObservationLimits,
@@ -76,7 +76,7 @@ pub struct MonitorRequest<'a> {
     /// The snapshot documents a `Document` or `Typed` trace's positions name.
     pub snapshots: &'a DocumentProvision,
     /// The domain package bytes admission reads.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The unit's and each library's source the package was checked from:
     /// a refused condition's locus and a named atom are rendered from them.
     pub sources: &'a [Source],

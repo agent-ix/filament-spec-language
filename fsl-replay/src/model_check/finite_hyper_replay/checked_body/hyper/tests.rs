@@ -9,7 +9,7 @@ use filament_semantic_value::catalog::UndefinedCoded;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
+use fsl_model_intake::package_input;
 use ix_trace_rs::trace;
 
 const READ_HELPER: &str = "function read using v(x: Config::ConfigVersion): Integer pure { let held = x in convert<Integer>(held.versionNumber) }";
@@ -17,7 +17,7 @@ const READ_HELPER: &str = "function read using v(x: Config::ConfigVersion): Inte
 fn fixture(
     body: &str,
     helpers: &str,
-) -> (ComposedUnit, fsl_semantics::model::intake::PackageInput) {
+) -> (ComposedUnit, fsl_semantics::model::intake::ModelPackageInput) {
     let packages =
         package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
             .expect("the real ConfigVersion domain admits");
@@ -54,6 +54,7 @@ fn limits() -> ScalarLimits {
         value_occurrences: 10000,
         work_units: 10000,
         result_units: 10000,
+        projection_bytes: 10000,
     }
 }
 

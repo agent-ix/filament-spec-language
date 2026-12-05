@@ -31,7 +31,7 @@ use fsl_semantics::check::{
     PackageDeclarations,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use serde_json::{json, Value as Json};
@@ -51,6 +51,7 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// ADR-023 section 1's `NonInterference`, with `match` when asked.
@@ -290,7 +291,7 @@ fn other_document(document: &[u8]) -> Vec<u8> {
 
 fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "hyper"),
@@ -403,7 +404,7 @@ pub struct World {
     temporal_occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     /// The same clause as S3 checked it, before any package assembled it.
     pub unassembled: CheckedHyperClause,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     /// A provision that holds no document.
     no_snapshots: fsl_semantics::model::observation::DocumentProvision,
@@ -584,7 +585,7 @@ impl World {
             temporal_clause,
             temporal_occurrence,
             unassembled,
-            packages: package_input(documents.iter().copied()).unwrap(),
+            packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
             snapshots,
             no_snapshots: BTreeMap::new(),
             initial,

@@ -1259,7 +1259,7 @@ pub enum DependencySelectionsCause {
 /// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-/// #     [],
+/// #     &fsl_semantics::model::intake::ModelPackageInput::new(),
 /// #     &DependencyInput::default(),
 /// #     &fsl_replay::RequestClocks::default(),
 /// #     &small,
@@ -1329,7 +1329,7 @@ pub enum DependencySelectionsCause {
 /// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-/// #     [],
+/// #     &fsl_semantics::model::intake::ModelPackageInput::new(),
 /// #     &DependencyInput::default(),
 /// #     &fsl_replay::RequestClocks::default(),
 /// #     &small,
@@ -1613,19 +1613,22 @@ fn replay_observed_temporal(
 /// request and package checks.
 pub fn replay(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_temporal_selections(wire, &[], replay_limits)
+    replay_with_temporal_selections(wire, packages, &[], replay_limits)
 }
 
 /// [`replay`] with explicit clock configurations for checked temporal clauses.
 pub fn replay_with_temporal_selections(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     replay_with_cancel_and_temporal_selections(
         wire,
+        packages,
         temporal_selections,
         replay_limits,
         &Cancel::new(),
@@ -1648,22 +1651,25 @@ pub fn replay_with_temporal_selections(
 /// `FunctionCall` charge point.
 pub fn replay_with_cancel(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    replay_with_cancel_and_temporal_selections(wire, &[], replay_limits, cancel)
+    replay_with_cancel_and_temporal_selections(wire, packages, &[], replay_limits, cancel)
 }
 
 /// [`replay_with_cancel`] with explicit clock configurations for checked
 /// temporal clauses.
 pub fn replay_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
     replay_with_cancel_temporal_selections_and_counter(
         wire,
+        packages,
         temporal_selections,
         replay_limits,
         cancel,
@@ -1676,11 +1682,13 @@ pub fn replay_with_cancel_and_temporal_selections(
 #[cfg(feature = "bench-counters")]
 pub fn replay_with_parse_counter(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     replay_limits: ReplayLimits,
     parse_calls: &mut u64,
 ) -> Result<ReplayResult, ReplayRefusal> {
     replay_with_cancel_temporal_selections_and_counter(
         wire,
+        packages,
         &[],
         replay_limits,
         &Cancel::new(),
@@ -1693,12 +1701,14 @@ pub fn replay_with_parse_counter(
 #[cfg(feature = "bench-counters")]
 pub fn replay_with_parse_counts(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     replay_limits: ReplayLimits,
     source_parse_calls: &mut u64,
     package_parse_calls: &mut u64,
 ) -> Result<ReplayResult, ReplayRefusal> {
     replay_with_cancel_temporal_selections_and_counter(
         wire,
+        packages,
         &[],
         replay_limits,
         &Cancel::new(),
@@ -1777,6 +1787,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
 #[implements("FR-063-AC-7")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1809,6 +1820,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     )?;
     let compiled = recompile_with_temporal_selections_and_counter(
         &request,
+        packages,
         &caller,
         temporal_selections,
         parse_calls,
@@ -2377,7 +2389,7 @@ pub(crate) struct Recompiled {
     /// The package the unit declares, by its source identity.
     pub(crate) package: LibraryName,
     /// The domain packages the recompile read, by package identity.
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     /// The limits the models were normalized under.
     pub(crate) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
 }
@@ -2453,7 +2465,7 @@ pub(crate) struct SpineUnit<'a> {
 )]
 pub(crate) fn run_spine_with_temporal_selections_and_execution_points(
     unit: SpineUnit<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     execution_points: &spine::StateClauseExecutionPoints,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2563,18 +2575,21 @@ pub(crate) fn spine_run_count() -> u64 {
 /// over every entry, in entry order, before the next.
 pub(crate) fn recompile(
     request: &ReplayRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
 ) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_temporal_selections(request, limits, &[])
+    recompile_with_temporal_selections(request, packages, limits, &[])
 }
 
 pub(crate) fn recompile_with_temporal_selections(
     request: &ReplayRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
     temporal_selections: &[fsl_package::TemporalClockSelection],
 ) -> Result<Recompiled, ReplayRefusal> {
     recompile_with_temporal_selections_and_counter(
         request,
+        packages,
         limits,
         temporal_selections,
         &mut NoopParseCallCounter,
@@ -2585,6 +2600,7 @@ pub(crate) fn recompile_with_temporal_selections(
 #[implements("NFR-141-AC-30")]
 fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     request: &ReplayRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     parse_calls: &mut C,
@@ -2606,9 +2622,7 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     // non-empty sets of unique source units, independent of request order.
     // Parse package documents once for this request and reuse the same
     // request-local input for owner checks and later admission.
-    let packages = domain_packages(request);
-    let definition_documents =
-        DefinitionDocumentOwners::from_request(request, packages.as_ref().ok());
+    let definition_documents = DefinitionDocumentOwners::from_request(request, Some(packages));
     let sources = package_sources(request, &definition_documents)?;
     let library_sources = request
         .dependencies()
@@ -2678,7 +2692,6 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
             .check_unit_owner(&labels(source))
             .map_err(ReplayRefusal::DependencyInput)?;
     }
-    let packages = packages?;
     parse_calls.record_package_parses(packages.parse_count());
     // Rule 4: the recompile.
     let package_name =
@@ -2893,15 +2906,6 @@ fn internals_value(
     })
 }
 
-/// I1's package input: every domain package document the provision carries,
-/// keyed by the identity it declares (QC-1).
-fn domain_packages(
-    request: &ReplayRequest,
-) -> Result<fsl_semantics::model::intake::PackageInput, ReplayRefusal> {
-    fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
-        .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))
-}
-
 /// A dependency entry's source references in canonical owner order, else
 /// the entry's [`ReplayRefusal::DependencySources`].
 fn canonical_dependency_sources<'a>(
@@ -2950,7 +2954,7 @@ struct DefinitionDocumentOwners {
 impl DefinitionDocumentOwners {
     fn from_request(
         request: &ReplayRequest,
-        packages: Option<&fsl_semantics::model::intake::PackageInput>,
+        packages: Option<&fsl_semantics::model::intake::ModelPackageInput>,
     ) -> Self {
         let source_owners = request
             .byte_provision()
@@ -2997,7 +3001,7 @@ enum RecompileClocks<'a> {
 struct SpineUnitRun<'a> {
     units: &'a [(SourceIdentity, String, &'a [u8])],
     package: &'a LibraryName,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &'a DependencyInput,
     clocks: RecompileClocks<'a>,
     limits: SpineLimits,
@@ -3197,7 +3201,7 @@ fn run_spine_units<C: ParseCallCounter>(
             checked,
             emitted,
             package: package.clone(),
-            packages,
+            packages: packages.clone(),
             model_limits: limits.model,
         },
         evidence,
@@ -3770,6 +3774,7 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
         value_occurrences: 0,
         work_units: 0,
         result_units: 0,
+        projection_bytes: 0,
     };
     for (kind, amount) in consumed {
         let counter = match kind {
@@ -3783,6 +3788,7 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
             LimitKind::ValueOccurrences => &mut charges.value_occurrences,
             LimitKind::WorkUnits => &mut charges.work_units,
             LimitKind::ResultUnits => &mut charges.result_units,
+            LimitKind::ProjectionBytes => &mut charges.projection_bytes,
             // Evaluation-session high-water state is not an FR-255 scalar
             // accounting counter and has no replay charge field.
             LimitKind::LiveOccurrences => continue,

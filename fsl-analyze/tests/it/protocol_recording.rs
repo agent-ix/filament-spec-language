@@ -77,6 +77,35 @@ fn paid_recording(observations: Value) -> Value {
     })
 }
 
+/// Run one real `Pay` recording through global conformance, with its model
+/// snapshots and recorded clock available to the analyzer.
+fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
+    use crate::analyze_cli_support::{analyze, request_over, Workspace};
+
+    let identity = json!({"authority":"test", "identity":"recording"});
+    recording["identity"] = identity.clone();
+    let ws = Workspace::new(name);
+    ws.write("recording.json", recording.to_string().as_bytes());
+    let mut documents = crate::fill::Documents::new();
+    documents.start("start", &[("c", 0)]);
+    let snapshots: Vec<_> = documents.snapshots.into_values().collect();
+    let mut entries: Vec<Value> = (0..snapshots.len())
+        .map(|index| json!({"file":format!("snapshot-{index}.json")}))
+        .collect();
+    entries.push(json!({"file":"recording.json", "identity":identity}));
+    let path = request_over(
+        &ws,
+        &crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, body),
+        &crate::fill::document(),
+        &snapshots,
+        json!({"items":[{"claim":"Pay", "kind":"global-conformance",
+                       "recording":{"authority":"test", "identity":"recording"}}],
+              "clocks":{"c":{"kind":"timed", "unit":"s"}},
+              "documents":entries}),
+    );
+    analyze(&path).item(0)
+}
+
 fn duplicate_delivery_recording() -> Value {
     json!({
         "format": "filament.protocol-recording/1",
@@ -178,7 +207,7 @@ fn complete_observations() -> Value {
 }
 
 /// Trace: FR-895-AC-1, FR-895-AC-3.
-#[trace("FR-895-AC-1", "FR-895-AC-3")]
+#[trace("FR-895-AC-1", "FR-895-AC-3", "FSpec-FR-059-AC-14")]
 #[test]
 fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     let package = protocol();
@@ -910,9 +939,11 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
 #[trace("TC-2528", "FR-894-AC-4")]
 #[test]
 fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
+    let mut second_occurrence = paid_effect_at("effect-2", "operation-2", 1);
+    second_occurrence["keys"]["registration"] = json!("registration-2");
     let distinct = assess_paid(json!([
         paid_effect_at("effect-1", "operation-1", 0),
-        paid_effect_at("effect-2", "operation-2", 1)
+        second_occurrence
     ]));
     assert!(!distinct
         .facts
@@ -940,7 +971,7 @@ fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
 /// Trace: FR-894-AC-5, TC-2529.
 #[trace("TC-2529", "FR-894-AC-5")]
 #[test]
-fn duplicate_delivery_is_classified_against_the_channel_premise() {
+fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise() {
     let admitted = assess_duplicate_delivery("at-least-once");
     assert!(admitted.facts.iter().any(|fact| matches!(
         fact,
@@ -1037,13 +1068,26 @@ fn compensation_windows_are_assessed_for_each_instance() {
     );
 }
 
-/// Trace: compensation obligations.
-#[trace("FR-895-AC-1")]
+/// Trace: FR-895-AC-48.
+#[trace("FR-895-AC-48")]
 #[test]
-fn a_registered_compensation_with_no_attempts_is_still_an_obligation() {
+fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_satisfied() {
     let package = paid_protocol();
-    let run = paid_recording(json!([paid_effect("effect-1", "operation-1")]));
-    let mut closed = run;
+    let open = paid_recording(json!([paid_effect("effect-1", "operation-1")]));
+    let assessed_open = assess_recording(&package, open.to_string().as_bytes())
+        .expect("readable open paid recording");
+    assert!(
+        assessed_open.obligations.iter().any(|entry| {
+            entry.obligation.kind == "compensation"
+                && entry.verdict == RecordingVerdict::Pending
+                && entry.awaiting == ["compensation-effect".to_owned()]
+                && entry.witness == [0]
+        }),
+        "{:#?}",
+        assessed_open.obligations
+    );
+
+    let mut closed = open;
     closed["closure"]["state"] = json!("closed");
     closed["closure"]["premises"] = json!([
         {"kind":"execution", "node":"Pay::Done"},
@@ -1055,16 +1099,234 @@ fn a_registered_compensation_with_no_attempts_is_still_an_obligation() {
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "compensation"
                 && entry.obligation.instance.as_deref() == Some("instance-1")
-                && entry.verdict == RecordingVerdict::Violated
-                && entry.cause
-                    == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
+                && entry.verdict == RecordingVerdict::Satisfied
+                && entry.cause.is_none()
+                && entry.awaiting.is_empty()
+                && entry.witness == [0]
         }),
         "{:#?}",
         assessed.obligations
     );
-    assert_ne!(
-        assessed.global.label, "proved",
-        "a closed recording cannot prove compensation completeness without an exact scope"
+}
+
+/// FR-895-AC-49 and FR-895-AC-50: ordering and retry bounds stay separate.
+#[trace(
+    "FSpec-FR-057-AC-9",
+    "FR-895-AC-48",
+    "FR-895-AC-49",
+    "FR-895-AC-50",
+    "FR-990-AC-15",
+    "FSpec-FR-059-AC-10"
+)]
+#[test]
+fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cause() {
+    let package = paid_protocol();
+    let replay = paid_recording(json!([
+        paid_effect("effect-0", "operation-0"),
+        compensation_attempt("comp-0", "successful", None),
+        compensation_attempt("comp-0", "successful", None),
+        recovery("successful")
+    ]));
+    let replay_assessed =
+        assess_recording(&package, replay.to_string().as_bytes()).expect("equal replay");
+    let replay_entry = replay_assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("registration obligation");
+    assert_eq!(replay_entry.verdict, RecordingVerdict::Satisfied);
+    assert_eq!(replay_entry.witness, [0, 1, 3]);
+
+    let retry = paid_recording(json!([
+        paid_effect("effect-1", "operation-1"),
+        compensation_attempt("comp-1", "failed", None),
+        compensation_attempt("comp-2", "timed-out", Some("comp-1")),
+        recovery("failed")
+    ]));
+    let retry_assessed =
+        assess_recording(&package, retry.to_string().as_bytes()).expect("readable retry run");
+    let retry_entry = retry_assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("registration obligation");
+    assert_eq!(retry_entry.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        retry_entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Unexpected)
+    );
+    assert_eq!(retry_entry.violations, ["retry-bound-exceeded".to_owned()]);
+    assert_eq!(retry_entry.witness, [0, 1, 2, 3]);
+
+    let before_effect = paid_recording(json!([
+        compensation_attempt("comp-before", "successful", None),
+        paid_effect("effect-2", "operation-2"),
+        recovery("successful")
+    ]));
+    let before_assessed = assess_recording(&package, before_effect.to_string().as_bytes())
+        .expect("readable ordering violation");
+    let before_entry = before_assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("registration obligation");
+    assert_eq!(before_entry.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        before_entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Misordered)
+    );
+    assert_eq!(
+        before_entry.violations,
+        ["compensation-before-forward-effect".to_owned()]
+    );
+    assert_eq!(before_entry.witness, [1, 0, 2]);
+
+    let mut missing_recovery = paid_recording(json!([
+        paid_effect("effect-3", "operation-3"),
+        compensation_attempt("comp-3", "successful", None)
+    ]));
+    missing_recovery["closure"]["state"] = json!("closed");
+    missing_recovery["closure"]["premises"] = json!([
+        {"kind":"execution", "node":"Pay::Done"},
+        {"kind":"workflow", "node":"Pay::Main::Paid"}
+    ]);
+    let missing_assessed = assess_recording(&package, missing_recovery.to_string().as_bytes())
+        .expect("closed compensation attempt missing recovery");
+    let missing_entry = missing_assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("registration obligation");
+    assert_eq!(missing_entry.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        missing_entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
+    );
+    assert!(missing_entry.awaiting.is_empty());
+
+    let commit_source = crate::protocol_compensation::pay("true")
+        .replace("commit never;", "commit Main::Committed;")
+        .replace(
+            "event Fail by w as (failed: Boolean) { true };",
+            "commit Committed by w as (ok: M::Cell) { true }; event Fail by w as (failed: Boolean) { true };",
+        );
+    let commit_package = crate::fill::package(&commit_source);
+    let ordered_violations = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "observations":[
+            {"kind":"commit","node":"Pay::Main::Committed","role":"w","instance":"instance-1","keys":{}},
+            compensation_attempt("attempt-ordered", "successful", None),
+            paid_effect("effect-ordered", "operation-ordered")
+        ],
+        "local_order":{"w":[0,1,2]}, "correlations":[],
+        "closure":{"state":"open","premises":[]}
+    });
+    let assessed = assess_recording(&commit_package, ordered_violations.to_string().as_bytes())
+        .expect("three compensation ordering violations are assessed");
+    let entry = assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("one compensation obligation");
+    assert_eq!(
+        entry.violations,
+        [
+            "registration-after-commit".to_owned(),
+            "compensation-before-forward-effect".to_owned(),
+            "compensation-after-commit".to_owned(),
+        ]
+    );
+    assert_eq!(
+        entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Misordered)
+    );
+    let item = global_pay_item("v1-prot-021-ordering", &commit_source, ordered_violations);
+    let published = item["obligations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("public recording obligations: {item}"))
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "compensation")
+        .unwrap_or_else(|| panic!("public compensation row: {item}"));
+    assert_eq!(published["verdict"], "violated", "{item}");
+    assert_eq!(published["cause"], "misordered", "{item}");
+    assert_eq!(
+        published["violations"],
+        json!([
+            "registration-after-commit",
+            "compensation-before-forward-effect",
+            "compensation-after-commit"
+        ]),
+        "{item}"
+    );
+    assert_eq!(published["witness"], json!([2, 1, 0]), "{item}");
+
+    let awaiting_commit = paid_recording(json!([
+        paid_effect("effect-pending", "operation-pending"),
+        compensation_attempt("attempt-pending", "successful", None)
+    ]));
+    let item = global_pay_item(
+        "v1-prot-022-awaiting-commit",
+        &commit_source,
+        awaiting_commit,
+    );
+    let pending = item["obligations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("public recording obligations: {item}"))
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "compensation")
+        .unwrap_or_else(|| panic!("public compensation row: {item}"));
+    assert_eq!(pending["verdict"], "pending", "{item}");
+    assert_eq!(pending["awaiting"], json!(["commit"]), "{item}");
+}
+
+/// FR-895-AC-47: a registration key identifies one complete forward binding.
+#[trace("FR-895-AC-47")]
+#[test]
+fn conflicting_registration_binding_is_refused_before_assessment() {
+    let package = paid_protocol();
+    let mut second = paid_effect_at("effect-2", "operation-2", 1);
+    second["keys"]["registration"] = json!("registration-1");
+    let run = paid_recording(json!([
+        paid_effect_at("effect-1", "operation-1", 0),
+        second
+    ]));
+
+    let refusal = assess_recording(&package, run.to_string().as_bytes())
+        .expect_err("a registration cannot bind two forward effect occurrences");
+    assert_eq!(refusal.cause(), "invalid-value");
+    assert_eq!(refusal.position(), Some(1));
+    assert!(refusal.to_string().contains("registration key"));
+}
+
+/// FR-895-AC-47 / FR-895-AC-49: a closed attempted recovery requires a forward effect.
+#[trace("FR-895-AC-47", "FR-895-AC-49")]
+#[test]
+fn closed_compensation_without_forward_effect_is_misordered() {
+    let package = paid_protocol();
+    let mut run = paid_recording(json!([
+        compensation_attempt("comp-1", "successful", None),
+        recovery("successful")
+    ]));
+    run["closure"]["state"] = json!("closed");
+    run["closure"]["premises"] = json!([
+        {"kind":"execution", "node":"Pay::Done"}
+    ]);
+
+    let assessed =
+        assess_recording(&package, run.to_string().as_bytes()).expect("readable closed recording");
+    let entry = assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("compensation entry");
+    assert_eq!(entry.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Misordered)
+    );
+    assert_eq!(
+        entry.violations,
+        ["compensation-before-forward-effect".to_owned()]
     );
 }
 
@@ -1107,7 +1369,7 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "compensation"
                 && entry.verdict == RecordingVerdict::Satisfied
-                && entry.witness == [1, 0]
+                && entry.witness == [2, 1, 0]
         }),
         "{:#?}",
         assessed.obligations
@@ -1186,11 +1448,44 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
                 && entry.obligation.node.as_deref() == Some("Order")
-                && entry.verdict == RecordingVerdict::Satisfied
+                && entry.verdict == RecordingVerdict::Violated
+                && entry.cause
+                    == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
         }),
         "{:#?}",
         assessed.obligations
     );
+}
+
+/// FSpec FR-059-AC-14: cross-channel correlations are decided before
+/// occupancy-dependent channel rows.
+#[trace("FSpec-FR-059-AC-14")]
+#[test]
+fn a_receive_correlated_to_a_send_on_another_channel_is_wrongly_correlated() {
+    let package = told_protocol();
+    let run = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "observations":[
+            {"kind":"send", "node":"Flow::Main::Decide::yes::Ship::Told", "role":"Seller",
+             "instance":"w-1",
+             "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller",
+             "instance":"w-1",
+             "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}}
+        ],
+        "local_order":{"Seller":[0,1]}, "correlations":[{"send":0,"receive":1}],
+        "closure":{"state":"open","premises":[]}
+    });
+    let assessed = assess_recording(&package, run.to_string().as_bytes())
+        .expect("the cross-channel correlation is a conformance violation");
+    assert!(assessed.obligations.iter().any(|entry| {
+        entry.obligation.kind == "channel-premise"
+            && entry.obligation.node.as_deref() == Some("Order")
+            && entry.verdict == RecordingVerdict::Violated
+            && entry.cause
+                == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::WronglyCorrelated)
+            && entry.witness == [1, 0]
+    }), "{:#?}", assessed.obligations);
 }
 
 /// Trace: control obligations.
@@ -1201,7 +1496,8 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
     let effect = |identity: &str, ordinal: u64| {
         json!({
             "kind":"effect", "node":"Pay::Main::Loop::Body::Paid", "role":"w",
-            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity, "registration":"reg-1"},
+            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity,
+                "registration":format!("reg-{ordinal}")},
             "occurrence":{"path":[], "ordinal":ordinal}
         })
     };
@@ -1236,7 +1532,8 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
     let effect = |identity: &str, ordinal: u64| {
         json!({
             "kind":"effect", "node":"Pay::Main::Loop::Body::Paid", "role":"w",
-            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity, "registration":"reg-1"},
+            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity,
+                "registration":format!("reg-{ordinal}")},
             "occurrence":{"path":[], "ordinal":ordinal}
         })
     };
@@ -1537,9 +1834,9 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
 }
 
 /// Trace: channel premises.
-#[trace("FR-895-AC-1")]
+#[trace("FR-895-AC-1", "FSpec-FR-059-AC-14")]
 #[test]
-fn fifo_channel_premise_detects_reversed_delivery_order() {
+fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
     let source = crate::analyze_cli_support::order_protocol(true)
         .replace("ordering unordered", "ordering fifo by (m: Ack) { m.ok }");
     let package = crate::litmus::package_called("analysis-unit", &source);
@@ -1648,9 +1945,9 @@ fn an_inactive_requirement_is_satisfied_when_closed_and_pending_when_open() {
     assert!(!global.complete);
 }
 
-#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14", "FSpec-FR-059-AC-10")]
 #[test]
-fn native_compensation_publication_retains_earliest_registration_and_window_occurrences() {
+fn v1_protocol_020_native_compensation_publication_retains_each_registration_key() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 
     let mut attempt_a = compensation_attempt("attempt-a", "successful", None);
@@ -1697,8 +1994,8 @@ fn native_compensation_publication_retains_earliest_registration_and_window_occu
         .filter(|row| row["obligation"]["kind"] == "compensation")
         .collect();
     assert_eq!(registrations.len(), 2);
-    assert_eq!(registrations[0]["witness"], json!([0]));
-    assert_eq!(registrations[1]["witness"], json!([3]));
+    assert_eq!(registrations[0]["witness"], json!([2, 0]));
+    assert_eq!(registrations[1]["witness"], json!([1, 3]));
     let windows: Vec<_> = rows
         .iter()
         .filter(|row| row["obligation"]["kind"] == "window")
@@ -1724,17 +2021,17 @@ fn native_compensation_publication_retains_earliest_registration_and_window_occu
     );
 }
 
-#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14", "FSpec-FR-059-AC-9")]
 #[test]
-fn native_await_window_publication_retains_observation_and_absence_keys() {
+fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
     let body = crate::protocol_replay_mode::await_protocol();
     let mut recording =
         crate::protocol_replay_mode::await_recording(&["Start", "W1::Seen1", "W1::Seen1", "End"]);
     recording["closure"] = json!({"state":"open","premises":[]});
     recording["identity"] = json!({"authority":"test","identity":"recording"});
-    recording["observations"][1]["clocks"] = json!({"c":2});
-    recording["observations"][2]["clocks"] = json!({"c":0});
+    recording["observations"][1]["clocks"] = json!({"c":0});
+    recording["observations"][2]["clocks"] = json!({"c":2});
     let ws = Workspace::new("native-await-publication-order");
     ws.write("recording.json", recording.to_string().as_bytes());
     let mut documents = crate::fill::Documents::new();
@@ -1761,9 +2058,10 @@ fn native_await_window_publication_retains_observation_and_absence_keys() {
         .collect();
     assert_eq!(observed.len(), 2);
     assert_eq!(observed[0]["witness"], json!([1]));
-    assert_eq!(observed[0]["verdict"], "violated");
+    assert_eq!(observed[0]["verdict"], "satisfied");
     assert_eq!(observed[1]["witness"], json!([2]));
-    assert_eq!(observed[1]["verdict"], "satisfied");
+    assert_eq!(observed[1]["verdict"], "violated");
+    assert_eq!(observed[1]["cause"], "unexpected");
     let absent = rows
         .iter()
         .find(|row| {

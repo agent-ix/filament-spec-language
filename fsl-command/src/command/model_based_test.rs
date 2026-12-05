@@ -917,7 +917,7 @@ mod tests {
     use fsl_eval::temporal::UndefinedCause;
     use fsl_foundation::source::SourceIdentity;
     use fsl_replay::spine::{DependencyInput, SpineLimits, SuppliedLibrary};
-    use fsl_semantics::model::intake::PackageInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -926,7 +926,7 @@ mod tests {
     /// The checked unit, its package named `app`, of `unit` over `packages`.
     fn checked(
         unit: &str,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         dependencies: &DependencyInput,
     ) -> fsl_replay::spine::CheckedUnit {
         let cancel = Cancel::new();
@@ -1030,7 +1030,7 @@ mod tests {
                 "{HEADER}{profile}import \"lib\" as l;\n\
                  predicate Uses using v (q: Int[0, 3]): Boolean {{ l::Nonneg(q) }}\n"
             ),
-            &fsl_semantics::model::intake::package_input([]).expect("no models"),
+            &fsl_model_intake::package_input([]).expect("no models"),
             &dependencies,
         );
         let package = unit.package();
@@ -1071,8 +1071,7 @@ mod tests {
     ) -> serde_json::Value {
         let model: &[u8] =
             include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-        let packages =
-            fsl_semantics::model::intake::package_input([model]).expect("the spine model");
+        let packages = fsl_model_intake::package_input([model]).expect("the spine model");
         let unit = checked(
             &format!(
                 "{HEADER}profile v = \"filament.model.complete/v1\";\n\
@@ -1130,7 +1129,7 @@ mod tests {
                 "{HEADER}profile v = \"filament.value.complete/v1\";\n\
                  predicate Nonneg using v (q: Int[0, 3]): Boolean {{ q >= 0 }}\n"
             ),
-            &fsl_semantics::model::intake::package_input([]).expect("no models"),
+            &fsl_model_intake::package_input([]).expect("no models"),
             &DependencyInput::new([]).expect("dependency input"),
         );
         let package = unit.package();

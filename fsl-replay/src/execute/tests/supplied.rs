@@ -36,7 +36,10 @@ struct Unit {
 
 fn unit() -> Unit {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{SOURCE}");
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     Unit { source, compiled }
 }
 
@@ -807,7 +810,10 @@ fn tree_unit() -> Unit {
          union Tree {{ Leaf(Integer), Branch(Integer, Option<Tree>) }}\n\
          function weigh using v(t: Tree): Boolean pure {{ false }}\n"
     );
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     Unit { source, compiled }
 }
 

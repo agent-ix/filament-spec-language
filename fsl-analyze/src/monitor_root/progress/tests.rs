@@ -4,14 +4,14 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 use super::*;
 
 fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence) {
-    let packages = package_input([include_bytes!(concat!(
+    let packages = fsl_model_intake::package_input([include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../examples/config-version/model.semantic-ir.json"
     ))

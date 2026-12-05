@@ -848,6 +848,7 @@ fn conflicting_identity_precedes_source_provision_and_compilation() {
                 expected_source: &expected,
                 package_name: "never-compiled",
                 provision: &provision,
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
                 item: &item,
                 initial: vec![fsl_semantics::model::observation::DocumentRef {
                     authority: "test".to_owned(),

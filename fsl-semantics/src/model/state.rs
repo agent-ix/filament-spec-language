@@ -28,7 +28,7 @@ use filament_semantic_value::relationship_extent::RelationshipExtent;
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackageRecord, FieldMemberRecord, ValueTypeRef};
 use crate::model::index::ModelIndex;
-use crate::model::intake::{NormalizedModel, PackageInput};
+use crate::model::intake::{ModelPackageInput, NormalizedModel};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
     admit_initial_state, model_views, observation_facts, observe_state, state_fields,
@@ -1362,7 +1362,7 @@ impl StateModel {
     #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models<'a>(
         selections: impl Into<ModelSelections<'a>>,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Result<Arc<Vec<NormalizedModel>>, AdmissionFailure> {
         let models =
@@ -1486,7 +1486,7 @@ impl StateModel {
     pub fn new_retaining<'a>(
         selections: impl Into<ModelSelections<'a>>,
         types: &TypeEnvironment,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Result<Self, AdmissionFailure> {
         let selections = selections.into();
@@ -1612,7 +1612,7 @@ impl StateModel {
     pub fn new<'a>(
         model_selections: impl Into<ModelSelections<'a>>,
         types: &TypeEnvironment,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Result<Self, AdmissionFailure> {
         Ok(Self {
@@ -2214,7 +2214,6 @@ impl StateModel {
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
-    use crate::model::intake::package_input;
     use crate::model::observation::admit_current_snapshot_with_provenance;
     use filament_checked::model::domain_package::DomainPackageRef;
     use ix_trace_rs::trace;
@@ -2229,7 +2228,8 @@ mod retained_owner_tests {
     fn owner(identity: &str, limits: ModelNormalizationLimits) -> NormalizedModel {
         let document = include_str!("../../../examples/config-version/model.semantic-ir.json")
             .replace("example/config-version", identity);
-        let packages = package_input([document.as_bytes()]).expect("real model document admits");
+        let packages =
+            crate::test_package_input([document.as_bytes()]).expect("real model document admits");
         let (model_selection, document) = crate::model::intake::admit(
             identity,
             &packages,
@@ -2274,7 +2274,7 @@ mod retained_owner_tests {
     #[test]
     fn runtime_preparation_without_snapshot_retains_original_payload_indexes_and_meter() {
         let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-        let packages = package_input([document.as_slice()]).unwrap();
+        let packages = crate::test_package_input([document.as_slice()]).unwrap();
         let (reference, document) = crate::model::intake::admit(
             "example/config-version",
             &packages,

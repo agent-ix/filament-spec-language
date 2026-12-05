@@ -1471,6 +1471,7 @@ impl ReplayResult {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
             Self::Hybrid(_) => ScalarLimits {
                 integer_bits: 0,
@@ -1483,6 +1484,7 @@ impl ReplayResult {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
         }
     }
@@ -1571,6 +1573,7 @@ mod tests {
             value_occurrences: 16,
             work_units: 100,
             result_units: 10,
+            projection_bytes: 10,
         }
     }
 

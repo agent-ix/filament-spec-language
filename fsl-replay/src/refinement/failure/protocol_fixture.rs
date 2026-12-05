@@ -12,7 +12,7 @@ use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use serde_json::json;
 
@@ -35,6 +35,7 @@ const METER: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
@@ -53,7 +54,7 @@ protocol Flow using p over (view: M::Node) on origin {
 
 struct Fixture {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: DocumentRef,
 }
@@ -69,7 +70,8 @@ fn fixture() -> Fixture {
 #[cfg(test)]
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
-    let packages = package_input([domain.as_slice()]).expect("domain package admitted");
+    let packages =
+        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),

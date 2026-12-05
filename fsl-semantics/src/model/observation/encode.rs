@@ -14,7 +14,7 @@ use super::{
     ModelSelections, NativeKind, RawNativeKind, RawNode, SnapshotValue,
 };
 
-use crate::model::intake::PackageInput;
+use crate::model::intake::ModelPackageInput;
 
 /// Writes kernel values as snapshot value forms, naming each variant value by
 /// the IR node identity of its variant type and its exact case name.
@@ -36,7 +36,7 @@ impl ValueEncoder {
     pub fn over<'a>(
         model_selections: impl Into<ModelSelections<'a>>,
         types: &TypeEnvironment,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Result<Self, AdmissionFailure> {
         let views = model_views(model_selections, packages, limits)?;

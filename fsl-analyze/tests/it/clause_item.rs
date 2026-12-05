@@ -368,12 +368,12 @@ fn a_key_with_another_claim_occurrence_is_an_unknown_clause() {
 /// from two source units; no single-unit restriction discards the extra unit.
 #[test]
 fn a_package_of_two_source_units_replays_from_its_complete_provision() {
+    use fsl_model_intake::package_input;
     use fsl_replay::spine::{
         admit_parsed_unit_list, check_units, parse, select_units, DependencyInput, ParseRequest,
         SpineLimits,
     };
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::package_input;
 
     let world = world();
     let text = String::from_utf8(world.unit.clone()).expect("a text unit");
@@ -403,7 +403,8 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     let dependencies = DependencyInput::default();
     let units =
         admit_parsed_unit_list(units, &dependencies).expect("both headers and source labels admit");
-    let packages = package_input([world.domain.document.as_slice()]).expect("admits");
+    let packages =
+        fsl_model_intake::package_input([world.domain.document.as_slice()]).expect("admits");
     let selected = select_units(
         &units,
         &packages,

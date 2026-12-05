@@ -16,12 +16,13 @@ const LIMITS: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     value_occurrences: 1_000_000,
     work_units: 1_000_000,
     result_units: 1_000_000,
+    projection_bytes: 1_000_000,
 };
 
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_refuses_each_division_as_one_function_declaration() {
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no selected model is needed");
     for body in [
         "a div 3",
@@ -88,7 +89,7 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_locates_live_and_dead_division_in_each_state_clause() {
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the object is declared in the unit");
     for (kind, target) in [
         ("invariant", "Cell at current"),
@@ -143,7 +144,7 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
     use filament_checked::NodeKind;
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no selected model is needed");
     for law in ["truncating", "floor", "euclidean"] {
         for (body, operator, expected) in [
@@ -232,7 +233,7 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
     "FSpec-FR-044-AC-9"
 )]
 fn clause_slash_refusals_locate_the_operator_under_each_profile() {
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the object is declared in the unit");
     for (kind, target) in [
         ("invariant", "Cell at current"),

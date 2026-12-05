@@ -118,6 +118,42 @@ activation can occur. An open recording has no such evidence, since a later
 observation could still activate the clause, so the obligation stays
 `pending` there.
 
+**Compensation registration.** Each admitted compensation registration is one
+`compensation` obligation, identified internally by its exact registration
+key and admitted compensation definition. Its public `node` is the forward
+effect node and its `instance` is the protocol instance. Replaying the same
+complete registration identity creates no second entry; a second admitted
+definition for one effect creates a separate entry. Reusing a registration
+key with different binding facts is an FR-737 identity contradiction and
+refuses the recording before any verdict. The registration key and the
+registry's `created` flag are not published.
+
+The entry's `witness` contains the registering effect observation, followed
+by that registration's compensation-attempt and recovery observations in
+observation order, followed by its selected commit observation when one was
+observed. It carries this evidence for every verdict. Replaying the same
+complete registration identity adds neither an entry nor a witness index.
+
+For an entry with no violation shown, absence of its registration,
+forward-effect, compensation-effect or selected-commit input is `pending`
+while the closure record is not `closed`; `awaiting` names the missing inputs
+in that order. A closed entry has no `awaiting`: absence means the observation
+did not occur, so the ordinary closed rule decides the entry. In particular,
+a closed recording with a forward effect and no activating failure, commit or
+compensation is an untriggered registration and is `satisfied`; the same
+history while open is `pending`. Missing recovery state remains its separate
+FR-057-AC-4 case and does not add an `awaiting` value.
+
+A compensation entry publishes ordering and retry violations, when present,
+in this order and without repeats: `registration-after-commit`,
+`compensation-before-forward-effect`, `compensation-after-commit`,
+`retry-bound-exceeded`. The first three make its cause `misordered`; when only
+`retry-bound-exceeded` is present its cause is `unexpected`. An over-bound
+attempt is not a duplicate effect. A commit other than the compensation's
+selected commit, or `commit never`, adds no after-commit violation. A
+compensation limit reached during assessment settles the item `incomplete`
+with `limit-reached`; the refused observation adds or changes no entry.
+
 **Result.** The item settles with the FR-360 labels:
 
 - `proved`, basis `closed-scope`, when every obligation is `satisfied`;
@@ -311,6 +347,10 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-44 | Over a `repeat` whose body holds `Ping` of `Seller`, `Pong` the receive of it by `Buyer`, and the AC-37 `parallel`, the recording `Ping`, `Pong`, `L`, `R`, `Placed`, `Got`, `yes` twice gives every `L` and `R` `satisfied` in batch and in every incremental prefix; with a step `S` of `Seller` in the body that is unordered with `Buyer`'s steps, `R` is `violated` under `outstanding cancel` and under `outstanding continue` alike. In a repeat body whose `Ping` of `Seller` precedes an `outstanding cancel` parallel with `Pong` and `L` in its left branch and `R` in its right branch, the recording `Ping1`, `Pong1`, `L1`, `Placed1`, `Got1`, `yes1`, `R2` with no `Ping2` gives `R2` `violated`; this depends on using the prior `Ping` as a cross-role iteration counter. | Test (TC-2531) |
 | FR-895-AC-45 | For a `repeat` with `max` 2 whose body holds `P` then an inner `repeat` with `max` 1 of `L`, the closed recording `P`, `L`, `P`, `L` counts the inner repeat separately in each enclosing iteration: every outer and inner repeat-control obligation is `satisfied` in batch; in every incremental prefix none is `violated`, no verdict advances from `satisfied` to `violated`, and the final prefix equals batch. A prefix before descendant evidence may leave its repeat-control obligation `pending`. With no `P` to determine the enclosing iterations, the recording `L`, `L` leaves the inner repeat-control obligation not `violated` in batch and in every incremental prefix; the final prefix equals batch. With `P`, `L`, `L` in one enclosing iteration, the inner repeat-control obligation is `violated`, cause `duplicated`, in batch and from the second `L` onward; earlier prefixes may leave it `pending`, and the final prefix equals batch. | Test (TC-2531) |
 | FR-895-AC-46 | When a recording is assessed against a package whose selected protocol contains a `repeat`, the package route returns the typed `unsupported` result with diagnostic `unsupported_construct`/`not-yet-implemented` and provides no per-obligation verdicts; it does not return a partial assessment. | Test (TC-2531) |
+| FR-895-AC-47 | A recording with one compensation registration publishes one `compensation` entry whose `witness` orders its effect, attempts and recoveries by observation index, then its selected commit when observed; replaying the same complete registration identity adds no entry or witness index, while a second admitted definition adds a second entry and contradictory key reuse refuses before verdicts. | Test |
+| FR-895-AC-48 | An untriggered forward effect is `pending` with `awaiting` while closure is open and `satisfied` without `awaiting` when closed. Missing registration, forward-effect, compensation-effect or selected-commit inputs on an open entry produce the corresponding ordered `awaiting` values; a closed entry has none. Missing recovery state remains pending or violated by FR-057-AC-4 and carries no `awaiting`. | Test |
+| FR-895-AC-49 | The three compensation ordering violations are reported in fixed order without repeats; any of them makes cause `misordered`. A commit other than the selected commit, or `commit never`, produces no after-commit violation. | Test |
+| FR-895-AC-50 | An attempt beyond the authored retry maximum publishes `retry-bound-exceeded` with cause `unexpected`, not `duplicated`; replaying an in-bound attempt key adds no violation, and an exact-bound registration is not violated. Batch and settled incremental assessment agree. | Test |
 
 ## Dependencies
 

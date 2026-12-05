@@ -51,10 +51,10 @@ normal = [
     "fsl-hybrid-reference",
     "fsl-inspect",
     "fsl-jit",
+    "fsl-model-intake",
     "fsl-package",
     "fsl-replay",
     "fsl-semantics",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = [
@@ -84,6 +84,7 @@ normal = [
     "filament-walk",
     "fsl-analyze",
     "fsl-command",
+    "fsl-model-intake",
     "fsl-conformance",
     "fsl-cst",
     "fsl-eval",
@@ -94,7 +95,6 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-string-edge",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = []
@@ -121,6 +121,7 @@ name = "fsl-probability-check"
 layer = "repository-tool"
 core = false
 normal = [
+    "fsl-model-intake",
     "filament-checked",
     "filament-exact",
     "filament-semantic-value",
@@ -158,16 +159,6 @@ dev = [
 build = []
 
 [[packages]]
-name = "fsl-walk-grow"
-layer = "WG"
-core = false
-normal = []
-dev = []
-build = []
-exact_normal = ["stacker"]
-no_build = true
-
-[[packages]]
 name = "fsl-foundation"
 layer = "F"
 core = true
@@ -192,6 +183,7 @@ core = false
 # fsl-package, fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
 normal = [
     "filament-canonical",
+    "fsl-model-intake",
     "filament-checked",
     "filament-contract-model",
     "filament-eval",
@@ -222,6 +214,7 @@ layer = "acceptance-support"
 core = false
 normal = [
     "filament-checked",
+    "fsl-model-intake",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
@@ -233,7 +226,6 @@ normal = [
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = [
@@ -272,7 +264,7 @@ normal = [
     "filament-canonical",
     "quire-rs",
 ]
-dev = ["fsl-bench"]
+dev = ["fsl-bench", "fsl-model-intake"]
 build = []
 
 # QSL-4182 / ADR-039: planned rows for the `fsl-replay` split, activated with the
@@ -334,8 +326,6 @@ name = "fsl-semantics"
 layer = "3"
 core = true
 normal = [
-    "agent-ix-extraction-frontend",
-    "agent-ix-semantic-ir",
     "filament-checked",
     # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
@@ -347,6 +337,22 @@ normal = [
     "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-proptest-policy"]
+build = []
+
+[[packages]]
+name = "fsl-model-intake"
+layer = "3-adapter"
+core = false
+normal = [
+    "agent-ix-extraction-frontend",
+    "agent-ix-semantic-ir",
+    "filament-canonical",
+    "filament-exact",
+    "fsl-forms",
+    "fsl-foundation",
+    "fsl-semantics",
+]
+dev = ["filament-semantic-value", "fsl-cst"]
 build = []
 
 [[packages]]
@@ -362,7 +368,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms"]
+dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake"]
 build = []
 exact_normal = [
     "filament-checked",
@@ -411,7 +417,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-proptest-policy"]
+dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake", "fsl-proptest-policy"]
 build = []
 exact_normal = [
     "filament-checked",
@@ -440,6 +446,7 @@ core = false
 # result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
     "filament-checked",
+    "fsl-model-intake",
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
@@ -454,7 +461,6 @@ normal = [
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = [
@@ -500,7 +506,6 @@ normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = ["fsl-conformance", "fsl-cst", "fsl-forms", "fsl-jit"]
@@ -526,7 +531,6 @@ normal = [
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = ["fsl-forms"]
@@ -538,6 +542,7 @@ layer = "acceptance-support"
 core = false
 normal = [
     "filament-checked",
+    "fsl-model-intake",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
@@ -552,7 +557,6 @@ normal = [
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
-    "fsl-walk-grow",
     "filament-canonical",
 ]
 dev = []
@@ -631,7 +635,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["fsl-eval"]
+dev = ["fsl-eval", "fsl-model-intake"]
 build = []
 
 [[packages]]

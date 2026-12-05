@@ -97,7 +97,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        [],
+        &Default::default(),
         dependencies,
         limits(),
         ReplayLimits::default(),
@@ -389,7 +389,7 @@ fn a_dependencys_unit_is_foreign() {
             path: &mass.path,
             bytes: &mass.bytes,
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         limits(),
         ReplayLimits::default(),
@@ -596,5 +596,6 @@ fn meter() -> Meter {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     })
 }

@@ -5,9 +5,11 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{
     BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Value,
 };
+use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{
     CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
 };
+use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::refusal::ModelRefusalCause;
@@ -218,7 +220,7 @@ fn run_fixture(bytes: &str, call: &Call) -> Result<CallOutcome, Box<RunRefusal>>
         "fixture".to_owned(),
         "spine-run.native",
         bytes.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         call,
@@ -255,7 +257,7 @@ fn run_division_fixture(
         "fixture".to_owned(),
         "spine-run.native",
         bytes.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         call,
@@ -391,7 +393,7 @@ fn catalog_free_integer_division_preserves_header_agreement_and_conflict() {
 
 pub(crate) struct LookupDriverFixture {
     pub(crate) source: String,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     /// The model document `packages` was read from.
     pub(crate) document: Vec<u8>,
 }
@@ -432,7 +434,7 @@ pub(in crate::spine) fn lookup_driver_fixture(functions: &str) -> LookupDriverFi
          profile v = \"filament.model.complete/v1\";\n\
          model M = \"acme/orders\";\n{functions}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     LookupDriverFixture {
         source,
         packages,
@@ -637,7 +639,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
          model Config = {PACKAGE:?};\n\
          function accepted using v(p: Population<Config::ConfigVersion>[2]): Boolean pure {{ true }}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+    let packages = fsl_model_intake::package_input([MODEL.as_bytes()])
         .expect("the config-version model admits");
     let population = format!("ix://{PACKAGE}/config_history");
     let snapshot = |members: &[(&str, i64)]| {
@@ -936,8 +938,7 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
         "fixture".to_owned(),
         "spine-model.native",
         crate::spine::spine_model::unit().as_bytes(),
-        &fsl_semantics::model::intake::package_input([crate::spine::spine_model::DOCUMENT])
-            .unwrap(),
+        &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -988,8 +989,7 @@ fn typed_model_values_bind_without_integer_coercion() {
 fn tc_792_driver_returns_the_admitted_reference_identity() {
     let unit = crate::spine::spine_model::unit();
     let bytes = unit.as_bytes();
-    let packages =
-        fsl_semantics::model::intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap();
     let cancel = Cancel::new();
     let identity = source();
     let parsed = crate::spine::parse(
@@ -1594,7 +1594,7 @@ fn tc_452_seven_completes_and_agrees_with_compile() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call("seven", Vec::new()),
@@ -1624,7 +1624,7 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call("seven", Vec::new()),
@@ -1790,7 +1790,7 @@ fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunR
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
         call,
@@ -1934,6 +1934,99 @@ fn evaluation(outcome: FamilyOutcome<Value>) -> filament_eval::Evaluation {
     }
 }
 
+#[derive(Debug)]
+struct ProjectedIncomplete;
+
+impl IncompleteCoded for ProjectedIncomplete {
+    fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        filament_semantic_value::catalog::CatalogCode::new(
+            "incomplete_population",
+            "missing-required-artifact",
+        )
+    }
+
+    fn project_incomplete_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("member", "sender")?;
+        Ok(Some(()))
+    }
+}
+
+/// FSpec FR-461: replay outcome conversion preserves funded semantic fields.
+#[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+#[test]
+fn convert_outcome_preserves_funded_incomplete_fields() {
+    let compiled = compose(
+        source(),
+        "tc-452-f.native",
+        FIXTURE_F.as_bytes(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .unwrap();
+    let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
+    let outcome = convert_outcome(
+        evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(ProjectedIncomplete),
+        ))),
+        compiled.package.graph(),
+        &[],
+        &mut meter,
+    )
+    .expect("funded projection maps to a semantic family incomplete");
+    let CallOutcome::FamilyIncomplete(snapshot) = outcome else {
+        panic!("expected semantic family incomplete, got {outcome:?}");
+    };
+    assert_eq!(
+        snapshot.fields,
+        Some(BTreeMap::from([("member".to_owned(), "sender".to_owned())]))
+    );
+    assert!(meter.consumed(filament_exact::LimitKind::ProjectionBytes) > 0);
+}
+
+/// FSpec FR-461: a denied projection is returned as the original typed meter incomplete.
+#[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+#[test]
+fn convert_outcome_returns_typed_projection_exhaustion() {
+    let compiled = compose(
+        source(),
+        "tc-452-f.native",
+        FIXTURE_F.as_bytes(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .unwrap();
+    let mut limits = crate::test_support::scalar_limits();
+    limits.projection_bytes = 0;
+    let mut meter = filament_exact::Meter::new(limits);
+    let outcome = convert_outcome(
+        evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(ProjectedIncomplete),
+        ))),
+        compiled.package.graph(),
+        &[],
+        &mut meter,
+    )
+    .expect("projection exhaustion stays an incomplete result");
+    let CallOutcome::Incomplete(incomplete) = outcome else {
+        panic!("expected typed incomplete, got {outcome:?}");
+    };
+    assert_eq!(
+        incomplete.record.limit_kind,
+        filament_exact::LimitKind::ProjectionBytes
+    );
+    assert_eq!(incomplete.record.limit, 0);
+    assert!(incomplete.record.next_charge > filament_exact::Integer::zero());
+    assert_eq!(
+        meter.consumed(filament_exact::LimitKind::ProjectionBytes),
+        0
+    );
+}
+
 /// FR-100-AC-9 (TC-452 step 4): the outcome mapping converts every S6a
 /// outcome category the mapping table names, over the literal fixture unit
 /// `F`.
@@ -1944,7 +2037,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         source(),
         "tc-452-f.native",
         FIXTURE_F.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -1958,8 +2051,14 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )
     .unwrap()];
 
-    let convert =
-        |outcome: FamilyOutcome<Value>| convert_outcome(evaluation(outcome), graph, &sources);
+    let convert = |outcome: FamilyOutcome<Value>| {
+        convert_outcome(
+            evaluation(outcome),
+            graph,
+            &sources,
+            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
+        )
+    };
 
     // Completed: each value kind.
     for (value, expected) in [
@@ -2593,7 +2692,13 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             Some(&sum_node),
             "{elements:?}: located at the sum node"
         );
-        let outcome = convert_outcome(evaluation, package.graph(), &[]).unwrap();
+        let outcome = convert_outcome(
+            evaluation,
+            package.graph(),
+            &[],
+            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
+        )
+        .unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
         match outcome {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, "sum-out-of-domain"),
@@ -2601,7 +2706,13 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(evaluate(q(vec![4])), package.graph(), &[]).unwrap();
+    let completed = convert_outcome(
+        evaluate(q(vec![4])),
+        package.graph(),
+        &[],
+        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
+    )
+    .unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
         CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),
@@ -2887,7 +2998,7 @@ fn run_cancellation_keeps_its_original_cause() {
             "fixture".to_owned(),
             "spine-run.native",
             SUPPLIED_UNIT.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call("lesser", vec![arg("x", 1), arg("y", 2)]),
@@ -3184,7 +3295,7 @@ pub(crate) fn bounded_record_fixture(functions: &str) -> LookupDriverFixture {
          dimension Time;\nunit s : Time = rational(1, 1);\n\
          unit ms : Time = rational(1, 1000) * s;\n{functions}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     LookupDriverFixture {
         source,
         packages,

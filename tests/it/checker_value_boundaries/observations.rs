@@ -4,7 +4,7 @@ use super::HEADER;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{CheckedUnit, DependencyInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, ObservationLimits, PathStep,
 };
@@ -66,9 +66,10 @@ fn model() -> Value {
     document
 }
 
-fn checked(body: &str) -> (CheckedUnit, PackageInput) {
+fn checked(body: &str) -> (CheckedUnit, ModelPackageInput) {
     let bytes = serde_json::to_vec(&model()).unwrap();
-    let packages = package_input([bytes.as_slice()]).expect("original model carrier admits");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("original model carrier admits");
     let source = format!("{HEADER}model M = {:?};\n{body}", fields::PACKAGE);
     let checked = crate::support::front_end::checked(
         SourceIdentity::new("boundary-tests", "original:parcel-model"),
@@ -201,7 +202,7 @@ fn nested_record_shape_defects_do_not_admit_partial_field_values() {
 fn presence_comes_from_optional_field_and_not_sequence_cardinality() {
     checked("invariant Approved using v on M::Parcel at current { present(self.approved) implies (value(self.approved) = false) }");
     let bytes = serde_json::to_vec(&model()).unwrap();
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     for expression in ["present(self.flags)", "value(self.approved) = false"] {
         let source = format!("{HEADER}model M = {:?}; invariant Bad using v on M::Parcel at current {{ {expression} }}",fields::PACKAGE);
         let error = crate::support::front_end::checked(
@@ -226,7 +227,7 @@ fn presence_comes_from_optional_field_and_not_sequence_cardinality() {
 fn scalar_expressions_cannot_replace_a_boolean_clause() {
     checked("invariant BooleanRoot using v on M::Parcel at current { self.count = self.count }");
     let bytes = serde_json::to_vec(&model()).unwrap();
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     for expression in ["self.count", "self.envelope"] {
         let source = format!("{HEADER}model M = {:?}; invariant Bad using v on M::Parcel at current {{ {expression} }}",fields::PACKAGE);
         let error = crate::support::front_end::checked(

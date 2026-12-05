@@ -314,7 +314,7 @@ pub struct CompileOutcome {
 /// model unit. Keeping the artifact lets callers share its owned bytes.
 enum CompileArtifact {
     Package(fsl_package::EmittedPackage),
-    ModelUnit(fsl_semantics::model::intake::CompiledModelUnit),
+    ModelUnit(fsl_model_intake::CompiledModelUnit),
 }
 
 impl CompileArtifact {
@@ -458,7 +458,7 @@ fn check_outcome_inner(
             "source",
             check_source_read_ceiling(inputs.limits.source.source_bytes),
         )?;
-        if fsl_semantics::model::intake::is_model_unit_source(source.source().text().as_bytes()) {
+        if fsl_model_intake::is_model_unit_source(source.source().text().as_bytes()) {
             compile_formal_model_unit(intake.parser_context(), &source)?;
             return Ok(fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Check,
@@ -681,7 +681,7 @@ struct FunctionRunData {
     source: FormalSource,
     models: Vec<FormalSource>,
     libraries: Vec<FormalSource>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     dependencies: fsl_replay::spine::DependencyInput,
     extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_replay::spine::SpineLimits,
@@ -702,7 +702,7 @@ pub struct FunctionRunInput {
     /// Package name selected from the authored identity.
     pub package_name: String,
     /// Admitted domain packages.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// Explicit library dependencies.
     pub dependencies: fsl_replay::spine::DependencyInput,
     /// Caller-supplied `div` and `rem` law for the source program, when one was
@@ -3088,10 +3088,8 @@ fn check_fences_argv(
     let artifacts: Vec<_> = loaded
         .iter()
         .map(|artifact| fsl_replay::spine::FenceArtifact {
-            input: fsl_semantics::model::intake::ArtifactInput {
-                path: &artifact.path,
-                bytes: &artifact.bytes,
-            },
+            path: &artifact.path,
+            bytes: &artifact.bytes,
             identity: fsl_foundation::SourceIdentity::new(
                 "file",
                 format!("{}#{}", root.display(), artifact.path),
@@ -3109,10 +3107,77 @@ fn check_fences_argv(
             }
         })
         .collect();
+    let intake_artifacts: Vec<_> = loaded
+        .iter()
+        .map(|artifact| fsl_model_intake::ArtifactInput {
+            path: &artifact.path,
+            bytes: &artifact.bytes,
+        })
+        .collect();
+    let admitted = fsl_model_intake::package_input_from_inventory(
+        &root,
+        &intake_artifacts,
+        &module_roots,
+        fsl_replay::spine::CheckLimits::default()
+            .spine
+            .model
+            .intake
+            .input_bytes,
+        &filament_exact::Cancel::new(),
+    );
+    let admitted = match admitted {
+        Ok(admitted) => admitted,
+        Err(failure) => {
+            let stopped = match failure {
+                fsl_model_intake::InventoryPackageFailure::InputLimit(limit) => {
+                    fsl_foundation::diagnostic::StageFailure::Limit(limit)
+                }
+                fsl_model_intake::InventoryPackageFailure::Cancelled(cause) => {
+                    fsl_foundation::diagnostic::StageFailure::Cancelled(cause)
+                }
+                failure @ fsl_model_intake::InventoryPackageFailure::FcdLimit { .. } => {
+                    fsl_foundation::diagnostic::StageFailure::Refused(
+                        fsl_replay::spine::FilamentFenceCheckCause::Intake {
+                            code: fsl_foundation::Code::ResourceExhausted,
+                            detail: failure.to_string(),
+                        },
+                    )
+                }
+                failure => fsl_foundation::diagnostic::StageFailure::Refused(
+                    fsl_replay::spine::FilamentFenceCheckCause::Intake {
+                        code: fsl_foundation::Code::InvalidModelBinding,
+                        detail: failure.to_string(),
+                    },
+                ),
+            };
+            let outcome = fsl_replay::OutcomeDocument::from_filament_fence_failure(&stopped);
+            let exit_code = outcome.category().exit_code();
+            let document = serde_json::to_value(&outcome).map_err(RunCause::Output)?;
+            return Ok(RunResult {
+                exit_code,
+                value: NativeResult::check_document(document),
+                outcome: None,
+                requirements: None,
+                sources: crate::Sources::default(),
+            });
+        }
+    };
+    let metadata = admitted
+        .artifacts
+        .iter()
+        .map(|(path, artifact)| {
+            (
+                path.clone(),
+                fsl_replay::spine::FenceArtifactMetadata {
+                    id: artifact.id.clone(),
+                },
+            )
+        })
+        .collect();
     let request = fsl_replay::spine::FenceCheckRequest {
-        root: &root,
         inventory: &artifacts,
-        module_roots: &module_roots,
+        package: &admitted.input,
+        artifacts: &metadata,
         alias,
     };
     let outcome = match fsl_replay::spine::check_fences(
@@ -3252,7 +3317,7 @@ fn check_markdown_document(
     } else {
         Some(extension_catalog(&wire_extensions, &mut intake)?)
     };
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = fsl_replay::spine::DependencyInput::new(Vec::new()).map_err(|refusal| {
         RunCause::ClauseRequest {
             member: "libraries".to_owned(),
@@ -3907,9 +3972,7 @@ fn compile_outcome_inner(
             sources.push(source);
         }
         if sources.len() == 1
-            && fsl_semantics::model::intake::is_model_unit_source(
-                sources[0].source().text().as_bytes(),
-            )
+            && fsl_model_intake::is_model_unit_source(sources[0].source().text().as_bytes())
         {
             overrides::admit(overrides::RunRoute::ModelUnitCompile, overrides)?;
             for (member, present) in [
@@ -4272,14 +4335,14 @@ fn model_unit_outcome_diagnostic(
 fn compile_formal_model_unit(
     context: &fsl_cst::ParserContext,
     source: &FormalSource,
-) -> std::result::Result<fsl_semantics::model::intake::CompiledModelUnit, RunCause> {
+) -> std::result::Result<fsl_model_intake::CompiledModelUnit, RunCause> {
     let parsed = fsl_forms::cst::parse_source(
         context,
         source.source().clone(),
         fsl_forms::cst::Limits::default(),
     )
     .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
-    fsl_semantics::model::intake::compile_model_unit_with_causes(
+    fsl_model_intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
@@ -4307,12 +4370,10 @@ fn malformed_model_unit_format(source: &Source) -> RunCause {
 fn package_input_from_formal_sources(
     selections: &[(String, PathBuf)],
     sources: &[FormalSource],
-) -> Result<fsl_semantics::model::intake::PackageInput> {
-    let mut packages = fsl_semantics::model::intake::PackageInput::new();
+) -> Result<fsl_semantics::model::intake::ModelPackageInput> {
+    let mut packages = fsl_semantics::model::intake::ModelPackageInput::new();
     for ((selected_identity, selected_path), source) in selections.iter().zip(sources) {
-        let bytes = if fsl_semantics::model::intake::is_model_unit_source(
-            source.source().text().as_bytes(),
-        ) {
+        let bytes = if fsl_model_intake::is_model_unit_source(source.source().text().as_bytes()) {
             let relative_path = selected_path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -4330,7 +4391,7 @@ fn package_input_from_formal_sources(
                 member: "models".to_owned(),
                 reason: "model-unit source could not be re-read with a relative path".to_owned(),
             })?;
-            fsl_semantics::model::intake::package_input_from_sources([(
+            fsl_model_intake::package_input_from_sources([(
                 selected_identity.as_str(),
                 &model_source,
             )])
@@ -4339,11 +4400,12 @@ fn package_input_from_formal_sources(
                 reason: refusal.detail,
             })?
         } else {
-            fsl_semantics::model::intake::package_input([source.source().text().as_bytes()])
-                .map_err(|refusal| RunCause::ClauseRequest {
+            fsl_model_intake::package_input([source.source().text().as_bytes()]).map_err(
+                |refusal| RunCause::ClauseRequest {
                     member: "models".to_owned(),
                     reason: refusal.detail,
-                })?
+                },
+            )?
         };
         packages
             .append(bytes)
@@ -4360,7 +4422,7 @@ fn package_input_from_selected_models(
     context: &fsl_cst::ParserContext,
     models: &[wire::Model],
     sources: &[FormalSource],
-) -> Result<fsl_semantics::model::intake::PackageInput> {
+) -> Result<fsl_semantics::model::intake::ModelPackageInput> {
     let documents = models
         .iter()
         .zip(sources)
@@ -4368,7 +4430,7 @@ fn package_input_from_selected_models(
             let bytes = source.source().text().as_bytes();
             match model.format.as_str() {
                 MODEL_UNIT_FORMAT => {
-                    if !fsl_semantics::model::intake::is_model_unit_source(bytes) {
+                    if !fsl_model_intake::is_model_unit_source(bytes) {
                         return Err(model_unit_format_refusal(
                             source.source(),
                             "native-model-unit/1 requires a model unit with a domain identity",
@@ -4378,7 +4440,7 @@ fn package_input_from_selected_models(
                         .map(|compiled| compiled.bytes().to_vec())
                 }
                 DOMAIN_PACKAGE_PROFILE => {
-                    if fsl_semantics::model::intake::is_model_unit_source(bytes) {
+                    if fsl_model_intake::is_model_unit_source(bytes) {
                         return Err(malformed_model_unit_format(source.source()));
                     }
                     Ok(bytes.to_vec())
@@ -4387,7 +4449,7 @@ fn package_input_from_selected_models(
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice))
+    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
         .map_err(|refusal| RunCause::ModelPackageInput(Box::new(refusal)))
 }
 
@@ -4702,7 +4764,7 @@ fn check_sources<T>(
         fsl_replay::spine::CheckedUnit,
         &[fsl_replay::spine::TemporalClockSelection],
         fsl_replay::spine::StateClauseExecutionPoints,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
         Vec<&FormalSource>,
         Vec<fsl_replay::spine::SuppliedLibrary>,
         Vec<Vec<u8>>,
@@ -5217,10 +5279,23 @@ impl RequestOverrides<'_> {
         request: filament_exact::ScalarLimits,
     ) -> filament_exact::ScalarLimits {
         let mut limits = fsl_replay::AccountingLimits(request);
-        for (setting, bound) in self.accounting.into_iter().flatten() {
-            limits.set_bound(*setting, *bound);
+        for (setting, bound) in self.accounting_stage_limits().accounting_entries() {
+            limits.set_bound(setting, bound);
         }
         limits.0
+    }
+
+    /// The caller's accounting overrides at the same StageLimits boundary
+    /// consumed by replay requests.
+    fn accounting_stage_limits(&self) -> fsl_replay::StageLimits {
+        self.accounting.into_iter().flatten().fold(
+            fsl_replay::StageLimits::default(),
+            |limits, (setting, bound)| {
+                limits
+                    .with_named(setting.name(), *bound)
+                    .expect("an AccountingSetting has a StageLimits name")
+            },
+        )
     }
 }
 
@@ -6501,6 +6576,44 @@ mod tests {
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 
+    /// FR-255-AC-32: the command accounting override enters StageLimits,
+    /// replaces the request counter, and funds the same Call meter.
+    #[trace("FR-255-AC-32")]
+    #[test]
+    fn command_projection_override_reaches_the_call_meter() {
+        let mut request: wire::Request = serde_json::from_str(
+            r#"{"models":[],"call":{"function":"f","arguments":[],"accounting":{"projection_bytes":3}}}"#,
+        )
+        .expect("a valid native-run request");
+        let accounting = [(fsl_foundation::AccountingSetting::ProjectionBytes, 5)]
+            .into_iter()
+            .collect();
+        let overrides = RequestOverrides {
+            accounting: Some(&accounting),
+            ..RequestOverrides::default()
+        };
+        apply_accounting_override(&mut request, &overrides);
+        let call = read_call(request.call.as_ref().expect("the call member"), &request)
+            .expect("the command reader produces the Call");
+        assert_eq!(call.accounting.projection_bytes, 5);
+
+        let mut meter = filament_exact::Meter::new(call.accounting);
+        meter
+            .charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
+                    .work(filament_exact::Integer::zero())
+                    .exact_projection_bytes(filament_exact::Integer::from(5_u64)),
+            )
+            .expect("the override funds the exact projected byte count");
+        assert!(meter
+            .charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
+                    .work(filament_exact::Integer::zero())
+                    .exact_projection_bytes(filament_exact::Integer::one()),
+            )
+            .is_err());
+    }
+
     /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
     /// package-run, export and package synthesis keep the catalog's
     /// `stage_limit_exceeded` category (exit 22).
@@ -6839,6 +6952,7 @@ mod tests {
                 value_occurrences: 8,
                 work_units: 9,
                 result_units: 10,
+                projection_bytes: 10,
             }
         );
         let one = limits(r#"{"function":"f","arguments":[],"accounting":{"work_units":7}}"#);

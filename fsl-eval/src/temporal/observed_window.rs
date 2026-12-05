@@ -15,11 +15,31 @@ use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::CheckedExpression;
+use ix_trace_rs::implements;
 
 use super::observed::HoldsStop;
 use super::window::{WindowRead, WindowSource};
 use super::{LetterStop, TemporalPosition, UndefinedCause};
 use crate::value::evaluate_over_admitted_environment;
+
+#[implements("FR-090-AC-27")]
+fn incomplete_read(
+    cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
+    meter: &mut Meter,
+) -> Result<WindowRead<Value>, LetterStop> {
+    Err(match crate::semantic_incomplete::snapshot(cause, meter) {
+        Ok(snapshot) => LetterStop::FamilyIncomplete(snapshot),
+        Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
+            LetterStop::Incomplete(incomplete)
+        }
+        Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
+            LetterStop::NativeConstruction(crate::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location: None,
+            })
+        }
+    })
+}
 
 /// The expressions of an aggregate term, each with the `over` object as its
 /// one parameter.
@@ -124,9 +144,9 @@ impl<'a> ObservedWindowSource<'a> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
-            ),
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                incomplete_read(cause.as_ref(), meter)
+            }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 self.stopped = Some(HoldsStop::Refused {
@@ -210,5 +230,62 @@ impl WindowSource for ObservedWindowSource<'_> {
             )
         })?;
         self.boolean(expression, position, meter)
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use filament_exact::{LimitKind, ScalarLimits};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    use ix_trace_rs::trace;
+
+    #[derive(Debug)]
+    struct FieldCause;
+
+    impl IncompleteCoded for FieldCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "missing-required-artifact")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[test]
+    fn observed_window_snapshot_preserves_funded_fields() {
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
+        let Err(LetterStop::FamilyIncomplete(snapshot)) = incomplete_read(&FieldCause, &mut meter)
+        else {
+            panic!("funded window projection preserves the incomplete fields");
+        };
+        assert_eq!(
+            snapshot.fields,
+            Some([("member".to_owned(), "sender".to_owned())].into())
+        );
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[test]
+    fn observed_window_projection_exhaustion_stays_typed() {
+        let mut meter = Meter::new(ScalarLimits {
+            projection_bytes: 0,
+            ..crate::test_support::scalar_limits()
+        });
+        let Err(LetterStop::Incomplete(incomplete)) = incomplete_read(&FieldCause, &mut meter)
+        else {
+            panic!("window projection exhaustion remains typed");
+        };
+        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
+        assert_eq!(incomplete.limit, 0);
     }
 }

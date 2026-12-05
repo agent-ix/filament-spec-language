@@ -10,6 +10,7 @@ use filament_contract_model::{
     ClaimForm, ClockConfiguration, ExecutionPoint, ProtocolForm, TemporalForm,
 };
 use fsl_semantics::check::{Activation, TemporalProfile};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::{Error, SELECTION_FORMAT};
@@ -379,6 +380,7 @@ impl Selection {
     /// The sidecar of `compiled` under `request`, from the in-process checked
     /// unit. `bytes` only joins each node to its wire id.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-74")]
     pub(super) fn derive(
         compiled: &Compiled,
         request: &Request,
@@ -458,6 +460,18 @@ impl Selection {
             });
         }
         let mut compensation_rows = Vec::new();
+        // Timed protocol clocks are checked but carry no wire binding row.
+        let protocol_binding = |name: &str, clock_name: &str| {
+            request
+                .temporal_selections
+                .iter()
+                .find(|selection| selection.clause == name)
+                .filter(|selection| !matches!(selection.clock, ClockConfiguration::Timed { .. }))
+                .map(|selection| BindingRow {
+                    clock_name: text(clock_name),
+                    clock: selection.clock.clone(),
+                })
+        };
         for protocol in graph.protocols() {
             let keys = graph.protocol_node_keys(&protocol.name);
             for (index, template) in protocol.obligations.compensations.iter().enumerate() {
@@ -466,14 +480,7 @@ impl Selection {
                     .ok_or_else(|| Error::Unnameable {
                         what: format!("compensation node of {}", template.name),
                     })?;
-                let binding = request
-                    .temporal_selections
-                    .iter()
-                    .find(|selection| selection.clause == template.name)
-                    .map(|selection| BindingRow {
-                        clock_name: text(&template.clock),
-                        clock: selection.clock.clone(),
-                    });
+                let binding = protocol_binding(&template.name, &template.clock);
                 compensation_rows.push(CompensationRow {
                     node: id(key, "compensation id")?,
                     name: text(&template.name),
@@ -509,14 +516,7 @@ impl Selection {
                     });
                 }
                 let name = format!("await {}::{}", protocol.name, awaited.name);
-                let binding = request
-                    .temporal_selections
-                    .iter()
-                    .find(|selection| selection.clause == name)
-                    .map(|selection| BindingRow {
-                        clock_name: awaited.clock.clone(),
-                        clock: selection.clock.clone(),
-                    });
+                let binding = protocol_binding(&name, &awaited.clock);
                 await_rows.push(AwaitRow {
                     node: id(key, "Await node id")?,
                     name,
@@ -642,12 +642,11 @@ impl Selection {
         node_counts.insert(text("protocol/compensation"), compensations as u64);
         let mut models = Vec::with_capacity(compiled.models.len());
         for (index, model) in compiled.models.iter().enumerate() {
-            let input =
-                fsl_semantics::model::intake::package_input([model.as_slice()]).map_err(|_| {
-                    Error::Unnameable {
-                        what: format!("identity of models/{index}.json"),
-                    }
-                })?;
+            let input = fsl_model_intake::package_input([model.as_slice()]).map_err(|_| {
+                Error::Unnameable {
+                    what: format!("identity of models/{index}.json"),
+                }
+            })?;
             let identity = input
                 .keys()
                 .next()

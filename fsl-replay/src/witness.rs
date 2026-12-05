@@ -619,9 +619,9 @@ pub use state_clause::StateClauseCounterexample;
 // FR-265: the one derivation of a state clause's settlement basis and
 // separating witness, which the clause run and the replay share.
 mod derivation;
-pub(crate) use derivation::{derive_package_separating_witness, derive_separating_witness};
 pub(crate) use derivation::Derived;
 pub(crate) use derivation::{decisive_package_stop, decisive_stop};
+pub(crate) use derivation::{derive_package_separating_witness, derive_separating_witness};
 pub use derivation::{derive_state_clause_witness, DerivationRefusal};
 
 /// FR-070/ADR-013 O-25: the typed counterexample/witness envelope, generic
@@ -1342,6 +1342,7 @@ mod envelope_tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 

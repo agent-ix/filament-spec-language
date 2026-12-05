@@ -119,7 +119,7 @@ pub struct GenerateSourceInputs {
     pub(crate) models: Vec<GenerateModelSource>,
     pub(crate) libraries: Vec<GenerateLibrarySource>,
     pub(crate) dependency_input: fsl_replay::spine::DependencyInput,
-    pub(crate) package_input: fsl_semantics::model::intake::PackageInput,
+    pub(crate) package_input: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) package_name: String,
     pub(crate) spine_limits: fsl_replay::spine::SpineLimits,
     pub(crate) documents: fsl_semantics::model::observation::DocumentProvision,
@@ -180,7 +180,7 @@ pub struct GeneratePackageInputs {
     pub(crate) identity_rows: fsl_package::ReadIdentityRows,
     pub(crate) equality_rows: Option<fsl_package::ReadEqualityRows>,
     pub(crate) dependencies: Vec<fsl_package::DependencyArtifact>,
-    pub(crate) package_input: fsl_semantics::model::intake::PackageInput,
+    pub(crate) package_input: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) native_join_budget: filament_contract_model::NativeJoinBudget,
     pub(crate) hybrid_read: Option<fsl_package::HybridRead>,
     pub(crate) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
@@ -230,7 +230,7 @@ impl GenerateSourceInputs {
         &self.libraries
     }
     /// The FSL-parsed domain-package inputs selected by `models`.
-    pub fn package_input(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub fn model_packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.package_input
     }
     /// The checked-library dependency input built from the already-admitted
@@ -488,7 +488,7 @@ impl GeneratePackageInputs {
         &self.dependencies
     }
     /// The already-admitted model inputs used to read this package.
-    pub fn package_input(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub fn model_packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.package_input
     }
     /// The remaining allowance after strict native joins.

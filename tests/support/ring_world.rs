@@ -30,7 +30,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedRefinement, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use fsl_semantics::CheckedGraph;
@@ -55,6 +55,7 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// A budget that admits no charge.
@@ -69,6 +70,7 @@ pub const ZERO: ScalarLimits = ScalarLimits {
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 /// Which ring model a [`RingWorld`] is.
@@ -656,7 +658,7 @@ pub fn twin_refinement(cell_first: bool) -> String {
 
 /// The unit text: both models, the contracts of `variant` and `refinement`.
 fn unit_text(
-    documents: &fsl_semantics::model::intake::PackageInput,
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
     refinement: &str,
     variant: Variant,
 ) -> String {
@@ -684,8 +686,8 @@ fn unit_text(
 }
 
 /// The two domain packages' documents, by identity.
-fn packages(variant: Variant) -> fsl_semantics::model::intake::PackageInput {
-    package_input([
+fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input([
         queue_document(variant).as_slice(),
         ring_document(variant).as_slice(),
     ])
@@ -780,7 +782,7 @@ fn snapshot(
 pub struct RingWorld {
     composite_two_targets: bool,
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     queue_initial: DocumentRef,
     ring_initial: DocumentRef,
@@ -989,7 +991,7 @@ impl RingWorld {
     }
 
     /// The domain package documents selected by the unit.
-    pub fn packages(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.packages
     }
 
@@ -1309,7 +1311,7 @@ pub fn custom_state(
 /// initial state.
 pub struct MapWorld {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
 }
 

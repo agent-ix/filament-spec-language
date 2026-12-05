@@ -59,7 +59,7 @@ fn produce_under(
     >,
 ) {
     let document = config_version_domain_document_with_operations(Vec::new());
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -161,8 +161,9 @@ fn a_relation_and_a_hyper_clause_yield_one_checked_unit_with_both_nodes() {
         "the report reads the whole source, not the predicate alone"
     );
 
-    let emission = fsl_package::emit_checked(unit.package(), fsl_package::EmitLimits::fixture())
-        .expect("the unit emits");
+    let emission =
+        fsl_package::emit_checked_for_fixture(unit.package(), fsl_package::EmitLimits::fixture())
+            .expect("the unit emits");
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("the wire is JSON");
     let nodes = wire["semantic_graph"]["nodes"].as_array().expect("nodes");

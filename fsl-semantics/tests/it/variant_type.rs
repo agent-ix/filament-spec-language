@@ -23,7 +23,7 @@ use fsl_semantics::model::admitted::{AdmittedPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, ValueTypeRef, VariantRecord,
 };
-use fsl_semantics::model::intake::{admit, meaning, package_input, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, RULE_QUALIFY};
 use fsl_semantics::model::normalize::{
     normalize_with_meter, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
@@ -150,7 +150,7 @@ fn tiers(tier_cases: &[&str]) -> Value {
 
 fn read(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> {
     let bytes = serde_json::to_vec(document).expect("authored document serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: document["package"]["identity"].as_str().unwrap().to_owned(),
     };
@@ -927,79 +927,6 @@ fn an_empty_and_mis_shaped_variant_type_reports_both() {
 }
 
 #[cfg(feature = "test-support")]
-fn lifted(values: &[&str]) -> Result<Vec<u8>, crate::lift_document::LiftFailure> {
-    let fixtures = crate::model_intake::fcd_fixtures_dir();
-    let bundle = tempfile::tempdir().expect("tempdir");
-    let functional = bundle.path().join("spec/functional");
-    std::fs::create_dir_all(&functional).expect("bundle dirs");
-    std::fs::copy(
-        fixtures.join("resolve/enumeration/spec/spec.md"),
-        bundle.path().join("spec/spec.md"),
-    )
-    .expect("copy master spec");
-    let mut rows = String::new();
-    for value in values {
-        rows.push_str(&format!("| {value} | A tier |\n"));
-    }
-    std::fs::write(
-        functional.join("EN_001-tier.md"),
-        format!(
-            "---\nid: EN_001\ntitle: Tier\nobject: enumeration\ntype: enumeration\n---\n\n\
-             # EN_001: Tier\n\n## Values\n\n| Value | Description |\n|-------|-------------|\n{rows}"
-        ),
-    )
-    .expect("write enumeration");
-    crate::lift_document::lift_document(bundle.path(), &[fixtures.join("modules/fixture-domain")])
-}
-
-/// TC-994 step 1 through the real lift: the lifted enumeration is a variant
-/// type whose minted case identities the reader accepts.
-#[trace("TC-994", "FR-056-AC-24")]
-#[test]
-#[cfg(feature = "test-support")]
-fn a_lifted_enumeration_is_admitted_as_a_variant_type() {
-    let bytes = lifted(&["Gold", "Standard"]).expect("the bundle lifts");
-    let document: Value = serde_json::from_slice(&bytes).unwrap();
-    let package = admitted(&document);
-    let tier = package
-        .records
-        .iter()
-        .find_map(|record| match record {
-            DomainPackageRecord::Enum(record) => Some(record),
-            _ => None,
-        })
-        .expect("one enum export");
-    assert_eq!(tier.name, "EN_001");
-    assert_eq!(tier.members, ["Gold", "Standard"]);
-    let cases: Vec<_> = package
-        .records
-        .iter()
-        .filter_map(|record| match record {
-            DomainPackageRecord::Variant(case) => Some((case.case.as_str(), &case.owner)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(cases, [("Gold", &tier.key), ("Standard", &tier.key)]);
-}
-
-/// TC-996 step 4, lift half: enumeration rows that slug alike are refused by
-/// the lift with `UNSLUGGABLE_NAME`, before any document exists.
-#[trace("TC-996", "FR-056-AC-26")]
-#[test]
-#[cfg(feature = "test-support")]
-fn enumeration_rows_that_slug_alike_are_refused_by_the_lift() {
-    let refused = lifted(&["Snap_Shot", "Snap__Shot"]).expect_err("slug-alike rows are refused");
-    let crate::lift_document::LiftFailure::Blocked(diagnostics) = refused else {
-        panic!("a blocking diagnostic, got {refused:?}");
-    };
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.code.to_string() == "agent-ix.extraction-frontend.UNSLUGGABLE_NAME"),
-        "{diagnostics:?}"
-    );
-}
-
 /// The effective view normalization completes for `document`.
 fn view_of(document: &Value) -> EffectiveView {
     let package = read(document).expect("the variant types are read");

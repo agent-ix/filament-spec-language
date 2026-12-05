@@ -33,7 +33,7 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     let identity = SourceIdentity::new("checker-context", "vectors");
     let cancel = filament_exact::Cancel::new();
     let limits = crate::spine::SpineLimits::default();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = crate::spine::DependencyInput::default();
     let parsed = crate::spine::parse(
         &crate::spine::ParseRequest {

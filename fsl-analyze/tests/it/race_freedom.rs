@@ -1567,7 +1567,7 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
     let anchor = OccurrenceKey::declaration(node.clone());
     let package = case.checked();
     let selections = tcb_01_event_position_selection(package);
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         package,
         &selections,
         fsl_package::EmitLimits::fixture(),

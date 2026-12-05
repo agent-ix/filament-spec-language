@@ -928,18 +928,28 @@ For a checked `probabilistic` claim whose activation is `on each (x: T)`
 (FR-875), whose form is untimed unbounded `eventually` reachability in the
 infinite-trace profile, with no authored fairness, no clocks and no reward,
 whose continuation graphs are acyclic apart from implicit terminal stutter
-(the restriction of the `reachability/v1` unbounded subset), and a workload
-that leaves no choice, the codec SHALL admit the `Conditional` `Ratio`
-certificate of "Conditional certificates" as a document of the separate
+(the restriction of the `reachability/v1` unbounded subset), the codec SHALL
+admit the `Conditional` `Ratio` certificate under a workload that leaves no
+choice and the `Conditional` `Optimum` certificate under every scheduler,
+using the reset construction of FR-196. Both are documents of the separate
 `"filament.probability-objective/on-each-reachability/v1"` objective. Every
 other on-each form is not admitted by this profile: no
 `on-each-reachability/v1` document SHALL be written or accepted for it, and
 it SHALL NOT be encoded as this profile.
 
 - The objective SHALL have exactly `profile` and `optimization`; `profile`
-  SHALL be the identifier above and `optimization` SHALL be `"workload"`. It
+  SHALL be the identifier above and `optimization` SHALL be `"workload"` for
+  `Ratio`, `"minimum"` for the every-scheduler `>=` `Optimum`, and `"maximum"`
+  for the every-scheduler `<=` `Optimum`. It
   carries no `targets` and no `fairness`: the checker SHALL rederive the
   targets and the activation guard from the checked claim.
+- An `Optimum` document SHALL have the `post` and `reset` parts and checking
+  conditions of "Conditional certificates", rederived for each instance.
+  The checker SHALL independently prove which initial instance roots cannot
+  activate and exclude those pure-vacuous roots from numerical and reset
+  rows. Every node reachable from any activating root remains mandatory,
+  including waiting nodes on branches that do not activate.
+  The numerator/denominator conditions below apply to `Ratio` documents.
 - A `Ratio` document SHALL have exactly `identity`, `objective`, `kind` and
   `conditional`, with `kind` equal to `"conditional"` and `conditional` an
   object of exactly `mode` `"ratio"`, `numerator` and `denominator`. A

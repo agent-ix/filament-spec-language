@@ -51,7 +51,7 @@ pub fn mutated_snapshot(
 ) -> Result<
     (
         String,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
         DocumentProvision,
     ),
     SnapshotRunError,

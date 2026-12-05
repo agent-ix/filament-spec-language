@@ -60,7 +60,7 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
     .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
         &cancel,
     )
@@ -99,7 +99,8 @@ fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
             path: "diagnostics.native",
             bytes: text.as_bytes(),
         },
-        packages.iter().copied(),
+        &fsl_model_intake::package_input(packages.iter().copied())
+            .expect("fixture model packages admit"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -190,7 +191,10 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
             path: "diagnostics.native",
             bytes: text.as_bytes(),
         },
-        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        &fsl_model_intake::package_input([
+            crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
+        ])
+        .expect("fixture model packages admit"),
         &DependencyInput::default(),
         &[selection],
         StageLimits::default(),

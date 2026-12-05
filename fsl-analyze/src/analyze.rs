@@ -750,7 +750,7 @@ fn replay_documents(
     let mut documents: Vec<Vec<u8>> = binding
         .packages
         .values()
-        .map(|bytes| bytes.as_ref().clone())
+        .map(|document| document.to_json_bytes())
         .collect();
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
@@ -1555,7 +1555,7 @@ impl DocumentGraphs {
     #[implements("FR-621-AC-31", "FR-960-AC-5")]
     pub fn of_package(
         package: &CheckedPackage,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
@@ -1569,7 +1569,7 @@ impl DocumentGraphs {
     #[implements("FR-621-AC-31", "FR-960-AC-5")]
     pub fn of_package_with_temporal_selections(
         package: &CheckedPackage,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
         selections: &[fsl_package::TemporalClockSelection],
@@ -2544,6 +2544,8 @@ pub enum Payload {
         /// The number of distinct traces supplied.
         found: usize,
     },
+    /// The symbolic channel capacities a protocol subject must bind.
+    UnboundProtocolCapacity(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// A capability kind that does not apply to the checked claim family.
     Inapplicable {
         /// The request item's index.
@@ -2579,6 +2581,7 @@ impl Payload {
     /// The payload as the FR-331 diagnostic `detail`, keyed by FR-272 payload
     /// names (`kind`, `candidate`, `modes`, `request_index`, `capability`,
     /// `family`).
+    #[implements("FSpec-FR-785-AC-2")]
     #[must_use]
     pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
         use serde_json::{json, Value};
@@ -2615,6 +2618,16 @@ impl Payload {
             Self::FiniteHyperBound { bound, found } => {
                 vec![("bound", json!(bound)), ("found", json!(found))]
             }
+            Self::UnboundProtocolCapacity(capacities) => vec![(
+                "capacities",
+                json!(capacities
+                    .iter()
+                    .map(|capacity| json!({
+                        "name": capacity.name,
+                        "channels": capacity.channels,
+                    }))
+                    .collect::<Vec<_>>()),
+            )],
             Self::NotEmitted { kind, backend } => vec![
                 ("kind", json!(kind.to_wire())),
                 ("backend", json!(backend.as_str())),
@@ -2878,6 +2891,9 @@ pub(crate) enum Refusal {
     ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
+    /// FSpec FR-785: the analyzed protocol names symbolic queue capacities
+    /// the supplied subject leaves unbound.
+    UnboundProtocolCapacity(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An operation-contract extent whose bound availability is request data.
     OperationContractRequiresBound { finite_bound_available: bool },
     /// A finite trace population exceeds the bound declared by its hyper clause.
@@ -4040,6 +4056,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 
 #[implements("FR-281-AC-1")]
 #[implements("FR-226-AC-13", "FR-276-AC-4")]
+#[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-621-AC-37")]
 fn run(
     engines: &Engines,
@@ -4890,6 +4907,14 @@ fn settle(
             };
             disposed(DispositionKind::Unsupported, diagnostic, backend)
         }
+        EngineReport::Refused(Refusal::UnboundProtocolCapacity(capacities)) => disposed(
+            DispositionKind::RequiresBound,
+            Diagnostic {
+                code: CatalogCode::new("requires_bound", "requires-bound"),
+                payload: Payload::UnboundProtocolCapacity(capacities),
+            },
+            backend,
+        ),
         EngineReport::Refused(Refusal::OperationContractRequiresBound {
             finite_bound_available: true,
         }) => disposed(
@@ -5130,6 +5155,8 @@ mod tests {
                 cause: None,
                 basis: "explored".to_owned(),
                 witness: None,
+                violations: Vec::new(),
+                awaiting: Vec::new(),
             }],
             closure: fsl_replay::ConformanceClosureOutput {
                 state: "closed".to_owned(),

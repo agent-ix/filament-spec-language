@@ -21,6 +21,7 @@ fn charges() -> ScalarLimits {
         value_occurrences: 16,
         work_units: 100,
         result_units: 10,
+        projection_bytes: 10,
     }
 }
 

@@ -134,7 +134,7 @@ fn checked_dispatch(
             ));
         }
     }
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         checked,
         &selections,
         fsl_package::EmitLimits::fixture(),

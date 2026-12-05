@@ -12,11 +12,11 @@ use fsl_eval::simulation::protocol::{
     ProtocolTransition, ResolvedMemory, Sc, StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+use fsl_model_intake::package_input;
 use fsl_package::{
     AnalysisView, BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -150,7 +150,7 @@ impl Fixture {
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot identity");
         let documents = Documents {
-            packages: package_input([model.as_slice()]).expect("model admits"),
+            packages: fsl_model_intake::package_input([model.as_slice()]).expect("model admits"),
             snapshots: BTreeMap::from([(initial.clone(), bytes)]),
         };
         Self {
@@ -1115,7 +1115,7 @@ fn replay_both(
         }
         (_, other) => panic!("replay result: {other:?}"),
     };
-    check(fsl_replay::replay_protocol_trace(
+    check(crate::model_intake_support::replay_protocol_trace(
         wire.clone(),
         &trace,
         &envelope,
@@ -1137,8 +1137,10 @@ fn replay_both(
         .expect("equality bytes");
     let mut native = wire;
     native.byte_provision.clear();
+    let packages = crate::model_intake_support::packages_for_wire(&native);
     check(fsl_replay::replay_protocol_trace_from_package(
         native,
+        &packages,
         fsl_replay::HandoffSupply {
             dependencies: &[],
             identities: &identities,

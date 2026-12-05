@@ -5184,6 +5184,7 @@ fn division_interval(
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     });
     // The ends of the negative and of the positive part of the divisor.
     let divisors = [bl, bh, -1, 1]

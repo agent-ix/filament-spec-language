@@ -20,11 +20,11 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
+use fsl_model_intake::package_input;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::ModelCheckLimits;
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 
@@ -66,7 +66,7 @@ struct Two {
     text: String,
     source: SourceProvision,
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: Vec<DocumentRef>,
     /// Whether the subject's universes also cover `test/vault-other`.
@@ -104,7 +104,7 @@ fn two_models(terminals: &str) -> Two {
         text,
         source,
         package: CheckedPackage::link(graph),
-        packages: package_input(documents.iter().copied()).unwrap(),
+        packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
         snapshots,
         initial: vec![start],
         reads_other: true,
@@ -168,7 +168,7 @@ struct OneIdentity {
     text: String,
     source: SourceProvision,
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: Vec<DocumentRef>,
     vault_keys: Vec<String>,
@@ -211,7 +211,7 @@ fn one_identity_with(
         text,
         source,
         package: CheckedPackage::link(graph),
-        packages: package_input(documents.iter().copied()).unwrap(),
+        packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
         snapshots,
         initial: vec![start],
         vault_keys: vaults.iter().map(|(key, _)| (*key).to_owned()).collect(),
@@ -272,7 +272,7 @@ fn handoff(world: &Two) -> Handoff {
 
 pub(crate) fn handoff_package(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Handoff {
     let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
     let bytes = emission.package().bytes().to_vec();
@@ -853,7 +853,12 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
 }
 
 /// The Counter unit selecting `test/counter` as `M` and as `N`, with `body`.
-fn two_aliases(body: &str) -> (CheckedPackage, fsl_semantics::model::intake::PackageInput) {
+fn two_aliases(
+    body: &str,
+) -> (
+    CheckedPackage,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     use crate::counter::{document, unit_text_in, PACKAGE};
     let doc = document(false);
     let text = unit_text_in(PACKAGE, body).replace(
@@ -870,13 +875,13 @@ fn two_aliases(body: &str) -> (CheckedPackage, fsl_semantics::model::intake::Pac
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
     (
         CheckedPackage::link(graph),
-        package_input(documents.iter().copied()).unwrap(),
+        fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
     )
 }
 
 fn bare_terminal_keys(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> fsl_semantics::check::TerminalKeys {
     let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
     let admitted = fsl_package::admit_checked_package(
@@ -1005,7 +1010,8 @@ fn terminal_ordinals_are_stable_when_source_placements_swap() {
     let (first, packages) = two_aliases(&format!("{when}{any}"));
     let (swapped, swapped_packages) = two_aliases(&format!("{any}{when}"));
 
-    let keys = |package: &CheckedPackage, packages: &fsl_semantics::model::intake::PackageInput| {
+    let keys = |package: &CheckedPackage,
+                packages: &fsl_semantics::model::intake::ModelPackageInput| {
         let source = package.graph().terminal_keys();
         let resolved = fsl_package::resolve_terminals(package)
             .expect("the source terminal nodes resolve")
@@ -1225,7 +1231,7 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
 fn deadlock_outcome<'w>(
     package: &CheckedPackage,
     source: &SourceProvision,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     binding: &dyn Fn() -> SubjectBinding<'w>,
     identity: &str,
 ) -> fsl_replay::ModelCheckOutcome {

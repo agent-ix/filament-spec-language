@@ -3783,6 +3783,7 @@ mod tests {
                 value_occurrences: 1,
                 work_units: 1,
                 result_units: 1,
+                projection_bytes: 1,
             },
             occurrence_key: None,
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
@@ -3981,6 +3982,7 @@ mod tests {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
         );
         assert_eq!(replay.settlement(), WitnessSettlement::Inconclusive);
