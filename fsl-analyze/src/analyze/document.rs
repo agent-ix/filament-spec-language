@@ -6702,10 +6702,84 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
     }
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-941-AC-8")]
+fn generic_finite_replay_disposition(
+    record: &Map<String, Value>,
+    detail: Option<&super::ItemDetail>,
+) -> Result<Option<Value>, AnalyzeDocumentError> {
+    use fsl_replay::spine::ItemRunOutcome;
+
+    let outcome = match record.get("result").and_then(Value::as_str) {
+        Some("proved") => {
+            if detail.and_then(|detail| detail.replayed_steps).is_none() {
+                return Err(AnalyzeDocumentError::Fault);
+            }
+            ItemRunOutcome::Settled(true)
+        }
+        Some("declined") => {
+            let diagnostic = record
+                .get("diagnostic")
+                .and_then(Value::as_object)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let text = |member| {
+                diagnostic
+                    .get(member)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or(AnalyzeDocumentError::Fault)
+            };
+            let mut fields = BTreeMap::new();
+            if let Some(details) = diagnostic.get("detail").and_then(Value::as_object) {
+                if let Some(position) = details.get("position") {
+                    fields.insert(
+                        "position",
+                        position
+                            .as_u64()
+                            .ok_or(AnalyzeDocumentError::Fault)?
+                            .to_string(),
+                    );
+                }
+                if let Some(path) = details.get("path") {
+                    fields.insert(
+                        "path",
+                        path.as_str().ok_or(AnalyzeDocumentError::Fault)?.to_owned(),
+                    );
+                }
+            }
+            ItemRunOutcome::Unadmitted {
+                code: text("code")?,
+                cause: text("cause")?,
+                fields,
+            }
+        }
+        Some("refuted") => {
+            let Some(finite) = detail.and_then(|detail| detail.finite_replay.as_ref()) else {
+                return Ok(None);
+            };
+            if finite.undefined_where.is_none() {
+                return Ok(None);
+            }
+            let cause = finite
+                .undefined_cause
+                .as_ref()
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            return fsl_replay::spine::undefined_item_disposition_value(cause)
+                .map(Some)
+                .map_err(|_| AnalyzeDocumentError::Fault);
+        }
+        _ => return Ok(None),
+    };
+    fsl_replay::spine::item_run_disposition_value(&outcome)
+        .map(Some)
+        .map_err(|_| AnalyzeDocumentError::Fault)
+}
+
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-941-AC-8")]
 fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
         accounting,
@@ -6907,6 +6981,24 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
             (&finite.undefined_where, record.get_mut("cause"))
         {
             cause.insert("where".to_owned(), at.clone());
+        }
+    }
+    if !disposed
+        && item
+            .get("request")
+            .and_then(|request| request.get("kind"))
+            .and_then(Value::as_str)
+            == Some("finite-replay")
+        && detail
+            .as_ref()
+            .and_then(|detail| detail.finite_replay.as_ref())
+            .is_none_or(|finite| finite.evaluation.is_none())
+    {
+        if let Some(disposition) = generic_finite_replay_disposition(&record, detail.as_ref())? {
+            if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis")) {
+                axes["settlement"] = basis.clone();
+            }
+            item.insert("disposition".to_owned(), disposition);
         }
     }
     // FR-450 "Settlement": a `hybrid-trace` disagreement retains the complete

@@ -59,6 +59,9 @@ pub use temporal::{
 /// Why a clause-run report could not be written as a canonical document.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeRunResultError {
+    /// A composed disposition does not satisfy the shared reader's contract.
+    #[error("invalid composed disposition: {0}")]
+    Disposition(#[from] NativeRunReadError),
     /// The report's settlement basis and witness disagree.
     #[error("basis and witness presence disagree")]
     BasisWitness,
@@ -857,6 +860,7 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-941-AC-8")]
 fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
     let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
     temporal::refuse_temporal_only_outcome(value.outcome.as_ref())?;
@@ -1015,6 +1019,9 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }) => Some(*value),
                 _ => None,
             };
+            let undefined = matches!(value.outcome.as_ref(), Some(Outcome::Undefined { .. }))
+                && matches!(value.category, Category::Violation)
+                && value.truth == Some(false);
             let frame_refusal = value.refusal.as_ref().filter(|_| {
                 matches!(value.category, Category::Violation) && value.outcome.is_none()
             });
@@ -1048,16 +1055,17 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             }
             if value.internal_fault.is_some()
                 || (!is_frame && value.refusal.is_some())
-                || (!is_frame && (completed.is_none() || completed != value.truth))
+                || (!is_frame && !undefined && (completed.is_none() || completed != value.truth))
                 || (matches!(value.category, Category::Success) && completed != Some(true))
                 || (matches!(value.category, Category::Violation)
                     && !is_frame
+                    && !undefined
                     && completed != Some(false))
                 || (is_frame && value.truth != Some(false))
             {
                 return Err(invalid(
                     "disposition.outcome",
-                    "verdict needs its Boolean completion or frame record",
+                    "verdict needs its Boolean completion, undefined violation or frame record",
                 ));
             }
         }
@@ -3560,19 +3568,11 @@ impl TryFrom<crate::admitted::AdmittedRefusal> for ItemRunOutcome {
     }
 }
 
-/// FR-652, FSpec FR-352: the `native-run-result/2` clause-run document of one
-/// value-invariant item, written through the one declared document type.
-/// `usage` is the admission consumed.
-///
-/// # Errors
-///
-/// [`NativeRunResultError`] when the declared document does not encode.
-#[implements("FR-267-AC-41", "FR-100-AC-26")]
-pub fn item_run_result_value(
+// Keep full native results and embedded item dispositions on one mapping.
+#[implements("FR-267-AC-41", "FR-100-AC-26", "FR-941-AC-8")]
+fn item_run_parts(
     outcome: &ItemRunOutcome,
-    usage: &fsl_semantics::model::observation::AdmissionUsage,
-    package_id: Option<&filament_contract_model::ContractSourceV1>,
-) -> Result<serde_json::Value, NativeRunResultError> {
+) -> Result<(Disposition, SettlementBasis, crate::OutcomeAxes), NativeRunResultError> {
     use crate::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
     let (disposition, basis, axes) = match outcome {
         ItemRunOutcome::Settled(holds) => {
@@ -3646,6 +3646,59 @@ pub fn item_run_result_value(
             },
         ),
     };
+    Ok((disposition, basis, axes))
+}
+
+/// The generic item disposition and analysis settlement basis, written with
+/// the same declared type as a complete native result. No temporal row is added.
+///
+/// # Errors
+/// Returns a catalog, disposition-validation or serialization error.
+#[implements("FR-941-AC-8")]
+pub fn item_run_disposition_value(
+    outcome: &ItemRunOutcome,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    let (disposition, basis, _) = item_run_parts(outcome)?;
+    validate_disposition(&disposition)?;
+    let mut value = serde_json::to_value(disposition)?;
+    value["basis"] = serde_json::to_value(basis)?;
+    Ok(value)
+}
+
+/// The generic violation of an undefined protocol expression. The original
+/// typed cause supplies the reason; no temporal evaluation is manufactured.
+///
+/// # Errors
+/// Returns a disposition-validation error for a temporal-only reason, or a
+/// serialization error.
+#[implements("FR-941-AC-8")]
+pub fn undefined_item_disposition_value(
+    cause: &fsl_eval::temporal::UndefinedCause,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    let mut disposition =
+        Disposition::new(super::ClauseRunStage::Evaluate, Category::Violation, None);
+    disposition.truth = Some(false);
+    disposition.outcome = Some(Outcome::undefined(crate::undefined_reason(cause)));
+    validate_disposition(&disposition)?;
+    let mut value = serde_json::to_value(disposition)?;
+    value["basis"] = serde_json::to_value(SettlementBasis::DecisiveCounterexample)?;
+    Ok(value)
+}
+
+/// FR-652, FSpec FR-352: the `native-run-result/2` clause-run document of one
+/// value-invariant item, written through the one declared document type.
+/// `usage` is the admission consumed.
+///
+/// # Errors
+///
+/// [`NativeRunResultError`] when the declared document does not encode.
+#[implements("FR-267-AC-41", "FR-100-AC-26")]
+pub fn item_run_result_value(
+    outcome: &ItemRunOutcome,
+    usage: &fsl_semantics::model::observation::AdmissionUsage,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    let (disposition, basis, axes) = item_run_parts(outcome)?;
     let document = ClauseRunDocument {
         format: RunResultFormat::new(),
         disposition,

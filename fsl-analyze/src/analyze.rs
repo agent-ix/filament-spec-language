@@ -1664,6 +1664,9 @@ pub struct FiniteReplayDetail {
     /// The `where` of a protocol expression undefined at a replayed state:
     /// `{position, state_key, locus}`.
     pub undefined_where: Option<serde_json::Value>,
+    /// The original cause of that protocol expression, without a substituted
+    /// temporal evaluation or a reason parsed from diagnostic prose.
+    pub undefined_cause: Option<fsl_eval::temporal::UndefinedCause>,
 }
 
 impl ItemDetail {
@@ -4288,6 +4291,7 @@ fn claim_terminal(
 /// the item.
 #[implements("FR-286-AC-43")]
 #[implements("FR-281-AC-27")]
+#[implements("FR-941-AC-8")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -4502,10 +4506,20 @@ fn settle(
                     finite_replay = Some(FiniteReplayDetail {
                         evaluation: Some(evaluation),
                         undefined_where: None,
+                        undefined_cause: None,
                     });
                     terminal
                 }
                 FiniteReplayReport::UndefinedStep { refuted, at } => {
+                    let undefined_cause =
+                        refuted.record.counterexample.as_ref().and_then(|found| {
+                            match &found.kind {
+                                CounterexampleKind::UndefinedEvaluation(evaluation) => {
+                                    Some(evaluation.cause.clone())
+                                }
+                                _ => None,
+                            }
+                        });
                     let terminal = refuted
                         .record
                         .to_terminal(index, backend.clone())
@@ -4515,6 +4529,7 @@ fn settle(
                     finite_replay = Some(FiniteReplayDetail {
                         evaluation: None,
                         undefined_where: Some(at),
+                        undefined_cause,
                     });
                     terminal
                 }
