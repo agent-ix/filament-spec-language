@@ -584,7 +584,7 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
     let directory = directory.path();
     let mut compile = prepare(directory, false);
     std::fs::remove_dir_all(directory.join("handoff")).unwrap();
-    std::fs::write(directory.join("a.native"), format!("{HEADER}model M = \"test/counter\"; function answer using v(): Integer pure {{ let level: M::Level = 2 in convert<Integer>(level) + 40 }}\n")).unwrap();
+    std::fs::write(directory.join("a.native"), format!("{HEADER}model M = \"test/counter\"; function answer using v(): Integer pure {{ 42 }}\n")).unwrap();
     std::fs::write(
         directory.join("counter.json"),
         include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
@@ -620,16 +620,18 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
             .contains("dependencies/0/checked-package.json"),
         "{result}"
     );
-    let mut changed: Value =
-        serde_json::from_slice(&std::fs::read(directory.join("counter.json")).unwrap()).unwrap();
-    changed["types"][0]["scalar"] = json!("boolean");
-    changed["types"][0]["constraints"] = json!([]);
-    let changed = serde_json::to_vec(&changed).unwrap();
+    let changed = std::fs::read_to_string(directory.join("counter.json"))
+        .unwrap()
+        .replace("test/counter", "test/replacement-counter")
+        .into_bytes();
     fsl_model_intake::package_input([changed.as_slice()])
         .expect("the replacement passes outer validation before dependency selection");
     std::fs::write(directory.join("counter.json"), changed).unwrap();
     let (exit, result) = run_request(directory, request, Default::default());
     assert_eq!(exit, 20, "{result}");
+    assert_eq!(result["code"], "missing_import", "{result}");
+    assert_eq!(result["cause"], "missing-selection", "{result}");
+    assert!(result.to_string().contains("test/counter"), "{result}");
     assert!(
         result
             .to_string()
