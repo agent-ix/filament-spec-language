@@ -102,6 +102,7 @@ fn body_json(body: &BodyTerm) -> Json {
         BodyTerm::ImplementationGuarantee(_) => json!({"term": "implementation_guarantee"}),
         BodyTerm::Composition(_) => json!({"term": "component_composition"}),
         BodyTerm::Extension(_) => json!({"term": "extension_form"}),
+        BodyTerm::StepRead(_) => json!({"term": "step_read"}),
     }
 }
 

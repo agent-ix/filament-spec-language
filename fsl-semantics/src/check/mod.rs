@@ -323,6 +323,7 @@ pub use lowering::{
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
+    StepReadTerm,
 };
 pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
@@ -6267,7 +6268,7 @@ impl PackageDeclarations {
                 &[]
             }
         };
-        lowering.begin_protocols(self.protocols.len());
+        lowering.begin_protocols(self.protocols.iter().map(|protocol| protocol.name.name.clone()).collect());
         let temporal_positions: BTreeMap<usize, usize> = checked_temporal
             .iter()
             .enumerate()
@@ -6333,7 +6334,30 @@ impl PackageDeclarations {
         let deferred_protocol_fairness: BTreeSet<usize> = checked_temporal
             .iter()
             .enumerate()
-            .filter_map(|(dense, (_, checked, _))| {
+            .filter_map(|(dense, (_, checked, conditions))| {
+                // FSpec FR-828: a clause that reads a step of a protocol with
+                // attempts lowers after the protocol's nodes are settled.
+                let reads_attempts = conditions.all().any(|condition| {
+                    condition.body.root().step_read_protocols().into_iter().any(|read| {
+                        protocol_places
+                            .get(read)
+                            .copied()
+                            .flatten()
+                            .and_then(|place| protocol_list.get(place))
+                            .is_some_and(|protocol| {
+                            protocol
+                                .checked
+                                .controls
+                                .controls
+                                .iter()
+                                .any(|control| control.step() == ControlStep::Attempt)
+                                || !protocol.checked.obligations.compensations.is_empty()
+                        })
+                    })
+                });
+                if reads_attempts {
+                    return Some(dense);
+                }
                 checked
                     .protocol_fairness()
                     .any(|(fairness, _)| {

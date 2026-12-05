@@ -188,12 +188,14 @@ fn a_required_clause_that_reads_its_protocol_is_a_definition_cycle() {
     );
     let cyclic = format!("{due}{}", protocol("P", "requires temporal Due;"));
     refused_with(&cyclic, "invalid_package", "definition-cycle");
-    let drain = format!("{due}{}{}", protocol("P", ""), protocol("Drain", "requires temporal Due;"));
-    // The lowering of a read is not written yet, so the unit still refuses
-    // `unsupported-feature`; it must not refuse a cycle.
-    let found = refusals(&drain);
-    assert!(
-        found.iter().all(|(_, cause)| cause.as_deref() == Some("unsupported-feature")),
-        "{found:?}"
-    );
+    // Without attempts, so neither protocol's nodes wait on the other's
+    // (a clause that reads an attempt-bearing protocol and is required by a
+    // second protocol is left to QSL-4240's ordering).
+    let plain = |name: &str, members: &str| {
+        protocol(name, members)
+            .replace("attempt Pay by w on M::Node::step contracts [] as (a: M::Flag) { true };\n", "")
+            .replace("effect Paid of Pay as (applied: M::Flag) { true };\n", "")
+    };
+    let drain = format!("{due}{}{}", plain("P", ""), plain("Drain", "requires temporal Due;"));
+    assert_eq!(refusals(&drain), Vec::new());
 }

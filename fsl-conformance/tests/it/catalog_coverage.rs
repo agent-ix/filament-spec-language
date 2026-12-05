@@ -393,6 +393,12 @@ source_cases! {
         &[],
         &[("bounded_domain", "finite_trace_population")]
     ),
+    step_read ["FSpec-FR-322-AC-480"] => supplied!(
+        "step-read",
+        Supplies::NOTHING,
+        &[],
+        &[("protocol", "step_read"), ("protocol", "step_identity_type")]
+    ),
     compensation => supplied!(
         "compensation",
         Supplies {
@@ -1457,27 +1463,6 @@ const UNPRODUCED: &[Unproduced] = &[
             expect: Expect::Unprobed,
         },
     },
-    // FR-828 step identity reads: the source has no lowering that emits the
-    // `step_read` carrier or the `step_identity_type` node yet (the same
-    // exclusion `admission_corpus` records for both forms).
-    Unproduced {
-        id: "protocol/step_identity_type",
-        keys: &["QSL-4235"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("protocol/step_identity_type"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "protocol/step_read",
-        keys: &["QSL-4235"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("protocol/step_read"),
-            expect: Expect::Unprobed,
-        },
-    },
     Unproduced {
         id: "temporal/activation",
         keys: &["QSL-3049"],
@@ -2349,4 +2334,31 @@ fn listed_keys_are_among_the_filed_set() {
         outside.is_empty(),
         "keys outside the filed set: {outside:?}"
     );
+}
+
+/// FSpec FR-828-AC-7 and FR-322-AC-480: the package holds one `step_read`
+/// node per (field, node) however often the source reads it, and one
+/// `step_identity_type` node per kind; it is admitted by the contract-model
+/// validator, which joins each carrier to its target and identity type.
+#[test]
+#[trace("FSpec-FR-828-AC-7", "FSpec-FR-322-AC-480")]
+fn a_step_read_is_one_node_per_field_and_node_and_one_type_per_kind() {
+    let case = supplied!(
+        "step-read",
+        Supplies::NOTHING,
+        &[],
+        &[("protocol", "step_read"), ("protocol", "step_identity_type")]
+    );
+    let package = compile_and_read(&case);
+    let count = |form: &str| {
+        graph_nodes(&package)
+            .iter()
+            .filter(|node| {
+                node["node_tag"] == "protocol" && node["semantic_form"].as_str() == Some(form)
+            })
+            .count()
+    };
+    // `delivery(Rcv)` is read twice in the source: four distinct reads.
+    assert_eq!(count("step_read"), 4);
+    assert_eq!(count("step_identity_type"), 3);
 }

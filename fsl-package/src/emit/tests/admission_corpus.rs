@@ -898,11 +898,11 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
         (K::Protocol(ProtocolForm::Compensation), NO_TAG),
         (
             K::Protocol(ProtocolForm::StepRead),
-            "FSL emits no FR-828 step-identity read node yet",
+            "no admission fixture here; the fsl-conformance step-read case emits it (QSL-4235)",
         ),
         (
             K::Protocol(ProtocolForm::StepIdentityType),
-            "FSL emits no FR-828 step-identity read node yet",
+            "no admission fixture here; the fsl-conformance step-read case emits it (QSL-4235)",
         ),
         (K::Claim(ClaimForm::VerificationClaim), NO_TAG),
         (K::Claim(ClaimForm::AnalysisClaim), NO_TAG),

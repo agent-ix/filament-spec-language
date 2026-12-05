@@ -2165,6 +2165,13 @@ impl BodyNames {
                     .dependencies
                     .extend(term.targets().map_err(encoding)?.iter().cloned());
             }
+            // FSpec FR-322 "Protocol step identity reads": a read depends on the
+            // control node it reads; an identity type names no node.
+            BodyTerm::StepRead(term) => {
+                if let Some(target) = term.target() {
+                    names.dependencies.insert(admitted(target)?);
+                }
+            }
             BodyTerm::Leaf(_) | BodyTerm::Aggregate(_) => {}
         }
         // FSpec FR-322 "The binder link": a `let` depends on its binder node,
@@ -2670,7 +2677,35 @@ fn checked_term(ids: &StructuralIds, term: &BodyTerm) -> Result<CheckedTerm, Emi
         BodyTerm::Extension(extension) => extension_term(ids, extension),
         BodyTerm::ImplementationGuarantee(guarantee) => guarantee_term(ids, guarantee),
         BodyTerm::Composition(composition) => composition_term(ids, composition),
+        BodyTerm::StepRead(term) => step_read_term(ids, term),
     }
+}
+
+/// FSpec FR-322 "Protocol step identity reads": the `step-read` carrier body,
+/// or the `step-identity-type` body of a node with no target.
+#[implements("FSpec-FR-322-AC-480")]
+fn step_read_term(
+    ids: &StructuralIds,
+    term: &fsl_semantics::check::StepReadTerm,
+) -> Result<CheckedTerm, EmitRefusal> {
+    use filament_checked::node::StepIdentityField as Checked;
+    Ok(match term.target() {
+        Some(target) => CheckedTerm::StepRead {
+            field: match term.field() {
+                Checked::Message => filament_contract_model::StepIdentityField::Message,
+                Checked::Delivery => filament_contract_model::StepIdentityField::Delivery,
+                Checked::Effect => filament_contract_model::StepIdentityField::Effect,
+            },
+            target: admitted_id(ids, target)?,
+        },
+        None => CheckedTerm::StepIdentityType {
+            kind: match term.field() {
+                Checked::Message => filament_contract_model::StepIdentityKind::Message,
+                Checked::Delivery => filament_contract_model::StepIdentityKind::Delivery,
+                Checked::Effect => filament_contract_model::StepIdentityKind::EffectOccurrence,
+            },
+        },
+    })
 }
 
 /// FSpec FR-490: the `implementation_guarantee` term.

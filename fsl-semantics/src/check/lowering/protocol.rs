@@ -38,12 +38,13 @@ mod controls;
 use controls::RunInputs;
 pub(crate) use controls::{AttemptNodes, CompensationNodes};
 
+use ix_trace_rs::implements;
 use super::{fault, refuse, require_admitted, Binder, Binders, Lowering, NodeContent, NodeRef};
 use crate::check::family::OccurrenceRole;
 use crate::check::ir::{CheckedBody, CheckedNode};
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, MemberTerm,
-    NodeTag, Operation, OperationLaw, Operator, TupleMember, TupleTerm,
+    NodeTag, Operation, OperationLaw, Operator, StepReadTerm, TupleMember, TupleTerm,
 };
 use crate::check::protocol_clause::{CheckedProtocol, ProtocolNodeId};
 use crate::check::protocol_controls::{CheckedChannel, CheckedOrdering};
@@ -438,7 +439,9 @@ fn not_emitted(construct: ProtocolConstruct, location: &Location) -> SemanticChe
 impl Lowering<'_> {
     /// Start the protocols' keys: none of the `count` declarations has a
     /// node yet, so a reference to one that is not keyed refuses.
-    pub(crate) fn begin_protocols(&mut self, count: usize) {
+    pub(crate) fn begin_protocols(&mut self, names: Vec<String>) {
+        let count = names.len();
+        self.protocol_names = names;
         self.protocol_keys = vec![ProtocolKey::Unkeyed; count];
         self.protocol_attempts = vec![Vec::new(); count];
         self.protocol_compensations = vec![Vec::new(); count];
@@ -2074,6 +2077,75 @@ impl Lowering<'_> {
             node.location().clone(),
         );
         Ok(LeafTerm::reference_node(key))
+    }
+
+    /// The carrier of a read of `field` at the `step`-th control node of the
+    /// `protocol`-th declaration (FSpec FR-322 "Protocol step identity
+    /// reads"): a `protocol`/`step_read` node keyed by the field and the
+    /// control node it reads, typed as the option over the field's identity
+    /// type node, with one `expression` occurrence at the read.
+    #[implements("FSpec-FR-322-AC-480")]
+    pub(super) fn step_read(
+        &mut self,
+        node: CheckedNode<'_>,
+        field: filament_checked::node::StepIdentityField,
+        protocol: usize,
+        step: usize,
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        let location = node.location();
+        let target = self
+            .protocol_names
+            .get(protocol)
+            .and_then(|name| self.protocol_members.get(name))
+            .and_then(|members| members.nodes.get(&ProtocolNodeId(step)))
+            .cloned()
+            .ok_or_else(|| {
+                fault(
+                    location,
+                    KeyFault::StageFault(filament_semantic_value::catalog::InternalFault::new(
+                        "check.step-read",
+                        "read-protocol-lowered-before-reader",
+                    )),
+                )
+            })?;
+        let target = NodeRef::Admitted(require_admitted(target, location)?);
+        let semantic_type = self.type_node(node.value_type(), location)?;
+        let key = self.insert_node(
+            location,
+            NodeContent {
+                owner_model: None,
+                node_tag: NodeTag::Protocol,
+                semantic_form: "step_read",
+                semantic_type: Some(semantic_type.into()),
+                declaration: None,
+                owner: None,
+                body: BodyTerm::StepRead(StepReadTerm::read(field, target)),
+            },
+        )?;
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        Ok(LeafTerm::reference_node(key))
+    }
+
+    /// The identity type node of `field`'s kind: a `protocol`/
+    /// `step_identity_type` node, one per kind.
+    #[implements("FSpec-FR-322-AC-480")]
+    pub(super) fn step_identity_type(
+        &mut self,
+        field: filament_checked::node::StepIdentityField,
+        location: &Location,
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
+        self.insert_node(
+            location,
+            NodeContent {
+                owner_model: None,
+                node_tag: NodeTag::Protocol,
+                semantic_form: "step_identity_type",
+                semantic_type: None,
+                declaration: None,
+                owner: None,
+                body: BodyTerm::StepRead(StepReadTerm::identity_type(field)),
+            },
+        )
     }
 
     /// The node reference of the `protocol`-th declaration, which may be a

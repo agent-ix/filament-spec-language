@@ -32,6 +32,15 @@ pub(crate) fn field_named(name: &str) -> Option<StepIdentityField> {
     })
 }
 
+/// The spelling of `field` in a read carrier's node path.
+pub(crate) const fn field_wire(field: StepIdentityField) -> &'static str {
+    match field {
+        StepIdentityField::Message => "message",
+        StepIdentityField::Delivery => "delivery",
+        StepIdentityField::Effect => "effect",
+    }
+}
+
 /// A step identity type (FSpec FR-322 "Protocol step identity reads").
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum IdentityKind {
@@ -61,6 +70,15 @@ impl IdentityKind {
             StepIdentityField::Message => Self::Message,
             StepIdentityField::Delivery => Self::Delivery,
             StepIdentityField::Effect => Self::EffectOccurrence,
+        }
+    }
+
+    /// The field whose reads yield this kind.
+    pub(crate) const fn field(self) -> StepIdentityField {
+        match self {
+            Self::Message => StepIdentityField::Message,
+            Self::Delivery => StepIdentityField::Delivery,
+            Self::EffectOccurrence => StepIdentityField::Effect,
         }
     }
 
