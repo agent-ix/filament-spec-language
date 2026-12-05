@@ -273,7 +273,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
-        let declaration = self.bound_source_declaration(request_index, package)?;
+        let declaration = self.bound_source_declaration(request_index, package, dependencies)?;
         let request = fsl_replay::planner::SettlementRequest::read_bound_source(
             package,
             dependencies,
@@ -289,6 +289,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
         request_index: u64,
         package: &fsl_package::CheckedPackage,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
     ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
         if !self
             .source_owner
@@ -308,7 +309,12 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             let mut declaration =
                 fsl_replay::planner::PlannerDeclaration::from_package(package, &node)?;
             declaration
-                .bind_original_requests(self.selection.requests(), &mut native, *identity_limits)
+                .bind_original_requests(
+                    self.selection.requests(),
+                    dependencies,
+                    &mut native,
+                    *identity_limits,
+                )
                 .map_err(|refusal| {
                     CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
                 })?;
@@ -331,7 +337,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
-        let declaration = self.bound_admitted_declaration(request_index, package)?;
+        let declaration = self.bound_admitted_declaration(request_index, package, dependencies)?;
         let request = fsl_replay::planner::SettlementRequest::read_bound_admitted(
             package,
             dependencies,
@@ -347,6 +353,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
         request_index: u64,
         package: &fsl_package::BarePackage<'_>,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
     ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
         if !self
             .admitted_owner
@@ -373,7 +380,12 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     .with_original_budget(&native)
             })?;
             declaration
-                .bind_original_requests(self.selection.requests(), &mut native, *identity_limits)
+                .bind_original_requests(
+                    self.selection.requests(),
+                    dependencies,
+                    &mut native,
+                    *identity_limits,
+                )
                 .map_err(|refusal| {
                     CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
                 })?;
@@ -392,8 +404,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
         request_index: u64,
         package: &fsl_package::CheckedPackage,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
     ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
-        self.bound_source_declaration(request_index, package)
+        self.bound_source_declaration(request_index, package, dependencies)
     }
 
     /// Author structural keys from the same authenticated package factory as settlement.
@@ -405,8 +418,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         &self,
         request_index: u64,
         package: &fsl_package::BarePackage<'_>,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
     ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
-        self.bound_admitted_declaration(request_index, package)
+        self.bound_admitted_declaration(request_index, package, dependencies)
     }
 
     #[implements("FR-620-AC-18")]

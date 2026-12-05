@@ -33,39 +33,62 @@ impl super::AnalyzeExecution<'_> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, Box<crate::command::RunError>> {
+        let dependencies = self.composition_dependency_graphs()?;
         let fail = |refusal| {
             Box::new(crate::command::RunError {
                 cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
                 sources: self.sources.clone(),
             })
         };
+        match &self.inputs.package {
+            Package::Source(package) => self
+                .admitted
+                .settle_composition_bound(
+                    request_index,
+                    package,
+                    &dependencies,
+                    bytes,
+                    limits,
+                    budget,
+                )
+                .map_err(fail),
+            Package::Admitted(_, _, _, package) => self
+                .admitted
+                .settle_composition_bound_admitted(
+                    request_index,
+                    package,
+                    &dependencies,
+                    bytes,
+                    limits,
+                    budget,
+                )
+                .map_err(fail),
+        }
+    }
+
+    fn composition_dependency_graphs(
+        &self,
+    ) -> Result<fsl_replay::planner::DependencyGraphs, Box<crate::command::RunError>> {
+        let fail = || {
+            Box::new(crate::command::RunError {
+                cause: crate::command::RunCause::AnalyzeComposition(Box::new(
+                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Selection,
+                )),
+                sources: self.sources.clone(),
+            })
+        };
+        let graph_error = |_| fail();
         let mut dependencies = fsl_replay::planner::DependencyGraphs::new();
-        let graph_error =
-            |_| fail(fsl_analyze::analyze::document::CompositionSettlementRefusal::Selection);
         match &self.inputs.package {
             Package::Source(package) => {
                 for identity in package.dependencies().keys() {
-                    let emission = package.dependency_emission(identity).ok_or_else(|| {
-                        fail(
-                            fsl_analyze::analyze::document::CompositionSettlementRefusal::Selection,
-                        )
-                    })?;
+                    let emission = package.dependency_emission(identity).ok_or_else(&fail)?;
                     let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
                         emission.package().bytes(),
                     )
                     .map_err(graph_error)?;
                     dependencies.insert(identity.as_str().to_owned(), graph);
                 }
-                self.admitted
-                    .settle_composition_bound(
-                        request_index,
-                        package,
-                        &dependencies,
-                        bytes,
-                        limits,
-                        budget,
-                    )
-                    .map_err(fail)
             }
             Package::Admitted(_, original, artifacts, package) => {
                 dependencies.insert(
@@ -80,18 +103,9 @@ impl super::AnalyzeExecution<'_> {
                             .map_err(graph_error)?,
                     );
                 }
-                self.admitted
-                    .settle_composition_bound_admitted(
-                        request_index,
-                        package,
-                        &dependencies,
-                        bytes,
-                        limits,
-                        budget,
-                    )
-                    .map_err(fail)
             }
         }
+        Ok(dependencies)
     }
 }
 

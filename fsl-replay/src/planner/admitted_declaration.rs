@@ -134,6 +134,7 @@ impl PlannerDeclaration {
         }
         Ok(Self {
             original_requests: Default::default(),
+            public_original_requests: Default::default(),
             role: ItemRole::Composition,
             node: composition.node,
             package: composition.package,

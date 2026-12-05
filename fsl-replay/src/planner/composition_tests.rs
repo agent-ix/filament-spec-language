@@ -107,6 +107,7 @@ fn pool_slot(
 fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
     PlannerDeclaration {
         original_requests: Default::default(),
+        public_original_requests: Default::default(),
         role: ItemRole::Composition,
         node: node("S"),
         package: PACKAGE.to_owned(),

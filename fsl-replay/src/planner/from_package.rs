@@ -398,6 +398,7 @@ fn guarantee_declaration(
     let spans = guarantee.spans();
     Ok(PlannerDeclaration {
         original_requests: Default::default(),
+        public_original_requests: Default::default(),
         role: ItemRole::Guarantee,
         node: guarantee.node().clone(),
         package: identity.to_owned(),
@@ -578,6 +579,7 @@ fn composition_declaration(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(PlannerDeclaration {
         original_requests: Default::default(),
+        public_original_requests: Default::default(),
         role: ItemRole::Composition,
         node: composition.node().clone(),
         package: identity.to_owned(),

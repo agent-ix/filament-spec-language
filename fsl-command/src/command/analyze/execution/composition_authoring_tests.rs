@@ -59,6 +59,9 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         }
     }
     let inspect = |execution: super::super::AnalyzeExecution<'_>| {
+        let graphs = execution
+            .composition_dependency_graphs()
+            .expect("original owner dependency graphs");
         let meaning = execution
             .canonical_request(16_777_216)
             .expect("explicit root plus actual derived echoes has canonical meaning");
@@ -70,10 +73,10 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         let declaration = match &execution.inputs.package {
             Package::Source(package) => execution
                 .admitted
-                .source_composition_for_authoring(0, package),
+                .source_composition_for_authoring(0, package, &graphs),
             Package::Admitted(_, _, _, package) => execution
                 .admitted
-                .admitted_composition_for_authoring(0, package),
+                .admitted_composition_for_authoring(0, package, &graphs),
         }
         .expect("same original owner and spent-ledger factory used by settlement");
         let keys = declaration
@@ -142,7 +145,8 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         }
         let authored: Value = json!({
             "package": declaration.package(), "item": {"role": declaration.role().as_str(), "node": fsl_foundation::node_wire::node_key_to_json(declaration.node()).unwrap()},
-            "slots": keys, "requests": execution.selection().requests(),
+            "slots": keys, "native_requests": execution.selection().requests(),
+            "public_requests": declaration.public_component_requests(),
         });
         authored
     };

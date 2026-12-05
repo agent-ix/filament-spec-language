@@ -228,6 +228,8 @@ pub struct DerivedSlot {
 pub struct PlannerDeclaration {
     /// Complete original effective requests, indexed by their derived slots.
     pub(crate) original_requests: std::collections::BTreeMap<usize, serde_json::Value>,
+    /// Public request wire projected through each original component graph.
+    pub(crate) public_original_requests: std::collections::BTreeMap<usize, serde_json::Value>,
     /// Which kind of item the declaration is.
     pub(crate) role: ItemRole,
     /// The declaration node.

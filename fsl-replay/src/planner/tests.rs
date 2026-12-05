@@ -167,6 +167,7 @@ fn declaration_with(with_progress: bool, fp: &FairnessConstraint) -> PlannerDecl
     frame.operation = operation.clone();
     PlannerDeclaration {
         original_requests: Default::default(),
+        public_original_requests: Default::default(),
         role: ItemRole::Guarantee,
         node: node("G"),
         package: PACKAGE.to_owned(),
