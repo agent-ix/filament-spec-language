@@ -3,9 +3,9 @@
 
 use core::fmt;
 
+use filament_canonical::{Encode, Node, NodeId, NodeRef, Sink, Writer};
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Node, NodeId, NodeRef, Sink, Writer};
 use serde_json::Value;
 
 use super::super::{NativeRunReadError, WorkingBudget};
@@ -108,7 +108,7 @@ impl Encode for Splice<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         enum Pending<'a> {
             Node(NodeRef<'a>),
             Name(&'a str),

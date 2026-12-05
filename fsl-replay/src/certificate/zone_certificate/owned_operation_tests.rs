@@ -13,7 +13,7 @@ fn member(constraint: usize, transition: bool) -> FairnessMember {
                 r#""step""#.to_owned(),
                 Some(r#"{"object":"r"}"#.to_owned()),
                 vec!["[1,true]".to_owned()],
-                quire_canonical::Limits::new(4096),
+                filament_canonical::Limits::new(4096),
             )
             .expect("canonical bounded transition payload")
         }),

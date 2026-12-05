@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
 
 use crate::shared_wire::{StateLocus, TransitionIdentity, WireDefectKind};
+use filament_canonical::{Node, NodeRef};
 use filament_exact::{CollectionKind, Identifier, Integer, Rational, ScalarLimits};
 use fsl_eval::temporal::{LateCutoff, StampInterval};
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
@@ -16,7 +17,6 @@ use fsl_semantics::model::observation::{
     SelectedObject, SnapshotValue,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 use serde_json::value::RawValue;
 
 use super::{
@@ -61,7 +61,7 @@ impl SuppliedObservation {
     /// names the observation in a refusal's member path.
     #[ix_trace_rs::string_edge]
     pub fn from_document(key: &str, bytes: Vec<u8>) -> Result<Self, ClauseRequestReadError> {
-        let parsed = quire_canonical::read(&bytes, u64::MAX)
+        let parsed = filament_canonical::read(&bytes, u64::MAX)
             .map_err(|error| invalid(key, error.to_string()))?;
         // Reuse the canonical reader's stack-backed tree. Observation values
         // may exceed serde_json's default 128-level recursion ceiling
@@ -934,22 +934,24 @@ pub struct TimedParts {
 
 /// A sample's canonical JSON object text.
 fn canonical_sample(raw: &RawValue, member: &str) -> Result<String, ClauseRequestReadError> {
-    let document = quire_canonical::read(raw.get().as_bytes(), u64::MAX)
+    let document = filament_canonical::read(raw.get().as_bytes(), u64::MAX)
         .map_err(|error| invalid(member, error.to_string()))?;
     if !matches!(document.root().node(), Node::Object(_)) {
         return Err(invalid(member, "a sample is a JSON object"));
     }
-    let bytes = quire_canonical::to_vec(&document.root(), quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| invalid(member, error.to_string()))?;
+    let bytes =
+        filament_canonical::to_vec(&document.root(), filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| invalid(member, error.to_string()))?;
     String::from_utf8(bytes).map_err(|error| invalid(member, error.to_string()))
 }
 
 /// The canonical JSON text of the typed value `raw`.
 fn canonical_text(raw: &RawValue, member: &str) -> Result<String, ClauseRequestReadError> {
-    let document = quire_canonical::read(raw.get().as_bytes(), u64::MAX)
+    let document = filament_canonical::read(raw.get().as_bytes(), u64::MAX)
         .map_err(|error| invalid(member, error.to_string()))?;
-    let bytes = quire_canonical::to_vec(&document.root(), quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| invalid(member, error.to_string()))?;
+    let bytes =
+        filament_canonical::to_vec(&document.root(), filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| invalid(member, error.to_string()))?;
     String::from_utf8(bytes).map_err(|error| invalid(member, error.to_string()))
 }
 
@@ -1531,8 +1533,9 @@ fn selection(
                         .map(|(name, value)| {
                             let name = Identifier::new(name)
                                 .map_err(|error| invalid("parameters", error.to_string()))?;
-                            let document = quire_canonical::read(value.get().as_bytes(), u64::MAX)
-                                .map_err(|error| invalid("parameters", error.to_string()))?;
+                            let document =
+                                filament_canonical::read(value.get().as_bytes(), u64::MAX)
+                                    .map_err(|error| invalid("parameters", error.to_string()))?;
                             Ok((name, snapshot_value(document.root())?))
                         })
                         .collect::<Result<BTreeMap<_, _>, ClauseRequestReadError>>()?;
@@ -1629,7 +1632,7 @@ fn selection(
                 .into_iter()
                 .map(|(parameter, value)| {
                     let raw = value.get().to_owned();
-                    let document = quire_canonical::read(value.get().as_bytes(), u64::MAX)
+                    let document = filament_canonical::read(value.get().as_bytes(), u64::MAX)
                         .map_err(|error| invalid("arguments.value", error.to_string()))?;
                     let value = document.root();
                     let parsed_integer = match value.node() {
@@ -1905,25 +1908,7 @@ pub fn read_canonical_clause_run_request(
             {
                 return Err(invalid("snapshot", "function requires a current snapshot"));
             }
-            let wire_arguments = arguments
-                .iter()
-                .enumerate()
-                .map(|(index, (parameter, value))| {
-                    let value: serde_json::Value = serde_json::from_str(value.get())
-                        .map_err(|error| invalid("arguments.value", error.to_string()))?;
-                    if !value.is_object() {
-                        return Err(invalid(
-                            format!("clause.selection.function.arguments/{index}/value"),
-                            "expected a typed canonical value object",
-                        ));
-                    }
-                    Ok(super::WireArgument {
-                        parameter: parameter.clone(),
-                        value,
-                        selected_object: None,
-                    })
-                })
-                .collect::<Result<Vec<_>, ClauseRequestReadError>>()?;
+            let wire_arguments = canonical_function_arguments(arguments)?;
             Some(ClauseRunSelection::CanonicalFunction {
                 name: name.clone(),
                 arguments: wire_arguments,
@@ -2063,7 +2048,7 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-1")]
     #[test]
     fn an_observed_model_step_reads_its_operation_string() {
-        let limits = quire_canonical::Limits::new(u64::MAX);
+        let limits = filament_canonical::Limits::new(u64::MAX);
         let operation = r#"{"node":"test/counters/Counter/increment","package":"test/counters"}"#;
         let transition = filament_semantic_value::model_transition::ModelTransition::new(
             operation.to_owned(),
@@ -2311,7 +2296,7 @@ mod tests {
         for _ in 0..160 {
             value = format!("{{\"present\":{value}}}");
         }
-        let document = quire_canonical::read(value.as_bytes(), u64::MAX).unwrap();
+        let document = filament_canonical::read(value.as_bytes(), u64::MAX).unwrap();
         let decoded = snapshot_value(document.root()).unwrap();
         let mut form = decoded.form();
         for _ in 0..160 {
@@ -2329,7 +2314,7 @@ mod tests {
     #[test]
     fn native_parameter_keeps_its_kind_and_members_as_read() {
         let read = |text: &str| {
-            let document = quire_canonical::read(text.as_bytes(), u64::MAX).unwrap();
+            let document = filament_canonical::read(text.as_bytes(), u64::MAX).unwrap();
             snapshot_value(document.root()).unwrap()
         };
         let uuid = read(r#"{"kind":"uuid","text":"t","extra":1}"#);
@@ -2374,7 +2359,7 @@ mod tests {
         ] {
             let text =
                 format!(r#"{{"{tag}":[{{"integer":"2"}},{{"integer":"1"}},{{"integer":"2"}}]}}"#);
-            let document = quire_canonical::read(text.as_bytes(), u64::MAX).unwrap();
+            let document = filament_canonical::read(text.as_bytes(), u64::MAX).unwrap();
             let decoded = snapshot_value(document.root()).unwrap();
             let RawForm::Collection(read_kind, items) = decoded.form() else {
                 panic!("{tag}: a collection, not {:?}", decoded.form());
@@ -2417,7 +2402,7 @@ mod tests {
                 true,
             ),
         ] {
-            let document = quire_canonical::read(text.as_bytes(), u64::MAX).unwrap();
+            let document = filament_canonical::read(text.as_bytes(), u64::MAX).unwrap();
             let decoded = snapshot_value(document.root()).unwrap();
             let RawForm::Variant(variant) = decoded.form() else {
                 panic!("a variant, not {:?}", decoded.form());
@@ -2478,4 +2463,35 @@ mod tests {
         };
         assert_eq!(pre_call_self(Some(object.clone())), Some(object));
     }
+}
+
+/// The arguments of a `function` selection as the canonical reader takes
+/// them: each a typed canonical value object, retained as written. The
+/// package route reads its function claim through this same function.
+///
+/// # Errors
+/// An argument that is not JSON or not an object.
+#[ix_trace_rs::string_edge]
+pub fn canonical_function_arguments(
+    arguments: &[(String, Box<RawValue>)],
+) -> Result<Vec<super::WireArgument>, ClauseRequestReadError> {
+    arguments
+        .iter()
+        .enumerate()
+        .map(|(index, (parameter, value))| {
+            let value: serde_json::Value = serde_json::from_str(value.get())
+                .map_err(|error| invalid("arguments.value", error.to_string()))?;
+            if !value.is_object() {
+                return Err(invalid(
+                    format!("clause.selection.function.arguments/{index}/value"),
+                    "expected a typed canonical value object",
+                ));
+            }
+            Ok(super::WireArgument {
+                parameter: parameter.clone(),
+                value,
+                selected_object: None,
+            })
+        })
+        .collect()
 }

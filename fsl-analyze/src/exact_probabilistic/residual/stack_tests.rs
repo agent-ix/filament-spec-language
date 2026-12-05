@@ -1425,11 +1425,12 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
 
             let member = encode(&residual);
             assert_eq!(
-                quire_canonical::to_vec(&member, quire_canonical::Limits::new(u64::MAX)).unwrap(),
+                filament_canonical::to_vec(&member, filament_canonical::Limits::new(u64::MAX))
+                    .unwrap(),
                 encode_bytes(&residual)
             );
             let read = read_key(&formula, &member, &[]);
-            quire_canonical::drop_value(member);
+            filament_canonical::drop_value(member);
             let read = read.expect("the chain is in normal form");
             drop(read);
 

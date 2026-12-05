@@ -102,7 +102,7 @@ Priority: High. The owner ruled that deep nesting must be supported. Today a
 - [FR-256](../functional/FR-256-parse-source-at-any-nesting-depth.md)
 - [FR-257](../functional/FR-257-build-forms-at-any-depth.md)
 - [FR-258](../functional/FR-258-check-and-lower-expressions-at-any-depth.md)
-- [FR-259](../functional/FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+- [FR-259](../functional/FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
 - [FR-260](../functional/FR-260-admit-semantic-ir-documents-at-any-depth.md)
 - [FR-261](../functional/FR-261-read-other-untrusted-json-at-any-depth.md)
 - [FR-262](../functional/FR-262-evaluate-values-and-calls-at-any-depth.md)

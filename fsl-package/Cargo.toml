@@ -14,7 +14,7 @@ description = "ADR-011 §6.1 layer 4: the S4 checked-package typestate, the fila
 default = ["std"]
 std = [
     "dep:filament-contract-model",
-    "dep:quire-canonical",
+    "dep:filament-canonical",
     "dep:serde_json",
     "dep:thiserror",
     "fsl-foundation/std",
@@ -47,7 +47,7 @@ filament-exact = { workspace = true }
 filament-contract-model = { workspace = true, optional = true }
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation for
 # canonical checked package bytes.
-quire-canonical = { workspace = true, optional = true }
+filament-canonical = { workspace = true, optional = true }
 # ADR-011 §6.1 layer C: the checked terms the evaluator reads (FR-400).
 filament-checked = { workspace = true }
 # ADR-011 §6.1 layer SV: the expression `Location` and the `CheckingLimits`

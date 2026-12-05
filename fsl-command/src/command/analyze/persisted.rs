@@ -4,13 +4,13 @@
 use ix_trace_rs::implements;
 use std::rc::Rc;
 
+use filament_canonical::{Encode, Limits, Writer};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_replay::planner::{read_analyze_record, EntryOrigin, ResultEntryRefusal};
 use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
 use fsl_route::ProviderOrigin;
-use quire_canonical::{Encode, Limits, Writer};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Value};
 
@@ -71,10 +71,10 @@ pub enum AnalyzeReadError {
     Request(#[from] fsl_replay::planner::Fault),
     /// The original canonical encoder refusal.
     #[error(transparent)]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// The canonical reader refused the native outcome bytes.
     #[error(transparent)]
-    CanonicalRead(#[from] quire_canonical::ReadError),
+    CanonicalRead(#[from] filament_canonical::ReadError),
     /// The original meaning projection refusal.
     #[error(transparent)]
     Meaning(#[from] AnalyzeMeaningError),
@@ -427,7 +427,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 outcome,
             };
             let mut bytes = Vec::new();
-            let native = quire_canonical::read(stored.outcome.get().as_bytes(), limits.bytes)?;
+            let native = filament_canonical::read(stored.outcome.get().as_bytes(), limits.bytes)?;
             let mut writer = Writer::new(&mut bytes, Limits::new(limits.bytes));
             writer.begin_object()?;
             writer.name("meaning")?;

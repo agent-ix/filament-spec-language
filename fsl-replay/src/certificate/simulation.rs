@@ -989,7 +989,7 @@ mod written_verdict_tests {
                     identity.to_owned(),
                     None,
                     Vec::new(),
-                    quire_canonical::Limits::new(u64::MAX),
+                    filament_canonical::Limits::new(u64::MAX),
                 )
                 .expect("a canonical transition"),
             };

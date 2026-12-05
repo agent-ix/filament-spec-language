@@ -197,8 +197,8 @@ pub fn document(shape: ModelShape) -> Vec<u8> {
     // The document's RFC 8785 bytes, from the one encoder (ADR-013 §2,
     // ADR-013:113) over the shared reader's tree of its JSON text.
     let text = serde_json::to_vec(&document).expect("a json! document serializes");
-    let tree = quire_canonical::read(&text, u64::MAX).expect("a serialized document reads");
-    quire_canonical::to_vec(
+    let tree = filament_canonical::read(&text, u64::MAX).expect("a serialized document reads");
+    filament_canonical::to_vec(
         &tree,
         filament_semantic_value::semantic_node::IDENTITY_LIMITS,
     )
@@ -280,8 +280,8 @@ pub fn widening_redefinitions_document(types: usize) -> Vec<u8> {
         "populations": [],
     });
     let text = serde_json::to_vec(&document).expect("a json! document serializes");
-    let tree = quire_canonical::read(&text, u64::MAX).expect("a serialized document reads");
-    quire_canonical::to_vec(
+    let tree = filament_canonical::read(&text, u64::MAX).expect("a serialized document reads");
+    filament_canonical::to_vec(
         &tree,
         filament_semantic_value::semantic_node::IDENTITY_LIMITS,
     )

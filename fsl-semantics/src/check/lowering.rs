@@ -6748,19 +6748,20 @@ impl<'a> Lowering<'a> {
                 Keyed::Application(Operator::Pre, plain("filament.op.state.pre")),
                 Operands::One(operand),
             ),
-            // FR-828: FSL source never checks a step-identity read; it is a
-            // provider node kind no source lowering produces.
-            NodeKind::StepRead { .. } => {
-                return Err(union_fault(
-                    node.location(),
-                    "step-read-has-no-source-form",
-                ));
-            }
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
+            }
+            // A protocol step identity read (FR-828) has no v2 lowering yet.
+            NodeKind::StepRead { .. } => {
+                return Err(refuse(
+                    node.location(),
+                    CheckCause::UnsupportedFeature {
+                        loci: vec![node.location().clone()],
+                    },
+                ));
             }
             // FR-063/S3 seam: no arm for `NodeKind::__SeamProbe`
             // under `--cfg seam_probe` alone -- this match (already

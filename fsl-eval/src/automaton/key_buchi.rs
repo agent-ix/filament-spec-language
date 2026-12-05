@@ -11,10 +11,10 @@
 //! `["activation"]` acceptance set is derived from the phase and is never a
 //! member of a key.
 
+use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 
 use super::key::{
     admit_envelope, canonical_state_key, exactly, AutomatonStateKey, ContextActivation, KeyRefusal,

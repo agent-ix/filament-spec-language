@@ -713,14 +713,14 @@ fn load_buffering_warnings(
 /// transition's and its shape's canonical texts; `None` when either has no
 /// canonical text.
 fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
-    let limits = quire_canonical::Limits::new(u64::MAX);
+    let limits = filament_canonical::Limits::new(u64::MAX);
     let failures = shape
         .failures
         .iter()
         .map(|failure| {
             let transition = match &failure.transition {
                 Some(transition) => Some(
-                    quire_canonical::to_vec(transition, limits)
+                    filament_canonical::to_vec(transition, limits)
                         .ok()
                         .and_then(|bytes| String::from_utf8(bytes).ok())?,
                 ),

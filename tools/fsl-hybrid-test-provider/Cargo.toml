@@ -11,7 +11,7 @@ description = "A scripted process hybrid provider speaking filament.plugin-wire/
 # integration tests of FR-750 start as a process of its own (FR-287-AC-1
 # admits a `bin` target only in `tools/`).
 [dependencies]
-quire-canonical = { workspace = true }
+filament-canonical = { workspace = true }
 serde_json = "1.0.151"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 
@@ -23,7 +23,7 @@ fsl-foundation = { path = "../../fsl-foundation" }
 fsl-replay = { path = "../../fsl-replay" }
 fsl-route = { path = "../../fsl-route" }
 fsl-semantics = { path = "../../fsl-semantics" }
-quire-canonical = { workspace = true }
+filament-canonical = { workspace = true }
 serde_json = "1.0.151"
 
 [lints.rust]

@@ -135,6 +135,10 @@ pub fn rust_files_under(roots: &[PathBuf]) -> Vec<PathBuf> {
             }
         }
     }
+    assert!(
+        !files.is_empty(),
+        "no .rs file under {roots:?}: the file set is empty"
+    );
     files.sort();
     files
 }

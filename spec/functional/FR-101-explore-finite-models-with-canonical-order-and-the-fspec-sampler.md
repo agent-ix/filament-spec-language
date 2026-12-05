@@ -253,7 +253,7 @@ pub enum NotSimulated {
     /// types. Only the instancing calls return this.
     ConflictingIdentity { key: String, types: [DeclarationKey; 2] },
     /// A state or transition identity reached during the walk has no RFC
-    /// 8785 encoding under `quire-canonical`.
+    /// 8785 encoding under `filament-canonical`.
     KeyEncoding(EncodingRefusal),
     /// `workers` is 0 (see "Workers").
     Workers,
@@ -565,9 +565,9 @@ FR-101-AC-5 withdrawn clause: the `KeyMismatch` refusal (recorded key compared w
 - [ADR-014](../decisions/ADR-014-temporal-trace-and-boundedness-architecture.md)
   §1, §4, §7 and TR-1, TR-6, TR-7.
 - [ADR-013](../decisions/ADR-013-canonical-type-package-conversion-ownership.md)
-  §2: `quire-canonical` is the one RFC 8785 encoder.
+  §2: `filament-canonical` is the one RFC 8785 encoder.
 - [ADR-011](../decisions/ADR-011-stage-dag-and-dependency-architecture.md)
-  X-8: `fsl-eval`'s `[dependencies]` gain `quire-canonical` and `serde` for
+  X-8: `fsl-eval`'s `[dependencies]` gain `filament-canonical` and `serde` for
   the state key and the sampler preimage.
 - [FR-097](FR-097-classify-claim-extent-and-write-bounded-requests.md): the
   extent rule and `Outcome::category()`.

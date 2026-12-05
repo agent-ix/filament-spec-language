@@ -4174,7 +4174,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let formula = self.formula()?;
         let member = residual::encode(residual);
         let read = residual::read_key(formula, &member, &classes);
-        quire_canonical::drop_value(member);
+        filament_canonical::drop_value(member);
         read.map(|_| ())
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
@@ -9133,7 +9133,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 })
             },
             |chain| chain.0.is_err(),
-            |builder, last, _, reached, identity, draw, selected_mass, available| {
+            |builder, last, _, reached, identity, draw, selected_mass, _| {
                 let first_hop = last.is_none();
                 let previous = match last {
                     Some((Ok(target), ..)) => builder.copy_state(&target.state)?,
@@ -9180,11 +9180,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         None => ProductAction::Identity(builder.copy_schedule(representative)?),
                     }
                 } else {
-                    let dispatch = available
-                        .iter()
-                        .find(|action| previous.tied.contains(&action.identity))
-                        .ok_or_else(|| fault("due-dispatch-has-a-representative"))?;
-                    ProductAction::Identity(builder.copy_schedule(&dispatch.identity)?)
+                    ProductAction::Identity(builder.copy_schedule(identity)?)
                 };
                 Self::reserve_source_capacity(builder.caller_admission.as_ref(), &mut hops, 1)?;
                 hops.push(TraceHop {

@@ -27,7 +27,7 @@ external = [
     "filament-walk",
     "fsl-aot",
     "fsl-cli",
-    "quire-canonical",
+    "filament-canonical",
     "quire-rs",
     "tl-mltl",
     "tl-syntax",
@@ -55,7 +55,7 @@ normal = [
     "fsl-replay",
     "fsl-semantics",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = [
     "arch-lint",
@@ -95,7 +95,7 @@ normal = [
     "fsl-semantics",
     "fsl-string-edge",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = []
 build = []
@@ -137,7 +137,7 @@ dev = [
     "fsl-certificate-mutation",
     "fsl-command",
     "fsl-route",
-    "quire-canonical",
+    "filament-canonical",
 ]
 build = []
 
@@ -145,7 +145,7 @@ build = []
 name = "fsl-hybrid-test-provider"
 layer = "repository-tool"
 core = false
-normal = ["quire-canonical"]
+normal = ["filament-canonical"]
 dev = [
     "filament-exact",
     "fsl-analyze",
@@ -171,7 +171,7 @@ no_build = true
 name = "fsl-foundation"
 layer = "F"
 core = true
-normal = ["filament-exact", "filament-semantic-value", "filament-walk", "quire-canonical"]
+normal = ["filament-exact", "filament-semantic-value", "filament-walk", "filament-canonical"]
 dev = ["fsl-proptest-policy"]
 build = []
 
@@ -191,6 +191,7 @@ core = false
 # edges (filament-checked, filament-eval, fsl-eval, fsl-forms, fsl-inspect,
 # fsl-package, fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
 normal = [
+    "filament-canonical",
     "filament-checked",
     "filament-contract-model",
     "filament-eval",
@@ -209,7 +210,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
-    "quire-canonical",
+    "filament-canonical",
     "tl-mltl",
     "tl-syntax",
 ]
@@ -234,7 +235,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = [
     "filament-contract-model",
@@ -269,7 +270,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
-    "quire-canonical",
+    "filament-canonical",
     "quire-rs",
 ]
 dev = ["fsl-bench"]
@@ -307,14 +308,14 @@ normal = [
     "agent-ix-extraction-frontend",
     "agent-ix-semantic-ir",
     "filament-checked",
-    # check/ half is temporary; a follow-up removes it (QSL-4181 scope); see ADR-011 §6.1 row 3
+    # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
     "fsl-forms",
     "fsl-foundation",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-proptest-policy"]
 build = []
@@ -330,7 +331,7 @@ normal = [
     "filament-semantic-value",
     "fsl-foundation",
     "fsl-semantics",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms"]
 build = []
@@ -342,7 +343,7 @@ exact_normal = [
     "fsl-foundation",
     "fsl-semantics",
     "ix-trace-rs",
-    "quire-canonical",
+    "filament-canonical",
     "serde",
     "serde_json",
     "thiserror",
@@ -379,7 +380,7 @@ normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-proptest-policy"]
 build = []
@@ -393,7 +394,7 @@ exact_normal = [
     "fsl-package",
     "fsl-semantics",
     "ix-trace-rs",
-    "quire-canonical",
+    "filament-canonical",
     "serde",
     "serde_json",
     "sha2",
@@ -425,7 +426,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = [
     "filament-specification-qualification",
@@ -451,7 +452,7 @@ normal = [
     "fsl-package",
     "fsl-replay",
     "fsl-semantics",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = []
 build = []
@@ -471,7 +472,7 @@ normal = [
     "fsl-package",
     "fsl-semantics",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = ["fsl-conformance", "fsl-cst", "fsl-forms", "fsl-jit"]
 build = []
@@ -497,7 +498,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = ["fsl-forms"]
 build = []
@@ -523,7 +524,7 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "fsl-walk-grow",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = []
 build = []
@@ -548,7 +549,7 @@ build = []
 name = "fsl-certificate-mutation"
 layer = "acceptance-support"
 core = false
-normal = ["quire-canonical"]
+normal = ["filament-canonical"]
 dev = []
 build = []
 
@@ -599,7 +600,7 @@ normal = [
     "fsl-package",
     "fsl-replay",
     "fsl-semantics",
-    "quire-canonical",
+    "filament-canonical",
 ]
 dev = ["fsl-eval"]
 build = []

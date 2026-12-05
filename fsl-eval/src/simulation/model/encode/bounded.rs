@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use filament_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     Cancel, Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, NodeKey, Reservation,
@@ -14,7 +15,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
 
 use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget};
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
@@ -424,11 +424,11 @@ impl<'a> Scope<'a> {
 }
 
 struct Provision<'s, 'a>(&'s Scope<'a>);
-impl quire_canonical::Reservation for Provision<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+impl filament_canonical::Reservation for Provision<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0.admit(bytes).map_err(|error| {
             self.0.refuse(error);
-            quire_canonical::ReservationDenied
+            filament_canonical::ReservationDenied
         })
     }
 }
@@ -1161,13 +1161,18 @@ pub(crate) fn with_reservation<T>(
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
-    action: impl FnOnce(&mut dyn quire_canonical::Reservation) -> Result<T, quire_canonical::ReadError>,
-) -> Result<Result<T, quire_canonical::ReadError>, ModelKeyError> {
+    action: impl FnOnce(
+        &mut dyn filament_canonical::Reservation,
+    ) -> Result<T, filament_canonical::ReadError>,
+) -> Result<Result<T, filament_canonical::ReadError>, ModelKeyError> {
     let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
     scope.poll()?;
     let result = action(&mut Provision(&scope));
     let native_allocation = scope.refused.borrow().is_none()
-        && matches!(&result, Err(quire_canonical::ReadError::Allocation { .. }));
+        && matches!(
+            &result,
+            Err(filament_canonical::ReadError::Allocation { .. })
+        );
     if !scope.has_admission_or_allocation_refusal() && !native_allocation {
         scope.poll()?;
     }
@@ -1341,7 +1346,7 @@ pub(crate) fn pending_bytes(
     let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
     let parsed = pending_operation(&scope, &scheduled.operation)?;
     let field = |name| match parsed.root().get(name).map(|node| node.node()) {
-        Some(quire_canonical::Node::String(value)) => Ok(value),
+        Some(filament_canonical::Node::String(value)) => Ok(value),
         _ => Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
         )),
@@ -1368,11 +1373,11 @@ pub(crate) fn pending_bytes(
 fn pending_document(
     scope: &Scope<'_>,
     bytes: &[u8],
-) -> Result<quire_canonical::Document, ModelKeyError> {
+) -> Result<filament_canonical::Document, ModelKeyError> {
     scope.bytes(bytes.len())?;
     scope.work(u64::try_from(bytes.len()).map_err(|_| ModelKeyError::SizeOverflow)?)?;
     scope.admit(bytes.len())?;
-    let parsed = quire_canonical::read_with_reservation(
+    let parsed = filament_canonical::read_with_reservation(
         bytes,
         scope.identity.input_bytes,
         &mut Provision(scope),
@@ -1382,7 +1387,7 @@ fn pending_document(
         return Err(error);
     }
     parsed.map_err(|error| match error {
-        quire_canonical::ReadError::Allocation { requested } => {
+        filament_canonical::ReadError::Allocation { requested } => {
             ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
         }
         _ => ModelKeyError::Unsupported("scheduled canonical document"),
@@ -1392,9 +1397,9 @@ fn pending_document(
 fn pending_operation(
     scope: &Scope<'_>,
     text: &str,
-) -> Result<quire_canonical::Document, ModelKeyError> {
+) -> Result<filament_canonical::Document, ModelKeyError> {
     let parsed = pending_document(scope, text.as_bytes())?;
-    let quire_canonical::Node::Object(members) = parsed.root().node() else {
+    let filament_canonical::Node::Object(members) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
         ));
@@ -1405,7 +1410,7 @@ fn pending_operation(
         ));
     }
     let field = |name| match parsed.root().get(name).map(|node| node.node()) {
-        Some(quire_canonical::Node::String(value)) => Ok(value),
+        Some(filament_canonical::Node::String(value)) => Ok(value),
         _ => Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
         )),
@@ -1967,9 +1972,12 @@ mod tests {
             let mut arguments = transition.arguments().to_vec();
             arguments.push(
                 String::from_utf8(
-                    quire_canonical::to_vec(
-                        &quire_canonical::read(&serde_json::to_vec(&selector).unwrap(), u64::MAX)
-                            .unwrap(),
+                    filament_canonical::to_vec(
+                        &filament_canonical::read(
+                            &serde_json::to_vec(&selector).unwrap(),
+                            u64::MAX,
+                        )
+                        .unwrap(),
                         Limits::new(u64::MAX),
                     )
                     .unwrap(),
@@ -2485,10 +2493,10 @@ mod tests {
             &mut budget,
             &cancel,
             |reservation| {
-                let original = quire_canonical::read_with_reservation(b"{", 100, reservation);
+                let original = filament_canonical::read_with_reservation(b"{", 100, reservation);
                 assert!(matches!(
                     &original,
-                    Err(quire_canonical::ReadError::Malformed { .. })
+                    Err(filament_canonical::ReadError::Malformed { .. })
                 ));
                 cancel.cancel(filament_exact::CancelCause::Requested);
                 original
@@ -2518,10 +2526,10 @@ mod tests {
             &mut budget,
             &cancel,
             |reservation| {
-                let original = quire_canonical::read_with_reservation(b"[]", 100, reservation);
+                let original = filament_canonical::read_with_reservation(b"[]", 100, reservation);
                 assert!(matches!(
                     &original,
-                    Err(quire_canonical::ReadError::ReservationDenied { .. })
+                    Err(filament_canonical::ReadError::ReservationDenied { .. })
                 ));
                 cancel.cancel(filament_exact::CancelCause::Deadline);
                 original
@@ -2541,7 +2549,7 @@ mod tests {
             &mut budget,
             &cancel,
             |reservation| {
-                let original = quire_canonical::read_with_reservation(b"true", 100, reservation);
+                let original = filament_canonical::read_with_reservation(b"true", 100, reservation);
                 assert!(original.is_ok());
                 cancel.cancel(filament_exact::CancelCause::Requested);
                 original

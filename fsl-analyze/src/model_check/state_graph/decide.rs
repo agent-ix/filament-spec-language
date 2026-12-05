@@ -904,7 +904,7 @@ mod tests {
                 format!("\"e{index}\""),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(1 << 10),
+                filament_canonical::Limits::new(1 << 10),
             )
             .expect("a transition")
         };

@@ -74,10 +74,10 @@ fn proving_package(directory: &Path, program: &str) -> Vec<u8> {
 
 fn canonical(package: &Value) -> ReplayPackage {
     let encoded = serde_json::to_vec(package).unwrap();
-    let document = quire_canonical::read(&encoded, ReplayLimits::default().input_bytes).unwrap();
-    let bytes = quire_canonical::to_vec(
+    let document = filament_canonical::read(&encoded, ReplayLimits::default().input_bytes).unwrap();
+    let bytes = filament_canonical::to_vec(
         &document.root(),
-        quire_canonical::Limits::new(ReplayLimits::default().input_bytes),
+        filament_canonical::Limits::new(ReplayLimits::default().input_bytes),
     )
     .unwrap();
     ReplayPackage::read(&bytes, ReplayLimits::default().input_bytes).unwrap()

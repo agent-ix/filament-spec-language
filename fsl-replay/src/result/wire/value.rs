@@ -7,7 +7,7 @@
 //! scale, a float as its bit pattern in decimal, text as its admitted
 //! payload, and native String as its exact Unicode scalar sequence. Every
 //! number that can exceed 2^53 is a decimal string, since the
-//! one encoder, `quire-canonical`'s, refuses a larger JSON number. The reader
+//! one encoder, `filament-canonical`'s, refuses a larger JSON number. The reader
 //! mints no declaration identity (ADR-013 O-04, O-05): a record or tuple
 //! declaration, a declared unit and an object type each resolve by lookup
 //! among the identities the checked package admitted, and a name the package
@@ -15,13 +15,14 @@
 //!
 //! One encoder and one reader serve a value of any depth. A form that holds
 //! another value or type is written from an explicit heap stack through
-//! `quire-canonical`'s event [`Writer`], each form with a fixed shape through
+//! `filament-canonical`'s event [`Writer`], each form with a fixed shape through
 //! its [`FixedShape`] serde encoding. The document is read by
-//! `quire_canonical::read` into an arena and decoded on an explicit heap
+//! `filament_canonical::read` into an arena and decoded on an explicit heap
 //! stack, its fixed-shape forms through their serde derives.
 
 use std::cell::Cell;
 
+use filament_canonical::{FixedShape, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::{
     admit_text, form, from_admitted_slots, CardinalityBound, CollectionKind, CollectionType,
     Decimal, DecimalType, EffectiveId, EnumMember, EnumShape, FieldValue, FloatType, IeeeValue,
@@ -31,7 +32,6 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_package::CheckedPackage;
-use quire_canonical::{FixedShape, Limits, Node, NodeRef, Sink, Writer};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -112,7 +112,7 @@ mod tests {
         for text in ["ascii", "λ雪", "", "550e8400-e29b-41d4-a716-446655440000"] {
             let encoded = encode_element(&Value::String(text.to_owned())).unwrap();
             let expected = String::from_utf8(
-                quire_canonical::to_vec(
+                filament_canonical::to_vec(
                     &serde_json::json!({"kind": "string", "text": text}),
                     Limits::new(u64::MAX),
                 )
@@ -120,7 +120,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(encoded.get(), expected);
-            let document = quire_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
+            let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
             validate_element_shape(document.root()).unwrap();
             match decode_element(document.root(), Keys::new(&package)).unwrap() {
                 Value::String(decoded) => assert_eq!(decoded, text),
@@ -133,11 +133,13 @@ mod tests {
     #[test]
     fn native_string_wire_refuses_extra_members_and_lone_surrogates() {
         let extra =
-            quire_canonical::read(br#"{"kind":"string","text":"x","extra":true}"#, u64::MAX)
+            filament_canonical::read(br#"{"kind":"string","text":"x","extra":true}"#, u64::MAX)
                 .unwrap();
         assert!(validate_element_shape(extra.root()).is_err());
 
-        assert!(quire_canonical::read(br#"{"kind":"string","text":"\ud800"}"#, u64::MAX,).is_err());
+        assert!(
+            filament_canonical::read(br#"{"kind":"string","text":"\ud800"}"#, u64::MAX,).is_err()
+        );
     }
 
     #[trace("FR-056-AC-23")]
@@ -149,7 +151,7 @@ mod tests {
         assert!(encoded
             .get()
             .contains(r#""payload_type":{"kind":"string"}"#));
-        let document = quire_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
+        let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
         match decode_element(document.root(), Keys::new(&package)).unwrap() {
             Value::Option(option) => assert_eq!(option.payload_type(), &ValueType::String),
             other => panic!("decoded String type leaf in {other:?}"),
@@ -252,7 +254,7 @@ mod tests {
         );
         for value in [holder, option, collection] {
             let encoded = encode_element(&value).unwrap();
-            let document = quire_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
+            let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
             let decoded = decode_element(document.root(), Keys::new(&package)).unwrap();
             assert_eq!(
                 filament_exact::compare_keys(&decoded, &value),
@@ -1117,13 +1119,13 @@ impl ScalarWire {
 
 /// A deciding element's FR-269 encoding, as the JSON the cause document
 /// holds in its place: written by [`encode_element`], and refused when a
-/// `quire-canonical` limit or number bound is reached.
+/// `filament-canonical` limit or number bound is reached.
 pub(super) fn encode_element(value: &Value) -> Result<Box<RawValue>, CauseCodecError> {
     let encode = ElementEncode {
         value,
         unsupported: Cell::new(false),
     };
-    match quire_canonical::to_vec(&encode, Limits::new(u64::MAX)) {
+    match filament_canonical::to_vec(&encode, Limits::new(u64::MAX)) {
         Ok(bytes) => {
             let text =
                 String::from_utf8(bytes).map_err(|_| CauseCodecError::Value("canonical text"))?;
@@ -1134,7 +1136,7 @@ pub(super) fn encode_element(value: &Value) -> Result<Box<RawValue>, CauseCodecE
     }
 }
 
-/// A deciding element as `quire-canonical` encodes it: forms with a fixed
+/// A deciding element as `filament-canonical` encodes it: forms with a fixed
 /// shape through their serde encoding, the forms that hold another value or
 /// type from an explicit heap stack of pending steps.
 struct ElementEncode<'v> {
@@ -1172,7 +1174,7 @@ impl ElementEncode<'_> {
         kind: &str,
         next: impl IntoIterator<Item = Emit<'v>>,
         pending: &mut Vec<Emit<'v>>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         writer.name("kind")?;
         writer.string(kind)?;
@@ -1182,11 +1184,11 @@ impl ElementEncode<'_> {
     }
 }
 
-impl quire_canonical::Encode for ElementEncode<'_> {
+impl filament_canonical::Encode for ElementEncode<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let mut pending = vec![Emit::Value(self.value)];
         while let Some(step) = pending.pop() {
             match step {
@@ -1259,14 +1261,14 @@ impl quire_canonical::Encode for ElementEncode<'_> {
                     | Value::Timestamp(_)
                     | Value::Union(_) => {
                         self.unsupported.set(true);
-                        return Err(quire_canonical::Error::Serialize(
+                        return Err(filament_canonical::Error::Serialize(
                             "this value kind has no deciding-element encoding".to_owned(),
                         ));
                     }
                     scalar => match ScalarWire::of(scalar) {
                         Some(wire) => writer.serialize(&wire)?,
                         None => {
-                            return Err(quire_canonical::Error::Internal {
+                            return Err(filament_canonical::Error::Internal {
                                 invariant: "a value is a scalar or one of the forms matched above",
                             });
                         }
@@ -1279,7 +1281,7 @@ impl quire_canonical::Encode for ElementEncode<'_> {
                     | ValueType::BoundedQuantity(_)
                     | ValueType::CarriedQuantity(_) => {
                         self.unsupported.set(true);
-                        return Err(quire_canonical::Error::Serialize(
+                        return Err(filament_canonical::Error::Serialize(
                             "the selected type has no deciding-element encoding".to_owned(),
                         ));
                     }
@@ -1302,7 +1304,7 @@ impl quire_canonical::Encode for ElementEncode<'_> {
                     leaf => match TypeLeafWire::of(leaf) {
                         Some(wire) => writer.serialize(&wire)?,
                         None => {
-                            return Err(quire_canonical::Error::Internal {
+                            return Err(filament_canonical::Error::Internal {
                                 invariant: "a type is a leaf or one of the forms matched above",
                             });
                         }
@@ -1378,7 +1380,7 @@ fn kind_of<'d>(node: NodeRef<'d>) -> Option<&'d str> {
 /// A fixed-shape form read from its document node: the node's canonical
 /// text through the form's serde derive, whose depth the form fixes.
 fn fixed<T: serde::de::DeserializeOwned>(node: NodeRef<'_>) -> Result<T, CauseCodecError> {
-    let bytes = quire_canonical::to_vec(&node, Limits::new(u64::MAX))?;
+    let bytes = filament_canonical::to_vec(&node, Limits::new(u64::MAX))?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 

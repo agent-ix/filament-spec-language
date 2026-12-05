@@ -1,0 +1,1509 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# QSL-4182: the class of every item that crosses a planned-crate boundary
+# upward or sideways in `replay-split.toml`, read by `arch-lint replay-split`.
+# An unclassified crossing item fails the run; an entry that no longer crosses
+# is reported as resolved and may be deleted.
+#
+# Classes:
+#   move-down  data whose field types (followed through `use` bindings and the
+#              same module) stay in the item's own crate or below: move the item
+#              into the lower crate. `moves with` in the note lists the field
+#              types of a higher crate than the referencing one that move along.
+#              A function or constant is checked by name only; its body is
+#              part of the cut. The tool checks the fields of every type.
+#   remap-up   the referencing module (or its target) is a behaviour submodule
+#              that goes up to the higher crate by a rank/path row in
+#              `replay-split.toml`; no code changes.
+#   invert     a type whose fields reach a crate above its own, or that would
+#              carry more than 20 field types along (CARRY_LIMIT in the tool):
+#              the higher crate keeps its type and the lower one carries a
+#              lower-crate payload, or the type moves up with its variant.
+#   wait-4737  a boundary that touches the checker crate: PR B, after #4737
+#              (which rewrites the certificate and probability_certificate
+#              files) merges.
+#
+# `held_by` lists the open PRs (2026-12-04) whose files include a referencing
+# file; the cut waits for or coordinates with them. `note` gives the boundary.
+
+[[item]]
+item = "execute::ReplayRefusal"
+class = "invert"
+held_by = ["#4737"]
+note = "certificate -> engine, envelopes -> engine, spine -> engine; moves with: execute::DependencySelectionsCause, execute::LimitAboveReader, execute::MalformedOperationReason, execute::PackageReadRefusal, execute::composite_domain::ParityBoundRefusal, execute::frame::FrameIdentityMismatch, execute::object_environment::ObjectEnvironmentFailure, execute::object_environment::Unresolved, execute::operator_parity::ScalarIdentityMismatch, execute::parity_identity::IdentityEncodeError, execute::state_clause::ClauseIdentityMismatch, model_check::replay::ClosureRule, model_check::replay::DelayBar, model_check::replay::ModelTraceRefusal, model_check::replay::ModelTraceReplayResult, model_check::replay::ModelTraceSettlement, model_check::replay::ModelTraceValue, model_check::replay::StrongFairnessHint, not_digitisable::NotDigitisable, not_digitisable::NotDigitisableRule, refinement::map::MappingRowRef, refinement::map::ObjectKey, refinement::map::StepArgument, scalar::ScalarOperator, hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::certificate::wire::CertificateRefusal, hybrid_replay::certificate::wire::RefusalCode, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceFault, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceRefusal, hybrid_replay::trace::TraceState, request::InvocationIdentityCause, request::PackageMemberCause, request::ReplayRequestRefusal, request::package::ReplayPackageAdmissionRefusal, spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::ProtocolResult, spine::SourceHolder, spine::SpineStage, spine::UnitListRefusal, spine::call::RunRefusal, spine::run_value::ArgumentDefect, spine::run_value::UnitBoundDefect"
+
+[[item]]
+item = "execute::recompile"
+class = "wait-4737"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "execute::request_limits"
+class = "move-down"
+held_by = []
+note = "certificate -> engine, spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "model_check::replay::ModelTraceSubject"
+class = "wait-4737"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::AbstractInitial"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::CandidateStep"
+class = "wait-4737"
+held_by = ["#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::ConcreteStep"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::EvalFailure"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::OpenArgumentRows"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::PackageRefinement"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementFailure"
+class = "move-down"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine, envelopes -> engine; moves with: refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::StepRejection, refinement::failure::TerminalSuccessDirection, refinement::map::MappingRowRef, refinement::map::StepArgument"
+
+[[item]]
+item = "refinement::RefinementPosition"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementRead"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementSystems"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementWorld"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::StepRejection"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine, envelopes -> engine"
+
+[[item]]
+item = "refinement::StepVerdict"
+class = "invert"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine, envelopes -> engine; moves with: refinement::failure::AssumptionIdentity, refinement::failure::AssumptionOrigin, refinement::failure::AssumptionSelectedMember, refinement::failure::AssumptionSide, refinement::failure::AssumptionTarget, refinement::failure::CandidateStep, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::PairedAssumptionPath, refinement::failure::PairedAssumptionStep, refinement::failure::ProtocolAssumptionReason, refinement::failure::ProtocolAssumptionWitness, refinement::failure::ProtocolPathNode, refinement::failure::ProtocolPathRef, refinement::failure::ProtocolTrace, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::Taken, refinement::failure::TerminalSuccessDirection, refinement::failure::Undetermined, refinement::history::HistoryValues, refinement::map::EvalFailure, refinement::map::MappingRowRef, refinement::map::MappingUndetermined, refinement::map::ObjectKey, refinement::map::StepArgument, refinement::protocol_system::ProtocolCandidate, refinement::step::RefinementPosition"
+
+[[item]]
+item = "refinement::SubjectRefusal"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::Taken"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::Undetermined"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::check_initial"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::check_step"
+class = "wait-4737"
+held_by = ["#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::check_step_for_model"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::open_systems"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "model_check::graph_settle::GraphReplayResult"
+class = "move-down"
+held_by = ["#4737"]
+note = "engine -> settle, envelopes -> settle; moves with: model_check::graph_settle::GraphReplaySettlement, hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceState"
+
+[[item]]
+item = "model_check::graph_settle::GraphReplaySettlement"
+class = "move-down"
+held_by = ["#4737"]
+note = "engine -> settle, envelopes -> settle; moves with: hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceState"
+
+[[item]]
+item = "model_check::graph_settle::StateGraphRecord"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "engine -> settle, envelopes -> settle; moves with: model_check::settle::Execution, model_check::settle::ResultLabel, model_check::settle::Truth, proof_result::cross_check::CrossCheckVerdict, certificate::CertificateLocus, certificate::CertificateRule, certificate::QueryPart, certificate::closed_form::outcome::ClosedFormAnalysis, certificate::closure::ProductStateRef, certificate::simulation::CertifiedPosition, certificate::simulation::EvaluationOutcome, certificate::simulation::FailedStep, certificate::simulation::IncompleteLimit, certificate::simulation::UndeterminedStep, certificate::task_product::TaskArrivalKind, certificate::task_product::TaskClockCeiling, certificate::task_product::TaskClosureEvidence, certificate::task_product::TaskClosureMethod, certificate::task_product::TaskDiagonalConstraint, certificate::task_product::TaskDiagonalOperator, certificate::task_product::TaskProductCertificate, certificate::task_product::TaskQueueBound, certificate::task_product::TaskSubtraction, certificate::task_product::TaskTimeProgress, certificate::task_product::TaskTransitionTemplate, certificate::zone::Cell, certificate::zone::LuBounds, certificate::zone::Zone, certificate::zone_certificate::AcceptanceSet, certificate::zone_certificate::CertEdge, certificate::zone_certificate::CertNode, certificate::zone_certificate::ComponentReason, certificate::zone_certificate::Components, certificate::zone_certificate::DivergenceWitness, certificate::zone_certificate::DivergentTarget, certificate::zone_certificate::FairnessMember, certificate::zone_certificate::NonZeno, certificate::zone_certificate::ProductMark, certificate::zone_certificate::RefinementPart, certificate::zone_certificate::SilentMove, certificate::zone_certificate::StateGraphCertificateForm, certificate::zone_certificate::StateGraphPart, certificate::zone_certificate::ZoneCertificate, composite::CompositeEvidence, composite::CompositeIdentity, composite::EqualityOutcome, composite::FalsifiedParity, composite::NativeCause, composite::NativeParityObservation, composite::Refinement, composite::VerifiedShadow, contract_check::ContractCheckUnsupported, contract_check::ContractForm, hybrid::BoundDimension, hybrid::SolverHorizon, hybrid::SolverMethod, hybrid_replay::ExactCheck, hybrid_replay::ExactRecord, hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::ReplayRecord, hybrid_replay::StaticCheck, hybrid_replay::StaticReplay, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceState, probability_certificate::ProbabilityCertificatePart, probability_certificate::ProbabilityProductKey, protocol_analysis::AnalyzerIdentity, protocol_analysis::Bounds, protocol_analysis::CapacityPremise, protocol_analysis::ChannelPremise, protocol_analysis::ChoicePremise, protocol_analysis::DeliveryPremise, protocol_analysis::InconclusiveCause, protocol_analysis::LossPremise, protocol_analysis::OrderingPremise, protocol_analysis::OverflowPremise, protocol_analysis::ProjectionKey, protocol_analysis::ProtocolAnalysisKey, protocol_analysis::ProtocolPremises, protocol_analysis::RealizabilityKey, protocol_analysis::UnsupportedCause, protocol_analysis::UnsupportedSlug, protocol_analysis::artifact::DecisionOwner, protocol_analysis::artifact::ProjectionCounterexample, protocol_analysis::artifact::ProjectionDecision, protocol_analysis::artifact::ProtocolAnalysisEvidence, protocol_analysis::structure::Action, protocol_analysis::structure::DecisionKind, protocol_analysis::structure::Direction, refinement::failure::AssumptionIdentity, refinement::failure::AssumptionOrigin, refinement::failure::AssumptionSelectedMember, refinement::failure::AssumptionSide, refinement::failure::AssumptionTarget, refinement::failure::CandidateStep, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::PairedAssumptionPath, refinement::failure::PairedAssumptionStep, refinement::failure::ProtocolAssumptionReason, refinement::failure::ProtocolAssumptionWitness, refinement::failure::ProtocolPathNode, refinement::failure::ProtocolPathRef, refinement::failure::ProtocolTrace, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::Taken, refinement::failure::TerminalSuccessDirection, refinement::failure::Undetermined, refinement::map::EvalFailure, refinement::map::MappingRowRef, refinement::map::MappingUndetermined, refinement::map::ObjectKey, refinement::map::StepArgument, refinement::protocol_system::ProtocolCandidate, request::package::FunctionRecord, request::package::ReplayPackage, scalar::NativeOutcome, scalar::OperandIdentity, scalar::OperatorIdentity, scalar::ScalarAgreement, scalar::ScalarClaim, scalar::ScalarOperand, scalar::ScalarOperation, scalar::ScalarOutcome, scalar::ValueIdentity, statistical::ClaimForm, statistical::Confidence, statistical::Coverage, statistical::IdleTailReason, statistical::IdleTailUndecided, statistical::MeasureHorizon, statistical::MeasureValue, statistical::SampledWitness, statistical::StatisticalBasis, statistical::StatisticalMethod, statistical::StatisticalProvenance, statistical::StatisticalVerdict, statistical::TestProvenance, statistical::TestResult, statistical::TraceRange, statistical::VerdictBound, statistical::WitnessValue, value_check::ClaimForm"
+
+[[item]]
+item = "model_check::settle::Execution"
+class = "move-down"
+held_by = []
+note = "engine -> settle"
+
+[[item]]
+item = "model_check::settle::ResultLabel"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "engine -> settle, envelopes -> settle"
+
+[[item]]
+item = "model_check::settle::Truth"
+class = "move-down"
+held_by = []
+note = "engine -> settle"
+
+[[item]]
+item = "model_check::settle::checked_subject"
+class = "move-down"
+held_by = ["#4737", "#4556"]
+note = "engine -> settle; function or constant, body not checked"
+
+[[item]]
+item = "outcome::accounting::AccountingCount"
+class = "move-down"
+held_by = ["#4737", "#4853"]
+note = "engine -> settle"
+
+[[item]]
+item = "certificate::closed_form::outcome::ClosedFormAnalysis"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::closed_form::outcome::ClosedFormOutcome"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::closure::CertificateRejection"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::product::ProductClosureCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::scc::ProofCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::Halt"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::ProofFormat"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::RefinementSmtCertificate"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::RefinementSmtRequest"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::RefutedQuery"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::SmtProofCheck"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::check_refinement_smt_proof"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::state_graph::StateGraphCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::CheckedSubject"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::SubjectBinding"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::SubjectPackage"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::SubjectRunLimits"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::ACTIONS"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskProductReferenceError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskProductShapeRefusal"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskProductWireError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskTransitionTemplate"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::action_name"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone::Zone"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone::ZoneError"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::CertEdge"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::CertNode"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::CertificateCheckLimits"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificateReferenceError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificateWireError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid::BoundDimension"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid::SolverHorizon"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid::SolverMethod"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::ExactRecord"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::HybridCounterexample"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::HybridTrace"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::ReplayRecord"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::StaticReplay"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ExactProbabilityCertificate"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ExactProbabilityCertificateCheck"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ExactProbabilityGraphError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ModelKeyScope"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilisticCounterexample"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilisticSchedulerChoice"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityBoundSide"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityCertificateLocus"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityCertificateRejection"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityCertificateRule"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityDocumentError"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityDocumentIoLimits"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityProductKey"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityUndefinedWitness"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityWitnessError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ReproducedProbabilityWitness"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ReproducedTimedChain"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::SubsystemBoundKind"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "spine::clause::ClauseDisposition"
+class = "invert"
+held_by = []
+note = "envelopes -> clause; moves with: model_check::replay::BehaviourValuationEnd, model_check::replay::BehaviourValuations, spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::SourceHolder, spine::UnitListRefusal, spine::call::CallIncomplete, spine::call::CallLocus, spine::call::CallOutcome, spine::call::CallRefusal, spine::call::CallValue, spine::call::RunRefusal, spine::clause::ClauseRunStage, spine::clause::OperationContractViolation, spine::clause::TemporalIndeterminateReason, spine::clause::TemporalPositionRefusal, spine::clause::TemporalTraceRefusal, spine::clause::TemporalUndefinedCause, spine::clause::TemporalValuation, spine::clause::TemporalVerdict, spine::clause::TemporalWindowRefusal, spine::clause::progress::ContradictedDimension, spine::clause::progress::ObservedPosition, spine::clause::progress::ProgressClosure, spine::clause::progress::ProgressCompleteness, spine::clause::progress::ProgressContradiction, spine::clause::progress::ProgressLimitReached, spine::clause::progress::ProgressValue, spine::clause::temporal::ProgressRefusal, spine::clause::trace_refusal::TraceRefusal, spine::run_value::ArgumentDefect, spine::run_value::UnitBoundDefect, spine_eval_api::SpineEvalAtomReading, spine_eval_api::SpineEvalObservedValuation, spine_eval_api::SpineEvalTemporalOutcome"
+
+[[item]]
+item = "spine::clause::ClauseRefusal"
+class = "move-down"
+held_by = []
+note = "envelopes -> clause; moves with: spine::clause::progress::ContradictedDimension, spine::clause::progress::ObservedPosition, spine::clause::progress::ProgressClosure, spine::clause::progress::ProgressCompleteness, spine::clause::progress::ProgressContradiction, spine::clause::progress::ProgressValue, spine::clause::temporal::ProgressRefusal"
+
+[[item]]
+item = "spine::clause::ClauseRunUsage"
+class = "move-down"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "spine::clause::EvidenceLedgerReadError"
+class = "move-down"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "spine::clause::model_trace::ModelRun"
+class = "invert"
+held_by = []
+note = "envelopes -> clause; moves with: model_check::replay::BehaviourValuationEnd, model_check::replay::BehaviourValuations, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::TerminalSuccessDirection, refinement::map::MappingRowRef, refinement::map::ObjectKey, refinement::map::StepArgument, spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::SourceHolder, spine::UnitListRefusal, spine::call::CallIncomplete, spine::call::CallLocus, spine::call::CallOutcome, spine::call::CallRefusal, spine::call::CallValue, spine::call::RunRefusal, spine::clause::ClauseDisposition, spine::clause::ClauseRunStage, spine::clause::ClauseRunUsage, spine::clause::OperationContractViolation, spine::clause::TemporalIndeterminateReason, spine::clause::TemporalPositionRefusal, spine::clause::TemporalTraceRefusal, spine::clause::TemporalUndefinedCause, spine::clause::TemporalValuation, spine::clause::TemporalVerdict, spine::clause::TemporalWindowRefusal, spine::clause::progress::ContradictedDimension, spine::clause::progress::ObservedPosition, spine::clause::progress::ProgressClosure, spine::clause::progress::ProgressCompleteness, spine::clause::progress::ProgressContradiction, spine::clause::progress::ProgressLimitReached, spine::clause::progress::ProgressValue, spine::clause::temporal::ProgressRefusal, spine::clause::trace_refusal::TraceRefusal, spine::run_value::ArgumentDefect, spine::run_value::UnitBoundDefect, spine_eval_api::SpineEvalAtomReading, spine_eval_api::SpineEvalObservedValuation, spine_eval_api::SpineEvalTemporalOutcome"
+
+[[item]]
+item = "contract_check::ContractCheckUnsupported"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "contract_check::ContractForm"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "contract_check::ReproducedContractViolation"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: contract_check::ContractCounterexample, contract_check::ContractExecution, contract_check::ContractObligation"
+
+[[item]]
+item = "model_check::ModelCheckLimit"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::hyper_smt_query::HyperProductIdentity"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::smt_query::SmtEncodingLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine; function or constant, body not checked"
+
+[[item]]
+item = "model_check::smt_query::SmtEncodingRefusal"
+class = "move-down"
+held_by = ["#4737"]
+note = "envelopes -> engine; function or constant, body not checked"
+
+[[item]]
+item = "protocol_analysis::InconclusiveCause"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::ProtocolAnalysisEvidence"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine; moves with: protocol_analysis::AnalyzerIdentity, protocol_analysis::Bounds, protocol_analysis::CapacityPremise, protocol_analysis::ChannelPremise, protocol_analysis::ChoicePremise, protocol_analysis::DeliveryPremise, protocol_analysis::LossPremise, protocol_analysis::OrderingPremise, protocol_analysis::OverflowPremise, protocol_analysis::ProjectionKey, protocol_analysis::ProtocolAnalysisKey, protocol_analysis::ProtocolPremises, protocol_analysis::RealizabilityKey, protocol_analysis::artifact::DecisionOwner, protocol_analysis::artifact::ProjectionCounterexample, protocol_analysis::artifact::ProjectionDecision, protocol_analysis::structure::Action, protocol_analysis::structure::DecisionKind, protocol_analysis::structure::Direction"
+
+[[item]]
+item = "protocol_analysis::ProtocolAnalysisKey"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: protocol_analysis::AnalyzerIdentity, protocol_analysis::Bounds, protocol_analysis::CapacityPremise, protocol_analysis::ChannelPremise, protocol_analysis::ChoicePremise, protocol_analysis::DeliveryPremise, protocol_analysis::LossPremise, protocol_analysis::OrderingPremise, protocol_analysis::OverflowPremise, protocol_analysis::ProjectionKey, protocol_analysis::ProtocolPremises, protocol_analysis::RealizabilityKey"
+
+[[item]]
+item = "protocol_analysis::ProtocolAnalysisSettlement"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: certificate::CertificateLocus, certificate::CertificateRule, certificate::QueryPart, certificate::closed_form::outcome::ClosedFormAnalysis, certificate::closure::ProductStateRef, certificate::simulation::CertifiedPosition, certificate::simulation::EvaluationOutcome, certificate::simulation::FailedStep, certificate::simulation::IncompleteLimit, certificate::simulation::UndeterminedStep, certificate::task_product::TaskArrivalKind, certificate::task_product::TaskClockCeiling, certificate::task_product::TaskClosureEvidence, certificate::task_product::TaskClosureMethod, certificate::task_product::TaskDiagonalConstraint, certificate::task_product::TaskDiagonalOperator, certificate::task_product::TaskProductCertificate, certificate::task_product::TaskQueueBound, certificate::task_product::TaskSubtraction, certificate::task_product::TaskTimeProgress, certificate::task_product::TaskTransitionTemplate, certificate::zone::Cell, certificate::zone::LuBounds, certificate::zone::Zone, certificate::zone_certificate::AcceptanceSet, certificate::zone_certificate::CertEdge, certificate::zone_certificate::CertNode, certificate::zone_certificate::ComponentReason, certificate::zone_certificate::Components, certificate::zone_certificate::DivergenceWitness, certificate::zone_certificate::DivergentTarget, certificate::zone_certificate::FairnessMember, certificate::zone_certificate::NonZeno, certificate::zone_certificate::ProductMark, certificate::zone_certificate::RefinementPart, certificate::zone_certificate::SilentMove, certificate::zone_certificate::StateGraphCertificateForm, certificate::zone_certificate::StateGraphPart, certificate::zone_certificate::ZoneCertificate, composite::CompositeEvidence, composite::CompositeIdentity, composite::EqualityOutcome, composite::FalsifiedParity, composite::NativeCause, composite::NativeParityObservation, composite::Refinement, composite::VerifiedShadow, contract_check::ContractCheckUnsupported, contract_check::ContractForm, hybrid::BoundDimension, hybrid::SolverHorizon, hybrid::SolverMethod, hybrid_replay::ExactCheck, hybrid_replay::ExactRecord, hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::ReplayRecord, hybrid_replay::StaticCheck, hybrid_replay::StaticReplay, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceState, probability_certificate::ProbabilityCertificatePart, probability_certificate::ProbabilityProductKey, protocol_analysis::AnalyzerIdentity, protocol_analysis::Bounds, protocol_analysis::CapacityPremise, protocol_analysis::ChannelPremise, protocol_analysis::ChoicePremise, protocol_analysis::DeliveryPremise, protocol_analysis::InconclusiveCause, protocol_analysis::LossPremise, protocol_analysis::OrderingPremise, protocol_analysis::OverflowPremise, protocol_analysis::ProjectionKey, protocol_analysis::ProtocolAnalysisKey, protocol_analysis::ProtocolPremises, protocol_analysis::RealizabilityKey, protocol_analysis::UnsupportedCause, protocol_analysis::UnsupportedSlug, protocol_analysis::artifact::DecisionOwner, protocol_analysis::artifact::ProjectionCounterexample, protocol_analysis::artifact::ProjectionDecision, protocol_analysis::artifact::ProtocolAnalysisEvidence, protocol_analysis::structure::Action, protocol_analysis::structure::DecisionKind, protocol_analysis::structure::Direction, refinement::failure::AssumptionIdentity, refinement::failure::AssumptionOrigin, refinement::failure::AssumptionSelectedMember, refinement::failure::AssumptionSide, refinement::failure::AssumptionTarget, refinement::failure::CandidateStep, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::PairedAssumptionPath, refinement::failure::PairedAssumptionStep, refinement::failure::ProtocolAssumptionReason, refinement::failure::ProtocolAssumptionWitness, refinement::failure::ProtocolPathNode, refinement::failure::ProtocolPathRef, refinement::failure::ProtocolTrace, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::Taken, refinement::failure::TerminalSuccessDirection, refinement::failure::Undetermined, refinement::map::EvalFailure, refinement::map::MappingRowRef, refinement::map::MappingUndetermined, refinement::map::ObjectKey, refinement::map::StepArgument, refinement::protocol_system::ProtocolCandidate, request::package::FunctionRecord, request::package::ReplayPackage, scalar::NativeOutcome, scalar::OperandIdentity, scalar::OperatorIdentity, scalar::ScalarAgreement, scalar::ScalarClaim, scalar::ScalarOperand, scalar::ScalarOperation, scalar::ScalarOutcome, scalar::ValueIdentity, statistical::ClaimForm, statistical::Confidence, statistical::Coverage, statistical::IdleTailReason, statistical::IdleTailUndecided, statistical::MeasureHorizon, statistical::MeasureValue, statistical::SampledWitness, statistical::StatisticalBasis, statistical::StatisticalMethod, statistical::StatisticalProvenance, statistical::StatisticalVerdict, statistical::TestProvenance, statistical::TestResult, statistical::TraceRange, statistical::VerdictBound, statistical::WitnessValue, value_check::ClaimForm"
+
+[[item]]
+item = "protocol_analysis::ProtocolReplayResult"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine; moves with: protocol_analysis::artifact::ProtocolReplaySettlement, protocol_analysis::artifact::WalkDisagreement"
+
+[[item]]
+item = "protocol_analysis::UnsupportedCause"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: protocol_analysis::UnsupportedSlug"
+
+[[item]]
+item = "protocol_analysis::node_text"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine; function or constant, body not checked"
+
+[[item]]
+item = "refinement::MappingRowRef"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> engine; moves with: refinement::map::StepArgument"
+
+[[item]]
+item = "refinement::ObjectKey"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "refinement::ProtocolAssumptionWitness"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: refinement::failure::AssumptionIdentity, refinement::failure::AssumptionOrigin, refinement::failure::AssumptionSelectedMember, refinement::failure::AssumptionSide, refinement::failure::AssumptionTarget, refinement::failure::PairedAssumptionPath, refinement::failure::PairedAssumptionStep, refinement::failure::ProtocolAssumptionReason"
+
+[[item]]
+item = "refinement::StepArgument"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::ClaimForm"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::Decision"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine; function or constant, body not checked"
+
+[[item]]
+item = "statistical::IdleTailUndecided"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: statistical::IdleTailReason"
+
+[[item]]
+item = "statistical::MeasureHorizon"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::MeasureValue"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine; moves with: statistical::MeasureHorizon"
+
+[[item]]
+item = "statistical::SampledUndefined"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine; function or constant, body not checked"
+
+[[item]]
+item = "statistical::SampledWitness"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine; moves with: refinement::map::MappingRowRef, refinement::map::ObjectKey, refinement::map::StepArgument, statistical::MeasureHorizon, statistical::MeasureValue, statistical::WitnessValue"
+
+[[item]]
+item = "statistical::StatisticalMethod"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::StatisticalVerdict"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine; moves with: refinement::map::MappingRowRef, refinement::map::ObjectKey, refinement::map::StepArgument, statistical::ClaimForm, statistical::Confidence, statistical::Coverage, statistical::MeasureHorizon, statistical::MeasureValue, statistical::SampledWitness, statistical::StatisticalBasis, statistical::StatisticalMethod, statistical::StatisticalProvenance, statistical::TestProvenance, statistical::TestResult, statistical::TraceRange, statistical::VerdictBound, statistical::WitnessValue"
+
+[[item]]
+item = "statistical::SubjectLimits"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::TimedSampling"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::UndecidedCause"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine; function or constant, body not checked"
+
+[[item]]
+item = "statistical::VerdictBound"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine; moves with: statistical::ClaimForm"
+
+[[item]]
+item = "statistical::WitnessValue"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine; moves with: refinement::map::MappingRowRef, refinement::map::ObjectKey, refinement::map::StepArgument, statistical::MeasureHorizon, statistical::MeasureValue"
+
+[[item]]
+item = "value_check::ClaimForm"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "value_check::ReproducedViolation"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine; moves with: value_check::Assignment, value_check::UndefinedAt, value_check::Violation"
+
+[[item]]
+item = "model_check::hyper_settle::HyperRecord"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> settle; moves with: certificate::CertificateLocus, certificate::CertificateRule, certificate::QueryPart, certificate::closed_form::outcome::ClosedFormAnalysis, certificate::closure::ProductStateRef, certificate::product::ProductClosure, certificate::product::ProductClosureCertificate, certificate::product::ProductStateKey, certificate::product::relation::HyperExecutionEdges, certificate::product::relation::HyperSubjectClosure, certificate::product::relation::HyperTransitionEdge, certificate::scc::Component, certificate::scc::ComponentWitness, certificate::simulation::CertifiedPosition, certificate::simulation::EvaluationOutcome, certificate::simulation::FailedStep, certificate::simulation::IncompleteLimit, certificate::simulation::UndeterminedStep, certificate::task_product::TaskArrivalKind, certificate::task_product::TaskClockCeiling, certificate::task_product::TaskClosureEvidence, certificate::task_product::TaskClosureMethod, certificate::task_product::TaskDiagonalConstraint, certificate::task_product::TaskDiagonalOperator, certificate::task_product::TaskProductCertificate, certificate::task_product::TaskQueueBound, certificate::task_product::TaskSubtraction, certificate::task_product::TaskTimeProgress, certificate::task_product::TaskTransitionTemplate, certificate::zone::Cell, certificate::zone::LuBounds, certificate::zone::Zone, certificate::zone_certificate::AcceptanceSet, certificate::zone_certificate::CertEdge, certificate::zone_certificate::CertNode, certificate::zone_certificate::ComponentReason, certificate::zone_certificate::Components, certificate::zone_certificate::DivergenceWitness, certificate::zone_certificate::DivergentTarget, certificate::zone_certificate::FairnessMember, certificate::zone_certificate::NonZeno, certificate::zone_certificate::ProductMark, certificate::zone_certificate::RefinementPart, certificate::zone_certificate::SilentMove, certificate::zone_certificate::StateGraphCertificateForm, certificate::zone_certificate::StateGraphPart, certificate::zone_certificate::ZoneCertificate, composite::CompositeEvidence, composite::CompositeIdentity, composite::EqualityOutcome, composite::FalsifiedParity, composite::NativeCause, composite::NativeParityObservation, composite::Refinement, composite::VerifiedShadow, contract_check::ContractCheckUnsupported, contract_check::ContractForm, hybrid::BoundDimension, hybrid::SolverHorizon, hybrid::SolverMethod, hybrid_replay::ExactCheck, hybrid_replay::ExactRecord, hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::ReplayRecord, hybrid_replay::StaticCheck, hybrid_replay::StaticReplay, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceState, model_check::hyper_settle::LimitOrigin, model_check::hyper_settle::UsedLimit, model_check::settle::Execution, model_check::settle::ResultLabel, model_check::settle::Truth, probability_certificate::ProbabilityCertificatePart, probability_certificate::ProbabilityProductKey, proof_result::cross_check::CrossCheckVerdict, protocol_analysis::AnalyzerIdentity, protocol_analysis::Bounds, protocol_analysis::CapacityPremise, protocol_analysis::ChannelPremise, protocol_analysis::ChoicePremise, protocol_analysis::DeliveryPremise, protocol_analysis::InconclusiveCause, protocol_analysis::LossPremise, protocol_analysis::OrderingPremise, protocol_analysis::OverflowPremise, protocol_analysis::ProjectionKey, protocol_analysis::ProtocolAnalysisKey, protocol_analysis::ProtocolPremises, protocol_analysis::RealizabilityKey, protocol_analysis::UnsupportedCause, protocol_analysis::UnsupportedSlug, protocol_analysis::artifact::DecisionOwner, protocol_analysis::artifact::ProjectionCounterexample, protocol_analysis::artifact::ProjectionDecision, protocol_analysis::artifact::ProtocolAnalysisEvidence, protocol_analysis::structure::Action, protocol_analysis::structure::DecisionKind, protocol_analysis::structure::Direction, refinement::failure::AssumptionIdentity, refinement::failure::AssumptionOrigin, refinement::failure::AssumptionSelectedMember, refinement::failure::AssumptionSide, refinement::failure::AssumptionTarget, refinement::failure::CandidateStep, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::PairedAssumptionPath, refinement::failure::PairedAssumptionStep, refinement::failure::ProtocolAssumptionReason, refinement::failure::ProtocolAssumptionWitness, refinement::failure::ProtocolPathNode, refinement::failure::ProtocolPathRef, refinement::failure::ProtocolTrace, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::Taken, refinement::failure::TerminalSuccessDirection, refinement::failure::Undetermined, refinement::map::EvalFailure, refinement::map::MappingRowRef, refinement::map::MappingUndetermined, refinement::map::ObjectKey, refinement::map::StepArgument, refinement::protocol_system::ProtocolCandidate, request::package::FunctionRecord, request::package::ReplayPackage, scalar::NativeOutcome, scalar::OperandIdentity, scalar::OperatorIdentity, scalar::ScalarAgreement, scalar::ScalarClaim, scalar::ScalarOperand, scalar::ScalarOperation, scalar::ScalarOutcome, scalar::ValueIdentity, statistical::ClaimForm, statistical::Confidence, statistical::Coverage, statistical::IdleTailReason, statistical::IdleTailUndecided, statistical::MeasureHorizon, statistical::MeasureValue, statistical::SampledWitness, statistical::StatisticalBasis, statistical::StatisticalMethod, statistical::StatisticalProvenance, statistical::StatisticalVerdict, statistical::TestProvenance, statistical::TestResult, statistical::TraceRange, statistical::VerdictBound, statistical::WitnessValue, value_check::ClaimForm"
+
+[[item]]
+item = "model_check::settle::CertificateChecker"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> settle"
+
+[[item]]
+item = "model_check::settle::SmtProofSettlement"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> settle; moves with: certificate::CertificateLocus, certificate::CertificateRule, certificate::QueryPart, certificate::closed_form::outcome::ClosedFormAnalysis, certificate::closure::ProductStateRef, certificate::simulation::CertifiedPosition, certificate::simulation::EvaluationOutcome, certificate::simulation::FailedStep, certificate::simulation::IncompleteLimit, certificate::simulation::UndeterminedStep, certificate::task_product::TaskArrivalKind, certificate::task_product::TaskClockCeiling, certificate::task_product::TaskClosureEvidence, certificate::task_product::TaskClosureMethod, certificate::task_product::TaskDiagonalConstraint, certificate::task_product::TaskDiagonalOperator, certificate::task_product::TaskProductCertificate, certificate::task_product::TaskQueueBound, certificate::task_product::TaskSubtraction, certificate::task_product::TaskTimeProgress, certificate::task_product::TaskTransitionTemplate, certificate::zone::Cell, certificate::zone::LuBounds, certificate::zone::Zone, certificate::zone_certificate::AcceptanceSet, certificate::zone_certificate::CertEdge, certificate::zone_certificate::CertNode, certificate::zone_certificate::ComponentReason, certificate::zone_certificate::Components, certificate::zone_certificate::DivergenceWitness, certificate::zone_certificate::DivergentTarget, certificate::zone_certificate::FairnessMember, certificate::zone_certificate::NonZeno, certificate::zone_certificate::ProductMark, certificate::zone_certificate::RefinementPart, certificate::zone_certificate::SilentMove, certificate::zone_certificate::StateGraphCertificateForm, certificate::zone_certificate::StateGraphPart, certificate::zone_certificate::ZoneCertificate, composite::CompositeEvidence, composite::CompositeIdentity, composite::EqualityOutcome, composite::FalsifiedParity, composite::NativeCause, composite::NativeParityObservation, composite::Refinement, composite::VerifiedShadow, contract_check::ContractCheckUnsupported, contract_check::ContractForm, hybrid::BoundDimension, hybrid::SolverHorizon, hybrid::SolverMethod, hybrid_replay::ExactCheck, hybrid_replay::ExactRecord, hybrid_replay::ExpressionLocus, hybrid_replay::ExpressionSite, hybrid_replay::HybridCounterexample, hybrid_replay::HybridCounterexampleKind, hybrid_replay::ReplayRecord, hybrid_replay::StaticCheck, hybrid_replay::StaticReplay, hybrid_replay::UndefinedCause, hybrid_replay::UndefinedInstant, hybrid_replay::expand::TermLocus, hybrid_replay::poly::Poly, hybrid_replay::real::ExactReal, hybrid_replay::real::Root, hybrid_replay::trace::ExactInterval, hybrid_replay::trace::HybridTrace, hybrid_replay::trace::TraceBefore, hybrid_replay::trace::TraceJump, hybrid_replay::trace::TraceState, model_check::settle::CertificateChecker, probability_certificate::ProbabilityCertificatePart, probability_certificate::ProbabilityProductKey, proof_result::cross_check::CrossCheck, proof_result::cross_check::CrossCheckRun, proof_result::cross_check::CrossCheckVerdict, protocol_analysis::AnalyzerIdentity, protocol_analysis::Bounds, protocol_analysis::CapacityPremise, protocol_analysis::ChannelPremise, protocol_analysis::ChoicePremise, protocol_analysis::DeliveryPremise, protocol_analysis::InconclusiveCause, protocol_analysis::LossPremise, protocol_analysis::OrderingPremise, protocol_analysis::OverflowPremise, protocol_analysis::ProjectionKey, protocol_analysis::ProtocolAnalysisKey, protocol_analysis::ProtocolPremises, protocol_analysis::RealizabilityKey, protocol_analysis::UnsupportedCause, protocol_analysis::UnsupportedSlug, protocol_analysis::artifact::DecisionOwner, protocol_analysis::artifact::ProjectionCounterexample, protocol_analysis::artifact::ProjectionDecision, protocol_analysis::artifact::ProtocolAnalysisEvidence, protocol_analysis::structure::Action, protocol_analysis::structure::DecisionKind, protocol_analysis::structure::Direction, refinement::failure::AssumptionIdentity, refinement::failure::AssumptionOrigin, refinement::failure::AssumptionSelectedMember, refinement::failure::AssumptionSide, refinement::failure::AssumptionTarget, refinement::failure::CandidateStep, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::PairedAssumptionPath, refinement::failure::PairedAssumptionStep, refinement::failure::ProtocolAssumptionReason, refinement::failure::ProtocolAssumptionWitness, refinement::failure::ProtocolPathNode, refinement::failure::ProtocolPathRef, refinement::failure::ProtocolTrace, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::Taken, refinement::failure::TerminalSuccessDirection, refinement::failure::Undetermined, refinement::map::EvalFailure, refinement::map::MappingRowRef, refinement::map::MappingUndetermined, refinement::map::ObjectKey, refinement::map::StepArgument, refinement::protocol_system::ProtocolCandidate, request::package::FunctionRecord, request::package::ReplayPackage, scalar::NativeOutcome, scalar::OperandIdentity, scalar::OperatorIdentity, scalar::ScalarAgreement, scalar::ScalarClaim, scalar::ScalarOperand, scalar::ScalarOperation, scalar::ScalarOutcome, scalar::ValueIdentity, statistical::ClaimForm, statistical::Confidence, statistical::Coverage, statistical::IdleTailReason, statistical::IdleTailUndecided, statistical::MeasureHorizon, statistical::MeasureValue, statistical::SampledWitness, statistical::StatisticalBasis, statistical::StatisticalMethod, statistical::StatisticalProvenance, statistical::StatisticalVerdict, statistical::TestProvenance, statistical::TestResult, statistical::TraceRange, statistical::VerdictBound, statistical::WitnessValue, value_check::ClaimForm"
+
+[[item]]
+item = "application::CheckedClosureHandle"
+class = "move-down"
+held_by = ["#4737"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "call_site::CallSiteRefusal"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: call_site::ClauseName, call_site::FieldName, call_site::ImportedFunctionName, call_site::PopulationName, spine::DependencyInputRefusal, spine::SourceHolder"
+
+[[item]]
+item = "request::ReplayRequestRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: request::InvocationIdentityCause, request::PackageMemberCause"
+
+[[item]]
+item = "request::StageLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CallIncomplete"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CallOutcome"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::call::CallIncomplete, spine::call::CallLocus, spine::call::CallRefusal, spine::call::CallValue"
+
+[[item]]
+item = "spine::CallRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::call::CallLocus"
+
+[[item]]
+item = "spine::CheckedUnit"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::CheckRefusals, spine::DependencyLimits, spine::EvidenceLimits, spine::ExportLimits, spine::LocatedCheckRefusal, spine::ProfileClosureStatus, spine::ProfileUseAdmission, spine::ProfileUseKind, spine::ProfileUseResult, spine::ProgressLimits, spine::ProtocolResult, spine::SpineLimits, spine::SpineStage, spine::lifecycle::PackageLimits, spine::lifecycle::PendingObligation, spine::lifecycle::ProtocolCheckSite, spine::lifecycle::ProtocolFailure, spine::lifecycle::TypeDeclaration, spine::lifecycle::TypeReport, spine::lifecycle::TypeRequirement, spine::subject::BuildProvenance, spine::subject::DeclarationProfileComponent, spine::subject::DependencyComponent, spine::subject::DependencyReferenceComponent, spine::subject::ModelComponent, spine::subject::ProfileComponent, spine::subject::RoleComponent, spine::subject::RoleKind, spine::subject::SourceComponent, spine::subject::StaticSubject, spine::subject::SubjectUnavailable"
+
+[[item]]
+item = "spine::ClauseDisposition"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: model_check::replay::BehaviourValuationEnd, model_check::replay::BehaviourValuations, spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::SourceHolder, spine::UnitListRefusal, spine::call::CallIncomplete, spine::call::CallLocus, spine::call::CallOutcome, spine::call::CallRefusal, spine::call::CallValue, spine::call::RunRefusal, spine::clause::ClauseRunStage, spine::clause::OperationContractViolation, spine::clause::TemporalIndeterminateReason, spine::clause::TemporalPositionRefusal, spine::clause::TemporalTraceRefusal, spine::clause::TemporalUndefinedCause, spine::clause::TemporalValuation, spine::clause::TemporalVerdict, spine::clause::TemporalWindowRefusal, spine::clause::progress::ContradictedDimension, spine::clause::progress::ObservedPosition, spine::clause::progress::ProgressClosure, spine::clause::progress::ProgressCompleteness, spine::clause::progress::ProgressContradiction, spine::clause::progress::ProgressLimitReached, spine::clause::progress::ProgressValue, spine::clause::temporal::ProgressRefusal, spine::clause::trace_refusal::TraceRefusal, spine::run_value::ArgumentDefect, spine::run_value::UnitBoundDefect, spine_eval_api::SpineEvalAtomReading, spine_eval_api::SpineEvalObservedValuation, spine_eval_api::SpineEvalTemporalOutcome"
+
+[[item]]
+item = "spine::ClauseRunReport"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: model_check::replay::BehaviourValuationEnd, model_check::replay::BehaviourValuations, refinement::failure::ObservationField, refinement::failure::ObservationLabel, refinement::failure::RefinementFailure, refinement::failure::StepRejection, refinement::failure::TerminalSuccessDirection, refinement::map::MappingRowRef, refinement::map::ObjectKey, refinement::map::StepArgument, spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::SourceHolder, spine::UnitListRefusal, spine::call::CallIncomplete, spine::call::CallLocus, spine::call::CallOutcome, spine::call::CallRefusal, spine::call::CallValue, spine::call::RunRefusal, spine::clause::AuthenticatedTemporalSelection, spine::clause::ClauseDisposition, spine::clause::ClauseRunStage, spine::clause::ClauseRunUsage, spine::clause::ConsequentEventRefusal, spine::clause::ConsequentSourceEvent, spine::clause::ConsequentSourceEvents, spine::clause::OperationContractViolation, spine::clause::RunBinding, spine::clause::TemporalIndeterminateReason, spine::clause::TemporalPositionRefusal, spine::clause::TemporalTraceRefusal, spine::clause::TemporalUndefinedCause, spine::clause::TemporalValuation, spine::clause::TemporalVerdict, spine::clause::TemporalWindowRefusal, spine::clause::correction::CorrectionRecord, spine::clause::correction::EvidenceKey, spine::clause::correction::KeyOccurrence, spine::clause::correction::RunRelation, spine::clause::progress::ContradictedDimension, spine::clause::progress::LedgerBinding, spine::clause::progress::ObservedPosition, spine::clause::progress::ProgressAssertion, spine::clause::progress::ProgressClosure, spine::clause::progress::ProgressCompleteness, spine::clause::progress::ProgressContradiction, spine::clause::progress::ProgressLedger, spine::clause::progress::ProgressLedgerEntry, spine::clause::progress::ProgressLimitReached, spine::clause::progress::ProgressValue, spine::clause::temporal::AdmittedLate, spine::clause::temporal::FiniteWindowAssessment, spine::clause::temporal::FiniteWindowPremises, spine::clause::temporal::FiniteWindowReport, spine::clause::temporal::FiniteWindowSupport, spine::clause::temporal::LateEntry, spine::clause::temporal::ProgressRefusal, spine::clause::temporal::TimestampedCover, spine::clause::trace_refusal::TraceRefusal, spine::run_value::ArgumentDefect, spine::run_value::UnitBoundDefect, spine_eval_api::SpineEvalAtomReading, spine_eval_api::SpineEvalCoveredList, spine_eval_api::SpineEvalObservedValuation, spine_eval_api::SpineEvalTemporalOutcome"
+
+[[item]]
+item = "spine::CompileRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::CheckRefusals, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::SourceHolder, spine::UnitListRefusal"
+
+[[item]]
+item = "spine::DEFAULT_WORK_UNITS"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::EmittedUnit"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::DependencyLimits, spine::EvidenceLimits, spine::ExportLimits, spine::ProgressLimits, spine::SpineLimits, spine::lifecycle::PackageLimits, spine::subject::BuildProvenance, spine::subject::DeclarationProfileComponent, spine::subject::DependencyComponent, spine::subject::DependencyReferenceComponent, spine::subject::ModelComponent, spine::subject::ProfileComponent, spine::subject::RoleComponent, spine::subject::RoleKind, spine::subject::SourceComponent, spine::subject::StaticSubject, spine::subject::SubjectUnavailable"
+
+[[item]]
+item = "spine::FenceCheckCause"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FenceReport"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::filament_fences::FenceDiagnostic, spine::filament_fences::FenceResult"
+
+[[item]]
+item = "spine::FilamentFenceCheckCause"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FrontEndFailure"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::ProtocolResult, spine::SourceHolder, spine::SpineStage, spine::UnitListRefusal, spine::lifecycle::FrontEndFailurePayload, spine::lifecycle::ParseReport"
+
+[[item]]
+item = "spine::ModelStepRead"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine; moves with: spine::native_result::temporal::model_read::ModelTransitionRead, spine::native_result::temporal::model_read::StepTag"
+
+[[item]]
+item = "spine::ModelTransitionRead"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::NativeFenceReport"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::native_fences::NativeFenceDiagnostic, spine::native_fences::NativeFenceResult, spine::native_fences::NativeFenceUnit"
+
+[[item]]
+item = "spine::NativeRunReadError"
+class = "invert"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::NativeRunResultError"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: replay_model_input::PackageWindowEvaluation"
+
+[[item]]
+item = "spine::OutcomeDiagnosticRead"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::native_result::wire::RunPosition, spine::native_result::wire::RunSpan, spine::native_result::wire::locus::DocumentObject, spine::native_result::wire::locus::Located, spine::native_result::wire::locus::RefusalLocus, spine::native_result::wire::locus::SourceRef"
+
+[[item]]
+item = "spine::ParseReport"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ParsedUnitSource"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::ProtocolResult, spine::SpineStage"
+
+[[item]]
+item = "spine::ReasonWire"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::RunRefusal"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine; moves with: spine::CheckRefusals, spine::CompileRefusal, spine::DependencyInputRefusal, spine::ImportRefusal, spine::LocatedCheckRefusal, spine::NestedRefusal, spine::SourceHolder, spine::UnitListRefusal, spine::run_value::ArgumentDefect, spine::run_value::UnitBoundDefect"
+
+[[item]]
+item = "spine::SpineLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine; moves with: spine::DependencyLimits, spine::EvidenceLimits, spine::ExportLimits, spine::ProgressLimits, spine::lifecycle::PackageLimits"
+
+[[item]]
+item = "spine::SpineStage"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::StepTag"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalUndefinedCause"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalValuation"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine; moves with: model_check::replay::BehaviourValuationEnd, model_check::replay::BehaviourValuations, spine_eval_api::SpineEvalAtomReading, spine_eval_api::SpineEvalObservedValuation, spine_eval_api::SpineEvalTemporalOutcome"
+
+[[item]]
+item = "spine::TemporalVerdict"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; moves with: spine::clause::TemporalIndeterminateReason, spine::clause::TemporalUndefinedCause, spine::clause::progress::ProgressLimitReached"
+
+[[item]]
+item = "spine::catalog_error_cause"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::catalog_error_code"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::classify_clause_run"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::default_accounting"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::item_record"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::kernel_undefined_reason"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::read_outcome_diagnostics"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::reference_cancel_cause"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::reference_error_cause"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::reference_error_code"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::reference_error_pointer"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "written_operation::OperationIdentities"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "written_operation::WrittenOperation"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "certificate::task_product::source_transition"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "spine -> certificate"
+
+[[item]]
+item = "spine::clause::CorrectionRefusal"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::LedgerReadError"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::OperationContractViolation"
+class = "move-down"
+held_by = []
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::PackageAtomAttributionFailure"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::SAMPLE_AUTHORITY"
+class = "move-down"
+held_by = ["#4897"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::TRACE_REFUSAL_REASONS"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::read_ledger"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::run_correction"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::trace_refusal"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::verdict"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::write_ledger"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "execute::LimitAboveReader"
+class = "move-down"
+held_by = ["#4737"]
+note = "spine -> engine"
+
+[[item]]
+item = "execute::Recompiled"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::SpineUnit"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::ValueParityPreimage"
+class = "move-down"
+held_by = []
+note = "spine -> engine; moves with: execute::parity_identity::ValueParityArgument"
+
+[[item]]
+item = "execute::callable_parameter_keys"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "execute::declaration_occurrence"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "execute::run_spine_with_temporal_selections_and_execution_points"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "execute::scalar_site::applies"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "execute::scalar_site::in_body"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "execute::value_parity_obligation"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "execute::value_parity_preimage"
+class = "move-down"
+held_by = []
+note = "spine -> engine; function or constant, body not checked"
+
+[[item]]
+item = "protocol_analysis::KeyReadError"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> engine; moves with: protocol_analysis::MissingMember"
+
+[[item]]
+item = "scalar::ScalarOperator"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "call_replay_context::PackageId"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "call_replay_context::ReplayRunToken"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::BoundEntries"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::IdentityEncodeError"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::prepare_state_clause"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::process_provider_obligation"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::separation_refusal"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::admit"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::ExactInterval"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::ExactReal"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::ExpressionSite"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::HybridCounterexampleKind"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::TraceBefore"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::TraceJump"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::TraceState"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::UndefinedCause"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::UndefinedInstant"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::ClaimHorizon"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::hybrid_counterexample_locus"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::hybrid_term_at_locus"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::SolverCoverage"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "model_check::replay::StrongFairnessHint"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "object_environment::ObjectEnvironmentRef"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::arena::ArenaNames"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::choice_premises"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::Comm"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::GlobalEvent"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::GlobalEventKind"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::GlobalStructure"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::JoinPolicy"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::NodeTextError"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::OutstandingPolicy"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::pair_channels"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::PremiseRefusal"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::ProtocolPremises"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::ProtocolReplaySettlement"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::read_node_text"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::RepeatCases"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::replay_projection_counterexample"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::RunBudget"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::RunLimit"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::StructureBuildStop"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::StructureInput"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::UniformFifo"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::UnsupportedSlug"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::WalkDisagreement"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::AdmittedModels"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::CallValue"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::ExternalPackageBytes"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::replay_locus_wire"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::replay_outcome_wire"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::RequestClocks"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"

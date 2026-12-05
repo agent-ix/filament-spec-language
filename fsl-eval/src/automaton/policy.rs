@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use filament_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
@@ -12,7 +13,6 @@ use filament_exact::{
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
-use quire_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 
 use crate::policy_budget::{Budget, Output, Provision};
 
@@ -765,7 +765,7 @@ impl StepPolicy {
             let octets = input.get(..count).ok_or(PolicyStateError::Invalid)?;
             input = input.get(count..).ok_or(PolicyStateError::Invalid)?;
             budget.work(octets.len())?;
-            let document = quire_canonical::read_with_reservation(
+            let document = filament_canonical::read_with_reservation(
                 octets,
                 IdentityLimits::default().input_bytes,
                 &mut Provision(&budget),
@@ -774,10 +774,10 @@ impl StepPolicy {
                 return Err(error);
             }
             let document = document.map_err(|error| match error {
-                quire_canonical::ReadError::Limit(limit) => {
+                filament_canonical::ReadError::Limit(limit) => {
                     PolicyStateError::IdentityLimit { value: limit.bound }
                 }
-                quire_canonical::ReadError::Allocation { requested } => {
+                filament_canonical::ReadError::Allocation { requested } => {
                     PolicyStateError::Encoding(Error::Allocation { requested })
                 }
                 _ => PolicyStateError::Invalid,

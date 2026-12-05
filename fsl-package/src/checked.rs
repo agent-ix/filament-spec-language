@@ -128,8 +128,8 @@ impl EmitLimits {
     }
 
     /// The canonical encoder's byte ceiling for this emission.
-    pub(crate) const fn canonical(self) -> quire_canonical::Limits {
-        quire_canonical::Limits::new(self.output_bytes)
+    pub(crate) const fn canonical(self) -> filament_canonical::Limits {
+        filament_canonical::Limits::new(self.output_bytes)
     }
 }
 

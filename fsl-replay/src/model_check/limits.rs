@@ -7,7 +7,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::Limits;
 use ix_trace_rs::implements;
 
-use crate::statistical::StatisticalLimit;
+use crate::limits::statistical_limits::StatisticalLimit;
 
 /// FR-126's published default for `max_automaton_states`: 2^20.
 pub const DEFAULT_MAX_AUTOMATON_STATES: u64 = 1_048_576;
@@ -555,7 +555,7 @@ pub struct ReachedLimit {
 #[cfg(test)]
 mod tests {
     use super::{ExactProbLimits, ModelCheckLimit};
-    use crate::statistical::StatisticalLimit;
+    use crate::limits::statistical_limits::StatisticalLimit;
     use filament_exact::LimitKind;
     use ix_trace_rs::trace;
 

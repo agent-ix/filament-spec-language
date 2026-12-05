@@ -50,6 +50,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::bound::DomainKey;
@@ -59,7 +60,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::source::{CheckedActivation, CheckedProtocol};
-use quire_canonical::{Encode, Error, Sink, Writer};
 
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
@@ -1099,13 +1099,13 @@ impl<C: Encode> Envelope<'_, C> {
         &self,
         canonical: &Canonicalizer,
         memory: Option<&[u8]>,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
     ) -> Result<Vec<u8>, Error> {
         match memory
             .and_then(|memory| canonical.object_with(self.members, Self::MEMORY, memory, limits))
         {
             Some(bytes) => Ok(bytes),
-            None => quire_canonical::to_vec(self, limits),
+            None => filament_canonical::to_vec(self, limits),
         }
     }
 }
@@ -1662,6 +1662,7 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     delivery_reads: Option<BTreeSet<String>>,
     /// An explicit message identity read set for cycle exploration.
     message_reads: Option<BTreeSet<String>>,
+    visited_quotient: bool,
     /// Explicit business-effect identity reads for cycle-key construction.
     effect_reads: EffectReads,
     /// The model governing each `parallel`: its outermost `parallel`'s
@@ -1871,7 +1872,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     pub fn reconstruction(
         &self,
         state: &ProtocolState<M>,
-    ) -> Result<ProtocolStateReconstruction<M::Component>, quire_canonical::Error> {
+    ) -> Result<ProtocolStateReconstruction<M::Component>, filament_canonical::Error> {
         self.reconstruction_with_identity(state, identity_limits())
     }
 
@@ -1881,11 +1882,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         state: &ProtocolState<M>,
         identity: IdentityLimits,
-    ) -> Result<ProtocolStateReconstruction<M::Component>, quire_canonical::Error> {
+    ) -> Result<ProtocolStateReconstruction<M::Component>, filament_canonical::Error> {
         Ok(ProtocolStateReconstruction {
-            model_key: quire_canonical::to_vec(
+            model_key: filament_canonical::to_vec(
                 &self.model.key(&state.model),
-                quire_canonical::Limits::new(identity.input_bytes),
+                filament_canonical::Limits::new(identity.input_bytes),
             )?,
             instances: state.instances.clone(),
             memory: state.memory.clone(),
@@ -2102,6 +2103,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            visited_quotient: false,
             effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
@@ -2326,6 +2328,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            visited_quotient: false,
             effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
@@ -2641,8 +2644,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
         let mut keyed = BTreeMap::new();
         for member in members {
-            let bytes = quire_canonical::to_vec(&member, quire_canonical::Limits::new(u64::MAX))
-                .map_err(|error| ProtocolFairnessError::Encoding(error.to_string()))?;
+            let bytes =
+                filament_canonical::to_vec(&member, filament_canonical::Limits::new(u64::MAX))
+                    .map_err(|error| ProtocolFairnessError::Encoding(error.to_string()))?;
             keyed.entry(bytes).or_insert(member);
         }
         Ok(keyed.into_values().collect())
@@ -2758,9 +2762,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .zip(&instance.captures)
                     .map(|(capture, bound)| (Enc::text(capture.name.clone()), bound.enc.clone()))
                     .collect();
-                quire_canonical::to_vec(&map_enc(captures), quire_canonical::Limits::new(u64::MAX))
-                    .map(|bytes| (*ordinal, bytes))
-                    .map_err(|_| broken())
+                filament_canonical::to_vec(
+                    &map_enc(captures),
+                    filament_canonical::Limits::new(u64::MAX),
+                )
+                .map(|bytes| (*ordinal, bytes))
+                .map_err(|_| broken())
             })
             .collect()
     }
@@ -2813,7 +2820,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// compensation thread's attempt record is an `observations` entry
     /// `{"type":"attempt-record","thread"}`.
     #[implements("FR-205-AC-9")]
-    fn key_members(&self, state: &ProtocolState<M>) -> Vec<(&'static str, Enc)> {
+    fn key_members(&self, state: &ProtocolState<M>, quotient: bool) -> Vec<(&'static str, Enc)> {
         let text = |value: &str| Enc::tagged("text", vec![("value", Enc::text(value))]);
         let mut control = Vec::new();
         let mut observations = Vec::new();
@@ -3109,6 +3116,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 ));
             }
             for ((node, thread), counter) in &instance.effect_ordinals {
+                if quotient && !self.effect_reads.reads(*node) {
+                    continue;
+                }
                 let node = self
                     .program
                     .text(*node)
@@ -4062,11 +4072,33 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         })
     }
 
+    /// The concrete key: every occurrence ordinal stays, so a reported or
+    /// replayed post-state carries its occurrence keys (FR-205). A system the
+    /// certificate checker builds with [`ProtocolSystem::with_visited_quotient`]
+    /// drops the unread effect ordinals as the search's visited key does.
     fn key(&self, state: &Self::State) -> Self::Key {
         ProtocolKey {
-            members: self.key_members(state),
+            members: self.key_members(state, self.visited_quotient),
             memory: state.memory.clone(),
         }
+    }
+
+    #[implements("FR-205-AC-16")]
+    fn visited_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        if self.message_reads.is_none() {
+            return self.encoded_state_key(state, identity);
+        }
+        crate::simulation::key::canonical_state_key(
+            &ProtocolKey {
+                members: self.key_members(state, true),
+                memory: state.memory.clone(),
+            },
+            identity,
+        )
     }
 
     fn successors(
@@ -4283,10 +4315,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn clause_constraints(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
         transitions: &[ProtocolTransition],
         identity: &dyn Fn(&ProtocolTransition) -> Result<Option<Identity>, EncodingRefusal>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
-        let members = self.fairness_set(authored)?;
+        let members = self.fairness_set_with_targets(authored, authored_targets)?;
         Ok(protocol_constraints(&members, transitions, |transition| {
             identity(transition)?.ok_or(ConstraintError::Unnumbered)
         })?
@@ -4390,7 +4423,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .canonical()
                     .to_vec(
                         &Enc::Array(members),
-                        quire_canonical::Limits::new(identity.input_bytes),
+                        filament_canonical::Limits::new(identity.input_bytes),
                     )
                     .map_err(|error| EncodingRefusal::of(&error, identity))?;
                 admit_initial_root(&mut admitted, key, max_states, || {
@@ -4404,11 +4437,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// canonical writer, the memory member through [`MemoryModel::key_bytes`].
     fn key_bytes(&self, state: &ProtocolState<M>) -> Result<Vec<u8>, EncodingRefusal> {
         let identity = identity_limits();
-        let limits = quire_canonical::Limits::new(identity.input_bytes);
+        let limits = filament_canonical::Limits::new(identity.input_bytes);
         let canonical = self.model.canonical();
         let memory = self.memory.key_bytes(&state.memory, canonical, limits);
         Envelope {
-            members: &self.key_members(state),
+            members: &self.key_members(state, false),
             memory: &state.memory,
         }
         .to_vec(canonical, memory.as_deref(), limits)
@@ -4490,8 +4523,8 @@ impl PackageProgramRefusal {
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::Limits;
     use ix_trace_rs::trace;
-    use quire_canonical::Limits;
 
     use super::*;
 
@@ -4615,7 +4648,7 @@ mod tests {
     }
 
     /// The envelope's directly written result, bytes or refusal, against
-    /// `quire_canonical::to_vec` of the same envelope.
+    /// `filament_canonical::to_vec` of the same envelope.
     fn written_as_encoded(
         envelope: &Envelope<'_, Enc>,
         memory: Option<&[u8]>,
@@ -4623,7 +4656,7 @@ mod tests {
     ) -> Result<Vec<u8>, Error> {
         let limits = Limits::new(bound);
         let written = envelope.to_vec(&Canonicalizer::default(), memory, limits);
-        let encoded = quire_canonical::to_vec(envelope, limits);
+        let encoded = filament_canonical::to_vec(envelope, limits);
         assert_eq!(
             format!("{written:?}"),
             format!("{encoded:?}"),
@@ -4652,12 +4685,12 @@ mod tests {
         ];
         let memory = Enc::Object(vec![("z", Enc::Null), ("y", Enc::text("\n"))]);
         let memory_bytes =
-            quire_canonical::to_vec(&memory, Limits::new(u64::MAX)).expect("the memory encodes");
+            filament_canonical::to_vec(&memory, Limits::new(u64::MAX)).expect("the memory encodes");
         let envelope = Envelope {
             members: &members,
             memory: &memory,
         };
-        let length = quire_canonical::to_vec(&envelope, Limits::new(u64::MAX))
+        let length = filament_canonical::to_vec(&envelope, Limits::new(u64::MAX))
             .expect("the key encodes")
             .len();
         let length = u64::try_from(length).expect("a length fits u64");
