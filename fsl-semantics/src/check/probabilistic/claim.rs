@@ -930,6 +930,8 @@ pub struct PackageProbabilityClaimForm {
     pub time_unit: Option<NodeKey>,
     /// The admitted `on each` activation, absent for `on origin`.
     pub activation: Option<PackageEachActivation>,
+    /// The confidence parameters the claim states, absent when it states none.
+    pub confidence: Option<Confidence>,
     /// The admitted claim form and its already typed package predicates.
     pub form: PackageProbabilityClaimBody,
 }
@@ -996,7 +998,7 @@ impl CheckedProbabilisticClaim {
     /// Read an admitted exact claim without constructing a source body or
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
@@ -1012,6 +1014,7 @@ impl CheckedProbabilisticClaim {
             over_node,
             time_unit,
             activation: package_activation,
+            confidence,
             form,
         } = form;
         let package_predicate =
@@ -1092,7 +1095,7 @@ impl CheckedProbabilisticClaim {
                 },
             },
             form,
-            confidence: None,
+            confidence,
             over: over.map(|(name, object)| OverBinding {
                 name,
                 value_type: ValueType::Reference(object),

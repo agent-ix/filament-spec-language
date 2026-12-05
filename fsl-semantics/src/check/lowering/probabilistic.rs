@@ -1593,6 +1593,7 @@ mod stack_safe_tests {
             over_node: None,
             time_unit: None,
             activation: None,
+            confidence: None,
             form: PackageProbabilityClaimBody::MeanTime {
                 until: fixture_key("until"),
                 slots: 0,
