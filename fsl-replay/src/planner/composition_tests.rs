@@ -469,11 +469,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
             };
             assert_eq!(
                 results[position]["request"]["assumptions"],
-                if expected.is_empty() {
-                    Value::Null
-                } else {
-                    json!(expected)
-                },
+                json!(expected),
                 "round {round}, component slot {}",
                 component_slots[position].0
             );
