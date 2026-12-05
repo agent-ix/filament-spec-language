@@ -26,6 +26,7 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
+use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -45,6 +46,80 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
 use ix_trace_rs::implements;
+
+fn refinement_package_catalog(
+    refusal: &fsl_eval::simulation::model::PendingPackageForm,
+) -> (Code, Option<&'static str>) {
+    use fsl_eval::simulation::model::PendingPackageForm as Input;
+    use fsl_package::{BareSelectionFailure as Selection, SlotSelectionFailure as Slot};
+    match refusal {
+        Input::World(Selection::NativeJoin(failure))
+        | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(
+            (Code::RuntimeInvariant, Some("established-invariant-broken")),
+            |limit| {
+                (
+                    Code::from_code(limit.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
+                    Some(limit.catalog_code().cause()),
+                )
+            },
+        ),
+        Input::Model(AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record)) => (
+            Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
+            Some(record.catalog.cause()),
+        ),
+        Input::Model(AdmissionFailure::Fault(_)) => {
+            (Code::RuntimeInvariant, Some("established-invariant-broken"))
+        }
+        Input::Operations(refusal) => {
+            let catalog = refusal.catalog_code();
+            (
+                Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
+                Some(catalog.cause()),
+            )
+        }
+        Input::World(
+            Selection::Unsupported(view)
+            | Selection::FunctionParameterType { view, .. }
+            | Selection::FunctionResultType { view },
+        )
+        | Input::Reward(
+            Selection::Unsupported(view)
+            | Selection::FunctionParameterType { view, .. }
+            | Selection::FunctionResultType { view },
+        ) => {
+            let (code, cause) = view.catalog();
+            (
+                Code::from_code(code).unwrap_or(Code::RuntimeInvariant),
+                Some(cause),
+            )
+        }
+        Input::World(Selection::Identity(_) | Selection::Equality(_))
+        | Input::Reward(Selection::Identity(_) | Selection::Equality(_)) => {
+            (Code::UnknownRequiredFeature, Some("unsupported-feature"))
+        }
+        Input::World(Selection::Slot(Slot::Fault(fault)))
+        | Input::Reward(Selection::Slot(Slot::Fault(fault))) => {
+            let catalog = fault.catalog_code();
+            (
+                Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
+                Some(catalog.cause()),
+            )
+        }
+        Input::World(Selection::Slot(
+            Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
+        ))
+        | Input::Reward(Selection::Slot(
+            Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
+        )) => (Code::InvalidRuntimeInput, Some("invalid-value")),
+        Input::Form { .. }
+        | Input::MultipleTimedPreconditions { .. }
+        | Input::MultipleTimedPostconditions { .. }
+        | Input::Probabilistic(_) => (Code::UnsupportedConstruct, Some("not-yet-implemented")),
+        Input::SourceModel(_) | Input::ProbabilisticNodes(_) => {
+            (Code::RuntimeInvariant, Some("established-invariant-broken"))
+        }
+    }
+}
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::{
@@ -827,6 +902,9 @@ impl ReplayRefusal {
                     Open::Subject(Subject::InitialEncoding) => Code::RuntimeInvariant,
                     Open::Subject(Subject::InitialConstruction(refusal)) => refusal.code(),
                     Open::Capacity(refusal) => refusal.code(),
+                    Open::Protocol(refusal) => refusal.code(),
+                    Open::Package(refusal) => refinement_package_catalog(refusal).0,
+                    Open::BudgetUnavailable => Code::RuntimeInvariant,
                     Open::UnboundCapacity(_) => Code::InvalidRuntimeInput,
                 }
             }
@@ -938,6 +1016,9 @@ impl ReplayRefusal {
                     Open::Subject(Subject::InitialEncoding) | Open::UnboundCapacity(_) => None,
                     Open::Subject(Subject::InitialConstruction(refusal)) => Some(refusal.cause()),
                     Open::Capacity(refusal) => Some(refusal.cause()),
+                    Open::Protocol(refusal) => Some(refusal.cause()),
+                    Open::Package(refusal) => refinement_package_catalog(refusal).1,
+                    Open::BudgetUnavailable => Some("established-invariant-broken"),
                 }
             }
             Self::UnknownOwner { .. } => Some("missing-selection"),

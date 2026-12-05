@@ -4653,6 +4653,27 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
+                crate::ProtocolSystemsRefusal::Package(
+                    fsl_eval::simulation::model::PendingPackageForm::World(
+                        fsl_package::BareSelectionFailure::NativeJoin(failure),
+                    )
+                    | fsl_eval::simulation::model::PendingPackageForm::Reward(
+                        fsl_package::BareSelectionFailure::NativeJoin(failure),
+                    ),
+                ) => failure
+                    .limit()
+                    .and_then(|limit| limit.catalog_fields())
+                    .map(|fields| {
+                        fields
+                            .into_iter()
+                            .map(|(name, value)| {
+                                (name.to_owned(), serde_json::Value::String(value))
+                            })
+                            .collect()
+                    }),
+                _ => None,
+            },
             ReplayRefusal::Admission(
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => Some(

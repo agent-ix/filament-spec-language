@@ -421,7 +421,11 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         root: &'a BarePackage<'p>,
         node: &NodeKey,
         budget: &mut NativeJoinBudget,
-    ) -> Result<Self, PackageCompositionRefusal> {
+    ) -> Result<PackageComposition<'a, 'a>, PackageCompositionRefusal>
+    where
+        'p: 'a,
+    {
+        let root: &'a BarePackage<'a> = root;
         let mut keys = StructuralKeys::default();
         let mut work = Work {
             budget,
@@ -442,7 +446,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         }
         let selected = selected.ok_or(PackageCompositionRefusal::Member)?;
         let view = root.composition_with_budget(selected, work.budget)?;
-        Self::from_view(root, &view, work.budget)
+        PackageComposition::<'a, 'a>::from_view(root, &view, work.budget)
     }
 
     /// The actual declaration's structural identity.
