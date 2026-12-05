@@ -225,7 +225,7 @@ opt-level = 3
 # Workspace crates and the CG dev-dependency both name FSL through this git
 # source. Patching these FSL packages to workspace members keeps one identity
 # for ParserContext, typed requests, evidence, and proof outcomes in cross-crate tests.
-[patch."https://github.com/agent-ix/filament-exact?rev=2c22cfdc71c7506c6f1a75019cb1240281dd642c"]
+[patch."https://github.com/agent-ix/filament-exact"]
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "e4bc5a43401261c286e2bd1fe338ee0246b087cb" }
 
 [patch."https://github.com/agent-ix/filament-spec-language"]
