@@ -185,8 +185,7 @@ fn an_empty_second_population_refuses_before_a_later_bad_snapshot() {
     assert_eq!(refusal["record"], 1, "{document}");
     assert_eq!(refusal["position"], 1, "{document}");
     assert_eq!(
-        refusal["disposition"]["diagnostics"][0]["cause"],
-        "wrong-role-mapping",
+        refusal["disposition"]["diagnostics"][0]["cause"], "wrong-role-mapping",
         "{document}"
     );
 }
@@ -215,6 +214,26 @@ fn an_over_naming_no_object_stays_a_clause_refusal() {
             "{document}"
         );
     }
+}
+
+/// FR-330-AC-3, FR-350-AC-35: a later snapshot admission failure remains
+/// visible when the clause's `over` key did not bind at position 0.
+#[test]
+#[trace("FR-330-AC-3", "FR-350-AC-35")]
+fn a_later_snapshot_admission_failure_precedes_an_unbound_over_refusal() {
+    let document = batch("pre", "ghost", &TWO);
+    let refusal = document["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["category"] == "refusal")
+        .unwrap();
+    assert_eq!(refusal["record"], 1, "{document}");
+    assert_eq!(refusal["position"], 1, "{document}");
+    assert_eq!(
+        refusal["disposition"]["diagnostics"][0]["cause"], "wrong-observation",
+        "{document}"
+    );
 }
 
 const LOAD: &str = "language \"ix:native\" edition \"1-draft\";\n\

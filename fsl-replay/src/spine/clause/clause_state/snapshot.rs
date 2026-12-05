@@ -147,18 +147,14 @@ impl<'a> ClauseState<'a> {
         from: u64,
         meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
-        if let Some((first, _)) = self.objects.failed.first_key_value() {
-            // FR-330: the first failed admission is the report; the bytes of
-            // every later position, and of every other failure, are dropped.
-            let first = *first;
-            self.objects.failed.retain(|position, _| *position == first);
-            self.objects
-                .bytes
-                .retain(|position, _| *position == first || *position == 0);
-            return Ok(());
-        }
+        let admission_failure_at = self
+            .objects
+            .failed
+            .first_key_value()
+            .map(|(position, _)| *position);
         let len = u64::try_from(self.tape.len()).unwrap_or(u64::MAX);
-        for index in from..len {
+        let end = admission_failure_at.map_or(len, |position| position.min(len));
+        for index in from..end {
             let Some(position) = usize::try_from(index).ok() else {
                 return Ok(());
             };
@@ -180,13 +176,18 @@ impl<'a> ClauseState<'a> {
                 self.objects.over = Some(resolved);
             }
             let Some(Ok(over)) = self.objects.over.clone() else {
-                // `over` did not resolve: nothing is read, and only position
-                // 0 is kept, to resolve it again from the state's bytes.
-                self.objects.bytes.retain(|position, _| *position == 0);
+                // `over` did not resolve: nothing is read. Keep position 0
+                // and any later FR-106 failure so its refusal remains first.
+                self.objects.bytes.retain(|position, _| {
+                    *position == 0 || Some(*position) == admission_failure_at
+                });
                 self.tape.truncate(position);
                 for _ in position..usize::try_from(len).unwrap_or(usize::MAX) {
                     self.tape
                         .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
+                }
+                if let Some(first) = admission_failure_at {
+                    self.retain_failed_position(first);
                 }
                 return Ok(());
             };
@@ -204,14 +205,11 @@ impl<'a> ClauseState<'a> {
                         &environment,
                     ) {
                         self.objects.failed.insert(index, failure);
-                        self.objects.failed.retain(|position, _| *position == index);
-                        self.objects
-                            .bytes
-                            .retain(|position, _| *position == index || *position == 0);
                         self.tape.replace(
                             position,
                             TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
                         );
+                        self.retain_failed_position(index);
                         return Ok(());
                     }
                 }
@@ -247,8 +245,36 @@ impl<'a> ClauseState<'a> {
             );
             self.tape.replace(position, entry);
         }
+        if let Some(first) = admission_failure_at {
+            self.retain_failed_position(first);
+            return Ok(());
+        }
         self.drop_unread_bytes();
         Ok(())
+    }
+
+    /// FR-820: retain only the first refusal's bytes and replace later
+    /// unread environments with empty letters so the checkpoint can restore.
+    #[implements("FR-350-AC-35")]
+    fn retain_failed_position(&mut self, first: u64) {
+        self.objects.failed.retain(|position, _| *position == first);
+        self.objects
+            .bytes
+            .retain(|position, _| *position == first || *position == 0);
+        let Some(start) = usize::try_from(first.saturating_add(1)).ok() else {
+            return;
+        };
+        for position in start..self.tape.len() {
+            if matches!(
+                self.tape.entries().get(position),
+                Some(TapeEntry::Object(_))
+            ) {
+                self.tape.replace(
+                    position,
+                    TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                );
+            }
+        }
     }
 
     /// The first position a decisive descent can still read: the stream's

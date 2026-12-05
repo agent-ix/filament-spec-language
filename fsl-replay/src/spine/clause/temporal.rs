@@ -2569,7 +2569,7 @@ fn run_temporal_meter(
         }
     }
     let carried_snapshots = tape.is_some_and(|tape| tape.snapshot.is_some());
-    let mut over_resolved = false;
+    let mut admitted_over = None;
     for (position, document) in trace
         .documents()
         .filter(|_| !sampled && !carried_snapshots)
@@ -2592,18 +2592,9 @@ fn run_temporal_meter(
                 admitted.values = admitted.values.saturating_add(usage.values);
                 if let Some(over) = over {
                     if position == 0 {
-                        if let Err(miss) = resolve_over(run, over_type, over, Some(&environment)) {
-                            return report(
-                                miss.disposition(over),
-                                ClauseRunUsage {
-                                    admission_consumed: admitted,
-                                    ..ClauseRunUsage::default()
-                                },
-                                authenticated_temporal_selection.clone(),
-                            );
-                        }
-                        over_resolved = true;
-                    } else if over_resolved {
+                        admitted_over =
+                            Some(resolve_over(run, over_type, over, Some(&environment)));
+                    } else if matches!(admitted_over.as_ref(), Some(Ok(_))) {
                         if let Some(failure) =
                             complete_population_over_failure(run, over_type, over, &environment)
                         {
@@ -2648,6 +2639,10 @@ fn run_temporal_meter(
             authenticated_temporal_selection.clone(),
         )
     };
+
+    if let (Some(over), Some(Err(miss))) = (over, admitted_over.as_ref()) {
+        return late(miss.disposition(over));
+    }
 
     // `over` resolves in the observation at position 0 (FR-330 Inputs).
     let resolved_over;
