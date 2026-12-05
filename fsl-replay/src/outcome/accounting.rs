@@ -954,54 +954,43 @@ fn present_nonempty<'de, D: serde::Deserializer<'de>>(
     nonempty(decoder).map(Some)
 }
 
-/// The legacy flattened view of the same owned accounting data.
+/// The nested outcome view of the same owned accounting data.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct FlatAccounting {
+pub(super) struct OutcomeAccounting {
     core: Result<Option<ItemAccounting>, AccountingError>,
     method: Option<&'static str>,
     unbounded_horizon: bool,
 }
 
-#[derive(Serialize)]
-struct FlatAccountingView<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    warnings: Option<&'a Vec<crate::RecordedWarning>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    method: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_depth: Option<Option<u64>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    seed: Option<&'a AccountingSeed>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    witness_samples: Option<AccountingCount>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limits: Option<&'a BTreeMap<String, AccountingCount>>,
-}
-
-impl Serialize for FlatAccounting {
+impl Serialize for OutcomeAccounting {
+    #[implements("FR-286-AC-3")]
+    #[implements("FR-286-AC-31")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
         let core = self.core.as_ref().map_err(serde::ser::Error::custom)?;
         let Some(core) = core else {
-            return serializer.serialize_map(Some(0))?.end();
+            return Err(serde::ser::Error::custom(
+                "an empty accounting value must be omitted",
+            ));
         };
-        FlatAccountingView {
-            warnings: core.warnings.as_ref(),
-            method: self.method,
-            max_depth: if self.unbounded_horizon {
-                Some(None)
-            } else {
-                core.max_depth.map(|depth| Some(depth.get()))
-            },
-            seed: core.seed.as_ref(),
-            witness_samples: core.witness_samples,
-            limits: core.limits.as_ref(),
+        let mut value = serde_json::to_value(core).map_err(serde::ser::Error::custom)?;
+        let object = value.as_object_mut().ok_or_else(|| {
+            serde::ser::Error::custom("accounting serializes as an object")
+        })?;
+        if let Some(method) = self.method {
+            object.insert("method".to_owned(), serde_json::Value::String(method.to_owned()));
         }
-        .serialize(serializer)
+        if self.unbounded_horizon {
+            object.insert("max_depth".to_owned(), serde_json::Value::Null);
+        }
+        value.serialize(serializer)
     }
 }
 
-impl FlatAccounting {
+impl OutcomeAccounting {
+    pub(super) fn is_empty(&self) -> bool {
+        matches!(&self.core, Ok(None))
+    }
+
     pub(super) fn empty() -> Self {
         Self {
             core: Ok(None),

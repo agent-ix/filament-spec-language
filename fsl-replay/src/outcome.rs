@@ -1288,8 +1288,8 @@ pub struct OutcomeItem {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    #[serde(flatten)]
-    accounting: accounting::FlatAccounting,
+    #[serde(skip_serializing_if = "accounting::OutcomeAccounting::is_empty")]
+    accounting: accounting::OutcomeAccounting,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1873,7 +1873,7 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            accounting: accounting::FlatAccounting::from_terminal(record),
+            accounting: accounting::OutcomeAccounting::from_terminal(record),
             measured,
             verdict,
             notes,
@@ -1936,7 +1936,7 @@ impl OutcomeItem {
     pub fn from_state_graph(request_index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
         let terminal = TerminalRecord::from_value(request_index, record.value.clone());
         let mut item = Self::from_terminal(&terminal);
-        item.accounting = accounting::FlatAccounting::from_graph(request_index, record);
+        item.accounting = accounting::OutcomeAccounting::from_graph(request_index, record);
         item.limit_reached = record.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -2018,7 +2018,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::FlatAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -2097,7 +2097,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::FlatAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
