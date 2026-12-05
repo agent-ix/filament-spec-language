@@ -604,7 +604,7 @@ fn a_real_clause_projects_delivery_index_and_message() {
             "always[0,2] holds(let d = filament::protocol::delivery(Chat::Rx) in \
          let m = filament::protocol::message(Chat::Rx) in \
          if present(d) and present(m) then \
-         value(d).index = {index} and value(d).message = value(m) \
+         value(d).index = {index} and m = Some(value(d).message) \
          else true)"
         )
     };
