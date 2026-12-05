@@ -39,8 +39,9 @@ pub(crate) use wire::{
     ProtocolWitnessWire, RecordWire,
 };
 
-/// Serialize FR-207's canonical runtime value path for command result
-/// adapters that emit FR-366 value-invariant items.
+/// Serialize the canonical runtime value path for value-invariant items and
+/// semantic-incomplete outcomes.
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-207-AC-13", "FSpec-FR-331-AC-87")]
 pub fn runtime_value_path_json(
     path: &RuntimeValuePath,
 ) -> Result<serde_json::Value, CauseCodecError> {
