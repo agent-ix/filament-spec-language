@@ -1886,7 +1886,7 @@ pub fn descend_positions(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CheckedInvariantCause, LimitKind, Meter, Refusal, ScalarLimits};
+    use filament_exact::{CheckedInvariantCause, LimitKind, Meter, Refusal};
     use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
     use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;

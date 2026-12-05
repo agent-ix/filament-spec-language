@@ -1231,7 +1231,7 @@ mod family_incomplete_atom_tests {
     use crate::model_subject::AtomStop;
     use crate::temporal::LetterStop;
     use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::{ChargePoint, Incomplete, LimitKind, Meter, Outcome, ScalarLimits};
+    use filament_exact::{ChargePoint, Incomplete, LimitKind, Meter, Outcome};
     use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
     use filament_semantic_value::incomplete::IncompleteCoded;

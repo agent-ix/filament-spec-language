@@ -406,7 +406,7 @@ pub(super) fn conjunction(
         .zip(&observations)
         .map(|(info, observations)| (info.qualified.clone(), observations))
         .collect();
-    let evaluation = walk
+    let mut evaluation = walk
         .system
         .evaluator()
         .evaluate_clause_set(&set, walk.system.types, &mut || {
@@ -439,26 +439,24 @@ pub(super) fn conjunction(
         }
         ClauseSetOutcome::True => Ok(Conjunction::True),
         ClauseSetOutcome::False => {
-            let entry = evaluation
-                .results
-                .iter_mut()
-                .find(|entry| {
-                    matches!(
-                        verdict(
-                            &entry.evaluation.evaluation.outcome,
-                            entry.evaluation.evaluation.location.as_ref(),
-                            &mut entry.meter
-                        ),
-                        Verdict::False
-                    )
-                })
-                .ok_or_else(|| stop(BROKEN))?;
-            let name = clauses
-                .iter()
-                .find(|info| info.qualified == entry.name)
-                .map(|info| info.name.clone())
-                .ok_or_else(|| stop(BROKEN))?;
-            Ok(Conjunction::False(name))
+            for entry in &mut evaluation.results {
+                if matches!(
+                    verdict(
+                        &entry.evaluation.evaluation.outcome,
+                        entry.evaluation.evaluation.location.as_ref(),
+                        &mut entry.meter
+                    ),
+                    Verdict::False
+                ) {
+                    let name = clauses
+                        .iter()
+                        .find(|info| info.qualified == entry.name)
+                        .map(|info| info.name.clone())
+                        .ok_or_else(|| stop(BROKEN))?;
+                    return Ok(Conjunction::False(name));
+                }
+            }
+            Err(stop(BROKEN))
         }
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();

@@ -6684,7 +6684,7 @@ impl Iterator for Staged<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{LimitKind, Meter, ScalarLimits};
+    use filament_exact::{LimitKind, Meter};
     use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
     use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_semantics::model::state::ModelState;
