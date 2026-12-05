@@ -1588,6 +1588,42 @@ fn empty_set() -> ProviderOptions {
     }
 }
 
+#[test]
+#[trace("FR-964-AC-5", "FSpec-FR-520-AC-20")]
+fn the_public_request_selects_its_starting_engine_set() {
+    for (selector, exit, expected) in [("empty", 21, "unsupported"), ("linked", 0, "proved")] {
+        let mut input = request(json!([{"claim": "WithinCapacity"}]));
+        input["request"]["engine_set"] = json!(selector);
+        let (_case, path) = counter(SOURCE.as_bytes(), &input);
+        let outcome = analyze(&path);
+        assert_eq!(outcome.exit, exit, "{selector}: {}", outcome.document);
+        assert_eq!(results(&outcome.document), [expected]);
+        if selector == "empty" {
+            assert_eq!(
+                outcome.document["items"][0]["record"]["diagnostic"]["detail"]["kind"],
+                "temporal-satisfaction"
+            );
+        } else {
+            assert_eq!(outcome.document["items"][0]["record"]["backend"], "en-1");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-964-AC-6", "FSpec-FR-520-AC-20")]
+fn invalid_public_engine_set_selectors_refuse_before_analysis() {
+    for selector in [Value::Null, json!(true), json!({}), json!("other")] {
+        let mut input = request(json!([{"claim": "WithinCapacity"}]));
+        input["request"]["engine_set"] = selector;
+        let (_case, path) = counter(SOURCE.as_bytes(), &input);
+        let outcome = analyze(&path);
+        outcome.refused("analyze", 20, "invalid-request");
+        assert!(outcome.document["items"]
+            .as_array()
+            .is_none_or(|items| items.is_empty()));
+    }
+}
+
 /// FR-964-AC-3: the default engine set settles an infinite-trace item through
 /// EN-1.
 #[test]
