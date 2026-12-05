@@ -901,6 +901,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Self::build(system, model, Some(package), DEFAULT_MAX_CLOCKS)
     }
 
+    /// The timed model selected by package and alias, under the caller's
+    /// existing bound on live clocks.
+    ///
+    /// # Errors
+    /// As [`Self::with_max_clocks`].
+    #[implements("FR-480-AC-22", "FR-125-AC-13")]
+    pub fn in_package_with_max_clocks(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: &str,
+        max_clocks: std::num::NonZeroU64,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, Some(package), max_clocks)
+    }
+
     /// [`Self::in_package`] over the model a claim states its subject on.
     ///
     /// # Errors
@@ -4460,6 +4475,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`crate::simulation::EncodingRefusal`] when the state has no
     /// canonical encoding within the identity limits.
+    #[implements("FR-236-AC-1")]
     fn state_key_encoding(&self, state: &TimedState) -> super::encode::Enc {
         let clocks = self
             .places
@@ -4508,12 +4524,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             vec![
                 (
                     "state",
-                    super::encode::model_key(
+                    super::encode::model_key_tree(
                         &self.system.model,
                         state.discrete.state(),
                         self.system.typing(),
-                    )
-                    .0,
+                    ),
                 ),
                 ("clocks", super::encode::Enc::Array(clocks)),
             ],
@@ -4522,6 +4537,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// FR-236's complete canonical timed-state key: discrete state and exact
     /// clock valuation.
+    #[implements("FR-236-AC-1")]
     pub fn state_key(
         &self,
         state: &TimedState,

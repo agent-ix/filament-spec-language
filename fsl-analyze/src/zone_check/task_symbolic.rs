@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
 
+use crate::task_admission::key::TaskProductKey;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::{
     AllowancePhase, CertificationRefusal, ClockAtom, EdgeKind, JobPhase, LiveJob, LocationInfo,
@@ -37,8 +38,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{
-    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskProductKey, TaskSchedulerControl,
-    TaskTransitionTemplate,
+    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl, TaskTransitionTemplate,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -1290,6 +1290,7 @@ fn identity_key(identity: &SymbolicIdentity) -> Option<IdentityKey> {
 /// The complete source-plus-scheduler product key of a location. The queue
 /// lists the ready jobs in `(task, rank)` order under every policy: the
 /// policy order is carried by the region's diagonal truth, not the key.
+#[implements("FSpec-FR-418-AC-13")]
 fn product_key(location: &TaskLocation) -> Option<StateKey> {
     let control = location.control();
     let arrivals = control
@@ -1306,7 +1307,7 @@ fn product_key(location: &TaskLocation) -> Option<StateKey> {
     let mut jobs = Vec::new();
     let mut queue = Vec::new();
     for (position, job) in control.jobs.iter().enumerate() {
-        let rank = control.rank(position);
+        let rank = crate::task_admission::key::live_job_rank(&control.jobs, position)?;
         let phase = match job.phase {
             JobPhase::Pending => TaskJobPhase::Pending,
             JobPhase::Ready => TaskJobPhase::Ready,

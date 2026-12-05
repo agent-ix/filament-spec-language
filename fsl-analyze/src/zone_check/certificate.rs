@@ -277,22 +277,38 @@ impl Run<'_, '_, '_> {
     }
 }
 
-/// `zone` as the core's zone, which the certificate carries: the same
-/// matrix, read by the core's own code (ADR-026 CF-6).
+/// The core zone of dimension `dim` over the matrix `bounds` (row-major, `None`
+/// for infinity), which the producer has closed with its own DBM code: each
+/// bound is stored as the core encodes it, `2c` strict and `2c + 1` non-strict.
+/// The core accepts the stored matrix only when it is its own closure
+/// (ADR-026 CF-6).
+pub(super) fn stored_zone(
+    dim: usize,
+    bounds: impl IntoIterator<Item = Option<(BigInt, bool)>>,
+) -> Option<Zone> {
+    Zone::from_stored_bounds(
+        dim,
+        bounds
+            .into_iter()
+            .map(|bound| bound.map(|(value, strict)| (Integer::from_big(value), strict))),
+    )
+    .ok()
+}
+
+/// `zone` as the core's zone, which the certificate carries: the same matrix
+/// (ADR-026 CF-6).
 pub(super) fn core_zone(zone: &Dbm) -> Result<Zone, Halt> {
     let dim = zone.dim();
     let mut bounds = Vec::with_capacity(dim * dim);
     for i in 0..dim {
         for j in 0..dim {
             bounds.push(match zone.bound(i, j)? {
-                Bound::Finite { value, strict } => {
-                    Some((Integer::from_big(value.clone()), *strict))
-                }
+                Bound::Finite { value, strict } => Some((value.clone(), *strict)),
                 Bound::Infinite => None,
             });
         }
     }
-    Zone::from_matrix(dim, bounds).map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
+    stored_zone(dim, bounds).ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
 }
 
 /// TD-6's witness over the certificate's edges: `witness`'s moves followed

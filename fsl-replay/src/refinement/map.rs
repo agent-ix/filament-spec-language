@@ -512,7 +512,7 @@ fn undetermined(
 
 /// Why a row's value could not be lifted into the abstract model.
 #[derive(Debug)]
-pub(super) enum Lifting {
+pub enum Lifting {
     /// A reference names an object whose most-specific type no object row
     /// names.
     Unmapped(DeclarationKey),

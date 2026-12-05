@@ -72,8 +72,10 @@ impl Letter {
 /// a transition. The default guard admits every letter.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Guard {
-    required: u64,
-    forbidden: u64,
+    /// The atom bits whose literals are positive in this guard.
+    pub required: u64,
+    /// The atom bits whose literals are negative in this guard.
+    pub forbidden: u64,
 }
 
 impl Guard {

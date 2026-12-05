@@ -62,7 +62,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
         kind: SmtQueryKind,
         limits: &SmtEncodingLimits,
     ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-        let input = match self.package {
+        let mut input = match self.package {
             SubjectPackage::Source { package, read } => {
                 let mut input = fsl_eval::simulation::model::ModelCheckInput::source(package);
                 input.source_read = read;
@@ -70,6 +70,9 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
             }
             SubjectPackage::Package(owner) => owner.input(),
         };
+        if let Some((budget, identity)) = &self.reference_budget {
+            input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
+        }
         let subject = ModelSubject {
             simulation: fsl_eval::simulation::model::ModelSimulationRequest {
                 input,

@@ -389,11 +389,7 @@ fn an_each_refutation_concretises_to_a_loop_through_every_receiver() {
     );
     // FR-161-AC-3: the concretised loop replays, its `each` identities
     // re-checked against the loop, and reproduces the violation.
-    assert!(reproduced(&world.replay_clause(
-        0,
-        vec![atom(|v| Some(v != 2))],
-        counterexample.clone()
-    )));
+    assert!(reproduced(&world.replay_clause(0, counterexample.clone())));
     violation(&run(&world, |v| Some(v != 2), Reductions::default()));
 }
 
@@ -797,11 +793,7 @@ fn a_whole_loop_under_symmetry_concretises_in_one_pass() {
     let visited: Vec<(i64, i64, i64)> = states.iter().map(values).collect();
     assert_eq!(visited, [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 0, 0)]);
     assert_eq!(moved(&states), ["b", "b", "b"]);
-    assert!(reproduced(&world.replay_clause(
-        0,
-        vec![atom(|v| Some(v == 2))],
-        counterexample.clone()
-    )));
+    assert!(reproduced(&world.replay_clause(0, counterexample.clone())));
 }
 
 /// FR-161-AC-2: over the `Token` subject (`a.tok` false, `b.tok` true,
@@ -1115,11 +1107,9 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     };
     assert_eq!(last(counterexample).1, 2, "q.v reaches 2");
     assert_eq!(last(counterexample).1, last(plain).1);
-    assert!(reproduced_any(&fixture.replay(
-        Some(0),
-        crate::partial_order::below_two(),
-        counterexample.as_ref().clone()
-    )));
+    assert!(reproduced_any(
+        &fixture.replay(Some(0), counterexample.as_ref().clone())
+    ));
 
     // The constrained counterexample.
     let counting = count(&[
@@ -1184,11 +1174,9 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     assert_eq!(constrained, unconstrained);
     let path: Vec<_> = counting.positions(constrained).iter().map(values).collect();
     assert_eq!(path, [(0, 0, 0), (1, 0, 0), (2, 0, 0)]);
-    assert!(reproduced_any(&counting.replay_clause(
-        0,
-        low(),
-        constrained.as_ref().clone()
-    )));
+    assert!(reproduced_any(
+        &counting.replay_clause(0, constrained.as_ref().clone())
+    ));
 
     // AC-1, twice.
     let whole = configs("fair weak whole M::Counter::bump; always eventually holds(x.v = 2)");
@@ -1202,11 +1190,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     );
     carries_only_concrete_members(first);
     assert_eq!(whole.positions(first).len(), 4);
-    assert!(reproduced(&whole.replay_clause(
-        0,
-        vec![atom(at_two)],
-        first.clone()
-    )));
+    assert!(reproduced(&whole.replay_clause(0, first.clone())));
 
     // AC-2.
     let token = Subject::Token;
@@ -1223,9 +1207,5 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     let outcome = run(&each, not_two, symmetric());
     let counterexample = violation(&outcome);
     carries_only_concrete_members(counterexample);
-    assert!(reproduced(&each.replay_clause(
-        0,
-        vec![atom(not_two)],
-        counterexample.clone()
-    )));
+    assert!(reproduced(&each.replay_clause(0, counterexample.clone())));
 }

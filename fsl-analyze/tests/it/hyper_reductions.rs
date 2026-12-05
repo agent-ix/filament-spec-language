@@ -206,10 +206,20 @@ fn a_state_constraint_reduces_and_holds_reduced() {
         .map(|_| secure.subject())
         .collect::<Vec<_>>();
     let request = fsl_replay::ProductClosureRequest {
-        package: &secure.package,
-        clause: fsl_replay::ProductClosureClause::Hyper(&secure.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&secure.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: crate::counter::UNLIMITED,
     };
     let settled = fsl_replay::settle_hyper_check(

@@ -203,14 +203,6 @@ pub(super) fn recheck_protocol(
     if wire.document().get("subject") != expected_document.get("subject") {
         return Recheck::Inconclusive;
     }
-    let letters = match system.clause_letters_with_identity(clause, system.identity_limits()) {
-        Ok(letters) => letters,
-        Err(_) => {
-            return Recheck::Fault {
-                detail: "clause-letters".to_owned(),
-            }
-        }
-    };
     let trace_subject = ProtocolTraceSubject {
         model: subject,
         protocol: protocol_binding.protocol.clone(),
@@ -228,10 +220,11 @@ pub(super) fn recheck_protocol(
         snapshots: item.documents,
         limits,
     };
-    let replayed = replay_protocol_wire(&source, &trace_subject, &wire, key, &letters);
-    if letters.take_use_failure().is_some() {
-        return refused("evaluator_unsupported", "consuming-use-source-projection");
-    }
+    // A consuming-use failure of the replay arrives as
+    // `ReplayRefusal::ConsumingUse` and is recorded by `from_refusal` under
+    // the failure's own catalog code and cause, not as the former
+    // `consuming-use-source-projection` refusal.
+    let replayed = replay_protocol_wire(&source, &trace_subject, &wire, key);
     match replayed {
         Ok(result) => match result.settlement {
             ModelTraceSettlement::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,

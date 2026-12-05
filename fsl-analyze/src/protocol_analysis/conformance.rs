@@ -2036,17 +2036,10 @@ pub(crate) fn recording_output(
 #[implements("FR-990-AC-7")]
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 fn obligation_outputs(
-    mut obligations: Vec<super::recording::RecordingObligation>,
+    obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
-    obligations.sort_by(|left, right| {
-        left.publication_key.compare(
-            left.obligation.instance.as_deref(),
-            left.obligation.role_instance.as_ref(),
-            &right.publication_key,
-            right.obligation.instance.as_deref(),
-            right.obligation.role_instance.as_ref(),
-        )
-    });
+    // Every assessment reaching here is already in publication order: the
+    // assessor sorts once, after selecting its facts, so this does not re-sort.
     obligations
         .into_iter()
         .map(|mut obligation| {

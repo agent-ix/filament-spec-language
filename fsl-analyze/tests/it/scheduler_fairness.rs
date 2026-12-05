@@ -265,7 +265,7 @@ impl Chatter {
                 max_live_instances: None,
             },
             &envelope_at(payload, clause_node, occurrence),
-            self.letters,
+            None,
             ReplayLimits::default(),
         )
     }
@@ -1059,6 +1059,27 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
         ),
         "{outcome:?}"
     );
+}
+
+/// The `Chatter` unit without a clause, and the checked protocol target the
+/// clause `fair weak whole Chatter::Both::s;` of the same unit carries.
+pub(crate) fn chatter_without_clause_and_its_authored_target() -> (
+    String,
+    filament_checked::model::protocol::CheckedProtocolFairness,
+) {
+    let with_target = Chatter::new(
+        "",
+        &eventually_with("fair weak whole Chatter::Both::s;"),
+        &IS_ONE,
+    );
+    let target = with_target
+        .clause()
+        .evaluator_view()
+        .protocol_fairness()
+        .first()
+        .expect("the clause carries one protocol target")
+        .clone();
+    (chatter_body("", ""), target)
 }
 
 /// QSL-4214: the closure checker resolves the clause's fairness set with

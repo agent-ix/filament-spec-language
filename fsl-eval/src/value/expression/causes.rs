@@ -25,10 +25,13 @@ use fsl_semantics::model::observation::AdmissionRecord;
 /// FR-139-AC-7: the public `only` undefined payload identifies its source
 /// and enclosing row without exposing how many objects matched.
 #[derive(Debug)]
-pub(crate) struct OnlyNotOneCause {
-    pub(crate) population: String,
-    pub(crate) location: Option<ExpressionLocation>,
-    pub(crate) enclosing_row: Option<String>,
+pub struct OnlyNotOneCause {
+    /// The population whose selection was not singular.
+    pub population: String,
+    /// The checked expression where selection failed.
+    pub location: Option<ExpressionLocation>,
+    /// The retained enclosing row, when supplied.
+    pub enclosing_row: Option<String>,
 }
 
 impl UndefinedCoded for OnlyNotOneCause {
@@ -112,8 +115,9 @@ fn expression_locus(location: &ExpressionLocation) -> String {
 /// A missing authenticated origin is a supported, typed boundary, rather
 /// than permission to choose a population from object membership.
 #[derive(Debug)]
-pub(crate) struct ClockOriginUnavailable {
-    pub(crate) locus: Option<fsl_semantics::model::object_environment::ReferenceOriginLocus>,
+pub struct ClockOriginUnavailable {
+    /// The supplied reference-origin locus.
+    pub locus: Option<fsl_semantics::model::object_environment::ReferenceOriginLocus>,
 }
 
 impl CatalogCoded for ClockOriginUnavailable {
@@ -148,7 +152,7 @@ impl CatalogCoded for NativeAllocation {
 /// An exact rational cannot be placed in unbounded `Integer`. Unlike a
 /// bounded target, it has no interval for a kernel domain-refusal payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct NonintegralNarrowing;
+pub struct NonintegralNarrowing;
 
 impl CatalogCoded for NonintegralNarrowing {
     fn catalog_code(&self) -> CatalogCode {
@@ -163,9 +167,9 @@ impl CatalogCoded for NonintegralNarrowing {
 /// A typed unsupported construct refused before an evaluator invents
 /// semantics for it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UnsupportedConstruct {
+pub struct UnsupportedConstruct {
     /// The construct whose semantics this path does not implement.
-    pub(crate) what: &'static str,
+    pub what: &'static str,
 }
 
 impl CatalogCoded for UnsupportedConstruct {
@@ -259,7 +263,7 @@ impl CatalogCoded for ProtocolClauseSnapshot {
 /// by its declaration key and the receiver or target reference by its object
 /// identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum NavigationRefusal {
+pub enum NavigationRefusal {
     /// `incomplete_population`/`incomplete-scope`: the relationship's extent
     /// is unlisted or incomplete, so it states nothing about the receiver's
     /// links.
@@ -329,9 +333,9 @@ impl CatalogCoded for NavigationRefusal {
 /// argument admission uses for an ill-typed value -- and never completes or
 /// faults.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct ObjectFieldIllTyped {
+pub struct ObjectFieldIllTyped {
     /// The attribute's name.
-    pub(crate) field: String,
+    pub field: String,
 }
 
 impl CatalogCoded for ObjectFieldIllTyped {
@@ -351,11 +355,11 @@ impl CatalogCoded for ObjectFieldIllTyped {
 /// snapshot has no row for it and `incomplete_population`/`incomplete-scope`
 /// when its row is not `complete` (FR-106 check 7; FSpec FR-153-AC-14).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct NamedPopulationIncomplete {
+pub struct NamedPopulationIncomplete {
     /// The population's declaration identity.
-    pub(crate) population: String,
+    pub population: String,
     /// Whether the snapshot lists a row for the population at all.
-    pub(crate) listed: bool,
+    pub listed: bool,
 }
 
 impl CatalogCoded for NamedPopulationIncomplete {
@@ -378,9 +382,9 @@ impl CatalogCoded for NamedPopulationIncomplete {
 /// the value is not known and a row must not read a stand-in. The read is
 /// undetermined, naming the field.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct HistoryUnresolved {
+pub struct HistoryUnresolved {
     /// The history field's name.
-    pub(crate) field: String,
+    pub field: String,
 }
 
 impl CatalogCoded for HistoryUnresolved {
@@ -423,11 +427,11 @@ impl CatalogCoded for ProtocolClauseFrameRefusal {
 /// native-v1 `fsl_foundation::diagnostic::Code` (ADR-013 R-09); its catalog
 /// code is the cause's own [`ModelRefusalCause::catalog_code`].
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ModelQueryRefusal {
+pub struct ModelQueryRefusal {
     /// The refusal's closed cause.
-    pub(crate) cause: ModelRefusalCause,
+    pub cause: ModelRefusalCause,
     /// The refusal's human-readable detail.
-    pub(crate) detail: String,
+    pub detail: String,
 }
 
 impl From<ModelRefusal> for ModelQueryRefusal {

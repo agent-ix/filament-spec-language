@@ -22,6 +22,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::WholeCrate,
         except: &[],
         recorded: &[],
+        type_items: &[],
     },
     BaseRow {
         id: "B-4",
@@ -30,6 +31,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::WholeCrate,
         except: &[],
         recorded: &[],
+        type_items: &[],
     },
     BaseRow {
         id: "B-5",
@@ -38,6 +40,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::Module,
         except: &[],
         recorded: &[],
+        type_items: &[],
     },
 ];
 
@@ -179,6 +182,678 @@ pub fn f(_: BTreeMap<StateKey, Integer>) -> Option<ModelSystem> { None }
     assert!(outcome.passed(), "{}", outcome.report());
 }
 
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
+    const CODEC: &str = "fsl_replay::product_action::Schedule::read_canonical";
+    const BUDGETED: &str = "fsl_replay::product_action::Schedule::read_canonical_with_budget";
+    const ACTION_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["product_action"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[],
+    }];
+    assert!(data::FSL.codec.contains(&(CODEC, "C-1")));
+    assert!(data::FSL.codec.contains(&(BUDGETED, "C-1")));
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/product_action.rs", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn read_canonical_with_budget() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
+    fixture.checker("use crate::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::read_canonical_with_budget(); Schedule::of(); ProductAction::parse(); }");
+    fixture.write(
+        "fsl-replay/src/lib.rs",
+        "pub mod certificate; pub mod product_action;",
+    );
+    let outcome = fixture.run(&Policy {
+        base: ACTION_DATA,
+        codec: &[(CODEC, "C-1"), (BUDGETED, "C-1")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 2, "{}", outcome.report());
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .any(|finding| finding.contains("Schedule::of")),
+        "{}",
+        outcome.report()
+    );
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .any(|finding| finding.contains("ProductAction::parse")),
+        "{}",
+        outcome.report()
+    );
+    assert!(
+        !outcome
+            .findings
+            .iter()
+            .any(|finding| finding.contains("Schedule::read_canonical")),
+        "{}",
+        outcome.report()
+    );
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn supplied_model_selectors_do_not_admit_occurrence_or_target_derivation() {
+    const TYPES: &[&str] = &[
+        "fsl_replay::target::ModelSubjectTarget",
+        "fsl_replay::target::ReplayTarget",
+    ];
+    const ROOT: &str = "fsl_replay::target::ModelSubjectTarget::model_root";
+    const TARGET_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: TYPES,
+    }];
+    for item in TYPES {
+        assert!(data::FSL
+            .base
+            .iter()
+            .any(|row| row.type_items.contains(item)));
+    }
+    assert!(data::FSL.codec.contains(&(ROOT, "C-3")));
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/target.rs", "pub struct ModelSubjectTarget; impl ModelSubjectTarget { pub fn model_root() {} pub fn from_occurrence() {} } pub enum ReplayTarget { ModelSubject(ModelSubjectTarget) } impl ReplayTarget { pub fn derive() {} } pub struct TargetMember;");
+    fixture.checker("use crate::target::{ModelSubjectTarget,ReplayTarget,TargetMember}; fn read(_:ModelSubjectTarget,_:ReplayTarget,_:TargetMember) { ModelSubjectTarget::model_root(); ModelSubjectTarget::from_occurrence(); ReplayTarget::derive(); }");
+    fixture.write(
+        "fsl-replay/src/lib.rs",
+        "pub mod certificate; pub mod target;",
+    );
+    let outcome = fixture.run(&Policy {
+        base: TARGET_DATA,
+        codec: &[(ROOT, "C-3")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 3, "{}", outcome.report());
+    for item in [
+        "ModelSubjectTarget::from_occurrence",
+        "ReplayTarget::derive",
+        "target::TargetMember",
+    ] {
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|finding| finding.contains(item)),
+            "{}",
+            outcome.report()
+        );
+    }
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_query_data_admits_only_the_named_type() {
+    const QUERY_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::smt::query::SmtItem"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod smt {
+        pub mod query { pub struct SmtItem; pub fn encode_smt_query() {} }
+        pub mod script { pub struct Term; }
+    }",
+    );
+    fixture.checker(
+        "use fsl_eval::smt::query::SmtItem;
+use fsl_eval::smt::script::Term;
+use fsl_eval::smt::query::encode_smt_query;
+",
+    );
+    let outcome = fixture.run(&Policy {
+        base: QUERY_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::smt::query::encode_smt_query outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "checker code names fsl_eval::smt::script::Term outside the trusted base: fsl-replay/src/certificate.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_automaton_state_data_does_not_admit_its_semantic_methods() {
+    const STATE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-9",
+        modules: &["fsl_eval::automaton"],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::automaton::Configuration"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod automaton {
+        pub struct Configuration;
+        impl Configuration { pub fn derive_state() {} }
+    }",
+    );
+    fixture.checker(
+        "use fsl_eval::automaton::Configuration;
+pub fn derive() { Configuration::derive_state(); }
+",
+    );
+    let outcome = fixture.run(&Policy {
+        base: STATE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::automaton::Configuration::derive_state outside the trusted base: fsl-replay/src/certificate.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_measure_data_does_not_admit_transition_validation_or_encode() {
+    const MEASURE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::probabilistic::MeasurePlan",
+            "fsl_eval::probabilistic::key::MeasureProductKey",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod probabilistic {
+    pub struct MeasurePlan;
+    impl MeasurePlan { pub fn start() {} }
+    pub mod key {
+        pub struct MeasureProductKey;
+        impl MeasureProductKey { pub fn validate() {} }
+        impl filament_canonical::Encode for MeasureProductKey { fn encode_into() {} }
+    }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::probabilistic::MeasurePlan;
+use fsl_eval::probabilistic::key::MeasureProductKey;
+pub fn probe() {
+    MeasurePlan::start();
+    MeasureProductKey::validate();
+    MeasureProductKey::encode_into();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: MEASURE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::probabilistic::MeasurePlan::start outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::probabilistic::key::MeasureProductKey::validate outside the trusted base: fsl-replay/src/certificate.rs:5",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-7", "FR-1051-AC-8")]
+#[test]
+fn hybrid_plan_proof_items_do_not_reclassify_the_producer_schedule_writer() {
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod hybrid;");
+    fixture.write("fsl-replay/src/hybrid.rs", "pub mod provider;");
+    fixture.write(
+        "fsl-replay/src/hybrid/provider.rs",
+        "pub struct HybridPlanAnswer;
+impl HybridPlanAnswer {
+    pub fn check_exact_certificate() {}
+    pub fn check_trace_bounds() {}
+}
+pub struct HybridPlanSchedule;
+impl HybridPlanSchedule { pub fn elapsed() {} pub fn to_wire() {} }
+fn check_exact_hybrid_plan_certificate() {}
+fn exact_hybrid_plan_initial_state() {}
+fn certificate_refusal() {}
+fn point() {}
+fn mode_at_boundary() {}
+",
+    );
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let checker = super::Check {
+        policy: &data::FSL,
+        index,
+        items: std::collections::HashMap::new(),
+        entries: std::collections::BTreeSet::new(),
+        codec: std::collections::BTreeSet::new(),
+    };
+    for name in [
+        "HybridPlanAnswer::check_exact_certificate",
+        "check_exact_hybrid_plan_certificate",
+        "exact_hybrid_plan_initial_state",
+        "certificate_refusal",
+        "point",
+        "mode_at_boundary",
+    ] {
+        let path = format!("fsl_replay::hybrid::provider::{name}");
+        let item = checker
+            .index
+            .values
+            .iter()
+            .find(|value| value.item.path == path)
+            .expect("the actual registered checker item exists in the fixture");
+        assert_eq!(
+            checker.item_class(&item.item),
+            Some(super::Class::Checker),
+            "{path}"
+        );
+    }
+    for name in [
+        "HybridPlanAnswer::check_trace_bounds",
+        "HybridPlanSchedule::elapsed",
+        "HybridPlanSchedule::to_wire",
+    ] {
+        let path = format!("fsl_replay::hybrid::provider::{name}");
+        let item = checker
+            .index
+            .values
+            .iter()
+            .find(|value| value.item.path == path)
+            .expect("the nearby producer item exists in the fixture");
+        assert_eq!(
+            checker.item_class(&item.item),
+            Some(super::Class::Producer),
+            "{path}"
+        );
+    }
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
+#[test]
+fn native_fairness_data_does_not_admit_loop_or_graph_judgments() {
+    const FAIRNESS_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::fairness::constraint::Constraint",
+            "fsl_eval::fairness::lasso::LoopStep",
+            "fsl_eval::fairness::graph::Identity",
+            "fsl_eval::fairness::graph::EdgeLabel",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod fairness {
+pub mod constraint { pub struct Constraint; impl Constraint { pub fn is_taken_by() {} } }
+pub mod graph {
+    pub struct Identity(u64); impl Identity { pub const fn new(value: u64) -> Self { Self(value) } }
+    pub enum EdgeLabel { Stutter }
+}
+pub mod lasso {
+    use super::graph::{Identity, EdgeLabel};
+    pub struct LoopStep { pub enabled: std::collections::BTreeSet<Identity>, pub label: EdgeLabel }
+    impl LoopStep { pub fn new(enabled: impl IntoIterator<Item = Identity>, label: EdgeLabel) -> Self {
+        Self { enabled: enabled.into_iter().collect(), label }
+    } }
+    pub fn check_loop() {}
+}
+pub mod refine { pub fn analyze() {} }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::fairness::constraint::Constraint;
+use fsl_eval::fairness::lasso::LoopStep;
+use fsl_eval::fairness::graph::{Identity, EdgeLabel};
+pub fn probe() {
+    let _ = LoopStep::new([Identity::new(7)], EdgeLabel::Stutter);
+    Constraint::is_taken_by();
+    fsl_eval::fairness::lasso::check_loop();
+    fsl_eval::fairness::refine::analyze();
+}",
+    );
+    const CONSTRUCTORS: &[(&str, &str)] = &[
+        ("fsl_eval::fairness::graph::Identity::new", "C-2"),
+        ("fsl_eval::fairness::lasso::LoopStep::new", "C-2"),
+    ];
+    for constructor in CONSTRUCTORS {
+        assert!(data::FSL.codec.contains(constructor));
+    }
+    fixture.analyze("pub fn supplied() { let _ = fsl_eval::fairness::lasso::LoopStep::new(
+        [fsl_eval::fairness::graph::Identity::new(7)], fsl_eval::fairness::graph::EdgeLabel::Stutter); }");
+    let outcome = fixture.run(&Policy {
+        base: FAIRNESS_DATA,
+        codec: CONSTRUCTORS,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:7",
+        "checker code names fsl_eval::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:8",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_deadline_data_does_not_admit_monitor_progression() {
+    const DEADLINE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::probabilistic::DeadlineKind",
+            "fsl_eval::probabilistic::TimedOperatorState",
+            "fsl_eval::probabilistic::MonitorState",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod probabilistic {
+pub enum DeadlineKind { Eventually }
+pub struct TimedOperatorState;
+pub struct MonitorState;
+impl MonitorState { pub fn is_decided() {} }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::probabilistic::{DeadlineKind, TimedOperatorState, MonitorState};
+pub fn probe() { MonitorState::is_decided(); }
+",
+    );
+    let outcome = fixture.run(&Policy {
+        base: DEADLINE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::probabilistic::MonitorState::is_decided outside the trusted base: fsl-replay/src/certificate.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn a_native_query_function_cannot_be_declared_as_type_data() {
+    const BAD_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::smt::encode"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write("fsl-eval/src/lib.rs", "pub mod smt { pub fn encode() {} }");
+    fixture.checker("use fsl_eval::smt::encode;\n");
+    let outcome = fixture.run(&Policy {
+        base: BAD_DATA,
+        ..BARE
+    });
+    assert!(has(
+        &outcome.errors,
+        "B-12 native type fsl_eval::smt::encode: is not a type item"
+    ));
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::smt::encode outside the trusted base: fsl-replay/src/certificate.rs:1",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_value_state_does_not_admit_evaluation_or_collection_transitions() {
+    const VALUE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::value::collections::Spec",
+            "fsl_eval::value::collections::Iteration",
+            "fsl_eval::value::expression::causes::ModelQueryRefusal",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod value {
+    pub mod collections {
+        pub struct Spec; impl Spec { pub fn new() {} }
+        pub struct Iteration; impl Iteration { pub fn start() {} }
+    }
+    pub mod expression {
+        pub fn evaluate_expression() {}
+        pub mod causes {
+            pub struct ModelQueryRefusal;
+            impl ModelQueryRefusal { pub fn from() {} }
+        }
+    }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::value::collections::Spec;
+use fsl_eval::value::collections::Iteration;
+use fsl_eval::value::expression::causes::ModelQueryRefusal;
+pub fn probe() {
+    Spec::new();
+    Iteration::start();
+    ModelQueryRefusal::from();
+    fsl_eval::value::expression::evaluate_expression();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: VALUE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::value::collections::Iteration::start outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::value::collections::Spec::new outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::value::expression::causes::ModelQueryRefusal::from outside the trusted base: fsl-replay/src/certificate.rs:7",
+        "checker code names fsl_eval::value::expression::evaluate_expression outside the trusted base: fsl-replay/src/certificate.rs:8",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_task_records_do_not_admit_plan_or_rank_derivation() {
+    const TASK_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::simulation::model::task_automaton::TaskControl",
+            "fsl_eval::simulation::model::task_product::TaskProductPlan",
+            "fsl_eval::simulation::model::task_product::TaskProductJob",
+            "fsl_eval::simulation::model::task_product::TaskTransitionIdentity",
+            "fsl_eval::simulation::model::task_product::TaskProductReplayRefusal",
+            "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
+            "fsl_eval::simulation::model::task_product::TaskProductTrace",
+            "fsl_eval::simulation::model::task_product::TaskProductTransition",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod simulation { pub mod model {
+    pub mod task_automaton { pub struct TaskControl; impl TaskControl { pub fn rank() {} } }
+    pub mod task_product {
+        pub struct TaskProductPlan; impl TaskProductPlan { pub fn new() {} }
+        pub struct TaskProductJob;
+        pub struct TaskTransitionIdentity;
+        pub enum TaskProductReplayRefusal { Transition }
+        pub enum TaskProductStateKeyRefusal { Source }
+        pub struct TaskProductTrace;
+        pub enum TaskProductTransition { TerminalStutter }
+        pub struct TaskProductSystem;
+        impl TaskProductSystem { pub fn replay_trace_observed() {} }
+    }
+} }",
+    );
+    fixture.checker(
+        "use fsl_eval::simulation::model::task_automaton::TaskControl;
+use fsl_eval::simulation::model::task_product::{TaskProductPlan, TaskProductJob, TaskTransitionIdentity};
+use fsl_eval::simulation::model::task_product::{TaskProductReplayRefusal, TaskProductStateKeyRefusal, TaskProductTrace, TaskProductTransition};
+pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }
+pub fn replay() { fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed(); }",
+    );
+    let outcome = fixture.run(&Policy {
+        base: TASK_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductSystem::replay_trace_observed outside the trusted base: fsl-replay/src/certificate.rs:5",
+    ]);
+}
+
+#[trace("FR-1051-AC-2", "FR-1051-AC-8")]
+#[test]
+fn literal_vertex_assembly_does_not_admit_graph_construction() {
+    const VERTEX_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval::fairness::graph::Vertex"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod fairness { pub mod graph {
+pub struct Vertex(usize); impl Vertex { pub fn new(index: usize) -> Self { Self(index) } }
+pub struct Graph; impl Graph { pub fn new() {} }
+} }",
+    );
+    const CALLS: &str = "pub fn probe() {
+    fsl_eval::fairness::graph::Vertex::new(0);
+    fsl_eval::fairness::graph::Graph::new();
+}";
+    fixture.checker(CALLS).analyze(CALLS);
+    let outcome = fixture.run(&Policy {
+        base: VERTEX_DATA,
+        codec: &[("fsl_eval::fairness::graph::Vertex::new", "C-2")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::fairness::graph::Graph outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "function fsl_eval::fairness::graph::Graph::new is shared outside the trusted base: checker code at fsl-replay/src/certificate.rs:3, producer code at fsl-analyze/src/lib.rs:3",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_outcomes_do_not_admit_reading_or_loop_proof_judgments() {
+    const OUTCOMES: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::hyper::closed::ClosedVerdict",
+            "fsl_eval::hyper::finite::FiniteFalseTuple",
+            "fsl_eval::temporal::outcome::TemporalOutcome",
+            "fsl_eval::temporal::outcome::TemporalRefusal",
+            "fsl_eval::simulation::reduction::ConstraintValue",
+            "fsl_eval::simulation::protocol::ProtocolLoopProofFailure",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod hyper {
+pub mod closed { pub enum ClosedVerdict { Holds } pub fn judge_closed_tuple() {} }
+pub mod finite { pub struct FiniteFalseTuple; pub fn replays_finite_refutation() {} }
+}
+pub mod temporal { pub mod outcome {
+pub enum TemporalOutcome { Holds } impl TemporalOutcome { pub fn category() {} }
+pub enum TemporalRefusal { EmptyTrace } impl TemporalRefusal { pub fn catalog_code() {} }
+} pub mod observed { pub fn evaluate_observed() {} } }
+pub mod simulation {
+pub mod reduction { pub enum ConstraintValue { Holds } pub struct Permutation; impl Permutation { pub fn compose() {} } }
+pub mod protocol { pub enum ProtocolLoopProofFailure { Undefined } pub struct ProtocolSystem; impl ProtocolSystem { pub fn new_with_loop_proof() {} } }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::hyper::{closed::ClosedVerdict, finite::FiniteFalseTuple};
+use fsl_eval::temporal::outcome::{TemporalOutcome, TemporalRefusal};
+use fsl_eval::simulation::{reduction::ConstraintValue, protocol::ProtocolLoopProofFailure};
+pub fn probe() {
+    fsl_eval::hyper::closed::judge_closed_tuple();
+    fsl_eval::hyper::finite::replays_finite_refutation();
+    let _ = TemporalRefusal::EmptyTrace;
+    TemporalRefusal::catalog_code();
+    fsl_eval::temporal::observed::evaluate_observed();
+    TemporalOutcome::category();
+    fsl_eval::simulation::reduction::Permutation::compose();
+    fsl_eval::simulation::protocol::ProtocolSystem::new_with_loop_proof();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: OUTCOMES,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 9, "{}", outcome.report());
+    for item in [
+        "fsl_eval::hyper::closed::judge_closed_tuple",
+        "fsl_eval::hyper::finite::replays_finite_refutation",
+        "fsl_eval::temporal::outcome::TemporalOutcome::category",
+        "fsl_eval::temporal::outcome::TemporalRefusal::catalog_code",
+        "fsl_eval::temporal::observed::evaluate_observed",
+        "fsl_eval::simulation::reduction::Permutation outside",
+        "fsl_eval::simulation::reduction::Permutation::compose",
+        "fsl_eval::simulation::protocol::ProtocolSystem outside",
+        "fsl_eval::simulation::protocol::ProtocolSystem::new_with_loop_proof",
+    ] {
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|finding| finding.contains(item)),
+            "{}",
+            outcome.report()
+        );
+    }
+}
+
 #[trace("FR-1051-AC-2")]
 #[test]
 fn a_function_named_by_both_sides_is_reported_with_a_site_on_each() {
@@ -229,6 +904,33 @@ pub fn check_probability_certificate_document() {}
 pub fn write_probability_certificate() {}
 pub fn derive_rank() {}
 ";
+
+#[trace("FR-1051-AC-3", "FR-1051-AC-8")]
+#[test]
+fn supplied_contract_locus_does_not_admit_contract_derivation() {
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod contract_check;\n");
+    fixture.write(
+        "fsl-replay/src/contract_check.rs",
+        "pub struct DocumentLocus(usize);
+impl DocumentLocus { pub fn new(node: usize) -> Self { Self(node) } }
+pub fn derive_counterexample() {}",
+    );
+    fixture.analyze(
+        "pub fn probe() {
+    fsl_replay::contract_check::DocumentLocus::new(0);
+    fsl_replay::contract_check::derive_counterexample();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        codec: &[("fsl_replay::contract_check::DocumentLocus::new", "C-2")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "producer code names checker item fsl_replay::contract_check::derive_counterexample, neither a check entry nor a codec function: fsl-analyze/src/lib.rs:3",
+    ]);
+}
 
 const DOCUMENT_POLICY: Policy = Policy {
     routes: &["R-1"],
@@ -1166,6 +1868,7 @@ fn wrong_data_is_named() {
         extent: Extent::DataItems,
         except: &[],
         recorded: &["fsl_eval::probabilistic::step"],
+        type_items: &[],
     }];
     let fixture = Fixture::new();
     let outcome = fixture.run(&Policy {
@@ -1297,6 +2000,167 @@ fn the_repository_passes_with_its_recorded_sharings() {
     assert!(outcome.passed(), "{}", outcome.report());
 }
 
+/// Failing first on 48d7e6c6, where the closure checker names `ZeroProgress`,
+/// replay names the producer's identity and undefined-finding functions and
+/// the zone producers name `Zone::from_matrix` and `Zone::zero`: with the
+/// recorded rows S-10, S-13, S-14 and P-13 taken out, the check reports no
+/// sharing of those items.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn the_removed_rows_leave_no_sharing_of_their_items() {
+    const REMOVED: [&str; 4] = ["S-10", "S-13", "S-14", "P-13"];
+    let exceptions: Vec<ExceptionRow> = data::FSL
+        .exceptions
+        .iter()
+        .filter(|row| !REMOVED.contains(&row.id))
+        .copied()
+        .collect();
+    let entries: Vec<Entry> = data::FSL
+        .entries
+        .iter()
+        .filter(|entry| !REMOVED.contains(&entry.row))
+        .copied()
+        .collect();
+    let policy = Policy {
+        exceptions: Box::leak(exceptions.into_boxed_slice()),
+        entries: Box::leak(entries.into_boxed_slice()),
+        ..data::FSL
+    };
+    let report = check(repository(), &policy).unwrap().report();
+    for item in [
+        "fsl_eval::simulation::progress::ZeroProgress",
+        "counterexample::undefined_finding",
+        "ClauseIdentity::of_admitted",
+        "HyperIdentity::resolve",
+        "StateGraphIdentity::resolve",
+        "zone::Zone::from_matrix",
+        "zone::Zone::zero",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// Failing first on d60ed805, where replay's graph checker names the producer's
+/// `explore_digital_state_graph` and `DigitalStateGraph` (S-11), the root
+/// re-exports `same_source_transition` and the native-result reader calls
+/// `task_product::source_transition` (P-9): with rows S-11 and P-9 taken out,
+/// the check reports no sharing of those items.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn rows_s_11_and_p_9_leave_no_sharing_of_their_items() {
+    const REMOVED: [&str; 2] = ["S-11", "P-9"];
+    let exceptions: Vec<ExceptionRow> = data::FSL
+        .exceptions
+        .iter()
+        .filter(|row| !REMOVED.contains(&row.id))
+        .copied()
+        .collect();
+    let entries: Vec<Entry> = data::FSL
+        .entries
+        .iter()
+        .filter(|entry| !REMOVED.contains(&entry.row))
+        .copied()
+        .collect();
+    let policy = Policy {
+        exceptions: Box::leak(exceptions.into_boxed_slice()),
+        entries: Box::leak(entries.into_boxed_slice()),
+        ..data::FSL
+    };
+    let report = check(repository(), &policy).unwrap().report();
+    for item in [
+        "digital_state_graph::DigitalStateGraph",
+        "digital_state_graph::explore_digital_state_graph",
+        "wire::same_source_transition",
+        "wire::source_transition",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// QSL-4067 S-9 step 1: the S-9 entries for `ProtocolClass` and
+/// `protocol_constraints` are gone, and the check reports no sharing of either:
+/// the checker derives the classes and the constraints itself.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn the_s_9_class_and_constraint_entries_leave_no_sharing() {
+    const REMOVED: [&str; 2] = [
+        "fsl_eval::simulation::protocol::fairness::ProtocolClass",
+        "fsl_eval::simulation::protocol::fairness::protocol_constraints",
+    ];
+    assert!(
+        data::FSL
+            .entries
+            .iter()
+            .all(|entry| !REMOVED.contains(&entry.item)),
+        "the recorded entries still name a removed item"
+    );
+    let report = check(repository(), &data::FSL).unwrap().report();
+    for item in [
+        "protocol::fairness::ProtocolClass",
+        "protocol::fairness::protocol_constraints",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// QSL-4067 S-9 steps 1 and 2: the lint counts names, not method calls or the
+/// B-7 wrappers that delegate into `fairness.rs`, so this reads the checker
+/// files for those calls. No checker file derives a class or a fairness set
+/// through the producer.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3")]
+#[test]
+fn no_checker_file_derives_protocol_fairness_through_the_producer() {
+    fn files(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    files(&path, found);
+                }
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.ends_with("_fixture.rs")
+            {
+                found.push(path);
+            }
+        }
+    }
+    let source = repository().join("fsl-replay/src");
+    let mut checker = Vec::new();
+    files(&source, &mut checker);
+    const CALLS: [&str; 11] = [
+        "::class_of(",
+        "::clause_constraints(",
+        "::fairness_set(",
+        "::fairness_set_with_targets(",
+        "::package_fairness_set(",
+        ".class_of(",
+        ".clause_constraints(",
+        "visibility_constraints(",
+        ".fairness_set(",
+        ".fairness_set_with_targets(",
+        "package_fairness_set(",
+    ];
+    let mut found = Vec::new();
+    for path in &checker {
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for call in CALLS {
+            for (number, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                let model_route = code.contains("SubjectSystem::clause_constraints(");
+                if code.contains(call) && !model_route {
+                    found.push(format!("{}:{}: {call}", path.display(), number + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
@@ -1309,11 +2173,165 @@ fn the_requirement_and_the_data_agree() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+fn a_changed_native_query_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::smt::query::SmtItem`",
+        "- `fsl_eval::smt::script::Term`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(
+        &differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::smt::script::Term, the data does not"
+    ));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::smt::query::SmtItem, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_measure_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::probabilistic::MeasurePlan`",
+        "- `fsl_eval::probabilistic::UndeclaredMeasure`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::probabilistic::UndeclaredMeasure, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::probabilistic::MeasurePlan, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_value_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::value::collections::Spec`",
+        "- `fsl_eval::value::collections::UndeclaredState`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::value::collections::UndeclaredState, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::value::collections::Spec, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_hybrid_certificate_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_replay::hybrid_replay::certificate::wire::Body`",
+        "- `fsl_replay::hybrid_replay::certificate::wire::UndeclaredBody`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_replay::hybrid_replay::certificate::wire::UndeclaredBody, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_replay::hybrid_replay::certificate::wire::Body, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-3", "FR-1051-AC-8")]
+#[test]
+fn native_hybrid_certificate_data_does_not_admit_flowpipe_judgement() {
+    const HYBRID_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_replay::hybrid_replay::certificate::wire::Body"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod hybrid_replay;");
+    fixture.write(
+        "fsl-replay/src/hybrid_replay.rs",
+        "pub mod certificate { pub mod wire {
+pub enum Body { Flowpipe }
+impl Body { pub fn probe_flowpipe() {} }
+} }",
+    );
+    fixture.analyze(
+        "use fsl_replay::hybrid_replay::certificate::wire::Body;
+pub fn probe() { Body::probe_flowpipe(); }",
+    );
+    let outcome = fixture.run(&Policy {
+        base: HYBRID_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "producer code names checker item fsl_replay::hybrid_replay::certificate::wire::Body::probe_flowpipe, neither a check entry nor a codec function: fsl-analyze/src/lib.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_hyper_data_does_not_admit_product_or_key_derivation() {
+    const HYPER_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::hyper::product::HyperState",
+            "fsl_eval::hyper::product::HyperKey",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod hyper { pub mod product {
+pub struct HyperState; impl HyperState { pub fn new() {} }
+pub struct HyperKey; impl HyperKey { pub fn of() {} pub fn encode_into() {} }
+pub struct HyperProduct; impl HyperProduct { pub fn new() {} }
+} }",
+    );
+    fixture.checker(
+        "use fsl_eval::hyper::product::{HyperState, HyperKey};
+pub fn probe() {
+    HyperState::new();
+    HyperKey::of();
+    HyperKey::encode_into();
+    fsl_eval::hyper::product::HyperProduct::new();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: HYPER_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::hyper::product::HyperKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::hyper::product::HyperKey::of outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::hyper::product::HyperProduct outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::hyper::product::HyperProduct::new outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::hyper::product::HyperState::new outside the trusted base: fsl-replay/src/certificate.rs:3",
+    ]);
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_hyper_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::hyper::product::HyperState`",
+        "- `fsl_eval::hyper::product::HyperProduct`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::hyper::product::HyperProduct, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::hyper::product::HyperState, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
 fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
-        .replace("| S-3 | Shared semantics |", "| S-3 | Producer object |")
+        .replace("| S-8 | Shared semantics |", "| S-8 | Producer object |")
         .replace("| R-63 |", "| R-64 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
@@ -1324,17 +2342,14 @@ fn a_changed_table_is_named() {
             "`fsl_eval::model_subject` | module |",
             "`fsl_eval::model_reading` | module |",
         )
-        .replace(
-            "| `model_check/identity.rs` |",
-            "| `model_check/identities.rs` |",
-        )
-        .replace("| S-11 | Shared semantics |", "| S-99 | Shared semantics |");
+        .replace("| `product_action.rs` |", "| `product_actions.rs` |")
+        .replace("| S-9 | Shared semantics |", "| S-99 | Shared semantics |");
     let differences = spec::differences(&changed, &data::FSL);
     for expected in [
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
-        "exception row S-3: rule \"Producer object\" is not the data's \"Shared semantics\"",
+        "exception row S-8: rule \"Producer object\" is not the data's \"Shared semantics\"",
         "routes: FR-1051 has R-64, the data does not",
         "routes: the data has R-63, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",
@@ -1342,10 +2357,10 @@ fn a_changed_table_is_named() {
         "base row B-4: extent \"type items\" is not the data's WholeCrate",
         "base row B-8: FR-1051 has fsl_eval::model_reading, the data does not",
         "base row B-8: the data has fsl_eval::model_subject, FR-1051 does not",
-        "exception row S-14: FR-1051 has model_check/identities.rs, the data does not",
-        "exception row S-14: the data has model_check/identity.rs, FR-1051 does not",
+        "exception row S-12: FR-1051 has product_actions.rs, the data does not",
+        "exception row S-12: the data has product_action.rs, FR-1051 does not",
         "exception row S-99: not in the data",
-        "exception row S-11: not in FR-1051",
+        "exception row S-9: not in FR-1051",
     ] {
         assert!(has(&differences, expected), "{expected}\n{differences:#?}");
     }
@@ -1355,10 +2370,15 @@ fn a_changed_table_is_named() {
 #[trace("FR-1051-AC-9")]
 #[test]
 fn a_selector_wider_than_its_concern_is_named() {
+    // S-4 was removed from FR-1051 (checker code owns the fairness derivation),
+    // so the widened row is S-6, which FR-1051 still records.
     const WIDENED: &[ExceptionRow] = &[ExceptionRow {
-        id: "S-4",
+        id: "S-6",
         rule: Rule::SharedSemantics,
-        concerns: &[("fsl_eval::fairness", &["fsl_eval"])],
+        concerns: &[
+            ("fsl_eval::temporal", &["fsl_eval"]),
+            ("fsl_eval::value", &["fsl_eval::value"]),
+        ],
         planned: false,
     }];
     let policy = Policy {
@@ -1367,7 +2387,7 @@ fn a_selector_wider_than_its_concern_is_named() {
     };
     let differences = spec::differences(&read(REQUIREMENT), &policy);
     let expected =
-        "exception row S-4: selector fsl_eval does not match the concern fsl_eval::fairness";
+        "exception row S-6: selector fsl_eval does not match the concern fsl_eval::temporal";
     assert!(has(&differences, expected), "{differences:#?}");
 }
 

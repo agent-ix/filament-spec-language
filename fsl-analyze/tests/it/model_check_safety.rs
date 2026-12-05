@@ -436,7 +436,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
-        replay: Box::new(|_| panic!("a budget-stopped run has no counterexample")),
+        replay: Box::new(|_, _| panic!("a budget-stopped run has no counterexample")),
     };
     let mut item = item;
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 16 * 1024));
@@ -747,7 +747,6 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let system =
         ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
     let (transition, _) = system
         .successors(
             &system
@@ -805,9 +804,10 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
             ),
             &subject,
             &envelope_at(payload, node.identity().clone(), occurrence(node)),
-            &letters,
+            None,
             &[],
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
         .expect_err("the post-state is altered");
         let fsl_replay::ReplayRefusal::ModelTrace(refusal) = refused else {
@@ -2018,9 +2018,10 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             ),
             &subject,
             &envelope_at(payload, identity.clone(), occurrence.clone()),
-            &letters,
+            None,
             &selections,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
         .expect("replays")
         .settlement

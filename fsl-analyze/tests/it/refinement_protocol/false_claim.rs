@@ -7,8 +7,8 @@ use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
-    open_protocol_systems, replay_protocol_assumption_witness, ModelCheckLimits,
-    ProtocolAssumptionReplaySettlement, SafetyOutcome,
+    replay_protocol_assumption_witness, ModelCheckLimits, ProtocolAssumptionReplaySettlement,
+    SafetyOutcome,
 };
 use ix_trace_rs::trace;
 
@@ -90,17 +90,11 @@ fn r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reprodu
         matches!(neighbour, SafetyOutcome::HoldsUncertified { .. }),
         "the neighbour holds: {neighbour:?}"
     );
-    let systems = open_protocol_systems(
-        established.refinement(),
-        &established.concrete_request(UNLIMITED),
-        established.package(),
-        vec![established.abstract_initial()],
-        protocol_binding().over,
-        &[],
+    let settled = replay_protocol_assumption_witness(
+        &super::replay_request(&established, &filament_exact::Cancel::new()),
+        &witness,
     )
-    .expect("the established refinement opens its systems");
-    let settled = replay_protocol_assumption_witness(established.refinement(), &systems, &witness)
-        .expect("the replay settles");
+    .expect("the replay settles");
     assert!(
         matches!(
             settled,

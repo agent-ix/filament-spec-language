@@ -4,16 +4,15 @@
 //! not reproduced by replay.
 
 use fsl_analyze::zone_check::TimedSafetyOutcome;
-use fsl_eval::simulation::Limits;
 use fsl_replay::{
-    open_systems, replay_free_delay_refinement_trace, DisagreementCause, RefinementFailure,
+    replay_free_delay_refinement_trace, DisagreementCause, RefinementFailure,
     RefinementTraceSettlement, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
 use super::{
-    document, free_delay_world, refinement, refining, renamed_package, replay, safety,
-    the_refinement, Refining, DENSE,
+    document, free_delay_world, refinement, refining, renamed_package, replay, safety, Refining,
+    DENSE,
 };
 
 /// A timed concrete `M` (clock `x`, `send` enabled at `x >= 0`) refining a
@@ -102,18 +101,15 @@ fn r60_a_guard_failure_forged_for_a_true_free_delay_refinement_is_not_reproduced
         matches!(safety_free(&true_world), TimedSafetyOutcome::Holds { .. }),
         "the neighbour refinement holds"
     );
-    let refinement = the_refinement(&true_world);
-    let systems = open_systems(
-        refinement,
-        &true_world.concrete_request(),
-        &true_world.package,
-        vec![true_world.abstract_initial.clone()],
+    let RefinementTraceSettlement::Inconclusive(cause) = replay_free_delay_refinement_trace(
+        &super::replay_request(
+            &true_world,
+            vec![true_world.abstract_initial.clone()],
+            &filament_exact::Cancel::new(),
+        ),
+        &forged,
     )
-    .expect("the subjects open");
-    let RefinementTraceSettlement::Inconclusive(cause) =
-        replay_free_delay_refinement_trace(refinement, &systems, &forged, &Limits::default())
-            .expect("the trace replays")
-    else {
+    .expect("the trace replays") else {
         panic!("the forged failure is not reproduced");
     };
     assert!(

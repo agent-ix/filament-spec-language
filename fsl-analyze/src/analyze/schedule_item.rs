@@ -5,6 +5,10 @@
 //! item needs. EN-7 decides it in closed form (FR-247) and FR-248's map
 //! settles it after the independent recomputation agrees.
 
+use ix_trace_rs::implements;
+
+use crate::task_admission::schedule as admission;
+
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -13,7 +17,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{
     Arrival, ClosedFormAnalysis, ClosedFormOutcome, Criticality, DeclineCode, MissEvidence,
     ProofRefusalCause, QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task,
-    TaskSet, TaskSetRefusal, TerminalValue, Wcet,
+    TaskSetRefusal, TerminalValue, Wcet,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{self as checked, Capability, DeclarationFamily};
@@ -131,6 +135,7 @@ fn item<'a>(
 
 /// The closed-form subject of the checked claim at `claim`: its task set and
 /// its claim, in the task set's one unit.
+#[implements("FR-246-AC-4")]
 fn subject_of(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
@@ -144,7 +149,7 @@ fn subject_of(
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
     let name = QualifiedName::new(vec![identifier(&set.name)?]).map_err(|_| Lowering::Absent)?;
     let tasks = set.tasks.iter().map(task).collect::<Result<Vec<_>, _>>()?;
-    let task_set = TaskSet::new(name, tasks).map_err(Lowering::Refused)?;
+    let task_set = admission::task_set(name, tasks).map_err(Lowering::Refused)?;
     let claim = match &checked.claim {
         checked::ScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
             checked::SchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
@@ -156,7 +161,7 @@ fn subject_of(
             bound: bound.clone(),
         },
     };
-    let subject = ScheduleSubject::new(task_set, claim).map_err(Lowering::Refused)?;
+    let subject = admission::subject(task_set, claim).map_err(Lowering::Refused)?;
     let unit = set
         .unit
         .as_ref()
@@ -203,6 +208,7 @@ fn task(task: &checked::Task) -> Result<Task, Lowering> {
 /// time value an FR-181 rational in the task set's checked unit `unit`.
 /// `None` for an outcome that is no miss, or a miss naming a task the set
 /// does not hold.
+#[implements("FR-248-AC-1", "FR-248-AC-3")]
 pub(super) fn miss_wire(
     claim: &str,
     unit: &str,
@@ -225,12 +231,16 @@ pub(super) fn miss_wire(
             job,
             iterates,
         } => {
-            let found = subject.task_set().task(task)?;
+            let found = subject
+                .task_set()
+                .tasks()
+                .iter()
+                .find(|found| &found.name == task)?;
             let last = iterates.last()?;
             let offset = filament_exact::Rational::from_integer(filament_exact::Integer::from(
                 i128::from(*job),
             ))
-            .mul(found.arrival.interval());
+            .mul(admission::interval(&found.arrival));
             let response = last.add(&found.jitter).sub(&offset);
             let bound = match subject.claim() {
                 ScheduleClaim::Response { bound, .. } => bound.clone(),
@@ -244,7 +254,7 @@ pub(super) fn miss_wire(
                 "response": rational(&response),
                 "bound": rational(&bound),
             });
-            if subject.analysis() == ClosedFormAnalysis::AmcRtb {
+            if admission::analysis(subject) == ClosedFormAnalysis::AmcRtb {
                 miss["mode"] = serde_json::json!("lo");
             }
             miss
@@ -262,7 +272,7 @@ pub(super) fn miss_wire(
     Some(serde_json::json!({
         "type": "schedulability-miss",
         "claim": claim,
-        "analysis": subject.analysis(),
+        "analysis": admission::analysis(subject),
         "unit": unit,
         "miss": miss,
     }))

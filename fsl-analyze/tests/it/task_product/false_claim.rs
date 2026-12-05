@@ -70,6 +70,88 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     product
         .replay_trace(&genuine)
         .expect("the genuine prefix replays");
+    let states = product
+        .replay_trace_states(&genuine)
+        .expect("the genuine prefix states");
+    let mut native = fsl_replay::TemporalCounterexample {
+        initial_state: genuine.initial_state,
+        prefix: genuine
+            .steps
+            .iter()
+            .zip(states.iter().skip(1))
+            .map(|(step, state)| fsl_replay::ModelStep {
+                transition: step.transition.clone().into(),
+                post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                    product.state_key(state).expect("a real task state key"),
+                ),
+                delay: Some(step.delay.clone()),
+            })
+            .collect(),
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: fsl_replay::CounterexampleKind::Formula,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let (subject, claim) = super::replay_inputs(&world);
+    let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
+    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native)
+        .expect("the public checker reconstructs and replays the honest prefix");
+    assert!(
+        matches!(
+            fsl_replay::replay_task_product_counterexample(&subject, &claim, max_clocks, &native),
+            Ok(fsl_replay::ModelTraceSettlement::Inconclusive(
+                fsl_replay::DisagreementCause::Verdicts { .. }
+            ))
+        ),
+        "an executable finite prefix is not a schedulability refutation"
+    );
+    native.prefix.push(fsl_replay::ModelStep {
+        transition: fsl_replay::TaskProductTransition::Task(Box::new(miss.clone().into())),
+        post_state: native
+            .prefix
+            .last()
+            .expect("the dispatch step")
+            .post_state
+            .clone(),
+        delay: Some(exact(1, 1)),
+    });
+    assert_eq!(
+        fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native),
+        Err(
+            fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+                pointer: "/prefix/2/transition".to_owned(),
+                supplied: "DeadlineMiss".to_owned(),
+                recomputed: "no enabled step with this action".to_owned(),
+            }
+        )
+    );
+    // Give the forgery a continuation so claim settlement reaches the
+    // decisive miss's semantic rule, rather than its missing-lasso guard.
+    let mut proposed_refutation = native.clone();
+    proposed_refutation.lasso = Some(fsl_replay::Lasso {
+        entry: proposed_refutation.prefix.len(),
+        terminal_stutter: true,
+        terminal_stutter_delay: Some(exact(1, 1)),
+    });
+    assert_eq!(
+        fsl_replay::replay_task_product_counterexample(
+            &subject,
+            &claim,
+            max_clocks,
+            &proposed_refutation,
+        ),
+        Err(
+            fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+                pointer: "/prefix/2/transition".to_owned(),
+                supplied: "DeadlineMiss".to_owned(),
+                recomputed: "no enabled step with this action".to_owned(),
+            }
+        )
+    );
     let mut forged = genuine;
     forged.steps.push(step(
         exact(1, 1),

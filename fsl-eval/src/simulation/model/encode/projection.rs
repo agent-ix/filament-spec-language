@@ -1243,6 +1243,8 @@ pub(super) fn project_reference_parts<S: StructuralSink>(
     object_type: &EffectiveId,
     identity: &str,
 ) -> Result<(), S::Error> {
+    // RFC 8785 member order (`identity`, `object_type`, `type`, `universe`): the
+    // streaming certificate writer is in-order, so the tag cannot trail.
     sink.begin_object()?;
     sink.name("identity")?;
     sink.text(identity)?;

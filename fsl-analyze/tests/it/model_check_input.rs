@@ -1486,8 +1486,11 @@ fn deadlock_parity_with_terminal_variant(
         assert_eq!(settles, "Proved", "a violation is expected: {outcome:?}");
         return String::new();
     };
-    let source_replay = (source_item().replay)(&counterexample).expect("the source replays");
-    let package_replay = (package_item().replay)(&counterexample).expect("the bytes replay");
+    let replay_cancel = filament_exact::Cancel::new();
+    let source_replay =
+        (source_item().replay)(&counterexample, &replay_cancel).expect("the source replays");
+    let package_replay =
+        (package_item().replay)(&counterexample, &replay_cancel).expect("the bytes replay");
     assert_eq!(
         format!("{:?}", package_replay.settlement),
         format!("{:?}", source_replay.settlement)
@@ -1524,7 +1527,7 @@ fn deadlock_parity_with_terminal_variant(
             &form,
         )
         .model_item();
-        let terminal_replay = (terminal_item.replay)(&counterexample)
+        let terminal_replay = (terminal_item.replay)(&counterexample, &replay_cancel)
             .expect("the typed package route replays the same model trace");
         let violated = fsl_replay::Verdict::from_category(
             filament_semantic_value::catalog::Category::Violation,
@@ -1547,8 +1550,10 @@ fn deadlock_parity_with_terminal_variant(
             .pop()
             .expect("the deadlock trace reaches terminal value 3 via inc");
         for replay in [
-            (source_item().replay)(&enabled_inc).expect("the source prefix replays"),
-            (package_item().replay)(&enabled_inc).expect("the package prefix replays"),
+            (source_item().replay)(&enabled_inc, &replay_cancel)
+                .expect("the source prefix replays"),
+            (package_item().replay)(&enabled_inc, &replay_cancel)
+                .expect("the package prefix replays"),
         ] {
             assert!(matches!(
                 replay.settlement,

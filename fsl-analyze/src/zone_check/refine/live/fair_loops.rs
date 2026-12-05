@@ -20,10 +20,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::model_check::refinement_kernel::AbstractClass;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
-use fsl_replay::{AbstractClass, CandidateStep, TemporalCounterexample};
+use fsl_replay::{CandidateStep, TemporalCounterexample};
 
 use super::{Decided, FairScope, Live};
 use crate::model_check::fair_summary::{

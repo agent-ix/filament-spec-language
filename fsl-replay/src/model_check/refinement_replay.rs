@@ -20,35 +20,32 @@
 //! be taken by no loop step, and the loop is `Divergence` when every step is
 //! a `stutter`, `AbstractUnfair` otherwise.
 //!
-//! What this does not do yet: the facade around it that recompiles the
-//! packages and resolves the refinement node by its identity. The recompile is
-//! blocked on S4 emitting a refinement, which today is refused as not
-//! emitted, so a refinement unit does not compile through the replay request;
-//! the caller passes the systems of an already-checked package.
+//! Checked-package entries resolve the declaration and open both subjects
+//! from their retained checked owner. Byte provisioning and recompilation
+//! belong to the separate request facade.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{Constraint, Identity, Strength};
+use fsl_eval::fairness::{Constraint, Identity};
 use fsl_eval::simulation::model::{ClockValuation, ModelFinding, TimedSystem};
 use fsl_eval::simulation::{Limits, TransitionSystem};
-use fsl_foundation::budget::Budget;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
+use crate::certificate::protocol_fairness::class_of;
 use crate::certificate::simulation::CertifiedEdge;
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
+use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
-use crate::refinement::RefinementRead;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run, check_initial,
@@ -58,6 +55,9 @@ use crate::refinement::{
     CandidateFairStep, ConcreteStep, InvariantReading, ProtocolAssumptionReason,
     ProtocolAssumptionWitness, ProtocolRelationError, ProtocolStateRelation, RefinementFailure,
     RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
+};
+use crate::refinement::{
+    with_replay_systems, with_replay_systems_accounted, RefinementRead, RefinementReplayRequest,
 };
 use crate::result::DisagreementCause;
 use crate::timed::explore::{explore, widen, Closure};
@@ -107,7 +107,7 @@ fn protocol_undetermined_locus(locus: &str) -> Option<&str> {
 /// closes, and rechecks the checked predicate locus for a finite
 /// undetermined-relation witness.
 #[implements("FR-145-AC-7")]
-pub fn replay_protocol_assumption_witness(
+fn protocol_assumption_witness_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     witness: &ProtocolAssumptionWitness,
@@ -759,17 +759,17 @@ fn assumption_lasso_matches(
                         && (expansion
                             .successors
                             .iter()
-                            .any(|(transition, _)| assumption.class_of(transition).is_some())
+                            .any(|(transition, _)| class_of(assumption, transition).is_some())
                             || transitions.get(index).is_some_and(|(_, edge)| {
                                 edge.as_ref().is_some_and(|transition| {
-                                    assumption.class_of(transition).is_some()
+                                    class_of(assumption, transition).is_some()
                                 })
                             }))
                     {
                         return Ok(false);
                     }
                     enabled.push(expansion.successors.iter().any(|(transition, _)| {
-                        assumption.class_of(transition).is_some_and(|class| {
+                        class_of(assumption, transition).is_some_and(|class| {
                             identity.granularity
                                 == filament_semantic_value::fairness::FairnessGranularity::Whole
                                 || matches!(identity.selected,
@@ -779,7 +779,7 @@ fn assumption_lasso_matches(
                     }));
                     taken |= transitions.get(index).is_some_and(|(_, edge)| {
                         edge.as_ref().is_some_and(|transition| {
-                            assumption.class_of(transition).is_some_and(|class| {
+                            class_of(assumption, transition).is_some_and(|class| {
                                 identity.granularity
                                     == filament_semantic_value::fairness::FairnessGranularity::Whole
                                     || matches!(identity.selected,
@@ -829,8 +829,8 @@ enum Found {
     Stopped(ReachedLimit),
 }
 
-/// FR-145: replay `payload`, a refinement counterexample of `refinement`
-/// over `systems`.
+/// FR-145: replay `payload` against the checked declaration and subject
+/// bindings of `request`, under its original resource policy.
 ///
 /// # Errors
 ///
@@ -840,29 +840,119 @@ enum Found {
 /// refinement failure, a lasso's history values or candidates differ at the
 /// end of its loop from its entry, a lasso is unfair under `F_C`, or an
 /// internal fault occurs.
-#[implements("FR-255-AC-30")]
+#[implements("FR-1051-AC-4", "FR-145-AC-1", "FR-255-AC-28", "FR-255-AC-30")]
 pub fn replay_refinement_trace(
-    refinement: &dyn RefinementRead,
-    systems: &RefinementSystems<'_>,
+    request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
-    limits: &ModelCheckLimits,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    replay_refinement_trace_retained(refinement, systems, payload, limits, None)
+    replay_refinement_trace_accounted(request, payload).map(|(settled, _)| settled)
 }
 
-/// FR-255-AC-28: [`replay_refinement_trace`] with the item's
-/// `analysis.retained_bytes` allowance `retained`: the protocol closures of
-/// the replay are charged to it, a clone sharing the counters the check
-/// spent. `None` runs under the published default allowance.
+/// The refinement replay verdict and, when a protocol subject was opened,
+/// its actual transition ceiling and expanded count before it is dropped.
+/// An initial-admission stop before the protocol exists has no snapshot.
+///
+/// # Errors
+/// Preserves the ordinary entry's typed admission and replay refusals.
+#[implements("FR-145-AC-6", "FR-255-AC-30", "FR-255-AC-47")]
+pub fn replay_refinement_trace_accounted(
+    request: &RefinementReplayRequest<'_, '_>,
+    payload: &TemporalCounterexample,
+) -> Result<(RefinementTraceSettlement, Option<(u64, u64)>), ReplayRefusal> {
+    with_replay_systems_accounted(
+        request,
+        RefinementTraceSettlement::Stopped,
+        |refinement, systems| refinement_trace_on(refinement, systems, payload, request.cancel),
+    )
+}
+
+/// Replay the assumption witness against freshly opened checked subjects.
+///
+/// # Errors
+/// Preserves typed subject admission, identity and paired-path refusals.
+#[implements("FR-1051-AC-4", "FR-145-AC-7")]
+pub fn replay_protocol_assumption_witness(
+    request: &RefinementReplayRequest<'_, '_>,
+    witness: &ProtocolAssumptionWitness,
+) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal> {
+    with_replay_systems(
+        request,
+        ProtocolAssumptionReplaySettlement::Stopped,
+        |refinement, systems| protocol_assumption_witness_on(refinement, systems, witness),
+    )
+}
+
+/// Replay a timed refinement counterexample under the original exploration
+/// ceilings and retained-byte allowance.
+///
+/// # Errors
+/// Preserves typed subject admission, clock and replay refusals.
+#[implements("FR-1051-AC-4", "FR-900-AC-2", "FR-255-AC-30")]
+#[implements("FR-145-AC-9", "FR-237-AC-17")]
+pub fn replay_timed_refinement_trace(
+    request: &RefinementReplayRequest<'_, '_>,
+    payload: &TemporalCounterexample,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    with_replay_systems(
+        request,
+        RefinementTraceSettlement::Stopped,
+        |refinement, systems| {
+            timed_refinement_trace_on(
+                refinement,
+                systems,
+                payload,
+                &request.limits.limits,
+                request.cancel,
+            )
+        },
+    )
+}
+
+/// Replay the free-delay reading of the retained refinement with fresh
+/// checker subjects and the original resource policy.
+///
+/// # Errors
+/// Preserves typed subject admission, clock and replay refusals.
+#[implements("FR-1051-AC-4", "FR-900-AC-5", "FR-255-AC-30")]
+#[implements("FR-145-AC-9", "FR-237-AC-17")]
+pub fn replay_free_delay_refinement_trace(
+    request: &RefinementReplayRequest<'_, '_>,
+    payload: &TemporalCounterexample,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    with_replay_systems(
+        request,
+        RefinementTraceSettlement::Stopped,
+        |refinement, systems| {
+            free_delay_refinement_trace_on(
+                refinement,
+                systems,
+                payload,
+                &request.limits.limits,
+                request.cancel,
+            )
+        },
+    )
+}
+
+/// Re-execute against the checker-owned systems whose resource policy has
+/// already been installed by the native request admission.
 #[implements("FR-255-AC-28")]
-pub fn replay_refinement_trace_retained(
+#[implements(
+    "FR-145-AC-1",
+    "FR-145-AC-2",
+    "FR-145-AC-3",
+    "FR-145-AC-4",
+    "FR-145-AC-5",
+    "FR-145-AC-6",
+    "FR-145-AC-8"
+)]
+#[implements("FR-145-AC-9")]
+fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    limits: &ModelCheckLimits,
-    retained: Option<&Budget>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    bound_protocol_replay(systems, &limits.limits, retained);
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
     };
@@ -874,24 +964,9 @@ pub fn replay_refinement_trace_retained(
     if let Some(lasso) = payload.lasso.as_ref() {
         close_loop(&systems.concrete, &positions, lasso.clone())?;
     }
-    settle_positions(refinement, systems, payload, recorded, &positions, true)
-}
-
-/// FR-255-AC-30: the protocol closures of one replay together expand at most
-/// `limits.max_transitions` transitions; a replay over a system with no
-/// protocol side has nothing to bound.
-#[implements("FR-255-AC-30")]
-fn bound_protocol_replay(
-    systems: &RefinementSystems<'_>,
-    limits: &Limits,
-    retained: Option<&Budget>,
-) {
-    if let Some(protocol) = systems.abstract_protocol.as_ref() {
-        protocol.bound_replay_transitions(widen(limits.max_transitions));
-        if let Some(retained) = retained {
-            protocol.share_replay_retained(retained);
-        }
-    }
+    settle_positions(
+        refinement, systems, payload, recorded, &positions, true, cancel,
+    )
 }
 
 /// FSpec FR-430: replay `payload`, a refinement counterexample of
@@ -913,11 +988,14 @@ fn bound_protocol_replay(
 /// time (FR-237's refusals), the payload names no refinement failure, a
 /// lasso's history or candidates drift, it is unfair under `F_C`, or an
 /// internal fault occurs.
-pub fn replay_timed_refinement_trace(
+#[implements("FR-900-AC-2")]
+#[implements("FR-145-AC-9", "FR-237-AC-17")]
+fn timed_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &Limits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let model = refinement
         .required_concrete_timed_model(systems.concrete.input())
@@ -928,34 +1006,53 @@ pub fn replay_timed_refinement_trace(
         model.model_node().package(),
     )
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
-    replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed)
+    replay_refinement_trace_with_time_source(
+        refinement,
+        systems,
+        payload,
+        exploration,
+        &timed,
+        cancel,
+    )
 }
 
 /// FR-900-AC-5: replay a refinement counterexample over an untimed concrete
 /// model, whose arbitrary delays are shared with the abstract model's
 /// derived clocks. The concrete time source has zero clock placements.
-pub fn replay_free_delay_refinement_trace(
+#[implements("FR-900-AC-5")]
+#[implements("FR-145-AC-9", "FR-237-AC-17")]
+fn free_delay_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &Limits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let timed = TimedSystem::free_delay(
         &systems.concrete,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
-    replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed)
+    replay_refinement_trace_with_time_source(
+        refinement,
+        systems,
+        payload,
+        exploration,
+        &timed,
+        cancel,
+    )
 }
 
+#[implements("FR-145-AC-9", "FR-237-AC-17")]
 fn replay_refinement_trace_with_time_source(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &Limits,
     timed: &TimedSystem<'_, '_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    bound_protocol_replay(systems, exploration, None);
+    super::replay::poll_cancel(cancel)?;
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
     };
@@ -982,12 +1079,17 @@ fn replay_refinement_trace_with_time_source(
         let Some(post) = states.get(index) else {
             return Err(fault("a-failing-step-has-a-post-state"));
         };
-        return Ok(match explore(timed, post, exploration) {
+        return Ok(match explore(timed, post, exploration, cancel) {
+            Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+                return Err(ReplayRefusal::Cancelled(cause))
+            }
             Ok(Closure::Divergent) => RefinementTraceSettlement::Reproduced { failure, mapped },
             _ => RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)),
         });
     }
-    let settlement = settle_positions(refinement, systems, payload, recorded, &positions, false)?;
+    let settlement = settle_positions(
+        refinement, systems, payload, recorded, &positions, false, cancel,
+    )?;
     let RefinementTraceSettlement::Reproduced { failure, .. } = &settlement else {
         return Ok(settlement);
     };
@@ -1002,7 +1104,10 @@ fn replay_refinement_trace_with_time_source(
     let Some(point) = states.get(post) else {
         return Err(fault("a-failing-step-has-a-post-state"));
     };
-    Ok(match explore(timed, point, exploration) {
+    Ok(match explore(timed, point, exploration, cancel) {
+        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+            return Err(ReplayRefusal::Cancelled(cause))
+        }
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => {
             RefinementTraceSettlement::Inconclusive(disagreement(Category::Success))
@@ -1262,6 +1367,7 @@ fn replay_abstract_timed_failure(
     "FR-145-AC-6",
     "FR-145-AC-8"
 )]
+#[implements("FR-145-AC-9")]
 fn settle_positions(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1269,6 +1375,7 @@ fn settle_positions(
     recorded: &RefinementFailure,
     positions: &[Position],
     merge_candidate_states: bool,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let mut mapped = Vec::new();
     let mut previous: Option<RefinementPosition> = None;
@@ -1516,6 +1623,7 @@ fn settle_positions(
             walk,
             found,
             merge_candidate_states,
+            cancel,
         );
     }
     Ok(match found {
@@ -1653,6 +1761,7 @@ struct Walk<'p> {
 /// The settlement of a lasso whose prefix and loop `check_step` has run along:
 /// `found` is what the checks found, `walk` what they recomputed.
 #[implements("FR-145-AC-2")]
+#[implements("FR-145-AC-9")]
 fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1661,6 +1770,7 @@ fn replay_lasso(
     mut walk: Walk<'_>,
     found: Found,
     merge_candidate_states: bool,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     match found {
         Found::Nothing => {}
@@ -2063,9 +2173,19 @@ fn replay_lasso(
                 &candidate_positions,
                 &candidate_steps,
                 &constraints,
-                &filament_exact::Cancel::new(),
+                cancel,
             )
-            .map_err(|_| fault("candidate-lasso-check-replays"))
+            .map_err(|error| match error {
+                crate::refinement::CandidateLivenessError::Fairness(
+                    fsl_eval::fairness::FairnessError::Cancelled,
+                ) => cancel
+                    .tripped()
+                    .map(ReplayRefusal::Cancelled)
+                    .unwrap_or_else(|| {
+                        fault("a-cancelled-candidate-filter-has-its-original-cause")
+                    }),
+                _ => fault("candidate-lasso-check-replays"),
+            })
         };
         // FR-899's naming rule: the first constraint every candidate cycle
         // violates on its own; when each is satisfiable alone, the least
@@ -2765,6 +2885,7 @@ fn protocol_hidden_graph(
     Ok(ProtocolHiddenGraph::Built(positions, steps))
 }
 
+#[implements("FR-145-AC-2", "FR-899-AC-5", "FR-899-AC-7")]
 fn replay_candidate_constraints(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     fairness: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -2790,14 +2911,13 @@ fn replay_candidate_constraints(
                 (transition.operation() == name).then_some(*identity)
             })
             .collect();
-        let strength = Strength::from(constraint.kind());
         match constraint.granularity() {
-            FairnessGranularity::Whole => constraints.push(Constraint::new(strength, covered)),
-            FairnessGranularity::Each => constraints.extend(
-                covered
-                    .into_iter()
-                    .map(|identity| Constraint::new(strength, [identity])),
+            FairnessGranularity::Whole => constraints.push(
+                crate::certificate::fairness::enablement_constraint(constraint.kind(), covered),
             ),
+            FairnessGranularity::Each => constraints.extend(covered.into_iter().map(|identity| {
+                crate::certificate::fairness::enablement_constraint(constraint.kind(), [identity])
+            })),
         }
     }
     Ok(constraints)

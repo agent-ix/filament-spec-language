@@ -58,17 +58,156 @@ use std::{convert::Infallible, fmt, marker::PhantomData};
 
 use filament_exact::Cancel;
 use fsl_eval::fairness::{
-    is_live, Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
+    Constraint, Edge, EdgeLabel, FairnessError, Identity, Obligation, Strength, Vertex,
 };
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 use serde_json::ser::{CompactFormatter, Formatter};
+
+use crate::certificate::fairness::{edge_is_live, is_enabled_in, is_owed_by, is_taken_by};
 
 use crate::certificate::closure::{
     CertificateRejection, ClosureCertificate, ProductStateRef, TemporalCertificateCheck,
 };
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::proof_result::IncompleteCause;
+
+/// Which pass of the component traversal a charged step belongs to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ComponentPass {
+    /// The first, finishing-order depth-first search.
+    Order,
+    /// Component assignment over predecessors and the closedness check.
+    Assign,
+}
+
+/// Iterative finishing-order and reverse-assignment passes over the caller's
+/// adjacency. The caller supplies the original work or cancellation operation;
+/// probability closedness retains its separate successor-edge pass.
+#[allow(clippy::type_complexity)]
+#[implements("FR-921-AC-23")]
+pub(crate) fn component_assignment<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
+    component_assignment_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
+}
+
+#[implements("FR-921-AC-23")]
+fn component_assignment_entered<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    entered: &mut impl FnMut(usize) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
+    let count = edges.len();
+    if selected.is_some_and(|mask| mask.len() != count) {
+        return Err(malformed());
+    }
+    let included = |node: usize| selected.is_none_or(|mask| mask[node]);
+    let mut seen = vec![false; count];
+    let mut order = Vec::new();
+    for start in 0..count {
+        if !included(start) || seen[start] {
+            continue;
+        }
+        entered(start)?;
+        seen[start] = true;
+        let mut stack = vec![(start, 0)];
+        while let Some((state, offset)) = stack.last_mut() {
+            tick(ComponentPass::Order)?;
+            if let Some(&next) = edges[*state].get(*offset) {
+                *offset += 1;
+                if next >= count {
+                    return Err(malformed());
+                }
+                if included(next) && !seen[next] {
+                    entered(next)?;
+                    seen[next] = true;
+                    stack.push((next, 0));
+                }
+            } else {
+                let (state, _) = stack.pop().ok_or(malformed())?;
+                order.push(state);
+            }
+        }
+    }
+    let mut component_of = vec![usize::MAX; count];
+    let mut components = Vec::new();
+    for start in order.into_iter().rev() {
+        if component_of[start] != usize::MAX {
+            continue;
+        }
+        let index = components.len();
+        let mut component = Vec::new();
+        let mut stack = vec![start];
+        component_of[start] = index;
+        while let Some(state) = stack.pop() {
+            tick(ComponentPass::Assign)?;
+            component.push(state);
+            for &next in reverse.get(state).ok_or(malformed())? {
+                tick(ComponentPass::Assign)?;
+                if next >= count {
+                    return Err(malformed());
+                }
+                if included(next) && component_of[next] == usize::MAX {
+                    component_of[next] = index;
+                    stack.push(next);
+                }
+            }
+        }
+        components.push(component);
+    }
+    Ok((component_of, components))
+}
+
+/// Components in ascending least-node order, with ascending members, matching
+/// the node discovery order used by timed certificate witnesses.
+#[implements("FR-245-AC-5", "FR-249-AC-1")]
+pub(crate) fn ordered_components<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<Vec<Vec<usize>>, E> {
+    ordered_components_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
+}
+
+#[implements("FR-245-AC-5", "FR-249-AC-1")]
+fn ordered_components_entered<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    entered: &mut impl FnMut(usize) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<Vec<Vec<usize>>, E> {
+    tick(ComponentPass::Order)?;
+    let (assignment, groups) =
+        component_assignment_entered(edges, reverse, selected, tick, entered, &malformed)?;
+    let count = groups.len();
+    drop(groups);
+    let mut canonical = vec![usize::MAX; count];
+    let mut result: Vec<Vec<usize>> = Vec::with_capacity(count);
+    for (node, &group) in assignment.iter().enumerate() {
+        if group == usize::MAX {
+            continue;
+        }
+        tick(ComponentPass::Assign)?;
+        if canonical[group] == usize::MAX {
+            canonical[group] = result.len();
+            result.push(Vec::new());
+        }
+        result[canonical[group]].push(node);
+    }
+    Ok(result)
+}
 
 /// One component of a component certificate: its product states and the
 /// reason no fair accepting cycle stays inside it.
@@ -520,7 +659,9 @@ pub(crate) enum ProductGraphError {
 /// computed between them, each state's enabled set and the acceptance sets.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProductGraph<K = ProductStateRef> {
-    graph: Graph,
+    edges: Vec<Vec<Edge>>,
+    enabled: Vec<BTreeSet<Identity>>,
+    acceptance: Vec<BTreeSet<Vertex>>,
     states: Vec<K>,
     vertices: BTreeMap<K, Vertex>,
 }
@@ -529,10 +670,16 @@ impl<K: Clone + Ord> ProductGraph<K> {
     /// An empty product graph.
     pub(crate) fn new() -> Self {
         Self {
-            graph: Graph::new(),
+            edges: Vec::new(),
+            enabled: Vec::new(),
+            acceptance: Vec::new(),
             states: Vec::new(),
             vertices: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.states.len()
     }
 
     /// Add the reached product state `state`, at which exactly the
@@ -546,7 +693,9 @@ impl<K: Clone + Ord> ProductGraph<K> {
         if self.vertices.contains_key(&state) {
             return Err(ProductGraphError::DuplicateState);
         }
-        let vertex = self.graph.add_vertex(enabled);
+        let vertex = Vertex::new(self.states.len());
+        self.edges.push(Vec::new());
+        self.enabled.push(enabled.into_iter().collect());
         self.vertices.insert(state.clone(), vertex);
         self.states.push(state);
         Ok(vertex)
@@ -560,7 +709,12 @@ impl<K: Clone + Ord> ProductGraph<K> {
         to: Vertex,
         label: EdgeLabel,
     ) -> Result<(), ProductGraphError> {
-        Ok(self.graph.add_edge(from, to, label)?)
+        self.require_vertex(to)?;
+        self.require_vertex(from)?;
+        if let Some(out) = self.edges.get_mut(from.index()) {
+            out.push(Edge { target: to, label });
+        }
+        Ok(())
     }
 
     /// Add the next acceptance set of the negated formula's automaton, in
@@ -569,7 +723,12 @@ impl<K: Clone + Ord> ProductGraph<K> {
         &mut self,
         members: impl IntoIterator<Item = Vertex>,
     ) -> Result<(), ProductGraphError> {
-        Ok(self.graph.add_acceptance_set(members)?)
+        let members = members.into_iter().collect::<BTreeSet<_>>();
+        for vertex in &members {
+            self.require_vertex(*vertex)?;
+        }
+        self.acceptance.push(members);
+        Ok(())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -579,6 +738,191 @@ impl<K: Clone + Ord> ProductGraph<K> {
     fn state(&self, vertex: Vertex) -> Option<&K> {
         self.states.get(vertex.index())
     }
+
+    fn require_vertex(&self, vertex: Vertex) -> Result<(), ProductGraphError> {
+        if vertex.index() < self.states.len() {
+            Ok(())
+        } else {
+            Err(FairnessError::UnknownVertex { vertex }.into())
+        }
+    }
+
+    pub(crate) fn edges_from(&self, vertex: Vertex) -> &[Edge] {
+        self.edges.get(vertex.index()).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Whether the selected subgraph contains a fair accepting cycle. Every
+/// refinement is completed even after a fair component is found, so a later
+/// cancellation still denies the query rather than admitting partial evidence.
+#[implements(
+    "FR-130-AC-1",
+    "FR-130-AC-2",
+    "FR-130-AC-3",
+    "FR-130-AC-5",
+    "FR-130-AC-6",
+    "FR-228-AC-3"
+)]
+pub(crate) fn has_fair_cycle<K: Clone + Ord>(
+    graph: &ProductGraph<K>,
+    within: &BTreeSet<Vertex>,
+    constraints: &[Constraint],
+    cancel: &Cancel,
+) -> Result<bool, FairnessError> {
+    Ok(!fair_component_vertices(graph, within, constraints, cancel)?.is_empty())
+}
+
+/// The vertices of every fair component of the selected subgraph, the fair
+/// components of every refinement included, found by the same traversal as
+/// [`has_fair_cycle`].
+#[implements(
+    "FR-130-AC-1",
+    "FR-130-AC-2",
+    "FR-130-AC-3",
+    "FR-130-AC-5",
+    "FR-130-AC-6",
+    "FR-228-AC-3"
+)]
+pub(crate) fn fair_component_vertices<K: Clone + Ord>(
+    graph: &ProductGraph<K>,
+    within: &BTreeSet<Vertex>,
+    constraints: &[Constraint],
+    cancel: &Cancel,
+) -> Result<BTreeSet<Vertex>, FairnessError> {
+    struct Level {
+        components: std::vec::IntoIter<Vec<usize>>,
+        removed: BTreeSet<Identity>,
+    }
+
+    let poll = || {
+        if cancel.poll() {
+            Err(FairnessError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    let decompose = |within: &BTreeSet<Vertex>, removed: BTreeSet<Identity>| {
+        // Match the original fairness phase: one poll per decomposition and
+        // one before each first DFS entry, without adding an edge-work tariff.
+        poll()?;
+        let count = graph.states.len();
+        for vertex in within {
+            if vertex.index() >= count {
+                return Err(FairnessError::UnknownVertex { vertex: *vertex });
+            }
+        }
+        if within.is_empty() {
+            return Ok(Level {
+                components: Vec::new().into_iter(),
+                removed,
+            });
+        }
+        let mut selected = vec![false; count];
+        for vertex in within {
+            selected[vertex.index()] = true;
+        }
+        let mut edges = vec![Vec::new(); count];
+        let mut reverse = vec![Vec::new(); count];
+        for vertex in within {
+            let source = vertex.index();
+            for edge in graph.edges_from(*vertex) {
+                let target = edge.target.index();
+                if target >= count {
+                    return Err(FairnessError::UnknownVertex {
+                        vertex: edge.target,
+                    });
+                }
+                if selected[target] && edge_is_live(edge, &removed) {
+                    edges[source].push(target);
+                    reverse[target].push(source);
+                }
+            }
+        }
+        let components = ordered_components_entered(
+            &edges,
+            &reverse,
+            Some(&selected),
+            &mut |_| Ok(()),
+            &mut |_| poll(),
+            || FairnessError::UnknownVertex {
+                vertex: Vertex::new(count),
+            },
+        )?;
+        Ok(Level {
+            components: components.into_iter(),
+            removed,
+        })
+    };
+
+    let mut levels = vec![decompose(within, BTreeSet::new())?];
+    let mut fair = BTreeSet::new();
+    while let Some(level) = levels.last_mut() {
+        let Some(component) = level.components.next() else {
+            levels.pop();
+            continue;
+        };
+        let members: BTreeSet<_> = component.iter().copied().map(Vertex::new).collect();
+        let removed = &level.removed;
+        let inside = |test: &dyn Fn(EdgeLabel) -> bool| {
+            members.iter().any(|vertex| {
+                graph.edges_from(*vertex).iter().any(|edge| {
+                    members.contains(&edge.target)
+                        && edge_is_live(edge, removed)
+                        && test(edge.label)
+                })
+            })
+        };
+        if !inside(&|_| true) || graph.acceptance.iter().any(|set| set.is_disjoint(&members)) {
+            continue;
+        }
+        let enabled = |vertex: Vertex, constraint: &Constraint| {
+            graph
+                .enabled
+                .get(vertex.index())
+                .and_then(|enabled| is_enabled_in(constraint, enabled))
+                .unwrap_or(false)
+        };
+        let taken = |constraint: &Constraint| inside(&|label| is_taken_by(constraint, label));
+        if constraints.iter().any(|constraint| {
+            constraint.obligation == Obligation::Enablement(Strength::Weak)
+                && members.iter().all(|vertex| enabled(*vertex, constraint))
+                && !taken(constraint)
+        }) {
+            continue;
+        }
+        let strong: Vec<_> = constraints
+            .iter()
+            .filter(|constraint| {
+                constraint.obligation == Obligation::Enablement(Strength::Strong)
+                    && members.iter().any(|vertex| enabled(*vertex, constraint))
+                    && !taken(constraint)
+            })
+            .collect();
+        let visibility: Vec<_> = constraints
+            .iter()
+            .filter(|constraint| {
+                matches!(constraint.obligation, Obligation::Visibility { .. })
+                    && inside(&|label| is_owed_by(constraint, label))
+                    && !taken(constraint)
+            })
+            .collect();
+        if strong.is_empty() && visibility.is_empty() {
+            fair.extend(members.iter().copied());
+            continue;
+        }
+        let mut cut = removed.clone();
+        for constraint in visibility {
+            if let Obligation::Visibility { loads } = &constraint.obligation {
+                cut.extend(loads.iter().copied());
+            }
+        }
+        let remaining = members
+            .into_iter()
+            .filter(|vertex| !strong.iter().any(|constraint| enabled(*vertex, constraint)))
+            .collect();
+        levels.push(decompose(&remaining, cut)?);
+    }
+    Ok(fair)
 }
 
 /// A finished check: the rejection or stop to return.
@@ -620,6 +964,13 @@ pub(crate) struct EmptyProduct;
 /// `product` under the clause's resolved `constraints`, polling `cancel` at
 /// every component, listed state and computed edge. It charges no budget
 /// (see the module doc).
+#[implements(
+    "FR-339-AC-1",
+    "FR-339-AC-2",
+    "FR-339-AC-3",
+    "FR-339-AC-6",
+    "FR-339-AC-7"
+)]
 pub(crate) fn check_partition<K: CertificateState>(
     product: &ProductGraph<K>,
     components: &[Component<K>],
@@ -633,7 +984,7 @@ pub(crate) fn check_partition<K: CertificateState>(
         cancel,
     };
     let mut stack = vec![Level {
-        scope: product.graph.vertices().collect(),
+        scope: (0..product.states.len()).map(Vertex::new).collect(),
         removed: BTreeSet::new(),
         components,
         fallback: least,
@@ -728,6 +1079,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
 
     /// `BackwardEdge` at the source of the first computed edge, between two
     /// states of the scope, that goes to an earlier component.
+    #[implements("FR-339-AC-2", "FR-339-AC-3")]
     fn edges(
         &self,
         level: &Level<'_, K>,
@@ -736,9 +1088,9 @@ impl<'p, K: CertificateState> Checker<'p, K> {
     ) -> Step<()> {
         for (index, (component, vertices)) in level.components.iter().zip(members).enumerate() {
             for (state, vertex) in component.states.iter().zip(vertices) {
-                for edge in self.product.graph.edges_from(*vertex) {
+                for edge in self.product.edges_from(*vertex) {
                     self.poll()?;
-                    if is_live(edge, &level.removed)
+                    if edge_is_live(edge, &level.removed)
                         && owner
                             .get(&edge.target)
                             .is_some_and(|target| *target < index)
@@ -755,6 +1107,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
     /// partition check found nonempty, in `level`'s subgraph: the level its
     /// `UnfairVisibility` or `UnfairStrong` refinement must pass, if it has
     /// one.
+    #[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-3", "FR-339-AC-7")]
     fn witness<'c>(
         &self,
         component: &'c Component<K>,
@@ -771,15 +1124,16 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                 inside.len() == 1 && !self.taken_inside(&inside, removed, |_| true)?
             }
             ComponentWitness::MissingAcceptance { set } => index(*set)
-                .and_then(|set| self.product.graph.acceptance_sets().get(set))
+                .and_then(|set| self.product.acceptance.get(set))
                 .is_some_and(|accepting| accepting.is_disjoint(&inside)),
             ComponentWitness::UnfairWeak { constraint } => match self.constraint(*constraint) {
                 Some(constraint)
-                    if constraint.obligation() == &Obligation::Enablement(Strength::Weak) =>
+                    if constraint.obligation == Obligation::Enablement(Strength::Weak) =>
                 {
                     self.enabled_everywhere(&inside, constraint)?
-                        && !self
-                            .taken_inside(&inside, removed, |label| constraint.is_taken_by(label))?
+                        && !self.taken_inside(&inside, removed, |label| {
+                            is_taken_by(constraint, label)
+                        })?
                 }
                 Some(_) | None => false,
             },
@@ -789,13 +1143,13 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                     let Some(constraint) = self.constraint(*constraint) else {
                         return Err(fails());
                     };
-                    let Obligation::Visibility { loads } = constraint.obligation() else {
+                    let Obligation::Visibility { loads } = &constraint.obligation else {
                         return Err(fails());
                     };
                     let owed =
-                        self.taken_inside(&inside, removed, |label| constraint.is_owed_by(label))?;
-                    let taken =
-                        self.taken_inside(&inside, removed, |label| constraint.is_taken_by(label))?;
+                        self.taken_inside(&inside, removed, |label| is_owed_by(constraint, label))?;
+                    let taken = self
+                        .taken_inside(&inside, removed, |label| is_taken_by(constraint, label))?;
                     if !owed || taken {
                         return Err(fails());
                     }
@@ -813,8 +1167,8 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                 for constraint in constraints {
                     match self.constraint(*constraint) {
                         Some(constraint)
-                            if constraint.obligation()
-                                == &Obligation::Enablement(Strength::Strong) =>
+                            if constraint.obligation
+                                == Obligation::Enablement(Strength::Strong) =>
                         {
                             failing.push(constraint);
                         }
@@ -822,16 +1176,18 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                     }
                 }
                 for constraint in &failing {
-                    if self.taken_inside(&inside, removed, |label| constraint.is_taken_by(label))? {
+                    if self
+                        .taken_inside(&inside, removed, |label| is_taken_by(constraint, label))?
+                    {
                         return Err(fails());
                     }
                 }
                 let mut scope = BTreeSet::new();
                 for vertex in &inside {
                     self.poll()?;
-                    let enabled = self.product.graph.enabled(*vertex);
+                    let enabled = self.product.enabled.get(vertex.index());
                     let quiet = !failing.iter().any(|constraint| {
-                        enabled.and_then(|enabled| constraint.is_enabled_in(enabled)) == Some(true)
+                        enabled.and_then(|enabled| is_enabled_in(constraint, enabled)) == Some(true)
                     });
                     if quiet {
                         scope.insert(*vertex);
@@ -856,11 +1212,12 @@ impl<'p, K: CertificateState> Checker<'p, K> {
         index(at).and_then(|at| self.constraints.get(at))
     }
 
+    #[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-7")]
     fn enabled_everywhere(&self, inside: &BTreeSet<Vertex>, constraint: &Constraint) -> Step<bool> {
         for vertex in inside {
             self.poll()?;
-            let enabled = self.product.graph.enabled(*vertex);
-            if enabled.and_then(|enabled| constraint.is_enabled_in(enabled)) != Some(true) {
+            let enabled = self.product.enabled.get(vertex.index());
+            if enabled.and_then(|enabled| is_enabled_in(constraint, enabled)) != Some(true) {
                 return Ok(false);
             }
         }
@@ -869,6 +1226,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
 
     /// Whether an edge of the level's subgraph (taking no identity in
     /// `removed`) with both ends in `inside` has a label `takes` admits.
+    #[implements("FR-339-AC-2", "FR-339-AC-3", "FR-339-AC-7")]
     fn taken_inside(
         &self,
         inside: &BTreeSet<Vertex>,
@@ -876,9 +1234,10 @@ impl<'p, K: CertificateState> Checker<'p, K> {
         takes: impl Fn(EdgeLabel) -> bool,
     ) -> Step<bool> {
         for vertex in inside {
-            for edge in self.product.graph.edges_from(*vertex) {
+            for edge in self.product.edges_from(*vertex) {
                 self.poll()?;
-                if inside.contains(&edge.target) && is_live(edge, removed) && takes(edge.label) {
+                if inside.contains(&edge.target) && edge_is_live(edge, removed) && takes(edge.label)
+                {
                     return Ok(true);
                 }
             }
@@ -1051,6 +1410,67 @@ mod tests {
         assert_eq!(
             product.add_state(product_state([0, 0], "q0"), [UPD_A, UPD_B]),
             Err(ProductGraphError::DuplicateState)
+        );
+    }
+
+    #[trace("FR-339-AC-2")]
+    #[test]
+    fn repeated_edges_and_refused_members_keep_the_self_edge_witness_failure() {
+        let p = product_state([0, 0], "q0");
+        let q = product_state([1, 0], "q0");
+        let mut product = ProductGraph::new();
+        let vp = product
+            .add_state(p.clone(), [UPD_A, UPD_A])
+            .expect("a new state");
+        let vq = product.add_state(q.clone(), []).expect("a new state");
+        let forward = Edge {
+            target: vq,
+            label: EdgeLabel::Transition(UPD_A),
+        };
+        let stutter = Edge {
+            target: vp,
+            label: EdgeLabel::Stutter,
+        };
+        for edge in [forward, stutter, forward] {
+            product
+                .add_edge(vp, edge.target, edge.label)
+                .expect("known vertices");
+        }
+        let unknown = Vertex::new(2);
+        assert_eq!(
+            product.add_edge(Vertex::new(3), unknown, EdgeLabel::Stutter),
+            Err(ProductGraphError::Fairness(FairnessError::UnknownVertex {
+                vertex: unknown,
+            }))
+        );
+        assert_eq!(product.edges_from(vp), &[forward, stutter, forward]);
+        assert_eq!(product.enabled[vp.index()], BTreeSet::from([UPD_A]));
+        product
+            .add_acceptance_set([vp, vp])
+            .expect("known vertices");
+        assert_eq!(
+            product.add_acceptance_set([vq, unknown]),
+            Err(ProductGraphError::Fairness(FairnessError::UnknownVertex {
+                vertex: unknown,
+            }))
+        );
+        assert_eq!(product.acceptance, vec![BTreeSet::from([vp])]);
+        assert_eq!(
+            check(
+                &product,
+                &[
+                    Component {
+                        states: vec![p.clone()],
+                        witness: ComponentWitness::Trivial,
+                    },
+                    Component {
+                        states: vec![q],
+                        witness: ComponentWitness::Trivial,
+                    },
+                ],
+                &[],
+            ),
+            rejected(CertificateRule::WitnessFails, p)
         );
     }
 
@@ -1622,7 +2042,7 @@ mod tests {
                 !left.iter().any(|&other| {
                     other != candidate
                         && analyses[other].vertices().iter().any(|vertex| {
-                            product.graph.edges_from(*vertex).iter().any(|edge| {
+                            product.edges_from(*vertex).iter().any(|edge| {
                                 live(edge) && owner.get(&edge.target) == Some(&candidate)
                             })
                         })
@@ -1677,13 +2097,18 @@ mod tests {
     #[trace("TC-673", "FR-228-AC-8")]
     #[test]
     fn a_pair_failing_only_after_a_strong_removal_certifies_once() {
+        use fsl_eval::fairness::Graph;
+
         const STRONG: Identity = Identity::new(9);
         const STALE: Identity = Identity::new(10);
         const FRESH: Identity = Identity::new(11);
         let mut product = ProductGraph::new();
+        let mut native = Graph::new();
+        let mut native_ends = Vec::new();
         let ends: Vec<Vertex> = (0..3_u8)
             .map(|index| {
                 let enabled = if index == 0 { vec![STRONG] } else { vec![] };
+                native_ends.push(native.add_vertex(enabled.iter().copied()));
                 product
                     .add_state(product_state([index, 0], "q1"), enabled)
                     .expect("a new state")
@@ -1695,6 +2120,13 @@ mod tests {
             (1, 2, STALE),
             (2, 1, Identity::new(21)),
         ] {
+            native
+                .add_edge(
+                    native_ends[from],
+                    native_ends[to],
+                    EdgeLabel::Transition(label),
+                )
+                .expect("known native vertices");
             product
                 .add_edge(ends[from], ends[to], EdgeLabel::Transition(label))
                 .expect("known vertices");
@@ -1702,19 +2134,282 @@ mod tests {
         product
             .add_acceptance_set([ends[1], ends[2]])
             .expect("known vertices");
+        native
+            .add_acceptance_set([native_ends[1], native_ends[2]])
+            .expect("known native vertices");
         let constraints = [
             Constraint::strong([STRONG]),
             Constraint::visibility([STALE, FRESH], [FRESH]),
         ];
-        let all: BTreeSet<Vertex> = product.graph.vertices().collect();
-        let analyses =
-            fsl_eval::fairness::analyze(&product.graph, &all, &constraints, &Cancel::new())
-                .expect("the filter runs");
+        let all: BTreeSet<Vertex> = native.vertices().collect();
+        let analyses = fsl_eval::fairness::analyze(&native, &all, &constraints, &Cancel::new())
+            .expect("the filter runs");
         assert!(fsl_eval::fairness::Analysis::first_fair_in(&analyses).is_none());
         let certificate = certificate_of(&product, &analyses).expect("no fair component");
         assert_eq!(
             check(&product, &certificate, &constraints),
             TemporalCertificateCheck::Accepted
+        );
+    }
+
+    fn literal_cycle_graph(
+        enabled: &[&[Identity]],
+        edges: &[(usize, usize, EdgeLabel)],
+        acceptance: &[&[usize]],
+    ) -> ProductGraph<usize> {
+        let mut graph = ProductGraph::new();
+        for (node, identities) in enabled.iter().enumerate() {
+            graph.add_state(node, identities.iter().copied()).unwrap();
+        }
+        for &(from, to, label) in edges {
+            graph
+                .add_edge(Vertex::new(from), Vertex::new(to), label)
+                .unwrap();
+        }
+        for members in acceptance {
+            graph
+                .add_acceptance_set(members.iter().copied().map(Vertex::new))
+                .unwrap();
+        }
+        graph
+    }
+
+    /// Hand-derived: states 0 and 1 form a cycle, but the strong constraint
+    /// on `UPD_A` is enabled at 0 and never taken inside it, so refining the
+    /// component without 0 leaves state 1 alone with no step: no fair state.
+    /// State 2 loops on itself, enables nothing and is the only fair state.
+    #[test]
+    #[trace("FR-130-AC-5")]
+    fn fair_component_vertices_collects_only_the_fair_components() {
+        let edge = EdgeLabel::Stutter;
+        let graph = literal_cycle_graph(
+            &[&[UPD_A], &[], &[]],
+            &[(0, 1, edge), (1, 0, edge), (2, 2, edge)],
+            &[],
+        );
+        let selected: BTreeSet<Vertex> = (0..3).map(Vertex::new).collect();
+        let strong = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_A],
+        );
+        assert_eq!(
+            fair_component_vertices(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            Ok([Vertex::new(2)].into_iter().collect())
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong], &Cancel::new()),
+            Ok(true)
+        );
+        assert_eq!(
+            fair_component_vertices(&graph, &selected, &[], &Cancel::new()),
+            Ok(selected.clone())
+        );
+    }
+
+    #[test]
+    #[trace("FR-130-AC-1", "FR-130-AC-2", "FR-130-AC-5")]
+    fn own_fair_cycle_refines_every_untaken_strong_constraint() {
+        let edge = EdgeLabel::Stutter;
+        let cycle = [(0, 1, edge), (1, 0, edge)];
+        let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        let weak = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Weak,
+            [UPD_A],
+        );
+        let strong = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_A],
+        );
+        let graph = literal_cycle_graph(&[&[UPD_A], &[]], &cycle, &[]);
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[weak], &Cancel::new()),
+            Ok(true)
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            Ok(false)
+        );
+        let graph = literal_cycle_graph(
+            &[&[UPD_A], &[]],
+            &[(0, 1, edge), (1, 0, edge), (1, 1, edge)],
+            &[],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            Ok(true)
+        );
+        let second = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_B],
+        );
+        let graph = literal_cycle_graph(&[&[UPD_A], &[UPD_B]], &cycle, &[]);
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong, second], &Cancel::new()),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    #[trace("FR-228-AC-3", "FR-339-AC-7")]
+    fn own_fair_cycle_removes_visibility_loads_and_retains_acceptance() {
+        let visibility = Constraint {
+            members: [UPD_B].into_iter().collect(),
+            obligation: Obligation::Visibility {
+                loads: [UPD_A].into_iter().collect(),
+            },
+        };
+        let selected = [Vertex::new(0)].into_iter().collect();
+        let graph = literal_cycle_graph(&[&[]], &[(0, 0, EdgeLabel::Transition(UPD_A))], &[]);
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[visibility.clone()], &Cancel::new()),
+            Ok(false)
+        );
+        let graph = literal_cycle_graph(
+            &[&[]],
+            &[
+                (0, 0, EdgeLabel::Transition(UPD_A)),
+                (0, 0, EdgeLabel::Stutter),
+            ],
+            &[],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[visibility], &Cancel::new()),
+            Ok(true)
+        );
+        let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        let graph = literal_cycle_graph(
+            &[&[], &[]],
+            &[(0, 0, EdgeLabel::Stutter), (1, 1, EdgeLabel::Stutter)],
+            &[&[0], &[1]],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[], &Cancel::new()),
+            Ok(false)
+        );
+        let graph = literal_cycle_graph(
+            &[&[], &[]],
+            &[(0, 1, EdgeLabel::Stutter), (1, 0, EdgeLabel::Stutter)],
+            &[&[0], &[1]],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[], &Cancel::new()),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    #[trace("FR-339-AC-1", "FR-339-AC-2")]
+    fn own_fair_cycle_requires_an_edge_in_the_selected_scope() {
+        let graph = literal_cycle_graph(&[&[], &[]], &[(0, 0, EdgeLabel::Stutter)], &[]);
+        assert_eq!(
+            has_fair_cycle(
+                &graph,
+                &[Vertex::new(0)].into_iter().collect(),
+                &[],
+                &Cancel::new()
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            has_fair_cycle(
+                &graph,
+                &[Vertex::new(1)].into_iter().collect(),
+                &[],
+                &Cancel::new()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &BTreeSet::new(), &[], &Cancel::new()),
+            Ok(false)
+        );
+        let foreign = [Vertex::new(2)].into_iter().collect();
+        assert_eq!(
+            has_fair_cycle(&graph, &foreign, &[], &Cancel::new()),
+            Err(FairnessError::UnknownVertex {
+                vertex: Vertex::new(2)
+            })
+        );
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            assert_eq!(
+                has_fair_cycle(&graph, &foreign, &[], &cancel),
+                Err(FairnessError::Cancelled)
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
+
+    #[test]
+    #[trace("FR-130-AC-3")]
+    fn own_fair_cycle_observes_late_original_cancellation_after_a_fair_component() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock};
+        let graph = literal_cycle_graph(
+            &[&[], &[UPD_A]],
+            &[(0, 0, EdgeLabel::Stutter), (1, 1, EdgeLabel::Stutter)],
+            &[],
+        );
+        let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        let strong = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_A],
+        );
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let original = Arc::new(OnceLock::<Cancel>::new());
+            let calls = Arc::new(AtomicUsize::new(0));
+            let watched = Arc::clone(&original);
+            let observed = Arc::clone(&calls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::SeqCst) == 3 {
+                    watched.get().unwrap().cancel(cause);
+                }
+            });
+            original
+                .set(cancel.clone())
+                .expect("one actual caller handle");
+            assert_eq!(
+                has_fair_cycle(&graph, &selected, &[strong.clone()], &cancel),
+                Err(FairnessError::Cancelled)
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(calls.load(Ordering::SeqCst), 4);
+        }
+    }
+
+    #[test]
+    #[trace("FR-921-AC-23")]
+    fn own_component_entry_observer_preserves_the_original_work_sequence() {
+        let edges = vec![vec![1, 1, 0], vec![1]];
+        let reverse = vec![vec![0], vec![0, 0, 1]];
+        let mut work = Vec::new();
+        let mut entered = Vec::new();
+        let (assignment, components) = component_assignment_entered(
+            &edges,
+            &reverse,
+            None,
+            &mut |pass| {
+                work.push(pass);
+                Ok::<_, ()>(())
+            },
+            &mut |node| {
+                entered.push(node);
+                Ok(())
+            },
+            || (),
+        )
+        .unwrap();
+        assert_eq!(assignment, vec![0, 1]);
+        assert_eq!(components, vec![vec![0], vec![1]]);
+        assert_eq!(entered, vec![0, 1]);
+        assert_eq!(
+            work,
+            [
+                vec![ComponentPass::Order; 6],
+                vec![ComponentPass::Assign; 6]
+            ]
+            .concat()
         );
     }
 }

@@ -86,6 +86,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -117,9 +118,8 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
-    ExpansionStop, FairLoop, InitialStateRefusal, Location, NotSimulated, OfferedReductions,
-    Permutation, RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
-    ZeroProgress, ZeroProgressError,
+    ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
+    RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -5024,7 +5024,12 @@ where
                 graph.edge(self.system, *from, *to, transition)?;
             }
             let found = graph
-                .fair_loop(self.system, self.item.fairness(), self.cancel)
+                .fair_loop(
+                    self.system,
+                    self.item.fairness(),
+                    self.item.protocol_fairness(),
+                    self.cancel,
+                )
                 .map_err(|error| self.progress_stop(error))?;
             let Some(found) = found else {
                 continue;

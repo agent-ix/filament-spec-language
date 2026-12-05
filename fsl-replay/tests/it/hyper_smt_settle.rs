@@ -119,6 +119,7 @@ fn settle_with(
         fsl_replay::ReplayLimits::default(),
         &ModelCheckLimits::default(),
         &requested,
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -593,6 +594,7 @@ fn settle_with_witness_limits(
         replay_limits,
         &ModelCheckLimits::default(),
         &[],
+        &filament_exact::Cancel::new(),
     )
     .expect("the outcome answers the item")
 }

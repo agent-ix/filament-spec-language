@@ -5,6 +5,7 @@
 //! engine serves `unsupported`, `tool-unavailable`.
 
 mod false_claim;
+mod reference_class;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
@@ -604,8 +605,8 @@ fn class_unit(i: &str, f: &str, g: &str) -> String {
     )
 }
 
-/// The first construct of the class fixture `(i, f, g)` outside the
-/// reference provider's class, if any.
+/// The native checker's class oracle over `(i, f, g)`. These component
+/// controls do not stand in for the separate actual-provider controls.
 fn class_gap(i: &str, f: &str, g: &str) -> Option<UnsupportedConstruct> {
     let world = world_of(&class_unit(i, f, g));
     let graph = world.package.graph();

@@ -191,7 +191,7 @@ fn closed_population_proves_and_replays_a_joint_position_refutation() {
 
 /// FR-898-AC-4: quantifier order matters; an open population never proves,
 /// and a population beyond the declared bound requires that bound.
-#[trace("TC-2535", "FR-898-AC-4")]
+#[trace("TC-2535", "FR-898-AC-4", "FSpec-FR-739-AC-2")]
 #[test]
 fn quantifier_order_open_prefix_and_population_bound_settle() {
     let clauses = "hyper ForallExists using ep over t in Obs bounded 3 \
@@ -228,6 +228,29 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
         ),
     );
     assert_eq!(label(&open.item(0)), "inconclusive");
+
+    let ws = Workspace::new("finite-hyper-open-refuted");
+    let open_refuted = request(
+        &ws,
+        DET,
+        population(
+            "open",
+            json!([
+                trace("a", &[(0, 0), (1, 0)]),
+                trace("b", &[(0, 0), (1, 1)]),
+                trace("c", &[(2, 2), (3, 3)]),
+            ]),
+        ),
+    );
+    let item = open_refuted.item(0);
+    assert_eq!(label(&item), "refuted");
+    assert_eq!(item["replay"]["reproduced"], true);
+    assert_eq!(
+        item["counterexample"]["false_tuples"],
+        json!([
+            {"traces": ["a", "b"], "position": 1}
+        ])
+    );
 
     let ws = Workspace::new("finite-hyper-bound");
     let over_bound = request(

@@ -17,8 +17,8 @@ use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use super::{
-    ModelRelationClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureRefusal,
+    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal,
+    RelationOriginals,
 };
 use crate::shared_wire::{state_key_text, StateLocus, TransitionIdentity};
 use crate::{
@@ -206,7 +206,7 @@ impl Counts {
 
 fn reconstruct(
     system: &ModelSystem<'_>,
-    request: &ModelRelationClosureRequest<'_>,
+    request: &RelationOriginals<'_, '_>,
     alias_index: usize,
     limits: &ModelCheckLimits,
     counts: &mut Counts,
@@ -225,10 +225,7 @@ fn reconstruct(
         .map_err(ProductClosureRefusal::NativeConstruction)?
     {
         let (_, key) = system
-            .state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(&state, limits.identity)
             .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
         if !initials.contains_key(&key) {
             initials.insert(key, state);
@@ -282,16 +279,11 @@ fn reconstruct(
         for (labelled, next) in expansion.successors {
             poll(cancel)?;
             let (_, target) = system
-                .state_key(
-                    &next,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                .state_key(&next, limits.identity)
                 .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
             let order = filament_canonical::to_vec(
                 &labelled,
-                filament_canonical::Limits::new(
-                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-                ),
+                filament_canonical::Limits::new(limits.identity.input_bytes),
             )
             .map_err(|_| ProductClosureRefusal::Recompute("transition-key"))?;
             ordered.push((order, target, labelled, next));
@@ -316,7 +308,7 @@ fn reconstruct(
 }
 
 pub(super) fn check(
-    request: &ModelRelationClosureRequest<'_>,
+    request: &RelationOriginals<'_, '_>,
     relation: &ModelRelationDescriptor,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,

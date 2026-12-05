@@ -31,6 +31,7 @@ use super::super::temporal::{
     decisive_over, resolve_over, streamed_sample_report, with_decisive_by, OverMiss, SnapshotTape,
     TraceInput,
 };
+use super::super::NativeConstructionFailure;
 use super::super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, CompiledRun, ConsequentEventRefusal,
     ConsequentSourceEvents, TemporalVerdict,
@@ -205,7 +206,9 @@ impl<'a> ClauseState<'a> {
                         }
                     }
                     Err(StreamStop::NativeConstruction(outcome)) => {
-                        return Err(ClauseRefusal::NativeConstruction(outcome))
+                        return Err(ClauseRefusal::NativeConstruction(
+                            NativeConstructionFailure::from_outcome(outcome),
+                        ))
                     }
                     Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
                 }

@@ -822,6 +822,48 @@ fn checker_zone_closed_hull_preserves_native_denial_and_cancellation() {
     assert_eq!(zone, original);
 }
 
+/// The matrix of `x1 in [0, 2]` and `x2 - x1 <= 3` over the reference clock
+/// `x0`, closed by hand: `x2 - x0 <= 5` and `x1 - x2 <= 2` follow from the
+/// two given bounds.
+fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
+    let bound = |value: i64| Some((Integer::from(value), false));
+    vec![
+        bound(0),
+        bound(0),
+        bound(0),
+        bound(2),
+        bound(0),
+        bound(2),
+        bound(5),
+        bound(3),
+        bound(0),
+    ]
+}
+
+/// A zone a writer stores as its own matrix is canonical exactly when it is
+/// its own shortest-path closure: the hand-closed matrix is, the same matrix
+/// with the implied bound `x2 - x0 <= 5` missing or loosened to `9` is not,
+/// and neither is a matrix of the wrong cell count.
+#[trace("FR-245-AC-14")]
+#[test]
+fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
+    let honest = Zone::<Integer>::from_matrix(3, closed_three_clock_matrix()).expect("3 x 3");
+    assert!(honest.is_canonical());
+    let stored = |cell: Option<Integer>| {
+        let mut zone = honest.clone();
+        zone.cells[6] = cell;
+        zone
+    };
+    // `x2 - x0 <= 5` is the cell `(2, 0)`, stored as `2 * 5 + 1`.
+    assert_eq!(honest.cells[6], Some(Integer::from(11_i64)));
+    assert!(stored(Some(Integer::from(11_i64))).is_canonical());
+    assert!(!stored(None).is_canonical());
+    assert!(!stored(Some(Integer::from(19_i64))).is_canonical());
+    let mut short = honest;
+    short.cells.pop();
+    assert!(!short.is_canonical());
+}
+
 /// The scale and extent of the points the assertion functions below are
 /// tried at.
 const ASSERTION_SCALE: i64 = 2;

@@ -9,7 +9,7 @@ use fsl_foundation::walk::drop_children;
 use ix_trace_rs::trace;
 
 use super::{components_of, ProductStateKey, Refined, Shape};
-use crate::certificate::scc::ComponentWitness;
+use fsl_replay::ComponentWitness;
 
 /// An analysis of one state whose refinement is another analysis.
 struct Level {

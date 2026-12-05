@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898 finite trace-set quantification.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use ix_trace_rs::implements;
 
 /// A quantifier in a finite trace population prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +40,7 @@ pub struct FiniteTracePopulation<T> {
     pub record_type: String,
     /// Whether this document closes the population.
     pub closure: FiniteTraceClosure,
-    /// Traces in their input order, with repeated identical identities folded.
+    /// Traces in their input order, with distinct identities.
     pub traces: Vec<FiniteTrace<T>>,
 }
 
@@ -53,26 +54,28 @@ pub enum FinitePopulationError {
         /// The trace with no states.
         identity: String,
     },
-    /// One identity occurs with different records in the population document.
-    ConflictingTraceIdentity {
+    /// One identity occurs more than once in the population document.
+    DuplicateTraceIdentity {
         /// The repeated trace identity.
         identity: String,
+        /// The second occurrence's zero-based position in the document.
+        index: usize,
     },
 }
 
-impl<T: PartialEq> FiniteTracePopulation<T> {
+impl<T> FiniteTracePopulation<T> {
     /// Construct a population, rejecting empty identities, empty traces, and
-    /// identities that name different records. Repeated identical traces are
-    /// folded at their first occurrence.
+    /// every repeated identity, including identical repeated traces.
+    #[implements("FR-898-AC-4")]
     pub fn new(
         identity: impl Into<String>,
         record_type: impl Into<String>,
         closure: FiniteTraceClosure,
         traces: Vec<FiniteTrace<T>>,
     ) -> Result<Self, FinitePopulationError> {
-        let mut indices: BTreeMap<String, usize> = BTreeMap::new();
+        let mut identities = BTreeSet::new();
         let mut unique: Vec<FiniteTrace<T>> = Vec::with_capacity(traces.len());
-        for trace in traces {
+        for (index, trace) in traces.into_iter().enumerate() {
             if trace.identity.is_empty() {
                 return Err(FinitePopulationError::EmptyTraceIdentity);
             }
@@ -81,15 +84,12 @@ impl<T: PartialEq> FiniteTracePopulation<T> {
                     identity: trace.identity,
                 });
             }
-            if let Some(index) = indices.get(&trace.identity).copied() {
-                if unique[index].records.as_slice() == trace.records.as_slice() {
-                    continue;
-                }
-                return Err(FinitePopulationError::ConflictingTraceIdentity {
+            if !identities.insert(trace.identity.clone()) {
+                return Err(FinitePopulationError::DuplicateTraceIdentity {
                     identity: trace.identity,
+                    index,
                 });
             }
-            indices.insert(trace.identity.clone(), unique.len());
             unique.push(trace);
         }
         Ok(Self {
@@ -120,7 +120,8 @@ pub enum FiniteHyperOutcome {
         /// The falsifying tuples and their first false positions.
         false_tuples: Vec<FiniteFalseTuple>,
     },
-    /// The population is open or a required tuple is incomplete.
+    /// No decisive refutation exists and the population is open or a required
+    /// tuple is incomplete.
     Inconclusive,
     /// The population exceeds the declaration's trace bound.
     RequiresBound {
@@ -156,6 +157,7 @@ enum Truth {
 /// `body` evaluates the checked temporal formula over one full trace tuple,
 /// using lockstep alignment; absent aligned records must produce
 /// [`FiniteTupleOutcome::Incomplete`].
+#[implements("FR-898-AC-3", "FR-898-AC-4", "FR-898-AC-5")]
 pub fn evaluate_finite_hyper<T>(
     population: &FiniteTracePopulation<T>,
     bound: u64,
@@ -170,12 +172,7 @@ pub fn evaluate_finite_hyper<T>(
     }
     let truth = quantify(population, quantifiers, &mut body);
     match (truth, population.closure) {
-        (Truth::False(false_tuples), FiniteTraceClosure::Closed) => {
-            FiniteHyperOutcome::Refuted { false_tuples }
-        }
-        // FR-898: an open population settles `inconclusive` whatever the
-        // prefix, since a trace outside it may change the truth.
-        (Truth::False(_), FiniteTraceClosure::Open) => FiniteHyperOutcome::Inconclusive,
+        (Truth::False(false_tuples), _) => FiniteHyperOutcome::Refuted { false_tuples },
         (Truth::True, FiniteTraceClosure::Closed) => FiniteHyperOutcome::Proved,
         (Truth::True | Truth::Incomplete, _) => FiniteHyperOutcome::Inconclusive,
     }

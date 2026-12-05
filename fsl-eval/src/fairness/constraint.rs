@@ -52,8 +52,10 @@ pub enum Obligation {
 /// set is the order the kernels report witnesses in.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Constraint {
-    members: BTreeSet<Identity>,
-    obligation: Obligation,
+    /// Transition identities supplied to discharge this constraint.
+    pub members: BTreeSet<Identity>,
+    /// The obligation selected by the constraint's owner.
+    pub obligation: Obligation,
 }
 
 impl Constraint {

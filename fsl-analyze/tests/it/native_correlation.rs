@@ -1088,7 +1088,6 @@ fn replay_both(
         max_messages: None,
         max_live_instances: None,
     };
-    let letters = crate::counter::Letters { atom: |_| None };
     let check = |result: Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal>| match (
         expected, result,
     ) {
@@ -1120,7 +1119,7 @@ fn replay_both(
         wire.clone(),
         &trace,
         &envelope,
-        &letters,
+        None,
         ReplayLimits::default(),
     ));
     let emission =
@@ -1148,7 +1147,7 @@ fn replay_both(
         },
         &trace,
         &envelope,
-        &letters,
+        None,
         ReplayLimits::default(),
     ));
 }

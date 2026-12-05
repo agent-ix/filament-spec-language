@@ -3243,3 +3243,129 @@ fn graph_evidence_states_match_the_provider_schema() {
         };
     }
 }
+
+/// FR-170-AC-4: the replay resolves the claim from its envelope identity. The
+/// initial trap of `ReachesThree` replays when the envelope names the claim's
+/// own occurrence, and an envelope that names the same claim node at another
+/// occurrence resolves no claim: the replay refuses at `claim_identity`. That
+/// refusal comes from claim resolution, before `confirms_state_graph` runs: no
+/// envelope built against a checked package reaches the confirmation with a
+/// mismatching occurrence, so this vector does not exercise the confirmation.
+#[trace("FR-170-AC-4")]
+#[test]
+fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
+    let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
+    let claim = world.claim("ReachesThree");
+    let occurrence = claim
+        .occurrence()
+        .expect("a checked claim has an occurrence");
+    let evidence = GraphEvidence::Trap {
+        stem: ModelPath {
+            initial: 0,
+            steps: Vec::new(),
+        },
+        closure: fsl_replay::TrapClosure::StateGraph,
+        over: vec![ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: "test/config".to_owned(),
+                node: "ix://test/config/config_history".to_owned(),
+            },
+            key: "a".to_owned(),
+        }],
+    };
+    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+        let document = crate::fixture_ids::evidence_document(
+            &world.package,
+            world
+                .subject(&["a", "b", "c"], crate::counter::UNLIMITED)
+                .simulation,
+            claim,
+            &evidence,
+        );
+        world.replay_envelope(
+            key,
+            fsl_route::deadlock::ObligationKind::StateGraphAuthored(key.clone()),
+            &["a", "b", "c"],
+            document,
+            &["a", "b", "c"],
+            ReplayLimits::default(),
+        )
+    };
+    assert_eq!(
+        replay_at(occurrence)
+            .expect("the claim's own occurrence replays")
+            .settlement,
+        GraphReplaySettlement::Reproduced
+    );
+    let moved = filament_semantic_value::provenance::OccurrenceKey::new(
+        occurrence.node().clone(),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            occurrence.origin().ordinal() + 9,
+        ),
+    );
+    assert!(matches!(
+        replay_at(&moved),
+        Err(fsl_replay::ReplayRefusal::ModelGraphMismatch {
+            member: "claim_identity"
+        })
+    ));
+}
+
+/// FR-170-AC-4, hyper route: an envelope that names the hyper clause's own
+/// occurrence is resolved to that clause (and confirmed against the package's
+/// emitted bytes), so replay goes past `claim_identity`; the same node at a
+/// moved ordinal resolves neither a claim nor a hyper clause and is refused
+/// there. The document is a state-graph one, which the hyper route does not
+/// replay, so the honest half asserts only where the refusal is not.
+#[trace("FR-170-AC-4")]
+#[test]
+fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
+    let world = crate::graph_world::temporal_config_world();
+    let own = world.package.graph().hyper_clauses()[0]
+        .assembled_occurrence()
+        .expect("an assembled hyper clause has an occurrence")
+        .clone();
+    let claim = world.claim("ReachesTwo");
+    let evidence = GraphEvidence::Trap {
+        stem: ModelPath {
+            initial: 0,
+            steps: Vec::new(),
+        },
+        closure: fsl_replay::TrapClosure::StateGraph,
+        over: Vec::new(),
+    };
+    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+        let document = crate::fixture_ids::evidence_document(
+            &world.package,
+            world.subject(&["a"], crate::counter::UNLIMITED).simulation,
+            claim,
+            &evidence,
+        );
+        world.replay_envelope(
+            key,
+            fsl_route::deadlock::ObligationKind::StateGraphAuthored(key.clone()),
+            &["a"],
+            document,
+            &["a"],
+            ReplayLimits::default(),
+        )
+    };
+    let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {
+        matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity"
+            })
+        )
+    };
+    assert!(!claim_identity(&replay_at(&own)));
+    let moved = filament_semantic_value::provenance::OccurrenceKey::new(
+        own.node().clone(),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            own.origin().ordinal() + 9,
+        ),
+    );
+    assert!(claim_identity(&replay_at(&moved)));
+}

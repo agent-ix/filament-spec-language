@@ -38,8 +38,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{
-    settle_existential, ProductClosureClause, ProductClosureRefusal, ProductClosureRequest,
-    ResultLabel, StateGraphMethod,
+    settle_existential, ProductClosureRefusal, ProductClosureRequest, ResultLabel, StateGraphMethod,
 };
 use fsl_replay::{CounterexampleKind, ModelCheckItem, ModelCheckLimits};
 use fsl_replay::{ModelCheckOutcome, UndecidedCause};
@@ -2526,10 +2525,20 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
 
     let subjects = [world.subject(&package, both())];
     let request = ProductClosureRequest {
-        package: &package,
-        clause: ProductClosureClause::Hyper(clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     let method = StateGraphMethod {

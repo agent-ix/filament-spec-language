@@ -2,7 +2,6 @@
 //! HP-5 settlement with independently checked closure and replayed lassos.
 
 use filament_exact::{Cancel, ValueType};
-use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
@@ -39,12 +38,7 @@ pub fn settle_existential(
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
-    settle_existential_from(
-        ExistentialRequest::Source(request),
-        instance,
-        method,
-        cancel,
-    )
+    settle_existential_from(request, instance, method, cancel)
 }
 
 /// Settle an HP-5 binding from admitted package bytes and package model facts.
@@ -58,47 +52,36 @@ pub fn settle_package_existential(
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
-    settle_existential_from(
-        ExistentialRequest::Package(request),
-        instance,
-        method,
-        cancel,
-    )
+    settle_existential_from(request, instance, method, cancel)
 }
 
 #[derive(Clone, Copy)]
-enum ExistentialRequest<'a> {
-    Source(&'a ProductClosureRequest<'a>),
-    Package(&'a crate::PackageHyperClosureRequest<'a>),
+struct ExistentialRequest<'r, 'a> {
+    original: &'r ProductClosureRequest<'a>,
+    clause: &'r CheckedHyperClause,
 }
 
-impl ExistentialRequest<'_> {
+impl ExistentialRequest<'_, '_> {
     fn clause(&self) -> Result<&CheckedHyperClause, ProductClosureRefusal> {
-        match self {
-            Self::Source(request) => request.hyper_clause(),
-            Self::Package(request) => Ok(request.clause()),
-        }
+        Ok(self.clause)
     }
 
     fn evaluator(&self) -> &dyn ModelEvaluator {
-        match self {
-            Self::Source(request) => request.package,
-            Self::Package(request) => request.evaluator(),
-        }
+        self.original.subject.subjects[0]
+            .simulation()
+            .input
+            .evaluator
     }
 
     fn checked_package(&self) -> Option<&fsl_package::CheckedPackage> {
-        match self {
-            Self::Source(request) => Some(request.package),
-            Self::Package(_) => None,
+        match self.original.subject.subjects[0].package {
+            crate::SubjectPackage::Source { package, .. } => Some(package),
+            crate::SubjectPackage::Package(_) => None,
         }
     }
 
     fn meter(&self) -> filament_exact::ScalarLimits {
-        match self {
-            Self::Source(request) => request.meter,
-            Self::Package(request) => request.meter(),
-        }
+        self.original.meter
     }
 
     fn check_certificate(
@@ -107,50 +90,47 @@ impl ExistentialRequest<'_> {
         limits: &crate::ModelCheckLimits,
         cancel: &Cancel,
     ) -> Result<crate::ProductClosureCheck, ProductClosureRefusal> {
-        match self {
-            Self::Source(request) => {
-                crate::check_product_closure(request, certificate, limits, cancel)
-            }
-            Self::Package(request) => request.check_certificate(certificate, limits, cancel),
-        }
+        crate::check_product_closure(self.original, certificate, limits, cancel)
     }
 
     fn contract_location(
         &self,
         name: &str,
     ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-        match self {
-            Self::Source(request) => request
-                .package
-                .graph()
-                .state_clauses()
-                .iter()
-                .find(|candidate| candidate.name() == name)
-                .map(|candidate| candidate.body().location().clone()),
-            Self::Package(_) => None,
-        }
+        self.checked_package()?
+            .graph()
+            .state_clauses()
+            .iter()
+            .find(|candidate| candidate.name() == name)
+            .map(|candidate| candidate.body().location().clone())
     }
 }
 
-#[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
+#[implements("FR-1051-AC-4", "FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
 fn settle_existential_from(
-    request: ExistentialRequest<'_>,
+    original: &ProductClosureRequest<'_>,
+    instance: &ExistentialInstanceOutcome,
+    method: &StateGraphMethod,
+    cancel: &Cancel,
+) -> Result<ExistentialRecord, ProductClosureRefusal> {
+    let clause = original.hyper_clause()?;
+    let request = ExistentialRequest {
+        original,
+        clause: &clause,
+    };
+    settle_existential_read(request, instance, method, cancel)
+}
+
+#[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
+fn settle_existential_read(
+    request: ExistentialRequest<'_, '_>,
     instance: &ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = request.clause()?;
-    // The checker's own subjects on the source route, built from the
-    // request's bindings over its package; the admitted originals on the
-    // package route.
-    let owned;
-    let subjects: &[ModelSubject<'_>] = match request {
-        ExistentialRequest::Source(source) => {
-            owned = source.model_subjects();
-            &owned
-        }
-        ExistentialRequest::Package(package) => package.subjects(),
-    };
+    let owned = request.original.model_subjects();
+    let subjects = owned.as_slice();
     let [subject] = subjects else {
         return Err(ProductClosureRefusal::Input("HP-5-subject"));
     };
@@ -416,7 +396,7 @@ fn settle_existential_from(
 /// state does.
 #[implements("FR-181-AC-12", "FR-940-AC-17")]
 fn settle_closed(
-    request: ExistentialRequest<'_>,
+    request: ExistentialRequest<'_, '_>,
     system: &ModelSystem<'_>,
     over: Vec<fsl_eval::model_subject::ModelInstance>,
     instance: &ExistentialInstanceOutcome,

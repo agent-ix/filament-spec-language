@@ -30,8 +30,8 @@ use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
-use crate::model_check::identity::StateGraphIdentity;
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use crate::model_check::replay::identity::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
@@ -151,31 +151,33 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         });
     }
     if let Some(claim) = claim {
-        let identity = StateGraphIdentity::resolve(
+        let confirmed = confirms_state_graph(
             package,
             &compiled.packages,
             claim,
+            envelope.occurrence_key(),
             temporal_clock_selections,
             cancel,
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
         .map_err(claim_root_refusal)?;
-        if identity.occurrence() != envelope.occurrence_key() {
+        if !confirmed {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });
         }
     } else if let Some(clause) = hyper_clause {
-        let identity = crate::model_check::identity::HyperIdentity::resolve(
+        let confirmed = confirms_hyper(
             package,
             &compiled.packages,
             clause,
+            envelope.occurrence_key(),
             temporal_clock_selections,
             cancel,
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
         .map_err(claim_root_refusal)?;
-        if identity.occurrence() != envelope.occurrence_key() {
+        if !confirmed {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });
@@ -1210,9 +1212,11 @@ fn digital_state_graph_truth<S>(
     max_transitions: u64,
     cancel: &Cancel,
 ) -> Result<bool, ReplayRefusal> {
-    let graph = crate::explore_digital_state_graph(timed, max_states, max_transitions, cancel)
-        .map_err(|_| ReplayRefusal::ModelGraphMismatch {
-            member: "digital_state_graph",
+    let graph =
+        CheckedDigitalGraph::explore(timed, max_states, max_transitions, cancel).map_err(|_| {
+            ReplayRefusal::ModelGraphMismatch {
+                member: "digital_state_graph",
+            }
         })?;
     let over = graph_over(system, claim, evidence)?;
     let read_values = || {
@@ -1251,7 +1255,7 @@ fn digital_state_graph_truth<S>(
         .all(|initial| reaches_target[*initial]))
 }
 
-fn digital_predecessors(graph: &crate::DigitalStateGraph, target: &[bool]) -> Vec<bool> {
+fn digital_predecessors(graph: &CheckedDigitalGraph, target: &[bool]) -> Vec<bool> {
     let mut reaches = target.to_vec();
     let mut queue: VecDeque<usize> = reaches
         .iter()
@@ -1259,14 +1263,133 @@ fn digital_predecessors(graph: &crate::DigitalStateGraph, target: &[bool]) -> Ve
         .filter_map(|(index, yes)| yes.then_some(index))
         .collect();
     while let Some(node) = queue.pop_front() {
-        for edge in graph.edges.iter().filter(|edge| edge.to == node) {
-            if !reaches[edge.from] {
-                reaches[edge.from] = true;
-                queue.push_back(edge.from);
+        for (source, _) in graph.edges.iter().filter(|(_, to)| *to == node) {
+            if !reaches[*source] {
+                reaches[*source] = true;
+                queue.push_back(*source);
             }
         }
     }
     reaches
+}
+
+/// The checker's own integer-clock graph of a closed timed subject: every
+/// clock capped one grid unit above the largest constant the checked model
+/// compares with, whole-unit delay edges and discrete step edges. It is built
+/// here from the timed port and `timed::model_constants`, not by the
+/// producer's exploration (FR-1051 AC-2).
+struct CheckedDigitalGraph {
+    nodes: Vec<fsl_eval::simulation::model::TimedState>,
+    edges: Vec<(usize, usize)>,
+    initials: Vec<usize>,
+}
+
+/// The graph stopped at a limit, or the timed port stopped.
+struct DigitalStop;
+
+impl CheckedDigitalGraph {
+    #[implements("FR-170-AC-10")]
+    fn explore(
+        timed: &TimedSystem<'_, '_>,
+        max_states: u64,
+        max_transitions: u64,
+        cancel: &Cancel,
+    ) -> Result<Self, DigitalStop> {
+        use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedStop};
+        use num_integer::Integer as _;
+
+        let constants = crate::timed::model_constants(timed);
+        let scale = constants
+            .iter()
+            .fold(num_bigint::BigInt::from(1), |scale, value| {
+                scale.lcm(value.denominator().as_big())
+            });
+        let unit = filament_exact::Rational::new(
+            filament_exact::Integer::one(),
+            filament_exact::Integer::from_big(scale),
+        )
+        .map_err(|_| DigitalStop)?;
+        let cap = constants
+            .into_iter()
+            .max()
+            .cloned()
+            .unwrap_or_else(|| {
+                filament_exact::Rational::from_integer(filament_exact::Integer::zero())
+            })
+            .add(&unit);
+        let capped = |state: TimedState| {
+            let clocks = ClockValuation::new(
+                state
+                    .clocks()
+                    .values()
+                    .iter()
+                    .map(|value| value.clone().min(cap.clone()))
+                    .collect(),
+            );
+            TimedState::new(state.discrete().clone(), clocks)
+        };
+        let mut graph = Self {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            initials: Vec::new(),
+        };
+        let mut indices = StateKeyMap::<usize>::default();
+        let mut queue = VecDeque::new();
+        let mut admit = |graph: &mut Self,
+                         queue: &mut VecDeque<usize>,
+                         state: TimedState|
+         -> Result<usize, DigitalStop> {
+            let key = timed.state_key(&state).map_err(|_| DigitalStop)?;
+            if let Some(&index) = indices.get(&key) {
+                return Ok(index);
+            }
+            if u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX) >= max_states {
+                return Err(DigitalStop);
+            }
+            graph.nodes.push(state);
+            indices.insert(key, graph.nodes.len() - 1);
+            queue.push_back(graph.nodes.len() - 1);
+            Ok(graph.nodes.len() - 1)
+        };
+        let link = |graph: &mut Self, from: usize, to: usize| -> Result<(), DigitalStop> {
+            if u64::try_from(graph.edges.len()).unwrap_or(u64::MAX) >= max_transitions {
+                return Err(DigitalStop);
+            }
+            graph.edges.push((from, to));
+            Ok(())
+        };
+        for initial in timed.initial().map_err(|_| DigitalStop)? {
+            let index = admit(&mut graph, &mut queue, capped(initial))?;
+            graph.initials.push(index);
+        }
+        while let Some(from) = queue.pop_front() {
+            if cancel.poll() {
+                return Err(DigitalStop);
+            }
+            let state = graph.nodes[from].clone();
+            if let Some(next) = timed.delay(&state, &unit).map_err(|_| DigitalStop)? {
+                let next = capped(next);
+                if timed.state_key(&next).map_err(|_| DigitalStop)?
+                    != timed.state_key(&state).map_err(|_| DigitalStop)?
+                {
+                    let to = admit(&mut graph, &mut queue, next)?;
+                    link(&mut graph, from, to)?;
+                }
+            }
+            // A step guard with no value leaves the node without discrete
+            // steps; any other stop ends the graph.
+            let steps = match timed.steps(&state) {
+                Ok(steps) => steps,
+                Err(TimedStop::Undecided(reading)) if reading.cause.is_some() => Vec::new(),
+                Err(_) => return Err(DigitalStop),
+            };
+            for (_, next) in steps {
+                let to = admit(&mut graph, &mut queue, capped(next))?;
+                link(&mut graph, from, to)?;
+            }
+        }
+        Ok(graph)
+    }
 }
 
 fn path_initial(path: &WitnessPath) -> usize {

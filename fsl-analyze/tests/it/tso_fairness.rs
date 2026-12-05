@@ -286,7 +286,7 @@ impl Unit {
                 max_live_instances: None,
             },
             &envelope_at(payload, clause_node, occurrence),
-            self.letters,
+            None,
             ReplayLimits::default(),
         )
     }
@@ -1509,5 +1509,238 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     assert!(
         printed.contains("AnalysisRetainedBytes") && printed.contains("value: 1"),
         "{printed}"
+    );
+}
+
+/// The lasso payload whose stem is `stem`, ending at the state `looped`, with
+/// the fairness set `fairness`.
+fn lasso_payload<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    stem: &[(ProtocolTransition, usize)],
+    fairness: Vec<ProtocolFairness>,
+) -> TemporalCounterexample<ProtocolTransition> {
+    let states = reached(system);
+    let prefix: Vec<ModelStep<ProtocolTransition>> = stem
+        .iter()
+        .map(|(transition, at)| ModelStep {
+            transition: system
+                .reported(transition.clone(), &states[*at].0)
+                .expect("the step reports"),
+            post_state: system.state_key(&states[*at].0).expect("a key").0.into(),
+            delay: None,
+        })
+        .collect();
+    TemporalCounterexample {
+        initial_state: 0,
+        lasso: Some(Lasso {
+            entry: prefix.len() - 1,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
+        prefix,
+        over_binding: Some(core()),
+        fairness,
+        kind: CounterexampleKind::Formula,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    }
+}
+
+/// Replay of the `tso` unflushed lasso with its set changed by `forge`: the
+/// refusal, and the set the system gives.
+fn forged_tso(
+    forge: impl FnOnce(&mut Vec<ProtocolFairness>),
+) -> (ModelTraceRefusal, Vec<ProtocolFairness>) {
+    let unit = Unit::new(&spin_run(), SETTLES, &IS_ONE);
+    let tso = unit.tso();
+    let system = system!(unit, &tso, Tso::new(4));
+    let (stem, _, _) = unflushed_lasso(&system);
+    let honest = system
+        .fairness_set(unit.clause().fairness())
+        .expect("the set builds");
+    let mut forged = honest.clone();
+    forge(&mut forged);
+    let payload = lasso_payload(&system, &stem, forged);
+    let Err(ReplayRefusal::ModelTrace(refusal)) = unit.replay(&tso, payload) else {
+        panic!("a replay of the lasso refuses");
+    };
+    (*refusal, honest)
+}
+
+/// Replay of the `ra` stale-load lasso with its set changed by `forge`.
+fn forged_ra(
+    forge: impl FnOnce(&mut Vec<ProtocolFairness>),
+) -> (ModelTraceRefusal, Vec<ProtocolFairness>) {
+    let unit = Unit::new(&spin_run(), SETTLES, &IS_ONE);
+    let ra = unit.ra();
+    let system = system!(unit, &ra, Ra::new(4));
+    let (stem, _, _) = stale_load_lasso(&system);
+    let honest = system
+        .fairness_set(unit.clause().fairness())
+        .expect("the set builds");
+    let mut forged = honest.clone();
+    forge(&mut forged);
+    let payload = lasso_payload(&system, &stem, forged);
+    let Err(ReplayRefusal::ModelTrace(refusal)) = unit.replay(&ra, payload) else {
+        panic!("a replay of the lasso refuses");
+    };
+    (*refusal, honest)
+}
+
+/// The refusal names the forged set and the set recomputed from the checked
+/// inputs.
+fn assert_set_refused(
+    refusal: ModelTraceRefusal,
+    honest: Vec<ProtocolFairness>,
+    forged: impl FnOnce(&[ProtocolFairness]) -> Vec<ProtocolFairness>,
+) {
+    let ModelTraceRefusal::ProtocolFairnessSet {
+        payload,
+        recompiled,
+    } = refusal
+    else {
+        panic!("{refusal:?}");
+    };
+    assert_eq!(recompiled, honest);
+    assert_eq!(payload, forged(&honest));
+    assert_ne!(payload, recompiled);
+}
+
+/// FR-217 "Behavior", FSpec FR-430 "Fairness set members": a payload set that
+/// lacks a scheduler branch member refuses `ProtocolFairnessSet`.
+#[trace("TC-662", "TC-672")]
+#[test]
+fn a_payload_set_missing_a_scheduler_branch_refuses() {
+    let missing = |set: &[ProtocolFairness]| {
+        let mut set = set.to_vec();
+        let at = set
+            .iter()
+            .position(|member| {
+                member.origin() == FairnessOrigin::Scheduler
+                    && matches!(member.target(), ProtocolTarget::Branch { .. })
+            })
+            .expect("a scheduler branch member");
+        set.remove(at);
+        set
+    };
+    let (refusal, honest) = forged_tso(|set| *set = missing(set));
+    assert_set_refused(refusal, honest, missing);
+}
+
+/// A scheduler member whose strength is flipped from weak to strong refuses.
+#[trace("TC-662", "TC-672")]
+#[test]
+fn a_payload_set_with_a_flipped_strength_refuses() {
+    let flipped = |set: &[ProtocolFairness]| {
+        set.iter()
+            .map(|member| {
+                if member.origin() == FairnessOrigin::Scheduler
+                    && matches!(member.target(), ProtocolTarget::Root)
+                {
+                    ProtocolFairness::new(
+                        FairnessKind::Strong,
+                        member.target().clone(),
+                        member.granularity(),
+                        member.origin(),
+                    )
+                } else {
+                    member.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let (refusal, honest) = forged_tso(|set| *set = flipped(set));
+    assert_set_refused(refusal, honest, flipped);
+}
+
+/// A scheduler member relabelled `authored` refuses.
+#[trace("TC-662", "TC-672")]
+#[test]
+fn a_payload_set_with_a_relabelled_origin_refuses() {
+    let relabelled = |set: &[ProtocolFairness]| {
+        set.iter()
+            .map(|member| {
+                if member.origin() == FairnessOrigin::Scheduler
+                    && matches!(member.target(), ProtocolTarget::Root)
+                {
+                    ProtocolFairness::new(
+                        member.kind(),
+                        member.target().clone(),
+                        member.granularity(),
+                        FairnessOrigin::Authored,
+                    )
+                } else {
+                    member.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let (refusal, honest) = forged_tso(|set| *set = relabelled(set));
+    assert_set_refused(refusal, honest, relabelled);
+}
+
+/// A `tso` set without its flush members refuses.
+#[trace("TC-673", "TC-662", "FR-228-AC-1")]
+#[test]
+fn a_tso_payload_set_without_a_flush_member_refuses() {
+    let without = |set: &[ProtocolFairness]| {
+        set.iter()
+            .filter(|member| member.origin() != FairnessOrigin::Memory)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let (refusal, honest) = forged_tso(|set| *set = without(set));
+    assert_set_refused(refusal, honest, without);
+}
+
+/// A flush member whose granularity is swapped from `each` to `whole` refuses:
+/// its class would be one class over every thread, not one per thread.
+#[trace("TC-673", "TC-662", "FR-228-AC-1")]
+#[test]
+fn a_tso_payload_set_with_a_swapped_flush_granularity_refuses() {
+    let swapped = |set: &[ProtocolFairness]| {
+        set.iter()
+            .map(|member| {
+                if member.origin() == FairnessOrigin::Memory {
+                    ProtocolFairness::new(
+                        member.kind(),
+                        member.target().clone(),
+                        FairnessGranularity::Whole,
+                        member.origin(),
+                    )
+                } else {
+                    member.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let (refusal, honest) = forged_tso(|set| *set = swapped(set));
+    assert_set_refused(refusal, honest, swapped);
+}
+
+/// An `ra` set without its visibility member refuses.
+#[trace("TC-673", "TC-662", "FR-228-AC-1")]
+#[test]
+fn an_ra_payload_set_without_the_visibility_member_refuses() {
+    let without = |set: &[ProtocolFairness]| {
+        set.iter()
+            .filter(|member| member.origin() != FairnessOrigin::Memory)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let (refusal, honest) = forged_ra(|set| *set = without(set));
+    assert_set_refused(refusal, honest, without);
+}
+
+/// The honest set replays to the unfair-lasso refusal, not a set refusal.
+#[trace("TC-672")]
+#[test]
+fn the_honest_set_is_not_refused_as_a_set() {
+    let (refusal, _) = forged_tso(|_| {});
+    assert!(
+        matches!(refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }),
+        "{refusal:?}"
     );
 }

@@ -6,13 +6,12 @@
 //! The arm decides a claim over a checked package's model by evaluating its
 //! form at every *case*: an initial state for the initial-state obligations,
 //! and a pre-state of the declared types for the others (FR-485 "Common
-//! premises"). This module owns that evaluation, so the arm in `fsl-analyze`
-//! and the replay of the arm's counterexample run one code path:
+//! premises"). The producer derives cases in `fsl-analyze`; this module independently
+//! checks each recorded case against the checked package:
 //!
 //! * [`select_contract`] reads the claim's form from its node and
 //!   occurrence (FR-485 "Forms") and refuses a claim that selects none, or a
 //!   bound item that reads an element with no abstraction binding;
-//! * [`ContractTarget::evaluate`] evaluates one [`ContractCase`];
 //! * [`ContractTarget::replay`] re-evaluates a counterexample's case and
 //!   returns a [`ReproducedContractViolation`] only when the same violation
 //!   recurs, the only evidence
@@ -36,8 +35,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::StepObligation;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::simulation::model::{
-    BoundApplication, ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates,
-    ModelFinding, ModelSimState, ModelSystem, OperationCases,
+    BoundApplication, ClauseOutcome, ContractClause, ContractClauseKind, ModelFinding,
+    ModelSimState, ModelSystem, OperationCases,
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
@@ -50,7 +49,12 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+mod entry;
 pub mod state_read;
+pub use entry::{
+    read_contract_counterexample_document, replay_contract_counterexample, ContractRefusal,
+    ContractReplayRequest,
+};
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
 
@@ -841,7 +845,7 @@ struct Evaluated {
 
 /// A claim's target over a concrete model system and, for a simulation
 /// item, the refinement's abstract system.
-pub struct ContractTarget<'s, 'a> {
+pub struct ContractTargetData<'s, 'a> {
     /// The claim the target settles.
     pub claim: ContractClaim,
     /// The source package, for a source-route item.
@@ -853,6 +857,8 @@ pub struct ContractTarget<'s, 'a> {
     /// The abstract model system of a simulation item.
     pub abstract_system: Option<&'s ModelSystem<'a>>,
 }
+
+type ContractTarget<'s, 'a> = ContractTargetData<'s, 'a>;
 
 /// A clause outcome as a goal reading: `Ok(Some(cause))` undefined,
 /// `Ok(None)` refused or not Boolean, `Err` a meter stop.
@@ -871,7 +877,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// implementation binding, or an invariant's context has a bound
     /// operation. An [`InternalFault`] when a simulation item has no
     /// abstract system.
-    pub fn new(
+    fn new(
         claim: ContractClaim,
         package: &'s CheckedPackage,
         concrete: &'s ModelSystem<'a>,
@@ -908,19 +914,6 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }))
     }
 
-    /// [`Self::document`] as JSON.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::document`].
-    pub fn wire(
-        &self,
-        counterexample: &ContractCounterexample,
-    ) -> Result<serde_json::Value, crate::CounterexampleWireError> {
-        serde_json::to_value(self.document(counterexample)?)
-            .map_err(|_| crate::CounterexampleWireError::Unspelled("contract counterexample"))
-    }
-
     /// `counterexample` as its FSpec FR-485 document: each state the FR-181
     /// typed `record` of the context object, each argument beside its
     /// parameter's declaration identity. The document is unbound-only: it
@@ -936,7 +929,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     #[implements("FSpec-FR-485-AC-15")]
     #[implements("FSpec-FR-485-AC-16")]
     #[implements("FSpec-FR-485-AC-20")]
-    pub fn document(
+    fn document(
         &self,
         counterexample: &ContractCounterexample,
     ) -> Result<ContractCounterexampleDocument, crate::CounterexampleWireError> {
@@ -1072,94 +1065,6 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             ))
     }
 
-    /// The claim's form.
-    pub fn form(&self) -> ContractForm {
-        self.claim.form
-    }
-
-    /// The claim's `{node, occurrence}`.
-    pub fn claim(&self) -> &OccurrenceKey {
-        &self.claim.claim
-    }
-
-    /// The initial-state cases the form reads: every initial state of the
-    /// subject for an invariant and a simulation's initial-state rule, none
-    /// otherwise.
-    pub fn initial_cases(&self) -> Result<Vec<ContractCase>, ContractCheckError> {
-        let reads = match &self.claim.target {
-            Target::Invariant { .. } => true,
-            Target::Simulation { row, .. } => row.is_none(),
-            _ => false,
-        };
-        if !reads {
-            return Ok(Vec::new());
-        }
-        Ok(self
-            .concrete
-            .initial_states()?
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(index, state)| ContractCase::Initial(index, state))
-            .collect())
-    }
-
-    /// The pre-states of the declared types the form reads; `None` when it
-    /// reads none (a simulation's initial-state rule).
-    ///
-    /// # Errors
-    ///
-    /// [`ContractCheckUnsupported`] when the model's pre-states cannot be
-    /// enumerated.
-    pub fn declared_cases(
-        &self,
-    ) -> Result<Option<DeclaredStates<'s, 'a>>, ContractCheckUnsupported> {
-        if matches!(self.claim.target, Target::Simulation { row: None, .. }) {
-            return Ok(None);
-        }
-        self.concrete
-            .declared_states()
-            .map(Some)
-            .map_err(|refusal| {
-                use fsl_eval::simulation::model::DeclaredStatesRefusal as Refusal;
-                match refusal {
-                    Refusal::Relationship => ContractCheckUnsupported::RelationshipState,
-                    Refusal::ClockMember => ContractCheckUnsupported::ClockMember,
-                    Refusal::Field { .. } => ContractCheckUnsupported::FieldDomain,
-                }
-            })
-    }
-
-    /// Evaluate the claim at `case`.
-    ///
-    /// # Errors
-    ///
-    /// An [`InternalFault`] when the evaluator breaks one of its invariants.
-    pub fn evaluate(&self, case: &ContractCase) -> Result<CaseVerdict, InternalFault> {
-        let evaluated = match self.violations(case, None) {
-            Ok(evaluated) => evaluated,
-            Err(ContractCheckError::Expansion(stop)) if stop.is_internal_failure() => {
-                return Err(fault("contract-evaluation-invariant"));
-            }
-            Err(ContractCheckError::Expansion(stop)) => return Ok(CaseVerdict::Stopped(stop)),
-            Err(ContractCheckError::Fault(fault)) => return Err(fault),
-        };
-        let Evaluated {
-            mut violations,
-            checks,
-            undecided,
-        } = evaluated;
-        Ok(if !violations.is_empty() {
-            CaseVerdict::Violated(Box::new(violations.remove(0)))
-        } else if undecided {
-            CaseVerdict::Undecided
-        } else if checks == 0 {
-            CaseVerdict::Inapplicable
-        } else {
-            CaseVerdict::Holds
-        })
-    }
-
     /// Replay `counterexample` through the native evaluator: the violation
     /// it reproduces, or `None` when the evaluator does not find the same
     /// violation at the recorded case (FSpec FR-485 "Replay": the premises
@@ -1168,7 +1073,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// # Errors
     ///
     /// An [`InternalFault`] when the evaluator breaks one of its invariants.
-    pub fn replay(
+    fn replay(
         &self,
         counterexample: &ContractCounterexample,
     ) -> Result<Option<ReproducedContractViolation>, ContractCheckError> {
@@ -1241,7 +1146,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     #[implements("FSpec-FR-485-AC-18")]
     #[implements("FSpec-FR-485-AC-19")]
     #[implements("FSpec-FR-485-AC-21")]
-    pub fn read_document(
+    fn read_document(
         &self,
         document: &ContractCounterexampleDocument,
     ) -> Result<ReadDocument, ContractCheckError> {
@@ -2162,6 +2067,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// Record what a refinement step verdict says about the rule (FSpec
     /// FR-485 "Simulation": a violation is `refuted`, never `inconclusive`;
     /// a row that is undefined or undetermined is a violation).
+    #[implements("FSpec-FR-485-AC-9")]
     fn judge(
         &self,
         verdict: StepVerdict,

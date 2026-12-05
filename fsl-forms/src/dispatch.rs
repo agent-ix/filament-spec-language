@@ -33,6 +33,7 @@ use super::extension_declaration;
 use super::guarantee_declaration;
 use super::hybrid_declaration;
 use super::hyper_clause;
+use super::induction_declaration;
 use super::object_declaration;
 use super::probabilistic;
 use super::protocol_clause;
@@ -114,6 +115,7 @@ impl ParsedForm {
             F::Union(form) => Some(&form.name.name),
             F::Abstraction(form) => Some(&form.name.name),
             F::Guarantee(form) => Some(&form.name.name),
+            F::Induction(form) => Some(&form.name.name),
             F::Composition(form) => Some(&form.name.name),
             F::Function(form) => Some(form.name.as_str()),
             F::Alias(form) => Some(&form.name.name),
@@ -338,6 +340,8 @@ pub enum LeadingTokenKind {
     /// `guarantee`: the implementation guarantee declaration form (FSpec
     /// FR-490).
     Guarantee,
+    /// `induction`: the induction declaration form (FR-1064).
+    Induction,
     /// `compose`: the component composition declaration form (FSpec
     /// FR-491).
     Composition,
@@ -922,6 +926,7 @@ fn dispatch(
         LeadingTokenKind::Union => sum_case::union_declaration(construct),
         LeadingTokenKind::Abstraction => abstraction_declaration::declaration(construct),
         LeadingTokenKind::Guarantee => guarantee_declaration::declaration(construct),
+        LeadingTokenKind::Induction => induction_declaration::declaration(construct),
         LeadingTokenKind::Composition => composition_declaration::declaration(construct),
         LeadingTokenKind::Function => value::function(construct),
         LeadingTokenKind::Type => value::alias(construct),
@@ -1003,6 +1008,7 @@ const LEADING_SPELLINGS: &[(&str, LeadingTokenKind)] = &[
     ("union", LeadingTokenKind::Union),
     ("abstraction", LeadingTokenKind::Abstraction),
     ("guarantee", LeadingTokenKind::Guarantee),
+    ("induction", LeadingTokenKind::Induction),
     ("compose", LeadingTokenKind::Composition),
     ("function", LeadingTokenKind::Function),
     ("type", LeadingTokenKind::Type),

@@ -131,7 +131,33 @@ fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy)
     }
 }
 
+#[implements("FR-1051-AC-9")]
 fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
+    for (id, heading, subject) in [
+        (
+            "B-9",
+            "#### Native automaton state data (B-9)",
+            "B-9 native automaton type items",
+        ),
+        (
+            "B-12",
+            "#### Native interface data (B-12)",
+            "B-12 native interface type items",
+        ),
+    ] {
+        let types = policy
+            .base
+            .iter()
+            .find(|row| row.id == id)
+            .map(|row| row.type_items)
+            .unwrap_or_default();
+        let rows = section(text, heading)
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        compare(differences, subject, &names(&rows), &owned(types));
+    }
     let mut seen = BTreeSet::new();
     for row in rows(section(text, "### Trusted base")) {
         let [id, _, modules, extent] = row.as_slice() else {

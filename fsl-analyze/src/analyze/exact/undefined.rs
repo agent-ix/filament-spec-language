@@ -412,22 +412,49 @@ fn materialize_inner(
     } else if measured {
         let mut scope = measure_scope.borrow_mut();
         let (meter, storage) = &mut *scope;
-        let kind = match claim.form {
-            ProbForm::Quantile { .. } => fsl_replay::MeasurePayoffKind::Satisfied,
-            ProbForm::MeanOfFraction { .. } => fsl_replay::MeasurePayoffKind::Fraction,
-            _ => fsl_replay::MeasurePayoffKind::Event,
+        let plan_error = |error| {
+            use crate::exact_probabilistic::plan::PlanFault;
+            match error {
+                PlanFault::Measure(error) => {
+                    ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::from(error))
+                }
+                PlanFault::Broken(invariant) => {
+                    ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::from(
+                        fsl_eval::probabilistic::MeasureError::Broken(invariant),
+                    ))
+                }
+                PlanFault::Automaton(_) | PlanFault::TimedFormShape { .. } => {
+                    ProbabilityWitnessError::Refused
+                }
+            }
         };
-        let (control, sums) = kind
-            .initial_control(
-                system,
-                claim,
-                false,
-                document_limits,
-                cancel,
-                meter,
-                storage,
-            )
-            .map_err(ProbabilityWitnessError::from)?;
+        let (mut plan, predicates) =
+            crate::exact_probabilistic::plan::Plan::of(claim, limits.model.max_automaton_states)
+                .map_err(plan_error)?;
+        let inputs = predicates
+            .iter()
+            .map(|(_, predicate)| (*predicate, reference))
+            .collect::<Vec<_>>();
+        let truths = system
+            .state_predicates_with_cancel(initial, &inputs, cancel)
+            .map_err(|error| {
+                ProbabilityWitnessError::Build(Box::new(
+                    fsl_replay::ExactProbBuildIssue::Expansion(error),
+                ))
+            })?
+            .into_iter()
+            .map(|reading| match reading {
+                PredicateReading::True => Ok(true),
+                PredicateReading::False => Ok(false),
+                PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(
+                    Box::new(fsl_replay::ExactProbBuildIssue::Predicate(outcome)),
+                )),
+                PredicateReading::Undefined { cause, .. } => Err(ProbabilityWitnessError::from(
+                    fsl_replay::ProbabilityDocumentError::UndefinedPredicate(cause),
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (control, sums) = plan.start(&truths, meter).map_err(plan_error)?;
         measure_source = Some((
             control.ok_or(ProbabilityWitnessError::Refused)?,
             sums.clone().ok_or(ProbabilityWitnessError::Refused)?,

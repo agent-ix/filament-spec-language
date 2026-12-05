@@ -39,6 +39,7 @@ mod disposition_walk;
 mod late_data;
 mod ledger_wire;
 pub(crate) mod model_trace;
+mod native_failure;
 mod package_authentication;
 mod package_state;
 mod progress;
@@ -58,6 +59,7 @@ pub use correction::{
 };
 pub use ledger_wire::{read_ledger, write_ledger, LedgerReadError};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
+pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
 };
@@ -911,20 +913,15 @@ impl ClauseDisposition {
     /// Move a native construction failure out before discarding this disposition.
     /// The hollow replacement is destroyed only; it is never a semantic output.
     #[implements("FR-356-AC-14", "FR-643-AC-12")]
-    pub(crate) fn take_native_construction(
-        &mut self,
-    ) -> Option<fsl_eval::simulation::model::ClauseOutcome> {
+    pub(crate) fn take_native_construction(&mut self) -> Option<NativeConstructionFailure> {
         let mut current = self;
         while let Self::ConsumingSlot { original, .. } = current {
             current = original.as_mut();
         }
         match current {
-            Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
-                Some(core::mem::replace(
-                    outcome,
-                    fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
-                ))
-            }
+            Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => Some(
+                core::mem::replace(outcome, NativeConstructionFailure::hollow()),
+            ),
             _ => None,
         }
     }
@@ -1408,10 +1405,10 @@ pub enum TemporalUndefinedCause {
 pub enum TemporalTraceRefusal {
     /// The original physical allocation failure, with its available expression point.
     #[error("native construction failed: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    NativeConstruction(NativeConstructionFailure),
     /// Canonical identity encoding preserved the selected caller allowance.
     #[error(transparent)]
-    Encoding(fsl_eval::simulation::EncodingRefusal),
+    Encoding(IdentityEncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -1498,9 +1495,7 @@ impl TemporalTraceRefusal {
             | Self::ProfileNotEvaluated { .. } => {
                 CatalogCode::new("unsupported_construct", "expression-form")
             }
-            Self::Encoding(error) => {
-                fsl_eval::temporal::TemporalRefusal::Encoding(error.clone()).catalog_code()
-            }
+            Self::Encoding(error) => error.catalog_code(),
             Self::Fault(fault) => fault.catalog_code(),
         }
     }

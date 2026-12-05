@@ -628,6 +628,7 @@ fn the_reference_crate_sits_in_layer_h() {
         "filament-checked",
         "filament-semantic-value",
         "filament-exact",
+        "filament-walk",
     ];
     for name in dependencies(&root.join("fsl-hybrid-reference/Cargo.toml")) {
         if name.starts_with("fsl-") || name.starts_with("filament-") {

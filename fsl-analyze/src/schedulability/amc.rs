@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! AMC-rtb (ADR-026 RT-6; Baruah, Burns and Davis).
 
+use ix_trace_rs::implements;
+
+use crate::task_admission::schedule as admission;
+
 use filament_exact::{Identifier, Rational};
 use fsl_replay::{
     AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, Criticality, HighModeMiss, MissEvidence,
@@ -12,17 +16,17 @@ use super::busy_period::{jobs, Jobs, Level, Term};
 use super::{Analysed, Pace};
 
 /// Low mode: every budget is `C(LO)`.
+#[implements("FR-247-AC-3")]
 fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
     Level {
-        own: task.wcet.lo(),
+        own: admission::low_budget(&task.wcet),
         blocking: &task.blocking,
         constant: int(0),
-        terms: subject
-            .higher_priority(task)
+        terms: admission::higher_priority(subject, task)
             .map(|other| Term {
-                period: other.arrival.interval(),
+                period: admission::interval(&other.arrival),
                 jitter: &other.jitter,
-                budget: other.wcet.lo(),
+                budget: admission::low_budget(&other.wcet),
             })
             .collect(),
     }
@@ -31,6 +35,7 @@ fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
 /// High mode of a `HI` task: `C(HI)` over higher-priority `HI` tasks, and
 /// higher-priority `LO` tasks charged only up to `low_response`, the task's
 /// low-mode response time.
+#[implements("FR-247-AC-3")]
 fn high_level<'a>(
     subject: &'a ScheduleSubject,
     task: &'a Task,
@@ -38,37 +43,38 @@ fn high_level<'a>(
 ) -> Level<'a> {
     let mut constant = int(0);
     let mut terms = Vec::new();
-    for other in subject.higher_priority(task) {
+    for other in admission::higher_priority(subject, task) {
         match other.criticality {
             Criticality::Hi => terms.push(Term {
-                period: other.arrival.interval(),
+                period: admission::interval(&other.arrival),
                 jitter: &other.jitter,
-                budget: other.wcet.hi(),
+                budget: admission::high_budget(&other.wcet),
             }),
             Criticality::Lo => {
                 let count = ceil(&quotient(
                     &low_response.add(&other.jitter),
-                    other.arrival.interval(),
+                    admission::interval(&other.arrival),
                 ));
-                constant = constant.add(&count.mul(other.wcet.lo()));
+                constant = constant.add(&count.mul(admission::low_budget(&other.wcet)));
             }
         }
     }
     Level {
-        own: task.wcet.hi(),
+        own: admission::high_budget(&task.wcet),
         blocking: &task.blocking,
         constant,
         terms,
     }
 }
 
+#[implements("FR-247-AC-3")]
 pub(super) fn analyse(
     subject: &ScheduleSubject,
     pace: &mut Pace<'_>,
 ) -> Analysed<ClosedFormOutcome> {
     let mut low = Vec::new();
     let mut low_responses: Vec<(&Identifier, Rational)> = Vec::new();
-    for task in subject.by_priority() {
+    for task in admission::by_priority(subject) {
         match jobs(task, &low_level(subject, task), &task.deadline, pace)? {
             Jobs::Met(jobs) => {
                 if let Some(fixpoint) = jobs.first().and_then(|job| job.last()) {
@@ -89,8 +95,7 @@ pub(super) fn analyse(
         }
     }
     let mut high = Vec::new();
-    for task in subject
-        .by_priority()
+    for task in admission::by_priority(subject)
         .into_iter()
         .filter(|task| task.criticality == Criticality::Hi)
     {
@@ -154,7 +159,7 @@ mod tests {
             .into_iter()
             .map(|task| Task {
                 arrival: Arrival::Sporadic {
-                    min_interarrival: task.arrival.interval().clone(),
+                    min_interarrival: admission::interval(&task.arrival).clone(),
                 },
                 ..task
             })

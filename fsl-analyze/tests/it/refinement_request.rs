@@ -9,8 +9,8 @@ use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
-    open_systems, replay_refinement_trace, settle_refinement_safety, ModelCheckLimits,
-    RefinementFailure, SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,
+    replay_refinement_trace, settle_refinement_safety, ModelCheckLimits, RefinementFailure,
+    SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,
 };
 use fsl_route::deadlock::{ModelRefinementItem, ObligationKind};
 use fsl_route::model_request::ModelRequest;
@@ -302,13 +302,18 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         counterexample.refinement,
         Some(RefinementFailure::InitialNotAbstract { initial: 0 })
     );
-    let systems = open_systems(
-        world.refinement(),
-        &concrete,
-        world.package(),
-        vec![initial.clone()],
-    )
-    .expect("the subjects open");
+    let replay_request = fsl_replay::RefinementReplayRequest {
+        cancel: &filament_exact::Cancel::new(),
+        subject: SimulationCertificateRequest {
+            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                .expect("the native concrete subject"),
+            refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+            abstract_initial: vec![initial.clone()].into(),
+        },
+        abstract_protocol_binding: None,
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
     settle_refinement_safety(
         &outcome.safety,
         &ModelCheckLimits::default(),
@@ -319,14 +324,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             abstract_initial: vec![initial.clone()].into(),
         },
         &Cancel::new(),
-        |payload| {
-            replay_refinement_trace(
-                world.refinement(),
-                &systems,
-                payload,
-                &fsl_replay::ModelCheckLimits::default(),
-            )
-        },
+        |payload| replay_refinement_trace(&replay_request, payload),
     )
     .expect("the fixture native construction succeeds")
     .value

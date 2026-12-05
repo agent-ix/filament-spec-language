@@ -778,6 +778,7 @@ fn assess_with_input(
     )
 }
 
+#[implements("FR-990-AC-12")]
 fn assess_admitted_input(
     package: &CheckedPackage<'_>,
     protocol: &CheckedProtocol<'_>,
@@ -913,6 +914,9 @@ fn assess_admitted_input(
             false,
         )
     };
+    // Publication order is applied only now, after every fact above is selected
+    // (FR-990-AC-12); source and package adapters then agree.
+    sort_for_publication(&mut obligations);
     Ok(RecordingAssessment {
         obligations,
         facts: recording_facts(protocol, &document),
@@ -929,6 +933,20 @@ fn assess_admitted_input(
         },
         trace_position,
     })
+}
+
+/// Order obligations by their checked publication key; equal rows are all kept.
+#[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+pub(super) fn sort_for_publication(obligations: &mut [RecordingObligation]) {
+    obligations.sort_by(|left, right| {
+        left.publication_key.compare(
+            left.obligation.instance.as_deref(),
+            left.obligation.role_instance.as_ref(),
+            &right.publication_key,
+            right.obligation.instance.as_deref(),
+            right.obligation.role_instance.as_ref(),
+        )
+    });
 }
 
 fn recording_member(member: &ActivatedRoleMember) -> RecordingRoleInstance {

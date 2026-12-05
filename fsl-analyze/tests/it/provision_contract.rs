@@ -235,7 +235,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
     .expect("the clause is present");
     assert!(matches!(
         subject
-            .replay_counterexample(payload)
+            .replay_counterexample(payload, &filament_exact::Cancel::new())
             .expect("the replay admits")
             .settlement,
         fsl_replay::ModelTraceSettlement::Reproduced {

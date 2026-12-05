@@ -129,8 +129,10 @@ pub(super) fn reproduces(
             terminal_stutter: false,
             terminal_stutter_delay: None,
         });
-    let Some(letters) = system.clause_letters(node).ok() else {
-        return Ok(Err("the temporal clause has no native letter evaluator"));
+    let Some(subject) = assembled.replay.checked_subject() else {
+        return Ok(Err(
+            "the export retains its original checked replay subject",
+        ));
     };
     let (_, over_type) = node.clause().over();
     let ValueType::Reference(effective) = over_type else {
@@ -225,7 +227,11 @@ pub(super) fn reproduces(
         };
         if matches!(
             fsl_replay::replay_checked_source_model_trace(
-                checked, &system, node, &envelope, &letters, run_limits, false,
+                &subject,
+                &envelope,
+                false,
+                system.identity_limits(),
+                &assembled.replay.cancel,
             ),
             Ok(fsl_replay::ModelTraceReplayResult {
                 settlement: fsl_replay::ModelTraceSettlement::Reproduced { .. },

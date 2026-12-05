@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-020 §2: the layer-6 decisions of a refinement between two state
-//! models. [`map_state`] (FR-140) is the one function that computes the
-//! abstract state a concrete state stands for; [`check_initial`] and
-//! [`check_step`] (FR-141) decide each initial state and step with it. The
-//! product, the step check and replay all call these, so a verdict and its
-//! replay never disagree about what the abstract model saw.
+//! models. The certificate and replay checkers use [`map_state`] (FR-140),
+//! [`check_initial`] and [`check_step`] (FR-141) to rederive the abstract
+//! states and step decisions. Producer search owns its mapping and step
+//! implementation in `fsl-analyze`.
 
 mod clock_enabled;
 mod clock_rows;
+pub mod data;
 pub(crate) mod failure;
 mod history;
 mod liveness;
@@ -17,6 +17,7 @@ mod package;
 mod protocol_system;
 mod protocol_witness;
 mod read;
+mod replay_subject;
 mod step;
 mod step_view;
 mod subject;
@@ -26,7 +27,8 @@ pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 pub use failure::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateStep, ObservationField, ObservationLabel, PairedAssumptionPath,
-    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolPathNode,
+    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolClassKey,
+    ProtocolPathNode,
     ProtocolPathRef, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict,
     Taken, TerminalSuccessDirection, Undetermined,
 };
@@ -68,14 +70,18 @@ pub use read::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, StepMapping,
 };
+pub use replay_subject::RefinementReplayRequest;
+pub(crate) use replay_subject::{
+    with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted,
+};
 pub use step_view::{
     step_view_over, ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal,
     UnsteppedConstruct,
 };
 pub use subject::{
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
-    open_systems_with_initial_limit, AbstractInitial, ProtocolSystemsRefusal, RefinementSystems,
-    SubjectRefusal,
+    open_systems_with_initial_limit, AbstractInitial, AbstractProtocolBinding,
+    ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
 };
 
 pub(crate) use step::stop_verdict;

@@ -41,3 +41,4 @@ pub mod state_graph;
 pub mod step_safety;
 pub mod step_settle;
 pub mod subject_identity;
+pub mod trace_engine;

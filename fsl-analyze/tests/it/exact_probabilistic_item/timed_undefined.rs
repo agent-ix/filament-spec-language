@@ -15,6 +15,7 @@ const ZZ_KEEP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/zz_keep","packa
 #[trace(
     "FR-202-AC-24",
     "FR-202-AC-25",
+    "FR-202-AC-26",
     "FR-196-AC-13",
     "FR-203-AC-5",
     "FR-1042-AC-11",
@@ -335,6 +336,44 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .as_ref()
         .expect("undefined path is replayed");
     let undefined = witness.undefined().expect("the cause is reproduced");
+    let cancel = Cancel::new();
+    let work = filament_exact::WorkScope::new(filament_exact::ScalarLimits {
+        work_units: 1,
+        ..prob_world::UNLIMITED
+    });
+    let mut prefix = work.meter().with_cancel(cancel.clone());
+    prefix
+        .charge(filament_exact::Charge::new(
+            filament_exact::ChargePoint::CollectionMemberTest,
+        ))
+        .expect("the caller consumes its one original work unit");
+    assert_eq!(work.consumed_work(), 1);
+    drop(prefix);
+    let replayed = subject.replay_undefined_with_work_scope(
+        &undefined.path.item,
+        undefined,
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        &cancel,
+        Some(&work),
+    );
+    assert!(
+        matches!(
+            &replayed,
+            Err(fsl_replay::ProbabilityWitnessError::Build(issue))
+                if matches!(issue.as_ref(),
+                    fsl_replay::ExactProbBuildIssue::Predicate(
+                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete)
+                    ) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
+                        && incomplete.limit == 1
+                        && incomplete.consumed == 1
+                        && incomplete.next_charge == filament_exact::Integer::from(1_u64)
+                        && incomplete.charge_point == filament_exact::ChargePoint::CollectionMemberTest
+                )
+        ),
+        "the original consumed work scope stops replay: {:?}",
+        replayed.as_ref().err()
+    );
+    assert_eq!(work.consumed_work(), 1);
     let initial_key: Value = serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
     assert_eq!(
         initial_key[5],

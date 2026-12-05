@@ -207,9 +207,11 @@ pub struct DecisiveObservation {
 
 /// One state as the letters read it: its synthesized observation and its
 /// objects.
-pub(super) struct Observed {
-    pub(super) observation: Observation,
-    pub(super) rows: Vec<Row>,
+pub struct Observed {
+    /// The model state's synthesized observation.
+    pub observation: Observation,
+    /// Its ordered, deduplicated native object rows.
+    pub rows: Vec<Row>,
 }
 
 impl<'a> ModelSystem<'a> {

@@ -40,6 +40,7 @@ use crate::model_check::manifest as en1;
 /// timed subject of `package`, or `None` when the package holds no such
 /// clause or no timed model.
 #[implements("FR-1051-AC-4")]
+#[implements("FR-128-AC-20")]
 pub(super) fn digital_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -111,6 +112,8 @@ pub(super) fn digital_clause_item<'a>(
                     Err(refusal) => return EngineReport::Refused(digital_refusal(&refusal)),
                 };
                 let inputs = ReplayInputs {
+                    cancel,
+                    reference_budget: super::clause_item::replay_budget(system.input()),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &binding,
@@ -159,7 +162,6 @@ pub(super) fn digital_clause_item<'a>(
                                 transcript: CLAUSE_TRANSCRIPT,
                             },
                             payload,
-                            &letters,
                         )
                     },
                 );

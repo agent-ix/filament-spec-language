@@ -19,20 +19,15 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::example_units::{config, decide, receiver, violated, Versions, EACH, WHOLE};
+use crate::example_units::{config, decide, receiver, violated, EACH, WHOLE};
 use crate::model_settle_support::{envelope_at, request};
 use crate::units::World;
-
-fn is_two(version: i64) -> Option<bool> {
-    Some(version == 2)
-}
 
 /// `payload` replayed as the first clause of `world`.
 fn replay(
     world: &World,
     payload: TemporalCounterexample,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let letters = Versions::new(world, vec![is_two]);
     let node = &world.package.graph().temporal_clauses()[0];
     let clause_node = node.identity().clone();
     let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
@@ -52,8 +47,9 @@ fn replay(
             stutter_closure: false,
         },
         &envelope_at(payload, clause_node, occurrence),
-        &letters,
+        None,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
 }
 

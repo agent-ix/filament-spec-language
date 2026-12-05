@@ -2507,8 +2507,8 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-644-AC-7")]
     fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
+        use crate::spine::IdentityEncodingRefusal as EncodingRefusal;
         use crate::spine::TemporalTraceRefusal;
-        use fsl_eval::simulation::EncodingRefusal;
         use fsl_foundation::diagnostic::LimitExceeded;
         let refused = |bound, actual| {
             report(ClauseDisposition::TemporalRefusal(
@@ -2555,8 +2555,8 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
+        use crate::spine::IdentityEncodingRefusal as EncodingRefusal;
         use crate::spine::TemporalTraceRefusal;
-        use fsl_eval::simulation::EncodingRefusal;
         use fsl_foundation::diagnostic::LimitExceeded;
         let cases = [
             (
@@ -3187,7 +3187,7 @@ impl Disposition {
             }
             ClauseDisposition::TemporalRefusal(
                 super::TemporalTraceRefusal::NativeConstruction(
-                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    super::NativeConstructionFailure::Allocation {
                         requested,
                         location,
                     },
@@ -3213,13 +3213,13 @@ impl Disposition {
                         use filament_semantic_value::catalog::CatalogCoded;
                         let catalog = refusal.catalog_code();
                         let fields = match error {
-                            fsl_eval::simulation::EncodingRefusal::Limit(limit) => {
+                            super::IdentityEncodingRefusal::Limit(limit) => {
                                 limit.catalog_fields().unwrap_or_default()
                             }
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                            super::IdentityEncodingRefusal::Allocation { requested } => {
                                 BTreeMap::from([("requested", requested.to_string())])
                             }
-                            fsl_eval::simulation::EncodingRefusal::NoEncoding(reason) => {
+                            super::IdentityEncodingRefusal::NoEncoding(reason) => {
                                 BTreeMap::from([("reason", reason.clone())])
                             }
                         };

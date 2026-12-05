@@ -38,6 +38,59 @@ fn a_legal_fractional_trace_without_a_violation_does_not_reproduce_the_claim() {
     );
 }
 
+/// The timed reader derives the formula from each native claim; executable
+/// delays and state keys alone do not turn a true formula into a refutation.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn timed_replay_rederives_the_native_claim_over_a_genuine_late_reply() {
+    for (formula, refuted) in [
+        ("always holds(not c.late)", true),
+        ("eventually holds(c.late or not c.late)", false),
+    ] {
+        let world = crate::zone_search::rpc_claim(
+            3, crate::zone_search::INFINITE,
+            &format!("temporal P using inf over (c: M::Call) clock \"model-steps\" on origin {{ {formula} }}"),
+        );
+        let witness = payload(
+            &world,
+            walk(
+                &world,
+                &[
+                    ("send", whole(0)),
+                    ("timeout", whole(3)),
+                    ("reply", whole(0)),
+                ],
+            ),
+            CounterexampleKind::Formula,
+            None,
+        );
+        assert_eq!(operations(&witness), ["send", "timeout", "reply"]);
+        let replayed = replay(&world, &witness).expect("the native timed witness executes");
+        if refuted {
+            assert!(
+                matches!(
+                    replayed,
+                    ModelTraceSettlement::Reproduced {
+                        value: ModelTraceValue::Truth(false),
+                        ..
+                    }
+                ),
+                "{replayed:?}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    replayed,
+                    ModelTraceSettlement::Inconclusive(
+                        fsl_replay::DisagreementCause::Verdicts { .. }
+                    )
+                ),
+                "{replayed:?}"
+            );
+        }
+    }
+}
+
 #[trace("FR-237-AC-2")]
 #[test]
 fn rational_delays_on_opposite_sides_of_the_guard_name_distinct_refusals() {
