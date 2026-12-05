@@ -1969,7 +1969,22 @@ impl RunError {
                         refusal
                             .native_limit()
                             .map(|limit| package_read_limit_details(limit, None))
-                            .or_else(||refusal.cancelled().map(|source| serde_json::json!({"source": match source {filament_exact::CancelCause::Requested=>"requested",filament_exact::CancelCause::Deadline=>"deadline"}}))),
+                            .or_else(|| {
+                                refusal.cancelled().map(|source| {
+                                    serde_json::Map::from_iter([(
+                                        "source".to_owned(),
+                                        serde_json::Value::String(
+                                            match source {
+                                                filament_exact::CancelCause::Requested => {
+                                                    "requested"
+                                                }
+                                                filament_exact::CancelCause::Deadline => "deadline",
+                                            }
+                                            .to_owned(),
+                                        ),
+                                    )])
+                                })
+                            }),
                     ),
                 ])
             }
