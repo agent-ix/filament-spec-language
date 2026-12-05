@@ -4355,10 +4355,10 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     /// position carries. A `send` step carries its message, a `receive` step
     /// its delivery and that delivery's message, and an `effect` event its
     /// effect occurrence, each at the step's own node; every other step, and
-    /// the initial position, carries none. The package route has no source
-    /// graph to index the protocol in, and a node or identity that does not
-    /// resolve has no encoding: each gives no position, so the read refuses
-    /// rather than reading `none`.
+    /// the initial position, carries none. Each route resolves the protocol
+    /// in its own admitted representation. An unresolved node or an identity
+    /// without an encoding gives no position, so the read refuses rather
+    /// than reading `none`.
     #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
     fn step_position(
         &self,

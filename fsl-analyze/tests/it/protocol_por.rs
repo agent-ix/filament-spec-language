@@ -377,6 +377,18 @@ fn identity_equality_settles_alike_on_the_package_route() {
             format!("always holds(({read} != none) = present({read}))"),
             Some("proved"),
         ),
+        (
+            format!(
+                "always holds(if present({read}) then value({read}) = value({read}) else true)"
+            ),
+            Some("proved"),
+        ),
+        (
+            format!(
+                "always holds(if present({read}) then value({read}) != value({read}) else true)"
+            ),
+            Some("refuted"),
+        ),
     ];
     for (claim, expected) in claims {
         let (source, package) = both_routes(&claim, json!({}));
