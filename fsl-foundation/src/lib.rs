@@ -48,6 +48,7 @@ pub mod source_map;
 pub mod tally;
 pub mod walk;
 pub mod wire_format;
+pub mod runtime_value_path;
 pub mod witness;
 
 pub use backend::{BackendId, EmptyBackendIdentity};
