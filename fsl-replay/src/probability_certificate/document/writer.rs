@@ -711,6 +711,7 @@ pub(super) fn encode_reserved(
 }
 
 /// Reserve canonical staging and destination capacity against the same caller.
+#[implements("FR-201-AC-9", "FR-255-AC-1")]
 pub(super) fn encode_admitted(
     value: &impl Encode,
     bytes: u64,
