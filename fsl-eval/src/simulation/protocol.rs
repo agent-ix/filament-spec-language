@@ -4446,6 +4446,7 @@ fn admit_initial_root<T: Clone>(
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The identities the step carries (see [`Self::step_position`]).
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
     pub(crate) fn step_position_reads(
         &self,
         transition: Option<&ProtocolTransition>,
