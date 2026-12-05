@@ -7287,6 +7287,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// handled by the running clock moves until a discrete race is admitted.
     #[implements("FR-204-AC-21", "FR-204-AC-29")]
     #[implements("FR-877-AC-14", "FR-877-AC-17")]
+    #[implements("FR-204-AC-32")]
     fn every_discrete_moves(
         &mut self,
         at: usize,
