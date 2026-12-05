@@ -200,16 +200,16 @@ fn a_member_with_the_wrong_parameters_is_refused() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect_err("wrong parameter type is refused");
-    let InductionRefusal::Shape { what, span, .. } = *(match *refusals[0].cause {
-        CheckCause::Abstraction(cause) => match *cause {
-            AbstractionRefusal::Induction(induction) => induction,
-            other => panic!("not an induction refusal: {other:?}"),
-        },
-        other => panic!("not an induction refusal: {other:?}"),
-    }) else {
+    let CheckCause::Abstraction(cause) = refusals[0].cause.as_ref() else {
+        panic!("not an abstraction refusal: {:?}", refusals[0]);
+    };
+    let AbstractionRefusal::Induction(induction) = cause.as_ref() else {
+        panic!("not an induction refusal: {:?}", refusals[0]);
+    };
+    let InductionRefusal::Shape { what, span, .. } = induction.as_ref() else {
         panic!("wrong parameter type refusal: {refusals:?}");
     };
-    assert_eq!(what, InductionName::Step);
+    assert_eq!(*what, InductionName::Step);
     assert_eq!(&body[span.start..span.end], "WrongType");
 }
 
