@@ -177,7 +177,7 @@ mod refusal;
 mod region;
 #[macro_use]
 mod retaining;
-use retaining::{lower_temporal, original_protocol_index, Cx, Late};
+use retaining::{lower_temporal, original_protocol_index, unlowered, Cx, Late};
 mod reward_validation;
 #[cfg(any(test, feature = "test-support"))]
 /// Test-only helpers for S3 check fixtures.
@@ -2841,251 +2841,9 @@ impl PackageDeclarations {
             &checked_syntheses,
         )?;
         checkout!(cx; checked_extension_forms,checked_finite_hyper,checked_hybrid_claim_list,checked_hybrid_models,checked_hyper,checked_state_graph_claims,clause_locations,hyper_align,package_unit_ids,probabilistic_model,refinements,refusals,self_dimension_equivalences,self_nominal_spans,self_terminals,self_time_sources,self_units,signatures,site_spans,terminals,timed_models,type_invariant_carried,type_invariants,type_nodes,type_spans,lowered_finite_hyper,lowered_hybrid_claims,lowered_hyper,lowered_probabilistic,lowered_rewards,lowered_state_graph,lowered_syntheses,lowered_terminals,refinement_booleans);
-        let generated = lowering::generated_location();
-        let lowered = lowering
-            .finish(&generated)
-            .map_err(|refusal| vec![refusal])?;
-        let settled_clause_keys: Option<Vec<filament_exact::NodeKey>> = lowered_clauses
-            .iter()
-            .map(|clause| {
-                clause
-                    .as_ref()
-                    .and_then(|clause| lowered.resolve_node_ref(&clause.key))
-            })
-            .collect();
-        // FR-380: a population node's `Type` occurrences take their ordinals
-        // in ascending source order, whichever writer recorded one first.
-        occurrences.order_by(
-            family::OccurrenceRole::Type,
-            &lowered.population_nodes,
-            |location| regions.region(location).map(|region| region.start()),
-        );
-        let parameter_spans = lowered.parameter_spans;
-        let source_parameter_nodes = lowered.source_parameter_nodes;
-        let checked_node_keys = lowered.checked_node_keys;
-        let use_captures = lowered.use_captures;
-        // Every clause and attempt lowered above (a failed one refused, and
-        // `refusals` is empty here); a slot left empty is an internal fault,
-        // never a silent omission.
-        let unlowered = || {
-            vec![SemanticCheckRefusal {
-                location: root(Origin::Expression),
-                cause: Box::new(CheckCause::InternalFault(Box::new(
-                    KeyFault::UnkeyableRequirements,
-                ))),
-            }]
-        };
-        let lowered_clauses: Vec<lowering::LoweredClause> = lowered_clauses
-            .into_iter()
-            .collect::<Option<_>>()
-            .ok_or_else(unlowered)?;
-        let lowered_attempts: Vec<Vec<lowering::LoweredAttempt>> = lowered_attempts
-            .into_iter()
-            .map(|lowered| lowered.into_iter().collect::<Option<_>>())
-            .collect::<Option<_>>()
-            .ok_or_else(unlowered)?;
-        let lowered_templates: Vec<Vec<lowering::LoweredAttempt>> = lowered_templates
-            .into_iter()
-            .map(|lowered| lowered.into_iter().collect::<Option<_>>())
-            .collect::<Option<_>>()
-            .ok_or_else(unlowered)?;
-        // Each contract entry's own checked identity (FR-114 "Outputs"),
-        // captured before `lowered_clauses` is consumed below.
-        let lowered_clause_keys = settled_clause_keys.ok_or_else(unlowered)?;
-        // FR-115: each operation a `pre`/`post` clause or an attempt names,
-        // with the frame node lowering bound it to (FR-105, FR-114).
-        let clause_frames =
-            state_clause_forms
-                .iter()
-                .zip(&lowered_clauses)
-                .filter_map(|(form, lowered)| {
-                    Some((form.operation.as_ref()?, lowered.binding.as_ref()?))
-                });
-        let attempt_frames = protocol_bindings
-            .iter()
-            .zip(&lowered_attempts)
-            .flat_map(|(bindings, lowered)| bindings.iter().zip(lowered))
-            .map(|(bound, lowered)| (&bound.operation, &lowered.binding));
-        // FR-381: a compensation template names its operation too, bound to the
-        // same one anchor and frame node, so a requirement record may reference
-        // an operation only a template names.
-        let template_frames =
-            checked_protocols
-                .iter()
-                .zip(&lowered_templates)
-                .flat_map(|(checked, lowered)| {
-                    checked
-                        .obligations
-                        .compensations
-                        .iter()
-                        .zip(lowered)
-                        .map(|(template, lowered)| (&template.operation, &lowered.binding))
-                });
-        let operation_frames =
-            operation_frames(clause_frames.chain(attempt_frames).chain(template_frames));
-        // FR-094: `check` is the model correspondence's only writer; it
-        // holds exactly the model declaration nodes lowering keyed, and a
-        // conflicting entry refused the lowering above (FR-303).
-        let (
-            semantic_graph,
-            mut equality_producer_data,
-            mut equality_producer_identities,
-            mut dispatch_producer_decisions,
-            model_correspondence,
-            identities,
-            binders,
-            mut lowered_protocol_members,
-            lowered_related_renames,
-            mut related_canonical_positions,
-        ) = (
-            lowered.graph,
-            lowered.equality_producer_data,
-            lowered.equality_producer_identities,
-            lowered.dispatch_producer_decisions,
-            lowered.correspondence,
-            lowered.functions,
-            lowered.binders,
-            lowered.protocol_members,
-            lowered.related_renames,
-            lowered.related_canonical_positions,
-        );
-        // Source slots retain every authored clause. Attach the positions
-        // captured by the canonical sort, never a lookup by alias or key.
-        for checked in &mut checked_protocols {
-            checked.terminal_node = lowered_protocol_members
-                .get(&checked.name)
-                .and_then(|members| members.terminal.clone());
-            let mut ordinals = BTreeMap::new();
-            for related in &mut checked.slots.related {
-                let ordinal = ordinals.entry(related.node).or_insert(0usize);
-                let key = (checked.name.clone(), related.node);
-                let Some(position) = related_canonical_positions
-                    .get(&key)
-                    .and_then(|positions| positions.get(*ordinal))
-                else {
-                    return Err(vec![SemanticCheckRefusal {
-                        location: root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(
-                            KeyFault::UncheckedProtocolFact,
-                        ))),
-                    }]);
-                };
-                related.canonical_index = Some(*position);
-                *ordinal += 1;
-            }
-            for (node, count) in ordinals {
-                if related_canonical_positions
-                    .remove(&(checked.name.clone(), node))
-                    .is_none_or(|positions| positions.len() != count)
-                {
-                    return Err(vec![SemanticCheckRefusal {
-                        location: root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(
-                            KeyFault::UncheckedProtocolFact,
-                        ))),
-                    }]);
-                }
-            }
-        }
-        if !related_canonical_positions.is_empty() {
-            return Err(vec![SemanticCheckRefusal {
-                location: root(Origin::Expression),
-                cause: Box::new(CheckCause::InternalFault(Box::new(
-                    KeyFault::UncheckedProtocolFact,
-                ))),
-            }]);
-        }
-        // FSpec FR-322-AC-388: a `related` end is named by its record's
-        // position in the emitted array, which lowering fixed by sorting and
-        // collapsing the records. Locate the end under that name now, in its
-        // checked body, its recorded occurrences and its expression
-        // bindings, so every route reads one `Location`.
-        let related_renames: BTreeMap<String, String> = lowered_related_renames
-            .into_iter()
-            .filter_map(|(location, name)| match location.origin {
-                Origin::TypeDeclaration { name: held } => Some((held, name)),
-                _ => None,
-            })
-            .collect();
-        if !related_renames.is_empty() {
-            let moved = |location: &Location| match &location.origin {
-                Origin::TypeDeclaration { name } => related_renames.get(name).map(|renamed| {
-                    Location::at(
-                        Origin::TypeDeclaration {
-                            name: renamed.clone(),
-                        },
-                        &location.path(),
-                    )
-                }),
-                _ => None,
-            };
-            occurrences.relocate(moved);
-            equality_producer_data = relocate_application_rows(equality_producer_data, moved);
-            for identity in equality_producer_identities.values_mut() {
-                identity.relocate(moved);
-            }
-            equality_producer_identities =
-                relocate_application_rows(equality_producer_identities, moved);
-            dispatch_producer_decisions =
-                relocate_application_rows(dispatch_producer_decisions, moved);
-            // Duplicate authored `related by` rows that canonicalize to the
-            // same emitted record share one source occurrence, just as the
-            // lowering's canonical record array does.
-            let canonical_related_sites: BTreeSet<_> = related_renames.values().cloned().collect();
-            occurrences.deduplicate_locations(|location| match &location.origin {
-                Origin::TypeDeclaration { name } => canonical_related_sites.contains(name),
-                _ => false,
-            });
-            for checked in &mut checked_protocols {
-                for related in &mut checked.slots.related {
-                    for end in &mut related.ends {
-                        end.relocate(moved);
-                    }
-                }
-            }
-            for members in lowered_protocol_members.values_mut() {
-                for expression in &mut members.expressions {
-                    if let Some(location) = moved(&expression.location) {
-                        expression.location = location;
-                    }
-                }
-            }
-            for (held, renamed) in &related_renames {
-                if let Some(spans) = site_spans.remove(held) {
-                    site_spans.entry(renamed.clone()).or_insert(spans);
-                }
-            }
-        }
-        // FR-218: bind each already-checked predicate join to its function
-        // node key after the function declarations have been lowered.
-        for checked_index in protocol_places.iter().flatten().copied() {
-            let Some(checked) = checked_protocols.get_mut(checked_index) else {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(
-                        KeyFault::UnkeyableRequirements,
-                    ))),
-                }]);
-            };
-            for pending in std::mem::take(&mut checked.pending_predicate_joins) {
-                let identity = identities.get(pending.function).cloned().flatten();
-                let Some(identity) = identity else {
-                    return Err(vec![SemanticCheckRefusal {
-                        location: root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(
-                            KeyFault::UnkeyableRequirements,
-                        ))),
-                    }]);
-                };
-                checked.parallels.push(CheckedParallel {
-                    node: pending.node,
-                    policy: CheckedJoinPolicy::Predicate { function: identity },
-                    joined: pending.joined,
-                    outstanding: pending.outstanding,
-                });
-            }
-            checked.parallels.sort_by_key(|parallel| parallel.node.0);
-        }
+        checkin!(cx; checked_protocols,lowered_attempts,lowered_clauses,lowered_templates,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms);
+        retaining::stage_finish_lowering(&mut cx, lowering)?;
+        checkout!(cx; checked_protocols,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms,binders,checked_node_keys,dispatch_producer_decisions,equality_producer_data,equality_producer_identities,identities,lowered_clause_keys,lowered_protocol_members,model_correspondence,operation_frames,parameter_spans,semantic_graph,settled_attempts,settled_clauses,settled_templates,source_parameter_nodes,use_captures);
         // ADR-012 §13.5, ADR-011 E7: exactly one record per claim site,
         // keyed by the `expression` occurrence recorded at the site's own
         // location (ADR-013 O-07). A claim that cannot be keyed is a fault,
@@ -3116,7 +2874,7 @@ impl PackageDeclarations {
         let state_clauses = state_clause_forms
             .into_iter()
             .zip(typed_clauses)
-            .zip(lowered_clauses)
+            .zip(settled_clauses)
             .enumerate()
             .map(|(index, ((form, typed), lowered))| {
                 let clause_key = &lowered_clause_keys[index];
@@ -3831,7 +3589,7 @@ impl PackageDeclarations {
         // entry's own checked state-clause identity.
         for (((bindings, lowered), locations), checked) in protocol_bindings
             .iter()
-            .zip(&lowered_attempts)
+            .zip(&settled_attempts)
             .zip(&attempt_locations)
             .zip(checked_protocols.iter_mut())
         {
@@ -3923,7 +3681,7 @@ impl PackageDeclarations {
         // template naming the operation, so the entry is kept once).
         for ((checked, lowered), locations) in checked_protocols
             .iter_mut()
-            .zip(&lowered_templates)
+            .zip(&settled_templates)
             .zip(&template_locations)
         {
             let mut bindings = Vec::with_capacity(lowered.len());
