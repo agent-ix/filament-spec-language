@@ -113,7 +113,9 @@ pub(crate) fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
 /// `Bytes` because the identity type has no declaration; every other value is
 /// borrowed unchanged: only an identity value, a few bytes, is rebuilt.
 #[must_use]
-pub fn identity_equality_operand(value: &filament_exact::Value) -> std::borrow::Cow<'_, filament_exact::Value> {
+pub fn identity_equality_operand(
+    value: &filament_exact::Value,
+) -> std::borrow::Cow<'_, filament_exact::Value> {
     use filament_exact::{OptionValue, Value};
     use std::borrow::Cow;
     let bytes_of = |composite: &filament_exact::CompositeValue| match composite.slots() {
@@ -126,9 +128,7 @@ pub fn identity_equality_operand(value: &filament_exact::Value) -> std::borrow::
     };
     match value {
         Value::Composite(composite) => bytes_of(composite).map_or(Cow::Borrowed(value), Cow::Owned),
-        Value::Option(option)
-            if matches!(option.payload_type(), ValueType::Composite(key) if identity_of_key(key).is_some()) =>
-        {
+        Value::Option(option) if matches!(option.payload_type(), ValueType::Composite(key) if identity_of_key(key).is_some()) => {
             match option.payload() {
                 None => Cow::Owned(OptionValue::none(ValueType::Bytes)),
                 Some(Value::Composite(composite)) => bytes_of(composite)
