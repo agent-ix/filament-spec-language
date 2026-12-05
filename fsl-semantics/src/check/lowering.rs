@@ -2070,8 +2070,7 @@ impl<'w> LeafWalk<'w> {
                 segment: Some(WalkSegment::Inner),
                 value_type: map.values(),
             }),
-            // A step identity type (FSpec FR-828) is checker-local with no
-            // declaration and holds no text or float leaf.
+            // An opaque step identity holds no selectable text or float leaf.
             ValueType::Composite(declaration)
                 if crate::check::step_read::identity_of_key(declaration).is_some() => {}
             ValueType::Composite(declaration) => {

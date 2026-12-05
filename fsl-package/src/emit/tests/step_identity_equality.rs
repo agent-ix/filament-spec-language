@@ -297,7 +297,7 @@ fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocol
     let (emission, document) = emitted(clause);
     let mut evidence = read_evidence(&emission);
     evidence
-        .insert_domain_package_document(package_identity(&document), &document)
+        .insert_domain_package_document(package_identity(&document), document.as_slice())
         .unwrap();
     let Read::Verified { admitted, .. } = read_with(&emission, &evidence) else {
         panic!("identity fixture admitted");
