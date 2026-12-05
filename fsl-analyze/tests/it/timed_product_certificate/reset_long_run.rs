@@ -92,6 +92,24 @@ fn incomplete(record: &AnalyzeRecord) {
     );
 }
 
+/// The General solve stopped at the policy-iteration limit: a bounded stop with
+/// no exact value and no completed certificate.
+fn policy_iteration_stop(world: &World, name: &str, record: &AnalyzeRecord) {
+    let limit = request(world, name).limits.max_policy_iterations;
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
+                value,
+                ..
+            })) if *value == limit
+        ),
+        "{record:#?}"
+    );
+    assert!(record.exact_probabilistic.is_none(), "a limit stop has no exact value");
+}
+
 #[trace("FR-204-AC-41", "FR-920-AC-6", "FR-922-AC-12")]
 #[test]
 fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
@@ -658,7 +676,10 @@ fn a_named_workload_free_delay_race_outside_the_stage_requires_the_general_route
         "probabilistic Race using inf on M over (c: M::Call) under W on origin \
         { long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }\n",
     );
-    incomplete(&settle(&world, "Race"));
+    // The General solve owns this race; its MEC has too many free-delay choices
+    // for the policy-iteration limit, so it stops without a value.
+    let record = settle(&world, "Race");
+    policy_iteration_stop(&world, "Race", &record);
 }
 
 #[trace("FSpec-FR-411-AC-12")]
@@ -735,7 +756,10 @@ fn an_authored_empty_frame_operation_cannot_hide_an_unreset_age() {
         extra,
         &claim("Observe", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Observe"));
+    // The unreset age keeps the claim off the reset stage. The General route
+    // proves the unchanged infimum 1/2: the empty-frame observation changes no
+    // state and adds no time.
+    assert_general_lower_half(&world, "Observe", "empty-frame observation");
 }
 
 #[trace("FR-204-AC-42", "FR-196-AC-23")]
@@ -773,7 +797,13 @@ fn a_schedulable_zero_time_full_reset_operation_prevents_the_stage() {
         extra,
         &claim("Zero", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Zero"));
+    // The stage is prevented. The General route treats the reachable cycle of
+    // zero-duration races as a lock whose payoff is 0 (FR-204-AC-44), so the
+    // lower bound 1/2 is refuted rather than proved or left unavailable.
+    let record = settle(&world, "Zero");
+    assert!(is_refuted(&record), "{record:#?}");
+    assert_eq!(checked_value(&record), ratio(0, 1));
+    assert_restricted_r_requires_general(&world, "Zero", "zero-time full reset");
 }
 
 #[trace("FR-204-AC-43", "FR-196-AC-24", "FR-921-AC-25")]
@@ -1078,18 +1108,12 @@ fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
     );
     assert_general_lower_half(&optional, "Lower", "optional v");
 
-    // The complete aggregate source reaches its original working ceiling.
-    // A known hand-derived ratio must not turn that bounded run into a proof.
-    let working_ceiling = request(&aggregate, "Lower").limits.document.storage_bytes;
+    // The complete aggregate source is built within its working ceiling and
+    // then stops at the policy-iteration limit of the General solve. A known
+    // hand-derived ratio must not turn that bounded run into a proof.
     let record = settle(&aggregate, "Lower");
     let terminal = record.terminal().expect("aggregate timer clock settles");
-    assert!(
-        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, ..
-        }) if *value == working_ceiling),
-        "aggregate timer clock: expected the original working-budget stop, got {:?}",
-        terminal.value()
-    );
+    policy_iteration_stop(&aggregate, "Lower", &record);
     assert!(
         record.exact_probabilistic.is_none(),
         "aggregate timer clock: no accepted exact value"
