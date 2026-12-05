@@ -2396,6 +2396,11 @@ fn published_obligations(obligations: &impl serde::Serialize) -> Value {
             .as_object_mut()
             .expect("serialized obligation object")
             .insert("basis".to_owned(), json!("observed"));
+        if obligation["obligation"]["kind"] == "channel-premise"
+            && obligation.get("witness").is_none()
+        {
+            obligation["witness"] = json!([]);
+        }
         if obligation["obligation"]["kind"] == "causal-edge" {
             obligation["obligation"]["kind"] = json!("causal-order");
         } else if obligation["obligation"]["kind"] == "join" {

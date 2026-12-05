@@ -413,8 +413,18 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
             .checker()
             .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
             .expect("the reset-conditioned optimum is produced");
-        let fsl_replay::OnEachOutcome::Holds { document } = outcome else {
-            panic!("the conditional extremum has an optimum certificate");
+        let (document, evidence) = match outcome {
+            fsl_replay::OnEachOutcome::Holds { document } if name == "Min" => (document, None),
+            fsl_replay::OnEachOutcome::Fails { evidence } if name == "Max" => (
+                evidence
+                    .subsystem
+                    .as_ref()
+                    .expect("the maximum refutation retains its optimum certificate")
+                    .as_bytes()
+                    .to_vec(),
+                Some(evidence),
+            ),
+            _ => panic!("minimum 1/2 meets >= 1/2; maximum 1 misses <= 9/10"),
         };
         let decoded: Value = serde_json::from_slice(&document).expect("canonical certificate");
         assert_eq!(decoded["conditional"]["mode"], "optimum");
@@ -460,6 +470,23 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
             .checker()
             .check_document(claims, &item, &document, limits, &Cancel::new())
             .expect("the independent checker reads the optimum");
+        if let Some(evidence) = evidence {
+            let replay = world.checker().replay_on_each_witness(
+                claims,
+                &item,
+                &evidence,
+                limits,
+                64,
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(
+                    replay,
+                    Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+                ),
+                "the independently checked maximum 1 strictly exceeds 9/10: {replay:?}"
+            );
+        }
         (decoded, checked)
     };
     let (_, accepted) = run("Min");
@@ -493,9 +520,14 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             .checker()
             .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
             .expect("the cyclic post optimum is produced");
-        let fsl_replay::OnEachOutcome::Holds { document } = outcome else {
-            panic!("the cyclic conditioned extremum has a certificate");
+        let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
+            panic!("minimum 0 misses >= 1/100; maximum 1 misses <= 99/100");
         };
+        let document = evidence
+            .subsystem
+            .as_ref()
+            .expect("the cyclic refutation retains its optimum certificate")
+            .as_bytes();
         let decoded: Value = serde_json::from_slice(&document).expect("proof document");
         let post = decoded["conditional"]["post"]["values"]
             .as_array()
@@ -568,6 +600,21 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             fsl_replay::ExactProbabilityCertificateCheck::Rejected(ref rejection)
                 if rejection.rule == fsl_replay::ProbabilityCertificateRule::ThresholdMissed
         ));
+        let replay = world.checker().replay_on_each_witness(
+            claims,
+            &item,
+            &evidence,
+            limits,
+            64,
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(
+                replay,
+                Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+            ),
+            "the independently checked {name} strictly misses its original bound: {replay:?}"
+        );
     }
 }
 

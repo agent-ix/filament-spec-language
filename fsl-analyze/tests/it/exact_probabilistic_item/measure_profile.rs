@@ -843,7 +843,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
                 package: emitted.package().bytes(),
                 package_name: Some("package"),
                 provision: &provision,
-                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                packages: simulation.packages,
                 item: &item,
                 initial: simulation.initial.clone(),
                 universes: simulation.universes.clone(),

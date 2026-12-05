@@ -1228,8 +1228,10 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     // reaches the strict read: the closure of a package with no
     // `dependency_selections` is empty, so `Closure` has no input here.
     let missing = fsl_semantics::model::intake::ModelPackageInput::default();
-    let mut truncated = world.documents.packages.clone();
-    let original = truncated
+    let mut truncated = fsl_semantics::model::intake::ModelPackageInput::new();
+    let original = world
+        .documents
+        .packages
         .get(&identity)
         .expect("the package is supplied")
         .clone();
@@ -1246,7 +1248,7 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
                 .unwrap_or(0),
         )
         .expect("identity is unique");
-    let mut another = world.documents.packages.clone();
+    let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
     let mut another_value = original.tree().clone();
     another_value["types"] = serde_json::json!("not-an-array");
     another
