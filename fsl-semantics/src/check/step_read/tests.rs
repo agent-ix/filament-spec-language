@@ -500,3 +500,125 @@ fn several_missing_reads_refuse_each_once_in_source_order() {
         ["P::Gone", "Nope::Rcv", "Nope::Missing", "P::Gone"]
     );
 }
+
+/// The `missing-name` and kind refusals of checking `declarations`, in the
+/// order reported: `missing:<spelled>`, `kind`, or the catalog cause.
+fn step_causes(declarations: &str) -> Vec<String> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|refusal| match *refusal.cause {
+            crate::check::CheckCause::MissingName(spelled) => format!("missing:{spelled}"),
+            crate::check::CheckCause::StepReadTargetKind { .. } => "kind".to_owned(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// A clause over `P` with the given activation guard, capture initialiser
+/// and `holds` condition, each a boolean or identity read expression.
+fn guarded(guard: &str, capture: &str, holds: &str) -> String {
+    format!(
+        "{}temporal Order using t over (c: M::Node) on each (q: M::Node) when ({guard}) {{\n\
+         capture d: Option<filament::protocol::Message> = {capture};\n\
+         always holds({holds}) }}\n",
+        protocol("P", "")
+    )
+}
+
+const GUARD_READ_ONLY: &str = "present(filament::protocol::message(P::Snd))";
+
+/// FSpec FR-828-AC-10: the misses of the `when` guard are all reported, in
+/// order, once each.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn missing_reads_in_a_when_guard_are_all_reported_in_order() {
+    let unit = guarded(
+        "present(filament::protocol::message(Nope::Snd)) \
+         and present(filament::protocol::delivery(P::Gone))",
+        "filament::protocol::message(P::Snd)",
+        GUARD_READ_ONLY,
+    );
+    assert_eq!(step_causes(&unit), ["missing:Nope::Snd", "missing:P::Gone"]);
+}
+
+/// FSpec FR-828-AC-10: across one clause the order is the guard, then the
+/// captures, then the `holds` atoms.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn missing_reads_across_a_clause_are_reported_guard_captures_holds() {
+    let unit = guarded(
+        "present(filament::protocol::message(P::GuardGone))",
+        "filament::protocol::message(P::CaptureGone)",
+        "present(filament::protocol::message(P::HoldsGone))",
+    );
+    assert_eq!(
+        step_causes(&unit),
+        [
+            "missing:P::GuardGone",
+            "missing:P::CaptureGone",
+            "missing:P::HoldsGone"
+        ]
+    );
+}
+
+/// FSpec FR-828-AC-10: a miss followed by a read of the wrong node kind
+/// reports the miss, then the kind refusal, and stops: a later miss in the
+/// `holds` atom is not reported.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_miss_then_a_wrong_kind_read_reports_both_and_stops() {
+    let unit = guarded(
+        "present(filament::protocol::message(P::Gone)) \
+         and present(filament::protocol::delivery(P::Snd))",
+        "filament::protocol::message(P::Snd)",
+        "present(filament::protocol::message(P::LaterGone))",
+    );
+    assert_eq!(step_causes(&unit), ["missing:P::Gone", "kind"]);
+}
+
+/// FSpec FR-337 "`on each` activation at S3" and FR-828-AC-10: a guard
+/// holding only missing reads, over a body the clause check refuses, reports
+/// the guard's misses and not the body refusal (the activation wins).
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_guard_miss_precedes_and_hides_a_body_refusal() {
+    let unit = format!(
+        "{}temporal Order using t over (c: M::Node) on each (q: M::Node) \
+         when (present(filament::protocol::message(P::Gone))) {{\n\
+         eventually[2, 1] holds(true) }}\n",
+        protocol("P", "")
+    );
+    let control = unit.replace("present(filament::protocol::message(P::Gone))", "true");
+    let body = step_causes(&control);
+    assert!(
+        !body.is_empty() && body.iter().all(|cause| !cause.starts_with("missing:")),
+        "{body:?}"
+    );
+    assert_eq!(step_causes(&unit), ["missing:P::Gone"]);
+}
