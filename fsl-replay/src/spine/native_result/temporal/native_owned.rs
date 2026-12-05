@@ -278,6 +278,29 @@ fn probe<'a>(
     Ok((value, owner, error_before_owner))
 }
 
+/// Builds a malformed native-result refusal while retaining its parser source.
+fn malformed_native_run<T>(
+    error: serde_path_to_error::Error<serde_json::Error>,
+    path: &str,
+    parents: &[(T, &'static str)],
+) -> NativeRunReadError {
+    let suffix = error.path().to_string();
+    let mut member = path.to_owned();
+    for (_, segment) in parents {
+        member.push_str(segment);
+    }
+    if suffix != "." {
+        if !suffix.starts_with('[') {
+            member.push('.');
+        }
+        member.push_str(&suffix);
+    }
+    NativeRunReadError::MalformedMember {
+        member,
+        source: error.into_inner(),
+    }
+}
+
 #[implements("FR-356-AC-14")]
 fn identity(
     node: NodeRef<'_>,
@@ -292,8 +315,7 @@ fn identity(
         let (value, owner, before_owner) = probe(current, budget)?;
         let local = serde_path_to_error::deserialize::<_, EffectiveIdRead>(value);
         if before_owner && local.is_err() {
-            return local
-                .map_err(|error| crate::fault::malformed_native_run(error, path, &pending));
+            return local.map_err(|error| malformed_native_run(error, path, &pending));
         }
         if let Some(owner) = owner.filter(|owner| !matches!(owner.node(), Node::Null)) {
             reserve(&mut pending, budget)?;
@@ -306,11 +328,9 @@ fn identity(
             current = owner;
             continue;
         }
-        let mut decoded =
-            local.map_err(|error| crate::fault::malformed_native_run(error, path, &pending))?;
+        let mut decoded = local.map_err(|error| malformed_native_run(error, path, &pending))?;
         while let Some((parent, _)) = pending.pop() {
-            let mut parent = parent
-                .map_err(|error| crate::fault::malformed_native_run(error, path, &pending))?;
+            let mut parent = parent.map_err(|error| malformed_native_run(error, path, &pending))?;
             parent.owner_effective_type = Some(Box::new(decoded));
             decoded = parent;
         }

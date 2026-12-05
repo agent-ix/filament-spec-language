@@ -30,9 +30,10 @@
 //! declaration node it keys in the model correspondence.
 
 use crate::fault::semantic_key as fault;
+use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
-    Arithmetic, CaseArm, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind,
-    OrderedKind, RecordField, RecordSlot, Visit,
+    Arithmetic, AuthoredBound, CaseArm, CheckedLiteral, Connective, EndSide,
+    IntegerDivisionOperator, NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
 use ix_trace_rs::implements;
 use std::collections::{hash_map, BTreeMap, BTreeSet, HashMap, HashSet};
@@ -45,7 +46,7 @@ use fsl_foundation::source::node_table::{
 
 use filament_exact::{
     ArithmeticOperator, CardinalityBound, Charge, ChargePoint, CollectionKind, CollectionType,
-    EffectiveId, Identifier, Integer, MapType, Meter, NodeKey, OrderingOperator,
+    DecimalType, EffectiveId, Identifier, Integer, MapType, Meter, NodeKey, OrderingOperator,
     Origin as OccurrenceOrigin, Presence, TextProfile, Value, ValueType,
 };
 
@@ -71,7 +72,8 @@ use crate::value::definition::{DefinitionReference, DefinitionRole};
 use crate::value::member::Member;
 use crate::value::nominal_payload::{EnumPayload, NominalPayload};
 use filament_semantic_value::declaration::{
-    CompositeShape, EqualityOperator, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
+    CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
+    UnionMemberDeclaration,
 };
 use filament_semantic_value::enumeration::EnumValue;
 use filament_semantic_value::location::{
@@ -5246,46 +5248,7 @@ impl<'a> Lowering<'a> {
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
-            NodeKind::Local(slot) => {
-                let (key, binder_type) = binders
-                    .find(*slot)
-                    .map(|binder| (binder.parameter.clone(), binder.semantic_type.clone()))
-                    .ok_or_else(|| {
-                        refuse(
-                            node.location(),
-                            CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                        )
-                    })?;
-                self.record(
-                    key.clone(),
-                    OccurrenceRole::Expression,
-                    node.location().clone(),
-                );
-                if matches!(node.value_type(), ValueType::Reference(_)) {
-                    let target = self.type_node(node.value_type(), node.location())?;
-                    if binder_type != NodeRef::from(target.clone()) {
-                        return self
-                            .captured_typed_application(
-                                node.location(),
-                                target.clone(),
-                                Operator::Convert,
-                                Operation {
-                                    member: Some(Member::TypeArgument {
-                                        declaration: target,
-                                        alias: None,
-                                    }),
-                                    ..plain("filament.op.reference.upcast")
-                                },
-                                vec![MemberTerm::reference_node(key)],
-                                Vec::new(),
-                            )
-                            .map(LowerStep::Lowered);
-                    }
-                }
-                return Ok(LowerStep::Lowered(CapturedLeaf::atomic(
-                    LeafTerm::reference_node(key),
-                )));
-            }
+            NodeKind::Local(slot) => return self.lower_local(node, binders, slot),
             // FR-391 "Lowering": the population operand of `allInstances` or
             // `lookup` references the population's `relation`/`population`
             // node (FR-322 "Population references").
@@ -5595,147 +5558,10 @@ impl<'a> Lowering<'a> {
                 Operands::Two(left, right),
             ),
             NodeKind::ConvertText(target, operand) => {
-                let target_kind = match target {
-                    ValueType::Integer | ValueType::Int(_) => "integer",
-                    ValueType::Decimal(_) => "decimal",
-                    ValueType::Rational(_) => "rational",
-                    ValueType::Float(float) => match float.width() {
-                        filament_exact::IeeeWidth::Binary32 => "float32",
-                        filament_exact::IeeeWidth::Binary64 => "float64",
-                    },
-                    ValueType::Quantity(_) => "quantity",
-                    ValueType::Boolean
-                    | ValueType::CarriedQuantity(_)
-                    | ValueType::Text(_)
-                    | ValueType::String
-                    | ValueType::Bytes
-                    | ValueType::JsonObject
-                    | ValueType::Uuid
-                    | ValueType::Timestamp
-                    | ValueType::Enum(_)
-                    | ValueType::Option(_)
-                    | ValueType::Composite(_)
-                    | ValueType::Collection(_)
-                    | ValueType::Map(_)
-                    | ValueType::BoundedQuantity(_)
-                    | ValueType::Reference(_)
-                    | ValueType::ClockReference
-                    | ValueType::Population(_) => {
-                        return Err(refuse(
-                            node.location(),
-                            CheckCause::IllTyped(filament_exact::IllTypedCause::OperatorIneligible),
-                        ));
-                    }
-                };
-                let source_family = match node.at(*operand).value_type() {
-                    ValueType::String => "string",
-                    ValueType::Text(_) => "text",
-                    ValueType::Boolean
-                    | ValueType::Integer
-                    | ValueType::Int(_)
-                    | ValueType::Rational(_)
-                    | ValueType::Decimal(_)
-                    | ValueType::Float(_)
-                    | ValueType::Quantity(_)
-                    | ValueType::CarriedQuantity(_)
-                    | ValueType::Bytes
-                    | ValueType::JsonObject
-                    | ValueType::Uuid
-                    | ValueType::Timestamp
-                    | ValueType::Enum(_)
-                    | ValueType::Option(_)
-                    | ValueType::Composite(_)
-                    | ValueType::Collection(_)
-                    | ValueType::Map(_)
-                    | ValueType::BoundedQuantity(_)
-                    | ValueType::Reference(_)
-                    | ValueType::ClockReference
-                    | ValueType::Population(_) => {
-                        return Err(refuse(
-                            node.location(),
-                            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
-                        ));
-                    }
-                };
-                let mut laws = Vec::new();
-                if matches!(node.at(*operand).value_type(), ValueType::Text(_)) {
-                    laws.push(self.law(LawRole::TextProfile, node.location())?);
-                }
-                if matches!(target, ValueType::Float(_)) {
-                    laws.push(self.law(LawRole::IeeeProfile, node.location())?);
-                }
-                let mode = match target {
-                    ValueType::Decimal(decimal) => {
-                        Some(OperationMode::Rounding(decimal.rounding()))
-                    }
-                    ValueType::Float(float) => Some(OperationMode::Rounding(float.rounding())),
-                    ValueType::Quantity(_) => {
-                        Some(OperationMode::Rounding(filament_exact::RoundingMode::Exact))
-                    }
-                    ValueType::Boolean
-                    | ValueType::Integer
-                    | ValueType::Int(_)
-                    | ValueType::Rational(_)
-                    | ValueType::CarriedQuantity(_)
-                    | ValueType::Text(_)
-                    | ValueType::String
-                    | ValueType::Bytes
-                    | ValueType::JsonObject
-                    | ValueType::Uuid
-                    | ValueType::Timestamp
-                    | ValueType::Enum(_)
-                    | ValueType::Option(_)
-                    | ValueType::Composite(_)
-                    | ValueType::Collection(_)
-                    | ValueType::Map(_)
-                    | ValueType::BoundedQuantity(_)
-                    | ValueType::Reference(_)
-                    | ValueType::ClockReference
-                    | ValueType::Population(_) => None,
-                };
-                let member = self.type_argument(target, node.location())?;
-                let identity = format!("filament.op.{source_family}.to_{target_kind}");
-                (
-                    Keyed::Application(
-                        Operator::Convert,
-                        Operation {
-                            laws,
-                            mode,
-                            member: Some(member),
-                            ..plain(&identity)
-                        },
-                    ),
-                    Operands::One(operand),
-                )
+                return self.lower_convert_text(node, frames, target, operand)
             }
             NodeKind::ConvertDecimal(operand, target) => {
-                // FR-149 scale reduction: a decimal of larger maximum scale,
-                // or a rational whose denominators exceed 1.
-                let reduces = if let ValueType::Decimal(source) = node.at(*operand).value_type() {
-                    source.max_scale() > target.max_scale()
-                } else if let ValueType::Rational(domain) = node.at(*operand).value_type() {
-                    *domain.denominator().upper() > Integer::one()
-                } else {
-                    false
-                };
-                let member =
-                    self.type_argument(&ValueType::Decimal(target.clone()), node.location())?;
-                let operation = if reduces {
-                    Operation {
-                        member: Some(member),
-                        mode: Some(OperationMode::Rounding(target.rounding())),
-                        ..plain("filament.op.numeric.convert_rounding")
-                    }
-                } else {
-                    Operation {
-                        member: Some(member),
-                        ..plain("filament.op.numeric.convert")
-                    }
-                };
-                (
-                    Keyed::Application(Operator::Convert, operation),
-                    Operands::One(operand),
-                )
+                return self.lower_convert_decimal(node, frames, operand, target)
             }
             NodeKind::Order(operator, kind, left, right) => {
                 let family = match kind {
@@ -5803,32 +5629,7 @@ impl<'a> Lowering<'a> {
                 Operands::One(operand),
             ),
             NodeKind::Field { operand, field, .. } => {
-                // A clock collection is a place, not a record field: read as a
-                // value it is the domain of its live slots.
-                if let ValueType::Reference(owner_type) = node.at(*operand).value_type() {
-                    if self
-                        .timed_place_slot(owner_type.clone(), field.name())
-                        .is_some()
-                    {
-                        let owner = node.at(*operand);
-                        frames.push(LowerFrame::SlotDomain {
-                            node,
-                            field: field.name().to_owned(),
-                        });
-                        return Ok(LowerStep::Descend(owner));
-                    }
-                }
-                let member = self.field_member(field, node.location())?;
-                (
-                    Keyed::Application(
-                        Operator::Query,
-                        Operation {
-                            member: Some(member),
-                            ..plain("filament.op.record.project")
-                        },
-                    ),
-                    Operands::One(operand),
-                )
+                return self.lower_field(node, frames, operand, field)
             }
             NodeKind::Attribute {
                 reference,
@@ -5855,36 +5656,7 @@ impl<'a> Lowering<'a> {
                 role,
                 near,
                 ..
-            } => {
-                // FR-093/FR-094 (FR-363): one `filament.op.model.navigate` over
-                // the reference, naming the end by the relationship's model
-                // node and the role. No `deref` node: the reference is the
-                // argument.
-                let declaration = self.model_node(relationship, node.location())?;
-                let destination_type =
-                    self.destination_type_node(relationship, *near, node.location())?;
-                let name = Identifier::new(role.clone()).map_err(|_| {
-                    refuse(
-                        node.location(),
-                        CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                    )
-                })?;
-                (
-                    Keyed::Application(
-                        Operator::Query,
-                        Operation {
-                            member: Some(Member::RelationshipEnd {
-                                declaration,
-                                name,
-                                destination_type,
-                                population: None,
-                            }),
-                            ..plain("filament.op.model.navigate")
-                        },
-                    ),
-                    Operands::One(reference),
-                )
-            }
+            } => return self.lower_navigate(node, frames, reference, relationship, role, near),
             // FR-230 "Presence is derived", FSpec FR-322 "Presence":
             // `present(r.f)` of a clock place is the `presence_read`
             // application over the place's `clock_place` template and the
@@ -6078,33 +5850,7 @@ impl<'a> Lowering<'a> {
                 )
             }
             NodeKind::Record { declaration, slots } => {
-                let semantic_type =
-                    self.composite_type_node(declaration.clone(), node.location())?;
-                let Some(CompositeShape::Record(fields)) = self
-                    .scope
-                    .types()
-                    .composite(declaration.clone())
-                    .map(|c| c.shape().clone())
-                else {
-                    return Err(refuse(
-                        node.location(),
-                        CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
-                    ));
-                };
-                if fields.len() != slots.len() {
-                    return Err(fault(node.location(), KeyFault::RecordSlotCount));
-                }
-                let members = Vec::with_capacity(slots.len());
-                return self.record_members(
-                    Box::new(RecordFrame {
-                        node,
-                        semantic_type,
-                        fields,
-                        slots,
-                        members,
-                    }),
-                    frames,
-                );
+                return self.lower_record(node, frames, declaration, slots)
             }
             NodeKind::Collection {
                 collection_type,
@@ -6151,77 +5897,7 @@ impl<'a> Lowering<'a> {
                 )
             }
             NodeKind::ConvertScalar(target, operand) => {
-                let Some(target) =
-                    super::ir::scalar_conversion_target(target, node.at(*operand).value_type())
-                else {
-                    return Ok(LowerStep::Descend(node.at(*operand)));
-                };
-                let target = target.clone();
-                let member = self.type_argument(&target, node.location())?;
-                let operation = if let ValueType::Float(to) = &target {
-                    // FR-397 "Conversion into a float": a float source is a
-                    // width conversion (`to_float32` rounds under the
-                    // target's mode, `to_float64` is exact and carries none);
-                    // an exact source is `from_exact` under the target's mode.
-                    let law = self.law(LawRole::IeeeProfile, node.location())?;
-                    let rounding = OperationMode::Rounding(to.rounding());
-                    let float_source =
-                        matches!(node.at(*operand).value_type(), ValueType::Float(_));
-                    let (identity, mode) = match (float_source, to.width()) {
-                        (true, filament_exact::IeeeWidth::Binary32) => {
-                            ("filament.op.ieee.to_float32", Some(rounding))
-                        }
-                        (true, filament_exact::IeeeWidth::Binary64) => {
-                            ("filament.op.ieee.to_float64", None)
-                        }
-                        (
-                            false,
-                            filament_exact::IeeeWidth::Binary32
-                            | filament_exact::IeeeWidth::Binary64,
-                        ) => ("filament.op.ieee.from_exact", Some(rounding)),
-                    };
-                    Operation {
-                        laws: vec![law],
-                        mode,
-                        member: Some(member),
-                        ..plain(identity)
-                    }
-                } else if matches!(
-                    node.at(*operand).value_type(),
-                    ValueType::Quantity(_)
-                        | ValueType::BoundedQuantity(_)
-                        | ValueType::CarriedQuantity(_)
-                ) {
-                    // FR-093 / FR-497 quantity conversions carry the target
-                    // carrier's mode, or exact for an uncarried Quantity.
-                    let rounding = if let ValueType::CarriedQuantity(carried) = &target {
-                        carrier_rounding(carried)
-                    } else {
-                        filament_exact::RoundingMode::Exact
-                    };
-                    Operation {
-                        member: Some(member),
-                        mode: Some(OperationMode::Rounding(rounding)),
-                        ..plain("filament.op.quantity.convert")
-                    }
-                } else {
-                    use super::numeric_conversion::{classify, Class};
-                    let identity = match classify(node.at(*operand).value_type(), &target) {
-                        Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
-                        Some(Class::RationalNarrowing) => "filament.op.rational.narrow",
-                        Some(Class::Exact) | Some(Class::ScaleReduction) | None => {
-                            "filament.op.numeric.convert"
-                        }
-                    };
-                    Operation {
-                        member: Some(member),
-                        ..plain(identity)
-                    }
-                };
-                (
-                    Keyed::Application(Operator::Convert, operation),
-                    Operands::One(operand),
-                )
+                return self.lower_convert_scalar(node, frames, target, operand)
             }
             NodeKind::IeeeToRational(operand, domain) => {
                 let law = self.law(LawRole::IeeeProfile, node.location())?;
@@ -6263,165 +5939,8 @@ impl<'a> Lowering<'a> {
                 source,
                 body,
                 ..
-            } => {
-                let (operator, operation) = match visit {
-                    Visit::Map => (
-                        Operator::Collection,
-                        Operation {
-                            leaves: self.leaves(
-                                LeafSource::ResultInner(node.value_type()),
-                                node.location(),
-                            )?,
-                            ..plain("filament.op.collection.map")
-                        },
-                    ),
-                    Visit::Filter => (Operator::Collection, plain("filament.op.collection.filter")),
-                    Visit::Forall => (Operator::Quantify, plain("filament.op.collection.forall")),
-                    Visit::Exists => (Operator::Quantify, plain("filament.op.collection.exists")),
-                    Visit::Count => (
-                        Operator::Collection,
-                        Operation {
-                            member: Some(self.aliased_type_argument(node)?),
-                            ..plain("filament.op.collection.count")
-                        },
-                    ),
-                    Visit::Only => (
-                        Operator::Collection,
-                        Operation {
-                            member: Some(self.type_argument(node.value_type(), node.location())?),
-                            ..plain("filament.op.collection.only")
-                        },
-                    ),
-                    Visit::Sum => {
-                        let member = Some(self.aliased_type_argument(node)?);
-                        // FR-093: the identity is the family of `N`; a float
-                        // sum carries the IEEE profile law and a decimal,
-                        // float or quantity sum the rounding mode `N` pins
-                        // (`exact` for a quantity).
-                        let (identity, laws, mode) = match node.value_type() {
-                            ValueType::Rational(_) => {
-                                ("filament.op.collection.sum.rational", None, None)
-                            }
-                            ValueType::Decimal(total) => (
-                                "filament.op.collection.sum.decimal",
-                                None,
-                                Some(total.rounding()),
-                            ),
-                            ValueType::Float(total) => (
-                                if total.width() == filament_exact::IeeeWidth::Binary32 {
-                                    "filament.op.collection.sum.float32"
-                                } else {
-                                    "filament.op.collection.sum.float64"
-                                },
-                                Some(self.law(LawRole::IeeeProfile, node.location())?),
-                                Some(total.rounding()),
-                            ),
-                            ValueType::Quantity(_) => (
-                                "filament.op.collection.sum.quantity",
-                                None,
-                                Some(filament_exact::RoundingMode::Exact),
-                            ),
-                            // FR-322 "Carried-quantity sum": the mode is the
-                            // carrier's, which the summand and result pin.
-                            ValueType::CarriedQuantity(carried) => (
-                                "filament.op.collection.sum.carried_quantity",
-                                None,
-                                Some(carrier_rounding(carried)),
-                            ),
-                            ValueType::Integer | ValueType::Int(_) => {
-                                ("filament.op.collection.sum.integer", None, None)
-                            }
-                            // Typing admits no other total (FR-145).
-                            ValueType::Boolean
-                            | ValueType::BoundedQuantity(_)
-                            | ValueType::Text(_)
-                            | ValueType::String
-                            | ValueType::Uuid
-                            | ValueType::Timestamp
-                            | ValueType::Enum(_)
-                            | ValueType::Option(_)
-                            | ValueType::Composite(_)
-                            | ValueType::Collection(_)
-                            | ValueType::Map(_)
-                            | ValueType::Reference(_)
-                            | ValueType::ClockReference
-                            | ValueType::Population(_) => {
-                                return Err(refuse(
-                                    node.location(),
-                                    CheckCause::UnsupportedFeature {
-                                        loci: vec![node.location().clone()],
-                                    },
-                                ));
-                            }
-                            ValueType::Bytes | ValueType::JsonObject => {
-                                return Err(refuse(
-                                    node.location(),
-                                    CheckCause::IllTyped(
-                                        filament_exact::IllTypedCause::TypeMismatch,
-                                    ),
-                                ));
-                            }
-                        };
-                        (
-                            Operator::Collection,
-                            Operation {
-                                member,
-                                laws: laws.into_iter().collect(),
-                                mode: mode.map(OperationMode::Rounding),
-                                ..plain(identity)
-                            },
-                        )
-                    }
-                };
-                frames.push(LowerFrame::Binder(Box::new(BinderFrame {
-                    node,
-                    slot: *slot,
-                    source: node.at(*source),
-                    body: node.at(*body),
-                    operator,
-                    operation,
-                    bound: None,
-                })));
-                return Ok(LowerStep::Descend(node.at(*source)));
-            }
-            NodeKind::Flatten(operand) => {
-                let leaves =
-                    self.leaves(LeafSource::ResultInner(node.value_type()), node.location())?;
-                if let NodeKind::Query {
-                    visit: Visit::Map,
-                    slot,
-                    source,
-                    body,
-                    ..
-                } = node.at(*operand).kind()
-                {
-                    // FR-093: `flatMap`, and `flatten(map(..))`, is one
-                    // `flat_map` node; no node is built for the inner map.
-                    frames.push(LowerFrame::Binder(Box::new(BinderFrame {
-                        node,
-                        slot: *slot,
-                        source: node.at(*source),
-                        body: node.at(*body),
-                        operator: Operator::Collection,
-                        operation: Operation {
-                            leaves,
-                            ..plain("filament.op.collection.flat_map")
-                        },
-                        bound: None,
-                    })));
-                    return Ok(LowerStep::Descend(node.at(*source)));
-                }
-                (
-                    Keyed::Application(
-                        Operator::Collection,
-                        Operation {
-                            leaves,
-                            ..plain("filament.op.collection.flatten")
-                        },
-                    ),
-                    Operands::One(operand),
-                )
-            }
+            } => return self.lower_query(node, frames, visit, slot, source, body),
+            NodeKind::Flatten(operand) => return self.lower_flatten(node, frames, operand),
             NodeKind::Fold {
                 accumulator,
                 binder,
@@ -6476,47 +5995,7 @@ impl<'a> Lowering<'a> {
                 Operands::Two(left, right),
             ),
             NodeKind::Contains(collection, item) => {
-                let leaves = match node.at(*collection).value_type() {
-                    ValueType::Collection(collection_type) => self.leaves(
-                        LeafSource::Compared(collection_type.element()),
-                        node.location(),
-                    )?,
-                    // A map is probed by its key type (FSpec FR-144 "Map values").
-                    ValueType::Map(map_type) => {
-                        self.leaves(LeafSource::Compared(map_type.key()), node.location())?
-                    }
-                    ValueType::Boolean
-                    | ValueType::Integer
-                    | ValueType::Int(_)
-                    | ValueType::Rational(_)
-                    | ValueType::Decimal(_)
-                    | ValueType::Float(_)
-                    | ValueType::Quantity(_)
-                    | ValueType::CarriedQuantity(_)
-                    | ValueType::Text(_)
-                    | ValueType::String
-                    | ValueType::Bytes
-                    | ValueType::JsonObject
-                    | ValueType::Uuid
-                    | ValueType::Timestamp
-                    | ValueType::Enum(_)
-                    | ValueType::Option(_)
-                    | ValueType::Composite(_)
-                    | ValueType::BoundedQuantity(_)
-                    | ValueType::Reference(_)
-                    | ValueType::ClockReference
-                    | ValueType::Population(_) => Vec::new(),
-                };
-                (
-                    Keyed::Application(
-                        Operator::Collection,
-                        Operation {
-                            leaves,
-                            ..plain("filament.op.collection.contains")
-                        },
-                    ),
-                    Operands::Two(collection, item),
-                )
+                return self.lower_contains(node, frames, collection, item)
             }
             NodeKind::DropFirst(source) => {
                 let ValueType::Collection(collection_type) = node.at(*source).value_type() else {
@@ -6588,42 +6067,7 @@ impl<'a> Lowering<'a> {
                 source,
                 target,
                 edge,
-            } => {
-                // FR-105 (pending STD-111's spelling): the edge is named as
-                // an attribute read names its field, by the operands'
-                // static object type's model node and the field's name.
-                let object =
-                    self.referenced_object(node.at(*source).value_type(), node.location())?;
-                // FR-380 "Field-edge reachability": the population node is
-                // over the edge's owner `T`, not the member's `declaration`.
-                let population = match node.field_population() {
-                    None => None,
-                    Some(bound) => {
-                        Some(self.bounded_population(bound, edge.owner.clone(), node.location())?)
-                    }
-                };
-                let name = Identifier::new(edge.name.clone()).map_err(|_| {
-                    refuse(
-                        node.location(),
-                        CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                    )
-                })?;
-                (
-                    Keyed::Application(
-                        Operator::Reaches,
-                        Operation {
-                            member: Some(Member::Field {
-                                declaration: object,
-                                name,
-                                explicit_deref: None,
-                                population,
-                            }),
-                            ..plain("filament.op.model.reaches_field")
-                        },
-                    ),
-                    Operands::Two(source, target),
-                )
-            }
+            } => return self.lower_reaches(node, frames, source, target, edge),
             NodeKind::ReachesEnd {
                 source,
                 target,
@@ -6632,53 +6076,15 @@ impl<'a> Lowering<'a> {
                 near,
                 population,
             } => {
-                // FR-365/FR-105: one `filament.op.model.reaches` over both
-                // references, naming the end by the relationship's model
-                // node and the role. No `deref` node: the references are
-                // the arguments.
-                let declaration = self.model_node(relationship, node.location())?;
-                let destination_type =
-                    self.destination_type_node(relationship, *near, node.location())?;
-                let name = Identifier::new(role.clone()).map_err(|_| {
-                    refuse(
-                        node.location(),
-                        CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                    )
-                })?;
-                // FR-365 "The population link": only a walked population
-                // with an authored bound names its node.
-                let population = match population {
-                    None => None,
-                    Some(bound) => {
-                        let near_object = self
-                            .scope
-                            .relationships()
-                            .end_object(relationship, *near)
-                            .ok_or_else(|| {
-                                refuse(
-                                    node.location(),
-                                    CheckCause::IllTyped(
-                                        filament_exact::IllTypedCause::TypeMismatch,
-                                    ),
-                                )
-                            })?;
-                        Some(self.bounded_population(bound, near_object, node.location())?)
-                    }
-                };
-                (
-                    Keyed::Application(
-                        Operator::Reaches,
-                        Operation {
-                            member: Some(Member::RelationshipEnd {
-                                declaration,
-                                name,
-                                destination_type,
-                                population,
-                            }),
-                            ..plain("filament.op.model.reaches")
-                        },
-                    ),
-                    Operands::Two(source, target),
+                return self.lower_reaches_end(
+                    node,
+                    frames,
+                    source,
+                    target,
+                    relationship,
+                    role,
+                    near,
+                    population,
                 )
             }
             NodeKind::Dispatch {
@@ -6686,42 +6092,7 @@ impl<'a> Lowering<'a> {
                 operation,
                 arguments,
                 ..
-            } => {
-                // FR-094: the member names the receiver's static object
-                // type's model node, whichever supertype declares it.
-                let object =
-                    self.referenced_object(node.at(*receiver).value_type(), node.location())?;
-                let member = self
-                    .scope
-                    .dispatch_operations
-                    .get(*operation)
-                    .map(|operation| operation.member.clone())
-                    .ok_or_else(|| {
-                        refuse(
-                            node.location(),
-                            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
-                        )
-                    })?;
-                let name = Identifier::new(member).map_err(|_| {
-                    refuse(
-                        node.location(),
-                        CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
-                    )
-                })?;
-                (
-                    Keyed::Application(
-                        Operator::Call,
-                        Operation {
-                            member: Some(Member::Operation {
-                                declaration: object,
-                                name,
-                            }),
-                            ..plain("filament.op.model.dispatch_call")
-                        },
-                    ),
-                    Operands::Receiver(receiver, arguments),
-                )
-            }
+            } => return self.lower_dispatch(node, frames, receiver, operation, arguments),
             // FR-319, FR-320: a construction is a `union_value` node over the
             // union's type node.
             NodeKind::UnionValue {
@@ -6798,6 +6169,18 @@ impl<'a> Lowering<'a> {
             #[cfg(seam_probe_downstream)]
             NodeKind::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    /// Key `node` over its `operands`: push its frame and descend into the
+    /// first operand.
+    fn next_operands<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        operands: Operands<'n>,
+        keyed: Keyed,
+        frames: &mut Vec<LowerFrame<'n>>,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         self.next_operand(
             Box::new(OperandsFrame {
                 node,
@@ -6808,6 +6191,801 @@ impl<'a> Lowering<'a> {
             }),
             frames,
         )
+    }
+
+    fn lower_local<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        binders: &Binders<'_>,
+        slot: &'n Slot,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (key, binder_type) = binders
+            .find(*slot)
+            .map(|binder| (binder.parameter.clone(), binder.semantic_type.clone()))
+            .ok_or_else(|| {
+                refuse(
+                    node.location(),
+                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
+                )
+            })?;
+        self.record(
+            key.clone(),
+            OccurrenceRole::Expression,
+            node.location().clone(),
+        );
+        if matches!(node.value_type(), ValueType::Reference(_)) {
+            let target = self.type_node(node.value_type(), node.location())?;
+            if binder_type != NodeRef::from(target.clone()) {
+                return self
+                    .captured_typed_application(
+                        node.location(),
+                        target.clone(),
+                        Operator::Convert,
+                        Operation {
+                            member: Some(Member::TypeArgument {
+                                declaration: target,
+                                alias: None,
+                            }),
+                            ..plain("filament.op.reference.upcast")
+                        },
+                        vec![MemberTerm::reference_node(key)],
+                        Vec::new(),
+                    )
+                    .map(LowerStep::Lowered);
+            }
+        }
+        Ok(LowerStep::Lowered(CapturedLeaf::atomic(
+            LeafTerm::reference_node(key),
+        )))
+    }
+
+    fn lower_convert_text<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        target: &'n ValueType,
+        operand: &'n NodeId,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            let target_kind = match target {
+                ValueType::Integer | ValueType::Int(_) => "integer",
+                ValueType::Decimal(_) => "decimal",
+                ValueType::Rational(_) => "rational",
+                ValueType::Float(float) => match float.width() {
+                    filament_exact::IeeeWidth::Binary32 => "float32",
+                    filament_exact::IeeeWidth::Binary64 => "float64",
+                },
+                ValueType::Quantity(_) => "quantity",
+                ValueType::Boolean
+                | ValueType::CarriedQuantity(_)
+                | ValueType::Text(_)
+                | ValueType::String
+                | ValueType::Bytes
+                | ValueType::JsonObject
+                | ValueType::Uuid
+                | ValueType::Timestamp
+                | ValueType::Enum(_)
+                | ValueType::Option(_)
+                | ValueType::Composite(_)
+                | ValueType::Collection(_)
+                | ValueType::Map(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::Reference(_)
+                | ValueType::ClockReference
+                | ValueType::Population(_) => {
+                    return Err(refuse(
+                        node.location(),
+                        CheckCause::IllTyped(filament_exact::IllTypedCause::OperatorIneligible),
+                    ));
+                }
+            };
+            let source_family = match node.at(*operand).value_type() {
+                ValueType::String => "string",
+                ValueType::Text(_) => "text",
+                ValueType::Boolean
+                | ValueType::Integer
+                | ValueType::Int(_)
+                | ValueType::Rational(_)
+                | ValueType::Decimal(_)
+                | ValueType::Float(_)
+                | ValueType::Quantity(_)
+                | ValueType::CarriedQuantity(_)
+                | ValueType::Bytes
+                | ValueType::JsonObject
+                | ValueType::Uuid
+                | ValueType::Timestamp
+                | ValueType::Enum(_)
+                | ValueType::Option(_)
+                | ValueType::Composite(_)
+                | ValueType::Collection(_)
+                | ValueType::Map(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::Reference(_)
+                | ValueType::ClockReference
+                | ValueType::Population(_) => {
+                    return Err(refuse(
+                        node.location(),
+                        CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                    ));
+                }
+            };
+            let mut laws = Vec::new();
+            if matches!(node.at(*operand).value_type(), ValueType::Text(_)) {
+                laws.push(self.law(LawRole::TextProfile, node.location())?);
+            }
+            if matches!(target, ValueType::Float(_)) {
+                laws.push(self.law(LawRole::IeeeProfile, node.location())?);
+            }
+            let mode = match target {
+                ValueType::Decimal(decimal) => Some(OperationMode::Rounding(decimal.rounding())),
+                ValueType::Float(float) => Some(OperationMode::Rounding(float.rounding())),
+                ValueType::Quantity(_) => {
+                    Some(OperationMode::Rounding(filament_exact::RoundingMode::Exact))
+                }
+                ValueType::Boolean
+                | ValueType::Integer
+                | ValueType::Int(_)
+                | ValueType::Rational(_)
+                | ValueType::CarriedQuantity(_)
+                | ValueType::Text(_)
+                | ValueType::String
+                | ValueType::Bytes
+                | ValueType::JsonObject
+                | ValueType::Uuid
+                | ValueType::Timestamp
+                | ValueType::Enum(_)
+                | ValueType::Option(_)
+                | ValueType::Composite(_)
+                | ValueType::Collection(_)
+                | ValueType::Map(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::Reference(_)
+                | ValueType::ClockReference
+                | ValueType::Population(_) => None,
+            };
+            let member = self.type_argument(target, node.location())?;
+            let identity = format!("filament.op.{source_family}.to_{target_kind}");
+            (
+                Keyed::Application(
+                    Operator::Convert,
+                    Operation {
+                        laws,
+                        mode,
+                        member: Some(member),
+                        ..plain(&identity)
+                    },
+                ),
+                Operands::One(operand),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_convert_decimal<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        operand: &'n NodeId,
+        target: &'n DecimalType,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            // FR-149 scale reduction: a decimal of larger maximum scale,
+            // or a rational whose denominators exceed 1.
+            let reduces = if let ValueType::Decimal(source) = node.at(*operand).value_type() {
+                source.max_scale() > target.max_scale()
+            } else if let ValueType::Rational(domain) = node.at(*operand).value_type() {
+                *domain.denominator().upper() > Integer::one()
+            } else {
+                false
+            };
+            let member =
+                self.type_argument(&ValueType::Decimal(target.clone()), node.location())?;
+            let operation = if reduces {
+                Operation {
+                    member: Some(member),
+                    mode: Some(OperationMode::Rounding(target.rounding())),
+                    ..plain("filament.op.numeric.convert_rounding")
+                }
+            } else {
+                Operation {
+                    member: Some(member),
+                    ..plain("filament.op.numeric.convert")
+                }
+            };
+            (
+                Keyed::Application(Operator::Convert, operation),
+                Operands::One(operand),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_field<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        operand: &'n NodeId,
+        field: &'n RecordField,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            // A clock collection is a place, not a record field: read as a
+            // value it is the domain of its live slots.
+            if let ValueType::Reference(owner_type) = node.at(*operand).value_type() {
+                if self
+                    .timed_place_slot(owner_type.clone(), field.name())
+                    .is_some()
+                {
+                    let owner = node.at(*operand);
+                    frames.push(LowerFrame::SlotDomain {
+                        node,
+                        field: field.name().to_owned(),
+                    });
+                    return Ok(LowerStep::Descend(owner));
+                }
+            }
+            let member = self.field_member(field, node.location())?;
+            (
+                Keyed::Application(
+                    Operator::Query,
+                    Operation {
+                        member: Some(member),
+                        ..plain("filament.op.record.project")
+                    },
+                ),
+                Operands::One(operand),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_navigate<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        reference: &'n NodeId,
+        relationship: &'n DeclarationKey,
+        role: &'n str,
+        near: &'n EndSide,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            // FR-093/FR-094 (FR-363): one `filament.op.model.navigate` over
+            // the reference, naming the end by the relationship's model
+            // node and the role. No `deref` node: the reference is the
+            // argument.
+            let declaration = self.model_node(relationship, node.location())?;
+            let destination_type =
+                self.destination_type_node(relationship, *near, node.location())?;
+            let name = Identifier::new(role.to_owned()).map_err(|_| {
+                refuse(
+                    node.location(),
+                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
+                )
+            })?;
+            (
+                Keyed::Application(
+                    Operator::Query,
+                    Operation {
+                        member: Some(Member::RelationshipEnd {
+                            declaration,
+                            name,
+                            destination_type,
+                            population: None,
+                        }),
+                        ..plain("filament.op.model.navigate")
+                    },
+                ),
+                Operands::One(reference),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_record<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        declaration: &'n NodeKey,
+        slots: &'n [RecordSlot<NodeId>],
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let semantic_type = self.composite_type_node(declaration.clone(), node.location())?;
+        let Some(CompositeShape::Record(fields)) = self
+            .scope
+            .types()
+            .composite(declaration.clone())
+            .map(|c| c.shape().clone())
+        else {
+            return Err(refuse(
+                node.location(),
+                CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+            ));
+        };
+        if fields.len() != slots.len() {
+            return Err(fault(node.location(), KeyFault::RecordSlotCount));
+        }
+        let members = Vec::with_capacity(slots.len());
+        self.record_members(
+            Box::new(RecordFrame {
+                node,
+                semantic_type,
+                fields,
+                slots,
+                members,
+            }),
+            frames,
+        )
+    }
+
+    fn lower_convert_scalar<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        target: &'n EqualityOperand,
+        operand: &'n NodeId,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            let Some(target) =
+                super::ir::scalar_conversion_target(target, node.at(*operand).value_type())
+            else {
+                return Ok(LowerStep::Descend(node.at(*operand)));
+            };
+            let target = target.clone();
+            let member = self.type_argument(&target, node.location())?;
+            let operation = if let ValueType::Float(to) = &target {
+                // FR-397 "Conversion into a float": a float source is a
+                // width conversion (`to_float32` rounds under the
+                // target's mode, `to_float64` is exact and carries none);
+                // an exact source is `from_exact` under the target's mode.
+                let law = self.law(LawRole::IeeeProfile, node.location())?;
+                let rounding = OperationMode::Rounding(to.rounding());
+                let float_source = matches!(node.at(*operand).value_type(), ValueType::Float(_));
+                let (identity, mode) = match (float_source, to.width()) {
+                    (true, filament_exact::IeeeWidth::Binary32) => {
+                        ("filament.op.ieee.to_float32", Some(rounding))
+                    }
+                    (true, filament_exact::IeeeWidth::Binary64) => {
+                        ("filament.op.ieee.to_float64", None)
+                    }
+                    (
+                        false,
+                        filament_exact::IeeeWidth::Binary32 | filament_exact::IeeeWidth::Binary64,
+                    ) => ("filament.op.ieee.from_exact", Some(rounding)),
+                };
+                Operation {
+                    laws: vec![law],
+                    mode,
+                    member: Some(member),
+                    ..plain(identity)
+                }
+            } else if matches!(
+                node.at(*operand).value_type(),
+                ValueType::Quantity(_)
+                    | ValueType::BoundedQuantity(_)
+                    | ValueType::CarriedQuantity(_)
+            ) {
+                // FR-093 / FR-497 quantity conversions carry the target
+                // carrier's mode, or exact for an uncarried Quantity.
+                let rounding = if let ValueType::CarriedQuantity(carried) = &target {
+                    carrier_rounding(carried)
+                } else {
+                    filament_exact::RoundingMode::Exact
+                };
+                Operation {
+                    member: Some(member),
+                    mode: Some(OperationMode::Rounding(rounding)),
+                    ..plain("filament.op.quantity.convert")
+                }
+            } else {
+                use super::numeric_conversion::{classify, Class};
+                let identity = match classify(node.at(*operand).value_type(), &target) {
+                    Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
+                    Some(Class::RationalNarrowing) => "filament.op.rational.narrow",
+                    Some(Class::Exact) | Some(Class::ScaleReduction) | None => {
+                        "filament.op.numeric.convert"
+                    }
+                };
+                Operation {
+                    member: Some(member),
+                    ..plain(identity)
+                }
+            };
+            (
+                Keyed::Application(Operator::Convert, operation),
+                Operands::One(operand),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_query<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        visit: &'n Visit,
+        slot: &'n Slot,
+        source: &'n NodeId,
+        body: &'n NodeId,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (operator, operation) = match visit {
+            Visit::Map => (
+                Operator::Collection,
+                Operation {
+                    leaves: self
+                        .leaves(LeafSource::ResultInner(node.value_type()), node.location())?,
+                    ..plain("filament.op.collection.map")
+                },
+            ),
+            Visit::Filter => (Operator::Collection, plain("filament.op.collection.filter")),
+            Visit::Forall => (Operator::Quantify, plain("filament.op.collection.forall")),
+            Visit::Exists => (Operator::Quantify, plain("filament.op.collection.exists")),
+            Visit::Count => (
+                Operator::Collection,
+                Operation {
+                    member: Some(self.aliased_type_argument(node)?),
+                    ..plain("filament.op.collection.count")
+                },
+            ),
+            Visit::Only => (
+                Operator::Collection,
+                Operation {
+                    member: Some(self.type_argument(node.value_type(), node.location())?),
+                    ..plain("filament.op.collection.only")
+                },
+            ),
+            Visit::Sum => {
+                let member = Some(self.aliased_type_argument(node)?);
+                // FR-093: the identity is the family of `N`; a float
+                // sum carries the IEEE profile law and a decimal,
+                // float or quantity sum the rounding mode `N` pins
+                // (`exact` for a quantity).
+                let (identity, laws, mode) = match node.value_type() {
+                    ValueType::Rational(_) => ("filament.op.collection.sum.rational", None, None),
+                    ValueType::Decimal(total) => (
+                        "filament.op.collection.sum.decimal",
+                        None,
+                        Some(total.rounding()),
+                    ),
+                    ValueType::Float(total) => (
+                        if total.width() == filament_exact::IeeeWidth::Binary32 {
+                            "filament.op.collection.sum.float32"
+                        } else {
+                            "filament.op.collection.sum.float64"
+                        },
+                        Some(self.law(LawRole::IeeeProfile, node.location())?),
+                        Some(total.rounding()),
+                    ),
+                    ValueType::Quantity(_) => (
+                        "filament.op.collection.sum.quantity",
+                        None,
+                        Some(filament_exact::RoundingMode::Exact),
+                    ),
+                    // FR-322 "Carried-quantity sum": the mode is the
+                    // carrier's, which the summand and result pin.
+                    ValueType::CarriedQuantity(carried) => (
+                        "filament.op.collection.sum.carried_quantity",
+                        None,
+                        Some(carrier_rounding(carried)),
+                    ),
+                    ValueType::Integer | ValueType::Int(_) => {
+                        ("filament.op.collection.sum.integer", None, None)
+                    }
+                    // Typing admits no other total (FR-145).
+                    ValueType::Boolean
+                    | ValueType::BoundedQuantity(_)
+                    | ValueType::Text(_)
+                    | ValueType::String
+                    | ValueType::Uuid
+                    | ValueType::Timestamp
+                    | ValueType::Enum(_)
+                    | ValueType::Option(_)
+                    | ValueType::Composite(_)
+                    | ValueType::Collection(_)
+                    | ValueType::Map(_)
+                    | ValueType::Reference(_)
+                    | ValueType::ClockReference
+                    | ValueType::Population(_) => {
+                        return Err(refuse(
+                            node.location(),
+                            CheckCause::UnsupportedFeature {
+                                loci: vec![node.location().clone()],
+                            },
+                        ));
+                    }
+                    ValueType::Bytes | ValueType::JsonObject => {
+                        return Err(refuse(
+                            node.location(),
+                            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                        ));
+                    }
+                };
+                (
+                    Operator::Collection,
+                    Operation {
+                        member,
+                        laws: laws.into_iter().collect(),
+                        mode: mode.map(OperationMode::Rounding),
+                        ..plain(identity)
+                    },
+                )
+            }
+        };
+        frames.push(LowerFrame::Binder(Box::new(BinderFrame {
+            node,
+            slot: *slot,
+            source: node.at(*source),
+            body: node.at(*body),
+            operator,
+            operation,
+            bound: None,
+        })));
+        Ok(LowerStep::Descend(node.at(*source)))
+    }
+
+    fn lower_flatten<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        operand: &'n NodeId,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            let leaves =
+                self.leaves(LeafSource::ResultInner(node.value_type()), node.location())?;
+            if let NodeKind::Query {
+                visit: Visit::Map,
+                slot,
+                source,
+                body,
+                ..
+            } = node.at(*operand).kind()
+            {
+                // FR-093: `flatMap`, and `flatten(map(..))`, is one
+                // `flat_map` node; no node is built for the inner map.
+                frames.push(LowerFrame::Binder(Box::new(BinderFrame {
+                    node,
+                    slot: *slot,
+                    source: node.at(*source),
+                    body: node.at(*body),
+                    operator: Operator::Collection,
+                    operation: Operation {
+                        leaves,
+                        ..plain("filament.op.collection.flat_map")
+                    },
+                    bound: None,
+                })));
+                return Ok(LowerStep::Descend(node.at(*source)));
+            }
+            (
+                Keyed::Application(
+                    Operator::Collection,
+                    Operation {
+                        leaves,
+                        ..plain("filament.op.collection.flatten")
+                    },
+                ),
+                Operands::One(operand),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_contains<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        collection: &'n NodeId,
+        item: &'n NodeId,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            let leaves = match node.at(*collection).value_type() {
+                ValueType::Collection(collection_type) => self.leaves(
+                    LeafSource::Compared(collection_type.element()),
+                    node.location(),
+                )?,
+                // A map is probed by its key type (FSpec FR-144 "Map values").
+                ValueType::Map(map_type) => {
+                    self.leaves(LeafSource::Compared(map_type.key()), node.location())?
+                }
+                ValueType::Boolean
+                | ValueType::Integer
+                | ValueType::Int(_)
+                | ValueType::Rational(_)
+                | ValueType::Decimal(_)
+                | ValueType::Float(_)
+                | ValueType::Quantity(_)
+                | ValueType::CarriedQuantity(_)
+                | ValueType::Text(_)
+                | ValueType::String
+                | ValueType::Bytes
+                | ValueType::JsonObject
+                | ValueType::Uuid
+                | ValueType::Timestamp
+                | ValueType::Enum(_)
+                | ValueType::Option(_)
+                | ValueType::Composite(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::Reference(_)
+                | ValueType::ClockReference
+                | ValueType::Population(_) => Vec::new(),
+            };
+            (
+                Keyed::Application(
+                    Operator::Collection,
+                    Operation {
+                        leaves,
+                        ..plain("filament.op.collection.contains")
+                    },
+                ),
+                Operands::Two(collection, item),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_reaches<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        source: &'n NodeId,
+        target: &'n NodeId,
+        edge: &'n FieldRef,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            // FR-105 (pending STD-111's spelling): the edge is named as
+            // an attribute read names its field, by the operands'
+            // static object type's model node and the field's name.
+            let object = self.referenced_object(node.at(*source).value_type(), node.location())?;
+            // FR-380 "Field-edge reachability": the population node is
+            // over the edge's owner `T`, not the member's `declaration`.
+            let population = match node.field_population() {
+                None => None,
+                Some(bound) => {
+                    Some(self.bounded_population(bound, edge.owner.clone(), node.location())?)
+                }
+            };
+            let name = Identifier::new(edge.name.clone()).map_err(|_| {
+                refuse(
+                    node.location(),
+                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
+                )
+            })?;
+            (
+                Keyed::Application(
+                    Operator::Reaches,
+                    Operation {
+                        member: Some(Member::Field {
+                            declaration: object,
+                            name,
+                            explicit_deref: None,
+                            population,
+                        }),
+                        ..plain("filament.op.model.reaches_field")
+                    },
+                ),
+                Operands::Two(source, target),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_reaches_end<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        source: &'n NodeId,
+        target: &'n NodeId,
+        relationship: &'n DeclarationKey,
+        role: &'n str,
+        near: &'n EndSide,
+        population: &'n Option<AuthoredBound>,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            // FR-365/FR-105: one `filament.op.model.reaches` over both
+            // references, naming the end by the relationship's model
+            // node and the role. No `deref` node: the references are
+            // the arguments.
+            let declaration = self.model_node(relationship, node.location())?;
+            let destination_type =
+                self.destination_type_node(relationship, *near, node.location())?;
+            let name = Identifier::new(role.to_owned()).map_err(|_| {
+                refuse(
+                    node.location(),
+                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
+                )
+            })?;
+            // FR-365 "The population link": only a walked population
+            // with an authored bound names its node.
+            let population = match population {
+                None => None,
+                Some(bound) => {
+                    let near_object = self
+                        .scope
+                        .relationships()
+                        .end_object(relationship, *near)
+                        .ok_or_else(|| {
+                            refuse(
+                                node.location(),
+                                CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                            )
+                        })?;
+                    Some(self.bounded_population(bound, near_object, node.location())?)
+                }
+            };
+            (
+                Keyed::Application(
+                    Operator::Reaches,
+                    Operation {
+                        member: Some(Member::RelationshipEnd {
+                            declaration,
+                            name,
+                            destination_type,
+                            population,
+                        }),
+                        ..plain("filament.op.model.reaches")
+                    },
+                ),
+                Operands::Two(source, target),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
+    }
+
+    fn lower_dispatch<'n>(
+        &mut self,
+        node: CheckedNode<'n>,
+        frames: &mut Vec<LowerFrame<'n>>,
+        receiver: &'n NodeId,
+        operation: &'n usize,
+        arguments: &'n [NodeId],
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        let plain = Operation::plain;
+        let (keyed, operands) = {
+            // FR-094: the member names the receiver's static object
+            // type's model node, whichever supertype declares it.
+            let object =
+                self.referenced_object(node.at(*receiver).value_type(), node.location())?;
+            let member = self
+                .scope
+                .dispatch_operations
+                .get(*operation)
+                .map(|operation| operation.member.clone())
+                .ok_or_else(|| {
+                    refuse(
+                        node.location(),
+                        CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                    )
+                })?;
+            let name = Identifier::new(member).map_err(|_| {
+                refuse(
+                    node.location(),
+                    CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
+                )
+            })?;
+            (
+                Keyed::Application(
+                    Operator::Call,
+                    Operation {
+                        member: Some(Member::Operation {
+                            declaration: object,
+                            name,
+                        }),
+                        ..plain("filament.op.model.dispatch_call")
+                    },
+                ),
+                Operands::Receiver(receiver, arguments),
+            )
+        };
+        self.next_operands(node, operands, keyed, frames)
     }
 
     /// Descend into `frame`'s next operand, or key its node once every

@@ -1132,8 +1132,7 @@ fn profile_dispatch(
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
+        })?;
     Ok(
         match parsed
             .root()
@@ -1954,6 +1953,12 @@ fn read_document_profile_in_role(
     {
         return Err(ProbabilityDocumentError::MalformedMember("kind"));
     }
+    // A time-window-measure document is one activation's window product; its
+    // keys carry the FR-196 instance and activation members (the outer
+    // `timed-windows` document reads the same keys with `on_each`).
+    let on_each_keys = timed
+        .as_ref()
+        .is_some_and(|objective| objective.form == TimedProbabilityForm::TimeWindowMeasure);
     let extended_timed_value_profile = timed
         .as_ref()
         .is_some_and(|objective| objective.form == TimedProbabilityForm::ExpectedElapsed);
@@ -1985,6 +1990,7 @@ fn read_document_profile_in_role(
                     meter,
                     storage,
                     general_activation,
+                    on_each_keys,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -2019,6 +2025,7 @@ fn read_document_profile_in_role(
                     meter,
                     storage,
                     general_activation,
+                    on_each_keys,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -2041,6 +2048,7 @@ fn read_document_profile_in_role(
             meter,
             storage,
             general_activation,
+            on_each_keys,
         )?;
         value_keys.push(state.clone());
         match row.value {
@@ -2119,6 +2127,7 @@ fn read_document_profile_in_role(
                 meter,
                 storage,
                 general_activation,
+                on_each_keys,
             )?,
             row.rank,
         ));
@@ -2141,6 +2150,7 @@ fn read_document_profile_in_role(
             meter,
             storage,
             general_activation,
+            on_each_keys,
         )?;
         let choice = row.choice.get().as_bytes().to_vec();
         let parsed = filament_canonical::read_bounded(&choice, limits.bytes, limits.storage_bytes)

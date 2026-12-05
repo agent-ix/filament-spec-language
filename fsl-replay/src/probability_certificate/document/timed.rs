@@ -4728,7 +4728,7 @@ pub(super) fn activation_prefix(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut roots = BTreeMap::new();
-    let graph = enumerate_digital_deadline(
+    let mut graph = enumerate_digital_deadline(
         system,
         timed,
         claim,
@@ -4748,6 +4748,24 @@ pub(super) fn activation_prefix(
         &mut BTreeSet::new(),
         Some(&mut roots),
     )?;
+    // FR-196: the instance is the key's instance member, not its binding.
+    let on_each_alone = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    ) && claim.over.is_none();
+    if on_each_alone {
+        // The first state at which the guard holds is the activation root, active;
+        // every state before it is waiting.
+        let activating = roots.keys().cloned().collect::<BTreeSet<_>>();
+        let rekey = |key: &ProbabilityProductKey| {
+            window::instance_window_key(key, key_binding, activating.contains(key))
+        };
+        window::rekey_graph(&mut graph, &rekey)?;
+        roots = roots
+            .into_iter()
+            .map(|(key, start)| Ok((rekey(&key)?, start)))
+            .collect::<Result<_, ProbabilityDocumentError>>()?;
+    }
     Ok((graph, roots))
 }
 
