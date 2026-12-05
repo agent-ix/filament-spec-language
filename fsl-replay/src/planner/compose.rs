@@ -157,6 +157,7 @@ struct Meter<'a> {
 }
 
 impl Meter<'_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn exhausted_n(&mut self, units: u64) -> Result<bool, SettleRefusal> {
         match self.charge_n(units) {
             Ok(()) => Ok(false),
@@ -165,6 +166,7 @@ impl Meter<'_> {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn charge(&mut self) -> Result<(), Exhausted> {
         if self.spent >= self.max {
             return Err(Exhausted::Planner);
@@ -178,6 +180,7 @@ impl Meter<'_> {
         Ok(())
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn charge_n(&mut self, units: u64) -> Result<(), Exhausted> {
         let remaining = self.max.saturating_sub(self.spent);
         if units > remaining {
@@ -248,6 +251,7 @@ struct Composition<'a> {
 
 /// Settle an `assume-guarantee` composition from its admitted request.
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(super) fn settle_composition(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -347,6 +351,7 @@ pub(super) fn settle_composition(
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn settle_fixed_point(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -661,6 +666,7 @@ fn settle_fixed_point(
 }
 
 impl Composition<'_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn settle_slot(
         &self,
         index: usize,
@@ -740,6 +746,7 @@ impl Composition<'_> {
 
     /// FSpec FR-489 "Implication" over the pool, the explicitly named
     /// entries first.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn discharge_from_pool(
         &self,
         index: usize,

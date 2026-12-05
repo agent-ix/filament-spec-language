@@ -1676,6 +1676,7 @@ impl RunError {
         "FR-255-AC-51"
     )]
     #[implements("FR-1037-AC-3", "FR-1037-AC-4")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 

@@ -8,6 +8,8 @@
 //! (FSpec FR-492 "Interface mismatch"), never promotes a `tested` premise,
 //! and caps trust at the weakest deciding premise.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeSet;
 
 use fsl_foundation::source::provenance::SourceRegion;
@@ -345,6 +347,7 @@ pub fn settle(
 
 /// [`settle_declared`] admitting as `proved` what `policy` admits: the part
 /// of [`settle()`] that follows the package's declaration.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(crate) fn settle_declared_under(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -370,6 +373,7 @@ pub(crate) fn settle_declared_under(
 }
 
 /// Settle `declaration` from `request`.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(crate) fn settle_declared(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,

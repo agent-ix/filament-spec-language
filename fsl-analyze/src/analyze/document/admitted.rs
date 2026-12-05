@@ -87,6 +87,7 @@ impl CompositionSettlementRefusal {
     }
 
     /// The unchanged original cancellation or deadline cause.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn cancelled(&self) -> Option<filament_exact::CancelCause> {
         match self {
             Self::Request(fsl_replay::planner::RequestRefusal::Cancelled(cause)) => Some(*cause),
@@ -262,6 +263,7 @@ pub struct AdmittedAnalyze<'a, E> {
 }
 
 impl<'a, E> AdmittedAnalyze<'a, E> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn context_refusal(
         &self,
         error: fsl_replay::planner::RequestRefusal,
@@ -277,6 +279,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn original_context(
         &self,
     ) -> Result<
@@ -309,6 +312,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ///
     /// # Errors
     /// Refuses foreign owners and preserves native accounting and stop causes.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn source_composition_dependency_graphs(
         &self,
         request_index: u64,
@@ -342,6 +346,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ///
     /// # Errors
     /// Refuses foreign owners and preserves native accounting and stop causes.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn admitted_composition_dependency_graphs(
         &self,
         request_index: u64,
@@ -378,6 +383,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     }
 
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn composition_node(
         &self,
         request_index: u64,
@@ -422,6 +428,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Preserves declaration, cumulative native-accounting, full-pair admission
     /// and planner settlement refusals. It never replenishes the original ledger.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn settle_composition_bound(
         &self,
         request_index: u64,
@@ -449,6 +456,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             })
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn read_source_composition_bound(
         &self,
         request_index: u64,
@@ -474,6 +482,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     }
 
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn bound_source_declaration(
         &self,
         request_index: u64,
@@ -521,6 +530,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Preserves original package declaration, accounting, request and settlement
     /// refusals with the same policy and independent planner budget.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn settle_composition_bound_admitted(
         &self,
         request_index: u64,
@@ -548,6 +558,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             })
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn read_admitted_composition_bound(
         &self,
         request_index: u64,
@@ -573,6 +584,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     }
 
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn bound_admitted_declaration(
         &self,
         request_index: u64,
@@ -796,6 +808,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// This leaves admission and one-shot execution unchanged; the adapter may
     /// preserve its native error and finish the original owner's result.
     #[implements("FR-620-AC-18")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn map_settlement<F>(
         self,
         finish: impl FnOnce(Result<SettledRun, E>) -> Result<SettledRun, F> + 'a,

@@ -790,6 +790,7 @@ fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, WireGraphErro
     CheckedNodeId::deserialize(value).map_err(WireGraphError::NodeIdRead)
 }
 
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_id<P: KeyProvision>(id: &CheckedNodeId, provision: &mut P) -> Result<(), P::Error> {
     provision.work()?;
     provision.retain(2 + id.package.len() as u128 + id.path.len() as u128)?;
@@ -806,6 +807,7 @@ fn admit_id<P: KeyProvision>(id: &CheckedNodeId, provision: &mut P) -> Result<()
     Ok(())
 }
 
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn index_segments_with<P: KeyProvision>(
     id: &CheckedNodeId,
     provision: &mut P,
@@ -1322,6 +1324,7 @@ pub fn component_key_structural(
 ///
 /// # Errors
 /// The original native or stop refusal, metadata mismatch or graph refusal.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub fn component_key_structural_accounted(
     graph: &WireGraph,
     package: Option<&str>,
@@ -1439,6 +1442,7 @@ struct AccountedGraph<'a> {
 }
 
 impl AccountedGraph<'_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn poll(&self) -> Result<(), WireGraphError> {
         if self.cancel.poll() {
             return Err(WireGraphError::Cancelled(
@@ -1447,6 +1451,7 @@ impl AccountedGraph<'_> {
         }
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), WireGraphError> {
         self.poll()?;
         MeteredKey {
@@ -1456,6 +1461,7 @@ impl AccountedGraph<'_> {
         .charge(kind, amount)?;
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn bytes(&mut self, bytes: &[u8]) -> Result<(), WireGraphError> {
         self.poll()?;
         for chunk in bytes.chunks(4096) {
@@ -1465,6 +1471,7 @@ impl AccountedGraph<'_> {
         Ok(())
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn encode<T: filament_canonical::Encode + ?Sized>(
         &mut self,
         value: &T,
@@ -1475,12 +1482,14 @@ impl AccountedGraph<'_> {
             failure: &'a std::cell::RefCell<Option<WireGraphError>>,
         }
         impl filament_canonical::Reservation for Admission<'_, '_, '_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn reserve(
                 &mut self,
                 bytes: usize,
             ) -> Result<(), filament_canonical::ReservationDenied> {
                 self.request(filament_canonical::ReservationRequest::Capacity { bytes })
             }
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn request(
                 &mut self,
                 request: filament_canonical::ReservationRequest,
@@ -1509,6 +1518,7 @@ impl AccountedGraph<'_> {
             bytes: Vec<u8>,
         }
         impl filament_canonical::Sink for Output<'_, '_, '_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
                 use filament_canonical::Reservation;
                 self.admission.reserve(bytes.len()).map_err(|_| {
@@ -1551,9 +1561,11 @@ impl AccountedGraph<'_> {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn structural_json(&mut self, key: &NodeKey) -> Result<serde_json::Value, WireGraphError> {
         struct Node<'a>(&'a NodeKey);
         impl filament_canonical::Encode for Node<'_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn encode_into<S: filament_canonical::Sink + ?Sized>(
                 &self,
                 writer: &mut filament_canonical::Writer<'_, S>,
@@ -1573,6 +1585,7 @@ impl AccountedGraph<'_> {
         ))
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn structural_key(&mut self, value: &serde_json::Value) -> Result<NodeKey, WireGraphError> {
         let bytes = self.encode(value, self.identity.input_bytes)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| {
@@ -1583,6 +1596,7 @@ impl AccountedGraph<'_> {
             failure: Option<WireGraphError>,
         }
         impl Admission<'_, '_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn admit(
                 &mut self,
                 kind: NativeJoinChargeKind,
@@ -1595,11 +1609,13 @@ impl AccountedGraph<'_> {
             }
         }
         impl filament_exact::Reservation for Admission<'_, '_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
                 self.admit(NativeJoinChargeKind::Storage, bytes as u128)
             }
         }
         impl filament_exact::IntegerDecimalBudget for Admission<'_, '_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
                 self.admit(NativeJoinChargeKind::Work, u128::from(units))
             }
@@ -1636,6 +1652,7 @@ impl Drop for IdentityValue<'_, '_> {
 }
 
 impl IdentityValue<'_, '_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn push(&mut self, value: serde_json::Value) -> Result<(), WireGraphError> {
         let admission = (|| {
             self.owner.work()?;
@@ -1671,6 +1688,7 @@ impl IdentityValue<'_, '_> {
         }
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn close(&mut self) -> Result<(), WireGraphError> {
         let (value, _) = self.frames.pop().ok_or(WireGraphError::NodeWire(
             fsl_foundation::node_wire::NodeWireError::Shape,
@@ -1681,15 +1699,18 @@ impl IdentityValue<'_, '_> {
 
 impl fsl_foundation::node_wire::NodeIdentitySink for IdentityValue<'_, '_> {
     type Error = WireGraphError;
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.owner.work()
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn begin_object(&mut self) -> Result<(), Self::Error> {
         self.owner.room(&mut self.frames)?;
         self.frames
             .push((serde_json::Value::Object(serde_json::Map::new()), None));
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn name(&mut self, name: &'static str) -> Result<(), Self::Error> {
         self.owner.retain(1 + name.len() as u128)?;
         if let Some((_, field)) = self.frames.last_mut() {
@@ -1697,25 +1718,31 @@ impl fsl_foundation::node_wire::NodeIdentitySink for IdentityValue<'_, '_> {
         }
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn ordinal(&mut self, ordinal: u64) -> Result<(), Self::Error> {
         self.push(serde_json::Value::Number(ordinal.into()))
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn text(&mut self, text: &str) -> Result<(), Self::Error> {
         let text = self.owner.text(text)?;
         self.push(serde_json::Value::String(text))
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn begin_array(&mut self) -> Result<(), Self::Error> {
         self.owner.room(&mut self.frames)?;
         self.frames
             .push((serde_json::Value::Array(Vec::new()), None));
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn end_array(&mut self) -> Result<(), Self::Error> {
         self.close()
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn end_object(&mut self) -> Result<(), Self::Error> {
         self.close()
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn push_path<'a>(
         &mut self,
         stack: &mut Vec<filament_exact::NodePathIter<'a>>,
@@ -1727,6 +1754,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for IdentityValue<'_, '_> {
     }
 }
 
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn graph_locus() -> NativeJoinLocus {
     NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::Package,
@@ -1736,12 +1764,15 @@ fn graph_locus() -> NativeJoinLocus {
 
 impl KeyProvision for AccountedGraph<'_> {
     type Error = WireGraphError;
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn retain(&mut self, amount: u128) -> Result<(), Self::Error> {
         self.charge(NativeJoinChargeKind::Storage, amount)
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn work(&mut self) -> Result<(), Self::Error> {
         self.charge(NativeJoinChargeKind::Work, 1)
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         self.poll()?;
         if list.len() == list.capacity() {
@@ -1752,6 +1783,7 @@ impl KeyProvision for AccountedGraph<'_> {
         }
         Ok(())
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn text(&mut self, value: &str) -> Result<String, Self::Error> {
         self.poll()?;
         Ok(MeteredKey {
@@ -1760,6 +1792,7 @@ impl KeyProvision for AccountedGraph<'_> {
         }
         .text(value)?)
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error> {
         self.poll()?;
         Ok(MeteredKey {
@@ -1768,6 +1801,7 @@ impl KeyProvision for AccountedGraph<'_> {
         }
         .cache_room(cache)?)
     }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn key(
         &mut self,
         package: String,
@@ -1796,6 +1830,7 @@ impl WireGraph {
         Self::new_with(ids, &mut UnmeteredKey)
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn new_with<'a, P: KeyProvision>(
         ids: impl IntoIterator<Item = &'a CheckedNodeId>,
         provision: &mut P,
@@ -1892,6 +1927,7 @@ impl WireGraph {
         Self::with_operand_rows_with(ids, rows, &mut UnmeteredKey)
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn with_operand_rows_with<P: KeyProvision>(
         ids: &[CheckedNodeId],
         rows: &[Vec<CheckedOperandEntry>],
@@ -2039,6 +2075,7 @@ impl WireGraph {
     ///
     /// # Errors
     /// The original native denial, cancellation, identity or graph refusal.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn read_package_bytes_accounted(
         bytes: &[u8],
         native: &mut NativeJoinBudget,
@@ -2188,6 +2225,7 @@ impl WireGraph {
     ///
     /// # Errors
     /// The original native denial, cancellation, identity or graph refusal.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn structural_value_accounted(
         &self,
         value: &serde_json::Value,
@@ -2212,6 +2250,7 @@ impl WireGraph {
     ///
     /// # Errors
     /// The original native denial, cancellation, identity or graph refusal.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn document_value_accounted(
         &self,
         value: &serde_json::Value,
@@ -2231,6 +2270,7 @@ impl WireGraph {
         )
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn identity_value(
         &self,
         value: &serde_json::Value,
@@ -2326,6 +2366,7 @@ impl WireGraph {
         Ok(value)
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn key_accounted(
         &self,
         id: &CheckedNodeId,

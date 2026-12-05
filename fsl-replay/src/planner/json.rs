@@ -3,6 +3,8 @@
 //! `invalid_runtime_input` causes a request or item defect names, and the
 //! member helpers the readers share.
 
+use ix_trace_rs::implements;
+
 use std::cell::RefCell;
 use std::fmt;
 
@@ -109,10 +111,13 @@ pub(crate) enum Parsed {
 
 /// Parse `bytes` as one JSON document, reporting the first duplicate member
 /// in document order. `serde_json::Value` alone drops duplicates.
+#[implements("FR-529-AC-6", "FSpec-FR-492-AC-2")]
 pub(crate) fn parse_strict(bytes: &[u8]) -> Parsed {
     parse_strict_accounted(bytes, None).unwrap_or(Parsed::Malformed)
 }
 
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FR-529-AC-6", "FSpec-FR-492-AC-2")]
 pub(super) fn parse_strict_accounted(
     bytes: &[u8],
     context: Option<&super::accounting::Context>,
@@ -157,6 +162,7 @@ struct Seed<'a> {
 impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = Value;
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
         if let Some(context) = self.context {
             if let Err(error) = context.charge(
@@ -215,6 +221,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
         Ok(Value::Null)
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut items = Vec::new();
         loop {
@@ -231,6 +238,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut members = Map::new();
         while let Some(name) = map.next_key::<String>()? {

@@ -266,6 +266,7 @@ impl SettlementRequest {
     /// # Errors
     /// A foreign declaration or the original FR-492 admission refusal.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn read_bound_source(
         package: &CheckedPackage,
         dependencies: &DependencyGraphs,
@@ -304,6 +305,7 @@ impl SettlementRequest {
     /// # Errors
     /// Foreign ownership, unresolved held identities or the FR-492 refusal.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn read_bound_admitted(
         owner: &fsl_package::BarePackage<'_>,
         dependencies: &DependencyGraphs,
@@ -377,6 +379,7 @@ impl SettlementRequest {
     /// # Errors
     /// The original planner settlement refusal.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn settle_bound(
         &self,
         budget: Budget,
@@ -409,6 +412,7 @@ impl SettlementRequest {
         super::settle::settle_declared_under(&self.declaration, self, budget, policy)
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn account_step(&self, form: &'static str) -> Result<(), super::SettleRefusal> {
         if let Some(context) = &self.context {
             context.charge(1, 0, form)?;
@@ -416,6 +420,7 @@ impl SettlementRequest {
         Ok(())
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn account_buffer<T>(&self, count: usize) -> Result<(), super::SettleRefusal> {
         if let Some(context) = &self.context {
             context.charge(
@@ -427,6 +432,7 @@ impl SettlementRequest {
         Ok(())
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn account_json<T: serde::Serialize + ?Sized>(
         &self,
         value: &T,
@@ -448,6 +454,7 @@ impl SettlementRequest {
 /// Pay for inspecting and retaining an original JSON value without allocating a
 /// serialized copy first. Serialization visits every original member and value.
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub fn charge_original_json(
     value: &Value,
     budget: &mut NativeJoinBudget,
@@ -537,6 +544,7 @@ impl PlannerDeclaration {
     /// Missing or ambiguous original component requests, or an unchanged native
     /// accounting/identity-limit refusal.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn bind_original_requests(
         &mut self,
         requests: &[Value],
@@ -674,6 +682,7 @@ fn original_component_graph<'a>(
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn normalize_bound_pair(
     pair: &Value,
     original: &Value,
@@ -712,6 +721,7 @@ fn compare_bound_pair(
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn normalize_bound_pool_pair(
     declaration: &PlannerDeclaration,
     pair: &Value,
@@ -836,6 +846,7 @@ pub enum RequestRefusal {
 
 impl RequestRefusal {
     /// The FR-272 code.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn code(&self) -> &'static str {
         match self {
             Self::Cancelled(_) => "cancelled",
@@ -847,6 +858,7 @@ impl RequestRefusal {
     }
 
     /// The FR-272 cause spelling.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn cause(&self) -> &'static str {
         match self {
             Self::Cancelled(_) => "cancelled",
@@ -866,6 +878,7 @@ impl RequestRefusal {
     }
 
     /// The offending member's RFC 6901 pointer within the request.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn pointer(&self) -> String {
         match self {
             Self::Cancelled(_)
@@ -964,6 +977,7 @@ pub(crate) fn read_declared_with_budget(
     admit_parsed(declaration.clone(), top, None, None, budget, None)
 }
 
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn parse_document_accounted(
     bytes: &[u8],
     limits: &ReadLimits,
@@ -1024,6 +1038,7 @@ fn declare(
 
 #[implements("FSpec-FR-491-AC-9")]
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_parsed(
     owned_declaration: PlannerDeclaration,
     top: &Map<String, Value>,
@@ -1397,6 +1412,7 @@ fn admit_fill(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), F
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_fixed_point(
     declaration: &PlannerDeclaration,
     guarantees: &[PremiseResult],
@@ -1582,6 +1598,7 @@ struct SourceScc {
 }
 
 #[implements("FR-530-AC-12")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn source_sccs(
     declaration: &PlannerDeclaration,
     context: Option<&super::accounting::Context>,
@@ -1748,6 +1765,7 @@ enum PoolResultSearch {
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn find_fixed_point_result(
     base: &ItemKey,
     expected: &ItemKey,
@@ -1835,6 +1853,7 @@ fn normalized_fixed_point_key(key: &ItemKey) -> Result<String, KeyWireError> {
 
 /// A slot's premise result, read and matched against the slot key.
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn read_slot_result(
     index: usize,
     slot: &Value,
@@ -2176,6 +2195,7 @@ fn held_scope<'a>(
 /// whose component package has no graph among `graphs`, or whose ids do not
 /// resolve in it.
 #[implements("FR-530-AC-8", "FR-530-AC-10")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn resolve_held_slots(
     scope: &HeldScope<'_>,
     slots: &[Value],
@@ -3021,6 +3041,7 @@ mod held_slot_tests {
 ///
 /// # Errors
 /// Preserves native unpaid charges, identity ceilings and the original stop cause.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub fn read_context_dependency_graph(
     bytes: &[u8],
     original: &fsl_eval::simulation::model::ReferenceBudget,

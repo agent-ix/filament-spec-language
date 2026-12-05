@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The original operation's cumulative accounting and stop handle.
 
+use ix_trace_rs::implements;
+
 use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Cancel, CancelCause};
 use fsl_eval::simulation::model::ReferenceBudget;
@@ -14,6 +16,7 @@ pub(super) struct Context {
 }
 
 impl Context {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn new(original: &ReferenceBudget, cancel: &Cancel) -> Self {
         Self {
             original: original.clone(),
@@ -21,6 +24,7 @@ impl Context {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn poll(&self) -> Result<(), RequestRefusal> {
         if self.cancel.poll() {
             Err(RequestRefusal::Cancelled(
@@ -31,6 +35,7 @@ impl Context {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn charge(
         &self,
         work: u128,
@@ -70,6 +75,7 @@ impl Context {
         Ok(())
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn bytes(&self, bytes: &[u8], form: &'static str) -> Result<(), RequestRefusal> {
         for chunk in bytes.chunks(4096) {
             self.charge(chunk.len() as u128, chunk.len() as u128, form)?;
@@ -77,6 +83,7 @@ impl Context {
         self.poll()
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn json<T: serde::Serialize + ?Sized>(
         &self,
         value: &T,
@@ -89,6 +96,7 @@ impl Context {
             failure: Option<RequestRefusal>,
         }
         impl std::io::Write for Meter<'_> {
+            #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 let result = (|| {
                     self.context
@@ -120,6 +128,7 @@ impl Context {
 }
 
 impl Context {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn graph_error(
         error: fsl_semantics::check::wire_id::WireGraphError,
         native: &filament_contract_model::NativeJoinBudget,
@@ -152,6 +161,7 @@ impl Context {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn graph(
         &self,
         bytes: &[u8],
@@ -173,6 +183,7 @@ impl Context {
         })
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn structural_value(
         &self,
         graph: &fsl_semantics::check::wire_id::WireGraph,
@@ -194,6 +205,7 @@ impl Context {
 }
 
 impl Context {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn component_key(
         &self,
         graph: &fsl_semantics::check::wire_id::WireGraph,

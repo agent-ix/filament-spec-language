@@ -5140,6 +5140,7 @@ fn settle_run_for_operation<'a>(
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-620-AC-17")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
