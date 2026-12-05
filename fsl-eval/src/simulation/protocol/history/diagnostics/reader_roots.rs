@@ -4,7 +4,9 @@
 use ix_trace_rs::implements;
 
 use filament_exact::{NodeKey, UnitId, Value, ValueType};
-use filament_semantic_value::declaration::{AdmittedEqualityDecision, EqualityUnitForm};
+use filament_semantic_value::declaration::{
+    AdmittedEqualityDecision, EqualityUnitDescriptor, EqualityUnitEdgeDescriptor, EqualityUnitForm,
+};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_package::{ReaderProtocolProjection, ReaderStorageSink};
 
@@ -41,10 +43,14 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         let owner = self.owner;
         keep(owner, &mut self.nodes, &slot.descriptor.node)?;
         keep(owner, &mut self.nodes, slot.slot.root())?;
-        visit_program_rows(owner, || slot.slot.sources().iter(), &mut |source| {
-            keep(owner, &mut self.nodes, source.binder())?;
-            keep(owner, &mut self.types, source.value_type())
-        })?;
+        visit_program_rows::<_, _, ProjectionStop>(
+            owner,
+            || slot.slot.sources().iter(),
+            &mut |source: &fsl_package::BareSource| {
+                keep(owner, &mut self.nodes, source.binder())?;
+                keep(owner, &mut self.types, source.value_type())
+            },
+        )?;
         self.prepared_reader(&slot.projection, producers)
     }
 
@@ -74,56 +80,73 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         decisions: &[&'data AdmittedEqualityDecision],
     ) -> Result<(), super::super::native::Stop> {
         let owner = self.owner;
-        visit_program_rows(owner, || decisions.iter(), &mut |decision| {
-            let decision = *decision;
-            for operand in [decision.left(), decision.right()] {
-                super::super::driver::work(owner, 1)?;
-                keep(owner, &mut self.types, operand.source())?;
-                if let Some(target) = operand.target() {
-                    keep(owner, &mut self.types, target)?;
-                }
-            }
-            visit_program_rows(owner, || decision.units().iter(), &mut |unit| {
-                match &unit.id {
-                    UnitId::Declared(node) => keep(owner, &mut self.nodes, node)?,
-                    UnitId::Compound(terms) => {
-                        visit_program_rows(owner, || terms.iter(), &mut |(node, _)| {
-                            keep(owner, &mut self.nodes, node)
-                        })?;
+        visit_program_rows::<_, _, super::super::native::Stop>(
+            owner,
+            || decisions.iter().copied(),
+            &mut |decision: &AdmittedEqualityDecision| {
+                for operand in [decision.left(), decision.right()] {
+                    super::super::driver::work(owner, 1)?;
+                    keep(owner, &mut self.types, operand.source())?;
+                    if let Some(target) = operand.target() {
+                        keep(owner, &mut self.types, target)?;
                     }
                 }
-                match &unit.form {
-                    EqualityUnitForm::Declared {
-                        dimension_node,
-                        dimension_terms,
-                        path,
-                    } => {
-                        keep(owner, &mut self.nodes, dimension_node)?;
-                        visit_program_rows(owner, || dimension_terms.iter(), &mut |(node, _)| {
-                            keep(owner, &mut self.nodes, node)
-                        })?;
-                        visit_program_rows(owner, || path.iter(), &mut |edge| {
-                            keep(owner, &mut self.nodes, &edge.target)
-                        })?;
-                    }
-                    EqualityUnitForm::Compound { dimension_terms } => {
-                        visit_program_rows(owner, || dimension_terms.iter(), &mut |(node, _)| {
-                            keep(owner, &mut self.nodes, node)
-                        })?;
-                    }
-                }
+                visit_program_rows::<_, _, ProjectionStop>(
+                    owner,
+                    || decision.units().iter(),
+                    &mut |unit: &EqualityUnitDescriptor| {
+                        match &unit.id {
+                            UnitId::Declared(node) => keep(owner, &mut self.nodes, node)?,
+                            UnitId::Compound(terms) => {
+                                visit_program_rows(
+                                    owner,
+                                    || terms.iter(),
+                                    &mut |&(ref node, _)| keep(owner, &mut self.nodes, node),
+                                )?;
+                            }
+                        }
+                        match &unit.form {
+                            EqualityUnitForm::Declared {
+                                dimension_node,
+                                dimension_terms,
+                                path,
+                            } => {
+                                keep(owner, &mut self.nodes, dimension_node)?;
+                                visit_program_rows(
+                                    owner,
+                                    || dimension_terms.iter(),
+                                    &mut |&(ref node, _)| keep(owner, &mut self.nodes, node),
+                                )?;
+                                visit_program_rows(
+                                    owner,
+                                    || path.iter(),
+                                    &mut |edge: &EqualityUnitEdgeDescriptor| {
+                                        keep(owner, &mut self.nodes, &edge.target)
+                                    },
+                                )?;
+                            }
+                            EqualityUnitForm::Compound { dimension_terms } => {
+                                visit_program_rows(
+                                    owner,
+                                    || dimension_terms.iter(),
+                                    &mut |&(ref node, _)| keep(owner, &mut self.nodes, node),
+                                )?;
+                            }
+                        }
+                        Ok(())
+                    },
+                )?;
+                // Actual resolved native owner, never equal raw descriptor rows.
+                // The canonical input hook registered it before CheckedEquality's
+                // actual outgoing clone. This borrowed ref only keeps it live.
+                keep(
+                    owner,
+                    &mut self.enum_members,
+                    decision.resolved_enum_members(),
+                )?;
                 Ok(())
-            })?;
-            // Actual resolved native owner, never equal raw descriptor rows.
-            // The canonical input hook registered it before CheckedEquality's
-            // actual outgoing clone. This borrowed ref only keeps it live.
-            keep(
-                owner,
-                &mut self.enum_members,
-                decision.resolved_enum_members(),
-            )?;
-            Ok(())
-        })
+            },
+        )
     }
 }
 

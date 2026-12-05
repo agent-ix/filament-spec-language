@@ -529,7 +529,7 @@ fn encoded_bytes(value: &serde_json::Value) -> usize {
 
 /// Why a run stopped before its method completed (FR-191; ADR-024 SV-4).
 /// A stopped run carries no decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StatisticalStop {
     /// A reading over a dense idle tail is not decided over every
     /// completion (FR-254 "Undecided completions").
@@ -634,7 +634,7 @@ pub enum StatisticalUnsupported {
 }
 
 /// The outcome of a statistical run (FR-189 `StatisticalOutcome`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StatisticalOutcome {
     /// Every test completed its method, or a sample evaluated undefined.
     Completed(Box<StatisticalVerdict>),
@@ -678,7 +678,7 @@ pub enum OnEachRead {
 }
 
 /// Why EN-4 refuses a request with no outcome (FR-189 `StatisticalRefusal`).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum StatisticalRefusal {
     /// The original native model constructor stopped before a value existed.
     #[error("native model construction stopped: {0:?}")]

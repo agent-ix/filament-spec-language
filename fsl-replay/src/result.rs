@@ -17,12 +17,12 @@ use filament_semantic_value::location::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedStop;
-use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
-use fsl_eval::value::ObservationIdentity;
-use fsl_eval::value::StopReport;
-use fsl_foundation::witness::{
-    InvocationBinding, RuntimeValuePath, SeparationStep, ValuePathStep, ValuePathSubject,
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
+use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
+use fsl_eval::value::StopReport;
+use fsl_foundation::witness::SeparationStep;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::HybridCounterexample;
@@ -41,9 +41,10 @@ pub(crate) use wire::{
 
 /// Serialize FR-207's canonical runtime value path for command result
 /// adapters that emit FR-366 value-invariant items.
-pub fn runtime_value_path_json(path: &RuntimeValuePath) -> serde_json::Value {
-    serde_json::to_value(wire::PathWire::of(path))
-        .expect("runtime value path wire form is serializable")
+pub fn runtime_value_path_json(
+    path: &RuntimeValuePath,
+) -> Result<serde_json::Value, CauseCodecError> {
+    Ok(serde_json::to_value(wire::PathWire::of(path)?)?)
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
@@ -612,25 +613,25 @@ impl SeparatingWitnessRecord {
                 invocation,
                 binding,
             } => {
-                invocation.authority.len()
-                    + invocation.identity.len()
+                let identity_bytes = match invocation {
+                    InvocationIdentity::Observation(invocation) => {
+                        invocation.authority.len() + invocation.identity.len()
+                    }
+                    InvocationIdentity::Document(invocation) => {
+                        invocation.authority.len()
+                            + invocation.identity.len()
+                            + invocation.revision_namespace.len()
+                            + invocation.revision.len()
+                    }
+                };
+                identity_bytes
                     + match binding {
                         InvocationBinding::Parameter(parameter) => 1 + parameter.len(),
                         InvocationBinding::Result | InvocationBinding::Receiver => 1,
                     }
             }
-            ValuePathSubject::FunctionInvocation {
-                invocation,
-                binding,
-            } => {
-                invocation.authority.len()
-                    + invocation.identity.len()
-                    + invocation.revision_namespace.len()
-                    + invocation.revision.len()
-                    + match binding {
-                        InvocationBinding::Parameter(parameter) => 1 + parameter.len(),
-                        InvocationBinding::Result | InvocationBinding::Receiver => 1,
-                    }
+            ValuePathSubject::Population(universe) => {
+                32 + crate::id_text::universe_text(universe).map_or(0, |text| text.len())
             }
             ValuePathSubject::Built(occurrence) => {
                 32 + occurrence.origin().role().as_str().len() + 8
@@ -644,6 +645,8 @@ impl SeparatingWitnessRecord {
                 ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
                 ValuePathStep::Index(_) => 8,
                 ValuePathStep::OptionValue => 1,
+                ValuePathStep::MapKey(value) => crate::result::wire::encode_state_value(value)
+                    .map_or(usize::MAX, |text| text.len()),
                 ValuePathStep::Reference(object) => 64 + object.object().as_str().len(),
             })
             .sum();
@@ -1197,9 +1200,11 @@ impl ObservedTemporalResult {
             TemporalOutcome::FamilyIncomplete(cause) => std::mem::size_of_val(cause)
                 .saturating_add(cause.code.len())
                 .saturating_add(cause.cause.len())
-                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
-                    fields.iter().fold(0usize, |bytes, (key, value)| {
-                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
+                    fields.map_or(0, |fields| {
+                        fields.iter().fold(0usize, |bytes, (key, value)| {
+                            bytes.saturating_add(key.len()).saturating_add(value.len())
+                        })
                     })
                 })),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
@@ -1574,6 +1579,39 @@ mod tests {
         }
     }
 
+    fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
+        use filament_semantic_value::catalog::projection::{
+            incomplete_fields_with_funding, FieldFormatter, ProjectedFields, ProjectionFailure,
+        };
+        use filament_semantic_value::incomplete::IncompleteCoded;
+        use std::convert::Infallible;
+
+        #[derive(Debug)]
+        struct Cause;
+
+        impl IncompleteCoded for Cause {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "semantic_incomplete",
+                    "missing-value",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut FieldFormatter<'_>,
+            ) -> Result<Option<()>, ProjectionFailure> {
+                output.text("field", "Aλ")?;
+                Ok(Some(()))
+            }
+        }
+
+        incomplete_fields_with_funding(&Cause, &mut |_| Ok::<(), Infallible>(()))
+            .expect("the test owner accepts every field projection request")
+            .expect("the test cause provides fields")
+            .expect("the field projection is available")
+    }
+
     #[test]
     fn native_string_result_size_uses_utf8_bytes() {
         assert_eq!(value_bytes(&Value::String("Aλ雪".to_owned())), 6);
@@ -1587,13 +1625,17 @@ mod tests {
     fn bounded_family_incomplete_result_counts_owned_field_bytes() {
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 
-        let fields = Some(BTreeMap::from([("field".to_owned(), "Aλ".to_owned())]));
+        let fields = Some(projected_test_fields());
         let replay = || {
             let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
                 code: "semantic_incomplete".to_owned(),
                 cause: "missing-value".to_owned(),
-                fields: fields.clone(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                    fields.clone(),
+                ),
                 occurrence_index: Some(2),
+                value_path: None,
+                source: None,
             });
             ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
                 ObservedTemporalKind::Formula,
@@ -1613,8 +1655,10 @@ mod tests {
             TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
                 code: "semantic_incomplete".to_owned(),
                 cause: "missing-value".to_owned(),
-                fields: None,
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                 occurrence_index: Some(2),
+                value_path: None,
+                source: None,
             }),
             None,
             charges(),
@@ -1640,7 +1684,7 @@ mod tests {
 
     fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
         use filament_exact::{Origin, Role};
-        use fsl_eval::value::ObservationIdentity;
+        use filament_semantic_value::value_path::ObservationIdentity;
         SeparatingWitnessRecord {
             quantifier: Some(OccurrenceKey::new(
                 crate::fixture_node(7),

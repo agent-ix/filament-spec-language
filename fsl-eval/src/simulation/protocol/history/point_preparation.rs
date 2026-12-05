@@ -93,27 +93,23 @@ fn add_recorded_source_points<'a>(
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
 ) -> Result<(), super::native::Stop> {
-    use crate::simulation::model::{DiagnosticValueAdmission, ModelKeyError};
+    use crate::simulation::model::ModelKeyError;
     use filament_exact::ReservationDenied;
 
     let mut point_failure = None;
     let built = producers.construct_value(
         &mut |_meter, _session, admission| {
-            let mut visit = |location,
-                             occurrence,
-                             admission: &mut dyn DiagnosticValueAdmission|
-             -> Result<(), ReservationDenied> {
-                if let Some((node, _)) = occurrence {
-                    admission.retain_node_input(node)?;
-                }
-                if let Err(original) = points.push_source(graph, location, occurrence) {
-                    point_failure = Some(original);
-                    return Err(ReservationDenied);
-                }
-                Ok(())
-            };
             graph
-                .try_for_each_diagnostic_point(admission, &mut visit)
+                .try_for_each_diagnostic_point(admission, &mut |location, occurrence, admission| {
+                    if let Some((node, _)) = occurrence {
+                        admission.retain_node_input(node)?;
+                    }
+                    if let Err(original) = points.push_source(graph, location, occurrence) {
+                        point_failure = Some(original);
+                        return Err(ReservationDenied);
+                    }
+                    Ok(())
+                })
                 .map_err(|_| ModelKeyError::Denied)?;
             Ok(None)
         },

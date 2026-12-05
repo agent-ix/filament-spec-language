@@ -129,13 +129,13 @@ fn wire_and_item(
             fsl_replay::OccurrenceKey::declaration(target_node),
         ),
         source: ReplaySource::Input(Vec::new()),
-        invocation: Some(fsl_replay::InvocationDocumentRef {
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
-        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
@@ -302,13 +302,13 @@ fn conflicting_identity_wire(
             fsl_replay::OccurrenceKey::declaration(target_node),
         ),
         source: ReplaySource::Input(Vec::new()),
-        invocation: Some(fsl_replay::InvocationDocumentRef {
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
-        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),

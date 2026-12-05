@@ -128,8 +128,9 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
     else {
         panic!("actual ref(call.x) produces native Clock DATA");
     };
-    let identity = PlaceIdentity::decode(reference.text(), quire_canonical::Limits::new(1_000_000))
-        .expect("the original codec accepts genuine generated DATA");
+    let identity =
+        PlaceIdentity::decode(reference.text(), filament_canonical::Limits::new(1_000_000))
+            .expect("the original codec accepts genuine generated DATA");
     run(&owner, &identity, reference.text());
 }
 
@@ -137,7 +138,7 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
 #[test]
 fn funded_native_clock_text_equals_the_original_retained_conversion() {
     with_native_data(|native_owner, identity, actual_text| {
-        let limits = quire_canonical::Limits::new(1_000_000);
+        let limits = filament_canonical::Limits::new(1_000_000);
         let original =
             encode_identity(native_owner, identity, limits).expect("original native conversion");
         let cancel = Cancel::new();
@@ -173,7 +174,7 @@ fn denied_native_clock_writer_growth_keeps_its_actual_owner_and_prefix() {
         let result = encode_identity_text_with(
             native_owner,
             identity,
-            quire_canonical::Limits::new(1_000_000),
+            filament_canonical::Limits::new(1_000_000),
             &mut Admission {
                 owner: &owner,
                 denied: &denied,
@@ -181,8 +182,8 @@ fn denied_native_clock_writer_growth_keeps_its_actual_owner_and_prefix() {
             },
         );
         assert!(
-            matches!(result, Err(IdentityError::Canonical(quire_canonical::Error::AdmissionDenied {
-                request: quire_canonical::ReservationRequest::Initialized { bytes, .. },
+            matches!(result, Err(IdentityError::Canonical(filament_canonical::Error::AdmissionDenied {
+                request: filament_canonical::ReservationRequest::Initialized { bytes, .. },
             })) if bytes > 0)
         );
         assert!(
@@ -201,7 +202,7 @@ fn denied_native_clock_writer_growth_keeps_its_actual_owner_and_prefix() {
             encode_identity(
                 native_owner,
                 identity,
-                quire_canonical::Limits::new(1_000_000)
+                filament_canonical::Limits::new(1_000_000)
             )
             .expect("original admitted input remains intact")
             .object()
@@ -224,7 +225,7 @@ fn native_clock_encoder_exact_initialized_cost_keeps_original_data_and_first_sto
             encode_identity_text_with(
                 native_owner,
                 identity,
-                quire_canonical::Limits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
                 &mut Admission {
                     owner: &probe,
                     denied: &denied,
@@ -252,7 +253,7 @@ fn native_clock_encoder_exact_initialized_cost_keeps_original_data_and_first_sto
             let result = encode_identity_text_with(
                 native_owner,
                 identity,
-                quire_canonical::Limits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
                 &mut admission,
             );
             if bound >= exact {
@@ -263,9 +264,9 @@ fn native_clock_encoder_exact_initialized_cost_keeps_original_data_and_first_sto
                 assert!(matches!(
                     result,
                     Err(IdentityError::Canonical(
-                        quire_canonical::Error::ReservationDenied { .. }
-                            | quire_canonical::Error::AdmissionDenied {
-                                request: quire_canonical::ReservationRequest::Initialized { .. },
+                        filament_canonical::Error::ReservationDenied { .. }
+                            | filament_canonical::Error::AdmissionDenied {
+                                request: filament_canonical::ReservationRequest::Initialized { .. },
                             }
                     ))
                 ));
@@ -280,7 +281,7 @@ fn native_clock_encoder_exact_initialized_cost_keeps_original_data_and_first_sto
                 assert!(encode_identity_text_with(
                     native_owner,
                     identity,
-                    quire_canonical::Limits::new(1_000_000),
+                    filament_canonical::Limits::new(1_000_000),
                     &mut admission
                 )
                 .is_err());
@@ -312,7 +313,7 @@ fn native_clock_encoder_keeps_original_work_cancel_and_owner_mismatch_prefixes()
             let result = encode_identity_text_with(
                 native_owner,
                 identity,
-                quire_canonical::Limits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
                 &mut Admission {
                     owner: &owner,
                     denied: &denied,
@@ -322,7 +323,7 @@ fn native_clock_encoder_keeps_original_work_cancel_and_owner_mismatch_prefixes()
             assert!(matches!(
                 result,
                 Err(IdentityError::Canonical(
-                    quire_canonical::Error::ReservationDenied { requested: 0 }
+                    filament_canonical::Error::ReservationDenied { requested: 0 }
                 ))
             ));
             if cancelled {
@@ -351,7 +352,7 @@ fn native_clock_encoder_keeps_original_work_cancel_and_owner_mismatch_prefixes()
             encode_identity_text_with(
                 native_owner,
                 &mismatched,
-                quire_canonical::Limits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
                 &mut Admission {
                     owner: &owner,
                     denied: &denied,
@@ -364,7 +365,7 @@ fn native_clock_encoder_keeps_original_work_cancel_and_owner_mismatch_prefixes()
             encode_identity(
                 native_owner,
                 &mismatched,
-                quire_canonical::Limits::new(1_000_000)
+                filament_canonical::Limits::new(1_000_000)
             ),
             Err(IdentityError::Malformed)
         ));
@@ -373,7 +374,7 @@ fn native_clock_encoder_keeps_original_work_cancel_and_owner_mismatch_prefixes()
         assert!(denied.borrow().is_none());
         assert_eq!(
             identity
-                .encode(quire_canonical::Limits::new(1_000_000))
+                .encode(filament_canonical::Limits::new(1_000_000))
                 .unwrap(),
             actual_text
         );
@@ -394,7 +395,7 @@ fn native_clock_encoder_original_identity_limit_precedes_later_local_cancel() {
         let result = encode_identity_text_with(
             native_owner,
             identity,
-            quire_canonical::Limits::new(0),
+            filament_canonical::Limits::new(0),
             &mut Admission {
                 owner: &owner,
                 denied: &denied,
@@ -403,8 +404,8 @@ fn native_clock_encoder_original_identity_limit_precedes_later_local_cancel() {
         );
         owner.cancel(filament_exact::CancelCause::Requested);
         assert!(
-            matches!(result, Err(IdentityError::Canonical(quire_canonical::Error::Limit(original)))
-            if original.kind == quire_canonical::LimitKind::CanonicalBytes
+            matches!(result, Err(IdentityError::Canonical(filament_canonical::Error::Limit(original)))
+            if original.kind == filament_canonical::LimitKind::CanonicalBytes
                 && original.bound == 0 && original.required == 1)
         );
         assert!(
@@ -415,7 +416,7 @@ fn native_clock_encoder_original_identity_limit_precedes_later_local_cancel() {
         assert_eq!(calls.get(), 0);
         assert_eq!(
             identity
-                .encode(quire_canonical::Limits::new(1_000_000))
+                .encode(filament_canonical::Limits::new(1_000_000))
                 .unwrap(),
             actual_text
         );

@@ -425,9 +425,14 @@ pub(super) fn settle_protocol_item(
     cancel: &Cancel,
 ) -> EngineReport {
     let spill = item.request.spill_memory_ceiling_bytes;
-    let constraint_node = constraint
-        .or(item.request.constraint)
-        .and_then(|name| item.request.subject.model.simulation.input.constraint_node(name));
+    let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
+        item.request
+            .subject
+            .model
+            .simulation
+            .input
+            .constraint_node(name)
+    });
     let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -528,7 +533,7 @@ where
                     |payload| allocation.capture(replay(payload)),
                 )
             } else {
-                fsl_replay::model_check::settle::settle_protocol_verdict_before_diagnostics(
+                fsl_replay::settle_protocol_verdict_before_diagnostics(
                     &outcome,
                     &limits,
                     &certificate,
@@ -816,8 +821,13 @@ pub fn statistical_item<'a>(
             let sampling_method = request.method;
             match check_statistical_with_references(request, cancel) {
                 Ok((outcome, transition)) => {
+                    let provenance = match &outcome {
+                        StatisticalOutcome::Completed(verdict) => verdict.provenance.clone(),
+                        StatisticalOutcome::Stopped { provenance, .. }
+                        | StatisticalOutcome::Unsupported { provenance, .. } => provenance.clone(),
+                    };
                     let settled = settle_statistical(
-                        &outcome,
+                        outcome,
                         SubjectLimits {
                             expansion,
                             meter: &meter,
@@ -835,11 +845,6 @@ pub fn statistical_item<'a>(
                         if settlement
                             == fsl_replay::outcome::accounting::AccountingSettlement::Result
                         {
-                            let provenance = match &outcome {
-                                StatisticalOutcome::Completed(verdict) => &verdict.provenance,
-                                StatisticalOutcome::Stopped { provenance, .. }
-                                | StatisticalOutcome::Unsupported { provenance, .. } => provenance,
-                            };
                             accounting.set_sampling(provenance.seed, None)?;
                             accounting.set_limit("max_samples", sampling_limits.max_samples)?;
                             accounting.set_limit("max_draws", sampling_limits.max_draws)?;
@@ -1919,6 +1924,25 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
+    use filament_semantic_value::model_transition::TransitionCause;
+    use filament_semantic_value::semantic_node::IdentityRefusal;
+    use fsl_eval::simulation::{model::ModelKeyError, EncodingRefusal};
+    use fsl_replay::IncompleteCause;
+    use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
+
+    let identity_limit = |bound, required| {
+        Refusal::Identity(EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                bound,
+                u128::from(required),
+            ),
+        ))
+    };
+    let allocation = |requested| Refusal::Allocation {
+        requested,
+        location: None,
+    };
     match refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
             native_construction(*stop)
@@ -1930,9 +1954,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             requested: *requested,
             location: None,
         },
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Encoding(error),
-        )
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Encoding(error))
         | ModelCheckRefusal::Encoding(error)
         | ModelCheckRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error))
         | ModelCheckRefusal::Item(ItemRefusal::Translation(
@@ -1940,16 +1962,47 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
                 fsl_eval::automaton::KeyRefusal::Canonical(error),
             ),
         )) => Refusal::Identity(error.clone()),
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Cancelled(source),
-        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Denied
-            | fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted),
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Unsupported(_),
-        ) => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Cancelled(source)) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Denied | ModelKeyError::SizeOverflow) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Unsupported(_)) => {
+            Refusal::Failed(INVALID_VALUE)
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Origins(error)) => match error {
+            OriginError::Denied | OriginError::SizeOverflow => {
+                Refusal::Incomplete(IncompleteCause::ResourceExhausted)
+            }
+            OriginError::Allocation { requested } => allocation(*requested),
+            OriginError::Unavailable { .. } => {
+                Refusal::Incomplete(IncompleteCause::UnresolvedDynamics)
+            }
+            OriginError::InvalidPrefix { .. } => Refusal::Failed(BROKEN),
+        },
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Transition(error)) => match error.cause()
+        {
+            TransitionCause::NotCanonicalJson => Refusal::Failed(CatalogCode::new(
+                "invalid_model_transition",
+                "noncanonical-text",
+            )),
+            TransitionCause::NullReceiver => Refusal::Failed(CatalogCode::new(
+                "invalid_model_transition",
+                "null-receiver",
+            )),
+            TransitionCause::InputBytes { bound, required } => identity_limit(*bound, *required),
+            TransitionCause::Allocation { requested } => allocation(*requested),
+        },
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::TransitionIdentity(error)) => match error
+        {
+            IdentityRefusal::NonCanonical => Refusal::Failed(CatalogCode::new(
+                "invalid_model_transition",
+                "noncanonical-identity",
+            )),
+            IdentityRefusal::InputBytes { bound, required } => identity_limit(*bound, *required),
+            IdentityRefusal::Allocation { requested } => allocation(*requested),
+        },
         ModelCheckRefusal::Admission(failure) => {
             if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
                 failure.as_ref()
@@ -1966,9 +2019,9 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
         ModelCheckRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
-        ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
-            fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
-        ),
+        ModelCheckRefusal::FamilyIncomplete(cause) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause))
+        }
         ModelCheckRefusal::SpillStorage(error) => {
             Refusal::SpillStorage(fsl_replay::SpillStorageFailure {
                 store: error.store,
@@ -2570,7 +2623,7 @@ mod tests {
             EngineReport::Statistical(record, _) => {
                 assert_eq!(
                     *record,
-                    settle_statistical_refusal(&refusal).expect("a terminal record")
+                    settle_statistical_refusal(refusal).expect("a terminal record")
                 );
                 *record
             }

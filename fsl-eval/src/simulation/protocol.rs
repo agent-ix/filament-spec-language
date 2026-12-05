@@ -454,9 +454,9 @@ impl Ord for FifoKey {
 /// One queue of a protocol instance (ADR-027 PS-7): its channel, by index,
 /// and its FIFO key, `None` for an `unordered` channel.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct QueueKey {
+struct QueueKey<K = FifoKey> {
     channel: usize,
-    fifo: Option<FifoKey>,
+    fifo: Option<K>,
 }
 
 /// One queue entry (ADR-027 PS-7): the send node and the payload, with the
@@ -1916,7 +1916,7 @@ pub struct ProtocolLoopProofTarget {
 }
 
 /// Why a protocol loop-proof item failed at a reachable decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolLoopProofFailure {
     /// The invariant evaluated to false.
     InvariantFalse,
@@ -2398,6 +2398,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 channel_message_bound: None,
                 delivery_reads: None,
                 message_reads: None,
+                visited_quotient: false,
                 effect_reads: EffectReads::none(),
                 governing: prepared.governing,
                 weak_ancestors,
@@ -2709,6 +2710,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 channel_message_bound: None,
                 delivery_reads: None,
                 message_reads: None,
+                visited_quotient: false,
                 effect_reads: EffectReads::none(),
                 governing: prepared.governing,
                 weak_ancestors,
@@ -3866,7 +3868,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     )
                     .map_err(|_| broken())
             }
-            program::Expression::Package { slot, binders } => {
+            program::Expression::Package { slot, binders, .. } => {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
                 let observation = self.package_observation(state)?;
                 let values =
@@ -4334,8 +4336,8 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
             Err(ProtocolLoopProofFailure::EvaluationIncomplete)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-            let outcome = ClauseOutcome::from_incomplete_cause(cause.as_ref());
-            Err(family_incomplete_failure(&outcome)
+            let outcome = ClauseOutcome::from_incomplete_cause(cause);
+            Err(family_incomplete_failure(outcome)
                 .expect("family incomplete outcome maps to a protocol proof failure"))
         }
         FamilyOutcome::Evaluated(Outcome::Refused(_))
@@ -4349,8 +4351,8 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
 }
 
 #[implements("FR-090-AC-27")]
-fn family_incomplete_failure(outcome: &ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
-    outcome.map_family_incomplete(|cause| ProtocolLoopProofFailure::FamilyIncomplete(cause.clone()))
+fn family_incomplete_failure(outcome: ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
+    outcome.into_family_incomplete(ProtocolLoopProofFailure::FamilyIncomplete)
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
@@ -4375,7 +4377,7 @@ fn value_outcome(
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
             filament_eval::FamilyResult::Incomplete(cause) => {
-                ClauseOutcome::from_incomplete_cause(cause.as_ref())
+                ClauseOutcome::from_incomplete_cause(cause)
             }
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
@@ -4922,15 +4924,15 @@ mod tests {
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
-        assert_eq!(
-            actual,
-            crate::semantic_incomplete::SemanticIncomplete {
-                code: "unavailable_observation".to_owned(),
-                cause: "missing-required-valuation".to_owned(),
-                fields: None,
-                occurrence_index: Some(7),
-            }
-        );
+        assert_eq!(actual.code, "unavailable_observation");
+        assert_eq!(actual.cause, "missing-required-valuation");
+        assert!(matches!(
+            actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
+        ));
+        assert_eq!(actual.occurrence_index, Some(7));
+        assert!(actual.value_path.is_none());
+        assert!(actual.source.is_none());
 
         let value = value_outcome(filament_eval::Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
@@ -4943,11 +4945,16 @@ mod tests {
         })
         .expect("a semantic incomplete is not an expansion stop")
         .expect_err("the expression route preserves family incompleteness");
-        assert_eq!(
-            value,
-            ClauseOutcome::FamilyIncomplete(actual),
-            "the value route shares the same typed clause outcome"
-        );
+        let ClauseOutcome::FamilyIncomplete(value) = value else {
+            panic!("the value route preserves the family incomplete")
+        };
+        assert_eq!(value.code, actual.code);
+        assert_eq!(value.cause, actual.cause);
+        assert_eq!(value.occurrence_index, actual.occurrence_index);
+        assert!(matches!(
+            value.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
+        ));
     }
 
     /// The same root fault is reported within budget and never constructed

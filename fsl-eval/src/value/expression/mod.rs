@@ -112,14 +112,17 @@ pub use consequent::{
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, refusal_record};
 pub use family::{InvalidQualifiedName, QualifiedName};
+pub(crate) use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
+    ValuePathSubject,
+};
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
     BINDER_ACCOUNTING_VERSION,
 };
 pub use s6a::separation::{
-    ClauseEvaluation, ClauseRead, ComparisonReport, InvocationBinding, ObservationIdentity,
-    RuntimeValuePath, Separation, SeparationStep, StopReport, ValuePathStep, ValuePathSubject,
+    ClauseEvaluation, ClauseRead, ComparisonReport, Separation, SeparationStep, StopReport,
     WitnessClaim,
 };
 pub use value_invariants::{ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult};
@@ -401,7 +404,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                 let mut failure = failure(
                     Code::StageLimitExceeded,
                     cause.catalog_code(),
-                    cause.catalog_fields().unwrap_or_default(),
+                    core::iter::empty(),
                 );
                 failure.semantic_incomplete = Some(Box::new(crate::semantic_incomplete::snapshot(
                     cause.as_ref(),
@@ -699,7 +702,7 @@ pub(crate) fn settle_model_relation_evaluation(
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
                 crate::simulation::model::ClauseOutcome::FamilyIncomplete(
-                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                    crate::semantic_incomplete::snapshot(cause),
                 ),
             ))
         }
@@ -2494,7 +2497,7 @@ pub struct FrameEvaluation {
 }
 
 /// The three-valued result of evaluating one relation tuple.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ModelRelationEvaluation {
     /// The relation body returned true.
     Holds,
@@ -3664,7 +3667,7 @@ pub(super) fn bind_clause<'a>(
             invocation
                 .clone()
                 .map(|invocation| s6a::separation::ValuePathSubject::Invocation {
-                    invocation,
+                    invocation: s6a::separation::InvocationIdentity::Observation(invocation),
                     binding: s6a::separation::InvocationBinding::Receiver,
                 })
         }
@@ -3673,7 +3676,7 @@ pub(super) fn bind_clause<'a>(
         invocation
             .clone()
             .map(|invocation| s6a::separation::ValuePathSubject::Invocation {
-                invocation,
+                invocation: s6a::separation::InvocationIdentity::Observation(invocation),
                 binding,
             })
     };

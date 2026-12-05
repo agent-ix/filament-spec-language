@@ -674,7 +674,7 @@ impl<'a> ModelSystem<'a> {
                     .filter(|rows| rows.len() == declared.len())
                     .ok_or_else(crate::fault::malformed_contract_state)?;
                 let mut fields = BTreeMap::new();
-                for (row, field) in rows.iter().zip(declared) {
+                for (row, field) in rows.iter().zip(declared.iter()) {
                     if row.get("name").and_then(Json::as_str) != Some(field.name.as_str()) {
                         return Err(crate::fault::malformed_contract_state());
                     }

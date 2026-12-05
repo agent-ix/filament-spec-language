@@ -249,7 +249,12 @@ pub(crate) fn reference_error_code(error: &ReferenceCodecError) -> Code {
     }
 }
 
+#[implements("FR-940-AC-62")]
 fn key_code(error: &ModelKeyError) -> Code {
+    use filament_semantic_value::model_transition::TransitionCause;
+    use filament_semantic_value::semantic_node::IdentityRefusal;
+    use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
+
     match error {
         ModelKeyError::Cancelled(_) => Code::Cancelled,
         ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
@@ -259,6 +264,25 @@ fn key_code(error: &ModelKeyError) -> Code {
             fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
         },
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
+        ModelKeyError::Origins(error) => match error {
+            OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {
+                Code::ResourceExhausted
+            }
+            OriginError::Unavailable { .. } => Code::WrongSnapshot,
+            OriginError::InvalidPrefix { .. } => Code::RuntimeInvariant,
+        },
+        ModelKeyError::Transition(error) => match error.cause() {
+            TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => {
+                Code::InvalidRuntimeInput
+            }
+            TransitionCause::InputBytes { .. } => Code::StageLimitExceeded,
+            TransitionCause::Allocation { .. } => Code::ResourceExhausted,
+        },
+        ModelKeyError::TransitionIdentity(error) => match error {
+            IdentityRefusal::NonCanonical => Code::InvalidRuntimeInput,
+            IdentityRefusal::InputBytes { .. } => Code::StageLimitExceeded,
+            IdentityRefusal::Allocation { .. } => Code::ResourceExhausted,
+        },
     }
 }
 

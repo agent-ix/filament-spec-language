@@ -84,7 +84,7 @@ pub(super) fn attempt(
 pub(super) fn visit_applications<'owner>(
     native: &Native<'_, '_, '_>,
     operation: &OperationRef<'_>,
-    select: &dyn Fn(&filament_exact::NodeKey) -> bool,
+    select: &dyn Fn(filament_exact::NodeKey) -> bool,
     producers: &mut Producers<'owner>,
     candidates: &mut CandidateCount,
     on_outcome: impl FnMut(DiagnosticOutcome<'_>, &mut Producers<'owner>) -> Result<(), Stop>,

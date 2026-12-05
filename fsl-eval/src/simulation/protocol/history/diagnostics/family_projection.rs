@@ -5,7 +5,8 @@ use ix_trace_rs::implements;
 
 use filament_exact::ValueFundingError;
 use filament_semantic_value::catalog::projection::{
-    catalog_fields_with_funding, undefined_record_with_funding, ProjectionUnavailable,
+    catalog_fields_with_funding, incomplete_fields_with_funding, undefined_record_with_funding,
+    ProjectionUnavailable,
 };
 use fsl_foundation::budget::{admit_value_funding_request, DiagnosticStop};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
@@ -119,8 +120,52 @@ pub(super) fn project(
                 )),
             }
         }
+        DiagnosticEvaluation::FamilyIncomplete {
+            cause,
+            location,
+            locus,
+        } => {
+            let projected = producers.with_metadata_admission(|admission| {
+                let fields = incomplete_fields_with_funding(&*cause, &mut |request| {
+                    admit_value_funding_request(
+                        request,
+                        admission,
+                        &mut || ModelKeyError::Denied,
+                        &mut || ModelKeyError::SizeOverflow,
+                    )
+                })?;
+                let fields = match fields {
+                    Ok(fields) => fields,
+                    Err(original) => return Ok(Err(original)),
+                };
+                admission
+                    .work(1)
+                    .map_err(|_| ValueFundingError::Policy(ModelKeyError::Denied))?;
+                Ok(Ok((cause.catalog_code(), fields, cause.occurrence_index())))
+            });
+            match flatten(projected) {
+                Ok((code, fields, occurrence_index)) => Ok(DiagnosticEvaluation::Stopped {
+                    cause: DiagnosticStop::ProjectedFamilyIncomplete {
+                        code,
+                        fields,
+                        occurrence_index,
+                        source: cause,
+                    },
+                    location,
+                    locus,
+                }),
+                Err(original) => Err((
+                    DiagnosticEvaluation::FamilyIncomplete {
+                        cause,
+                        location,
+                        locus,
+                    },
+                    original,
+                )),
+            }
+        }
         // IncompleteCoded is a distinct native contract. In particular its
-        // original unavailable index/None fields cannot use these two hooks.
+        // original unavailable index/None fields use their own hook above.
         original => Ok(original),
     }
 }

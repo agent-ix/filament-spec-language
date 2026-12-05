@@ -123,7 +123,7 @@ pub struct GenerateSourceInputs {
     pub(crate) memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
-    pub(crate) invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -187,7 +187,7 @@ pub struct GeneratePackageInputs {
     pub(crate) memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
-    pub(crate) invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -263,7 +263,9 @@ impl GenerateSourceInputs {
         self.deadline_ms
     }
     /// The caller-supplied invocation identity.
-    pub fn invocation(&self) -> Option<&fsl_foundation::witness::InvocationDocumentRef> {
+    pub fn invocation(
+        &self,
+    ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
     }
     /// The request's explicit certification policy, if present.
@@ -529,7 +531,9 @@ impl GeneratePackageInputs {
         self.deadline_ms
     }
     /// The caller-supplied invocation identity.
-    pub fn invocation(&self) -> Option<&fsl_foundation::witness::InvocationDocumentRef> {
+    pub fn invocation(
+        &self,
+    ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
     }
     /// The request's explicit certification policy, if present.

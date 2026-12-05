@@ -1213,7 +1213,7 @@ impl ObservedLetters<'_> {
                 Err(LetterStop::Incomplete(incomplete))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
             ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),

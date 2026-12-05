@@ -120,11 +120,13 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         assert_eq!(path.observation.identity, format!("current-{value}"));
         assert_eq!(
             path.subject,
-            fsl_eval::value::ValuePathSubject::Object(world.reference("c1"))
+            filament_semantic_value::value_path::ValuePathSubject::Object(world.reference("c1"))
         );
         assert_eq!(
             path.steps,
-            [fsl_eval::value::ValuePathStep::Member("value".to_owned())]
+            [filament_semantic_value::value_path::ValuePathStep::Member(
+                "value".to_owned()
+            )]
         );
         for result in [terminal, claim, clause.evaluation] {
             let FamilyOutcome::Evaluated(ValueOutcome::Completed(Value::Boolean(actual))) =

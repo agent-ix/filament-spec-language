@@ -559,7 +559,7 @@ pub(crate) fn subject_report(
         report.decisive = Some(crate::TemporalDecisive::aggregate(
             occurrence,
             position,
-            fsl_eval::value::ObservationIdentity {
+            filament_semantic_value::value_path::ObservationIdentity {
                 authority: "trace-subject".to_owned(),
                 identity: position.to_string(),
             },
@@ -1125,11 +1125,9 @@ impl TraceSubjectLetters<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                Err(LetterStop::FamilyIncomplete(
-                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
-                ))
-            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+                LetterStop::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
+            ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(
@@ -1433,11 +1431,9 @@ impl SubjectWindowSource<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                Err(LetterStop::FamilyIncomplete(
-                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
-                ))
-            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+                LetterStop::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
+            ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             #[cfg(seam_probe_eval_downstream)]

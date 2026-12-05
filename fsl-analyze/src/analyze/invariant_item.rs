@@ -172,7 +172,7 @@ pub struct PackageItemInputs<'a> {
     /// The shared limits.
     pub limits: AnalyzeLimits,
     /// The caller-selected invocation identity, when this package request has one.
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> PackageInvariantSubject<'a> {

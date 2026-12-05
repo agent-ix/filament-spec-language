@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use filament_exact::{ClockPlaceReference, NodeKey, ObjectReference, Value, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::clock_reference::identity::{
     Decimal, PathEntry, PlaceIdentity, PopulationProjectionError, SlotIndex,
 };
@@ -35,7 +36,10 @@ enum ClockChoiceFailure {
 
 enum ClockChoiceFunding<'call, 'constructor> {
     Ordinary(&'call mut dyn filament_exact::Reservation),
-    Diagnostic(&'call super::walk::DiagnosticValueConstructor<'constructor>),
+    Diagnostic {
+        construct: &'call super::walk::DiagnosticValueConstructor<'constructor>,
+        identity: IdentityLimits,
+    },
 }
 
 impl From<ClockDomainRefusal> for ClockChoiceFailure {
@@ -101,6 +105,8 @@ impl ModelSystem<'_> {
             selectors,
             walk.diagnostic_value_constructor
                 .ok_or_else(|| super::walk::stop(super::BROKEN))?,
+            walk.diagnostic_identity
+                .ok_or_else(|| super::walk::stop(super::BROKEN))?,
         )
     }
 
@@ -110,12 +116,14 @@ impl ModelSystem<'_> {
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
+        identity: IdentityLimits,
     ) -> Result<Option<ClockReferenceChoices>, ExpansionStop> {
         let mut populations = Vec::new();
         self.clock_reference_values_with_constructor(
             value_type,
             selectors,
             construct,
+            identity,
             Some(&mut populations),
         )
         .map(|values| {
@@ -134,6 +142,7 @@ impl ModelSystem<'_> {
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
+        identity: IdentityLimits,
         populations: Option<&mut Vec<NodeKey>>,
     ) -> Result<Option<Vec<ClockPlaceReference>>, ExpansionStop> {
         self.diagnostic_budget
@@ -155,7 +164,10 @@ impl ModelSystem<'_> {
         }
         match self.build_clock_reference_choices(
             selectors,
-            ClockChoiceFunding::Diagnostic(construct),
+            ClockChoiceFunding::Diagnostic {
+                construct,
+                identity,
+            },
             populations,
         ) {
             Ok(values) => Ok(Some(values)),
@@ -366,9 +378,14 @@ impl ModelSystem<'_> {
         funding: ClockChoiceFunding<'_, '_>,
         mut origins: Option<&mut Vec<NodeKey>>,
     ) -> Result<Vec<ClockPlaceReference>, ClockChoiceFailure> {
-        let (construct, mut allocation) = match funding {
-            ClockChoiceFunding::Ordinary(allocation) => (None, Some(allocation)),
-            ClockChoiceFunding::Diagnostic(construct) => (Some(construct), None),
+        let (construct, identity_limits, mut allocation) = match funding {
+            ClockChoiceFunding::Ordinary(allocation) => {
+                (None, IdentityLimits::default(), Some(allocation))
+            }
+            ClockChoiceFunding::Diagnostic {
+                construct,
+                identity,
+            } => (Some(construct), identity, None),
         };
         let Some(table) = self.input.clock_declarations else {
             return Err(ClockDomainRefusal::MissingAuthority.into());
@@ -378,9 +395,7 @@ impl ModelSystem<'_> {
         let mut seen = BTreeSet::new();
         let mut diagnostic_seen = Vec::new();
         let mut charged: u128 = 0;
-        let limits = filament_canonical::Limits::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-        );
+        let limits = filament_canonical::Limits::new(identity_limits.input_bytes);
         let source = table.source_declarations();
         for population in &self.populations {
             let keys = match construct {
@@ -579,9 +594,6 @@ impl ModelSystem<'_> {
                         };
                         let reference = match construct {
                             Some(construct) => {
-                                let identity_limits = walk
-                                    .diagnostic_identity
-                                    .ok_or_else(|| super::walk::stop(super::BROKEN))?;
                                 let mut invalid_identity = false;
                                 let value = super::walk::construct_native_value(
                                     self,
@@ -591,7 +603,7 @@ impl ModelSystem<'_> {
                                         let text = match encode_identity_text_with(
                                         &owner,
                                         &identity,
-                                        quire_canonical::Limits::new(identity_limits.input_bytes),
+                                        limits,
                                         admission.budget,
                                     ) {
                                         Ok(text) => text,
@@ -601,17 +613,17 @@ impl ModelSystem<'_> {
                                             return Ok(None);
                                         }
                                         Err(IdentityError::Canonical(
-                                            quire_canonical::Error::ReservationDenied { .. }
-                                            | quire_canonical::Error::AdmissionDenied {
+                                            filament_canonical::Error::ReservationDenied { .. }
+                                            | filament_canonical::Error::AdmissionDenied {
                                                 request:
-                                                    quire_canonical::ReservationRequest::Capacity { .. }
-                                                    | quire_canonical::ReservationRequest::Work { .. }
-                                                    | quire_canonical::ReservationRequest::Initialized { .. },
+                                                    filament_canonical::ReservationRequest::Capacity { .. }
+                                                    | filament_canonical::ReservationRequest::Work { .. }
+                                                    | filament_canonical::ReservationRequest::Initialized { .. },
                                             },
                                         )) => return Err(super::ModelKeyError::Denied.into()),
                                         Err(IdentityError::Canonical(error @ (
-                                            quire_canonical::Error::Limit(_)
-                                            | quire_canonical::Error::Allocation { .. }
+                                            filament_canonical::Error::Limit(_)
+                                            | filament_canonical::Error::Allocation { .. }
                                         ))) => {
                                             return Err(super::ModelKeyError::Encoding(
                                                 crate::simulation::EncodingRefusal::of(

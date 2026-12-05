@@ -395,11 +395,16 @@ impl WireLocus {
     }
 
     pub(crate) fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
+        Self::of_parts(claim.node(), claim.origin())
+    }
+
+    #[implements("FSpec-FR-331-AC-80")]
+    pub(crate) fn of_parts(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
         Self {
-            node: WireNode::of(claim.node()),
+            node: WireNode::of(node),
             occurrence: WireOccurrence {
-                role: claim.origin().role().as_str().to_owned(),
-                ordinal: claim.origin().ordinal(),
+                role: origin.role().as_str().to_owned(),
+                ordinal: origin.ordinal(),
             },
         }
     }
@@ -1402,19 +1407,15 @@ impl<D> OutcomeItem<D> {
             label,
             cause,
             diagnostic,
+            diagnostics,
             basis,
             certification,
             cross_check,
-            warnings,
+            accounting,
             load_buffering_diagnostics,
             measured,
             verdict,
             notes,
-            method,
-            max_depth,
-            seed,
-            witness_samples,
-            limits,
             limit_reached,
             position,
             counterexample,
@@ -1437,19 +1438,15 @@ impl<D> OutcomeItem<D> {
                 label,
                 cause,
                 diagnostic,
+                diagnostics,
                 basis,
                 certification,
                 cross_check,
-                warnings,
+                accounting,
                 load_buffering_diagnostics,
                 measured,
                 verdict,
                 notes,
-                method,
-                max_depth,
-                seed,
-                witness_samples,
-                limits,
                 limit_reached,
                 position,
                 counterexample,
@@ -1472,19 +1469,15 @@ impl<D> OutcomeItem<D> {
                     label,
                     cause,
                     diagnostic,
+                    diagnostics,
                     basis,
                     certification,
                     cross_check,
-                    warnings,
+                    accounting,
                     load_buffering_diagnostics,
                     measured,
                     verdict,
                     notes,
-                    method,
-                    max_depth,
-                    seed,
-                    witness_samples,
-                    limits,
                     limit_reached,
                     position,
                     counterexample,
@@ -3365,6 +3358,9 @@ pub enum ExecuteResult {
         #[serde(skip_serializing_if = "Option::is_none")]
         /// The source occurrence index when the cause exposes one.
         occurrence_index: Option<usize>,
+        /// Exact typed FR-207 source path, when the cause owns one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value_path: Option<serde_json::Value>,
     },
     /// A typed relationship-correlation incompleteness (FR-1045).
     #[serde(rename = "incomplete")]
@@ -3991,6 +3987,19 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
     read_outcome_document_in_context(bytes, None, None)
 }
 
+/// Strict-read an outcome under the caller's replay input byte ceiling.
+///
+/// # Errors
+/// Preserves canonical, schema and member refusals. Diagnostic streams still
+/// require their original grant and route context.
+#[implements("FSpec-FR-331-AC-81", "FR-621-AC-38")]
+pub fn read_outcome_document_bounded(
+    bytes: &[u8],
+    limits: crate::ReplayLimits,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    read_outcome_document_in_context(bytes, Some(limits), None)
+}
+
 /// Read diagnostics against an explicit input bound and the actual caller route/grant.
 ///
 /// # Errors
@@ -4090,7 +4099,6 @@ fn read_outcome_document_in_context(
                 .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
         })?;
     }
-
 
     let mut document: OutcomeDocumentRead =
         serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
@@ -4949,7 +4957,7 @@ impl OutcomeDocument {
     /// call carries its catalog code, cause and locus as one diagnostic; a
     /// completed or undefined call carries its `result`. An undefined call has category `undefined`, the one place that label
     /// appears.
-    pub fn from_call(outcome: &CallOutcome) -> Self {
+    pub fn from_call(outcome: &CallOutcome) -> Result<Self, crate::result::CauseCodecError> {
         let mut document = Self::new(
             Operation::Execute,
             match outcome {
@@ -4976,11 +4984,25 @@ impl OutcomeDocument {
                 }));
             }
             CallOutcome::FamilyIncomplete(cause) => {
+                let fields = cause
+                    .projected_fields()
+                    .map_err(crate::result::CauseCodecError::IncompleteProjection)?
+                    .map(|fields| {
+                        fields
+                            .iter()
+                            .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
+                            .collect()
+                    });
+                let value_path = cause
+                    .source_value_path()
+                    .map(crate::runtime_value_path_json)
+                    .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
                     cause: cause.cause.clone(),
-                    fields: cause.fields.clone(),
+                    fields,
                     occurrence_index: cause.occurrence_index,
+                    value_path,
                 }));
             }
             CallOutcome::RelationshipIncomplete(reasons) => {
@@ -4994,7 +5016,7 @@ impl OutcomeDocument {
                 }));
             }
         }
-        document
+        Ok(document)
     }
 
     /// The document of a `run`: a call that ran is [`Self::from_call`]'s
@@ -6381,7 +6403,8 @@ mod tests {
             &Cancel::new(),
         )
         .expect("the bounded call returns an incomplete outcome");
-        let document = OutcomeDocument::from_call(&outcome);
+        let document =
+            OutcomeDocument::from_call(&outcome).expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6409,7 +6432,8 @@ mod tests {
         let document = OutcomeDocument::from_call(&CallOutcome::Undefined {
             reason: "sum-out-of-domain",
             location: None,
-        });
+        })
+        .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6433,7 +6457,8 @@ mod tests {
             "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
         })];
         let document =
-            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()))
+                .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6452,7 +6477,8 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
     #[test]
     fn filament_outcome_execute_incomplete_named_limit_round_trips() {
-        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"))
+            .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -8013,7 +8039,8 @@ mod tests {
         let execute = OutcomeDocument::from_call(&CallOutcome::Undefined {
             reason: "sum-out-of-domain",
             location: None,
-        });
+        })
+        .expect("non-semantic call outcome serializes");
         assert_eq!(
             json_of(&execute),
             json!({
@@ -8037,7 +8064,8 @@ mod tests {
             "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
         })];
         let document =
-            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()))
+                .expect("non-semantic call outcome serializes");
         let value = json_of(&document);
         assert_eq!(value["last_stage"], Value::Null);
         assert_eq!(value["category"], "incomplete");
@@ -8046,7 +8074,8 @@ mod tests {
             json!({"kind": "incomplete", "reasons": reasons})
         );
 
-        let limited = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        let limited = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"))
+            .expect("non-semantic call outcome serializes");
         let limited = json_of(&limited);
         assert_eq!(limited["category"], "incomplete");
         assert_eq!(
@@ -8092,7 +8121,11 @@ mod tests {
                 &Cancel::new(),
             )
             .expect("seven runs");
-            json_of(&OutcomeDocument::from_call(&outcome))["result"].clone()
+            json_of(
+                &OutcomeDocument::from_call(&outcome)
+                    .expect("non-semantic call outcome serializes"),
+            )["result"]
+                .clone()
         };
         assert_eq!(
             run_under("accounting.work_units=0"),
@@ -8138,7 +8171,10 @@ mod tests {
         )
         .expect("seven runs");
         assert_eq!(
-            json_of(&OutcomeDocument::from_call(&outcome)),
+            json_of(
+                &OutcomeDocument::from_call(&outcome)
+                    .expect("non-semantic call outcome serializes")
+            ),
             json!({
                 "format": "filament-outcome/1",
                 "operation": "execute",
@@ -8170,7 +8206,10 @@ mod tests {
         )
         .expect("seven runs");
         assert_eq!(
-            json_of(&OutcomeDocument::from_call(&outcome)),
+            json_of(
+                &OutcomeDocument::from_call(&outcome)
+                    .expect("non-semantic call outcome serializes")
+            ),
             json!({
                 "format": "filament-outcome/1",
                 "operation": "execute",
@@ -8324,7 +8363,10 @@ mod tests {
             }),
             location: None,
         };
-        let document = json_of(&OutcomeDocument::from_call(&CallOutcome::Refused(refusal)));
+        let document = json_of(
+            &OutcomeDocument::from_call(&CallOutcome::Refused(refusal))
+                .expect("non-semantic call outcome serializes"),
+        );
         assert_eq!(document["category"], "refusal");
         assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
         assert_eq!(document["diagnostics"][0]["cause"], "type-mismatch");
@@ -8525,7 +8567,10 @@ mod tests {
         );
         assert_eq!(
             document["result"],
-            json_of(&OutcomeDocument::from_call(call_outcome))["result"]
+            json_of(
+                &OutcomeDocument::from_call(call_outcome)
+                    .expect("non-semantic call outcome serializes")
+            )["result"]
         );
 
         // Undefined: the call's undefined result.

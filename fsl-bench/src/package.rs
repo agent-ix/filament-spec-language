@@ -168,8 +168,8 @@ pub fn source(count: usize) -> String {
 /// The explicit invocation document identity selected by the replay probe
 /// fixture. Callers pass it into [`replay_request`]; it is not derived from
 /// the source unit's two-label identity.
-pub fn invocation_reference() -> fsl_replay::InvocationDocumentRef {
-    fsl_replay::InvocationDocumentRef {
+pub fn invocation_reference() -> filament_semantic_value::value_path::InvocationDocumentRef {
+    filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "bench".to_owned(),
         identity: "ix://bench/package/replay-invocation".to_owned(),
         revision_namespace: "fixture".to_owned(),
@@ -182,7 +182,7 @@ pub fn invocation_reference() -> fsl_replay::InvocationDocumentRef {
 pub fn replay_request(
     fixture: &Fixture,
     unit: &str,
-    invocation: &fsl_replay::InvocationDocumentRef,
+    invocation: &filament_semantic_value::value_path::InvocationDocumentRef,
 ) -> Result<fsl_replay::ReplayRequestWire, String> {
     if !invocation.is_named() {
         return Err("replay probe invocation reference is incomplete".to_owned());
@@ -332,7 +332,7 @@ struct InvocationParts {
 }
 
 impl InvocationParts {
-    fn from_ref(reference: &fsl_replay::InvocationDocumentRef) -> Self {
+    fn from_ref(reference: &filament_semantic_value::value_path::InvocationDocumentRef) -> Self {
         Self {
             authority: reference.authority.clone(),
             identity: reference.identity.clone(),
@@ -341,8 +341,8 @@ impl InvocationParts {
         }
     }
 
-    fn into_ref(self) -> fsl_replay::InvocationDocumentRef {
-        fsl_replay::InvocationDocumentRef {
+    fn into_ref(self) -> filament_semantic_value::value_path::InvocationDocumentRef {
+        filament_semantic_value::value_path::InvocationDocumentRef {
             authority: self.authority,
             identity: self.identity,
             revision_namespace: self.revision_namespace,

@@ -520,7 +520,8 @@ impl LoadBufferingDiagnostics<'_> {
         let mut family_projection_failure = None;
         let mut project = |original| match original {
             original @ (DiagnosticEvaluation::FamilyRefused { .. }
-            | DiagnosticEvaluation::FamilyUndefined { .. }) => {
+            | DiagnosticEvaluation::FamilyUndefined { .. }
+            | DiagnosticEvaluation::FamilyIncomplete { .. }) => {
                 match self.project_native_evaluation(original) {
                     Ok(projected) => projected,
                     Err((original, failure)) => {

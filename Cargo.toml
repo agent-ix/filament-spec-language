@@ -14,7 +14,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2c22cfdc71c7506c6f1a75019cb1240281dd642c", features = ["json-object"] }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "745d57477e04fc77aad49f4ff01151b1d9716ef4" }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "9be7255ea901e8dc0f7adabb59e87a4643c0489c" }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
 filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1.1" }
@@ -22,15 +22,15 @@ filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
 # feature across the workspace build.
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "f8548f64f14147cc6bbc8faf5609eec713f68053" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "7d99d6255b384e96401b490b4a7924ef7334eb48" }
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "f8548f64f14147cc6bbc8faf5609eec713f68053" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "7d99d6255b384e96401b490b4a7924ef7334eb48" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab09aa6de2c0a54d645bf7478099", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "9767204c1a1a656fec28ba9b45bf65a4d81e153a" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "819ab1a6813def6e4a10bd81c859d567b25941c7" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "66210f1aa17c5cb5b34bf22d97f1f1b7d0cac73a" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
@@ -228,6 +228,7 @@ fsl-package = { path = "fsl-package" }
 fsl-eval = { path = "fsl-eval" }
 fsl-semantics = { path = "fsl-semantics" }
 fsl-forms = { path = "fsl-forms" }
+
 
 
 # Protocol exploration (QSL-1438: the LT-16 litmus test) spends its time in

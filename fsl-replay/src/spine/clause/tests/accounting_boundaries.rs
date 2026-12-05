@@ -58,7 +58,8 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
         crate::OutcomeDocument::from_call(&crate::spine::CallOutcome::Incomplete(CallIncomplete {
             record: record.clone(),
             location: None,
-        }));
+        }))
+        .expect("non-semantic call outcome serializes");
     let call: serde_json::Value = serde_json::to_value(call).expect("call outcome serializes");
 
     let mut temporal = state_rule_report(1_000_000);

@@ -333,8 +333,12 @@ pub(super) fn collect<C: Access>(
                 }
             }
             Value::Union(union) => {
-                if let Some(payload) = union.payload() {
-                    push(&mut pending, payload, access)?;
+                access.work(1)?;
+                let mut payload = union.payload().iter();
+                loop {
+                    access.work(1)?;
+                    let Some(child) = payload.next() else { break };
+                    push(&mut pending, child, access)?;
                 }
             }
             Value::Map(map) => {

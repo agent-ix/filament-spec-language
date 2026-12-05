@@ -764,8 +764,10 @@ impl Native<'_, '_, '_> {
                 continue;
             }
             let failed = std::cell::RefCell::new(None);
+            let producers = std::cell::RefCell::new(&mut *producers);
             let construct =
                 |build: &mut crate::simulation::model::DiagnosticValueBuild<'_>| match producers
+                    .borrow_mut()
                     .construct_value(build, self.session())
                 {
                     Ok(value) => Ok(value),
@@ -1014,6 +1016,49 @@ impl Native<'_, '_, '_> {
         }
     }
 
+    /// Evaluate the checked expression in its exact stage-specific binder frame.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn stage_expression(
+        &self,
+        expression: &crate::simulation::protocol::program::Expression<'_>,
+        frame: &[Binding],
+        producers: &mut Producers<'_>,
+    ) -> Result<DiagnosticEvaluation<ReferenceOrigins>, Stop> {
+        use crate::simulation::protocol::program::Expression;
+
+        match (expression, &self.expressions) {
+            (Expression::Source(body), Expressions::Source(_)) => {
+                self.evaluate(Some(body), None, frame, producers)
+            }
+            (
+                Expression::Package {
+                    slot, binder_keys, ..
+                },
+                Expressions::Package(package),
+            ) => {
+                self.points.clear_invocation();
+                package
+                    .evaluate_stage_with_points(slot, frame, binder_keys, producers, self.points)
+                    .map_err(Stop::Package)
+            }
+            _ => Err(ProtocolRefusal::fault(
+                "a-diagnostic-expression-has-its-route-native-authority",
+            )
+            .into()),
+        }
+    }
+
+    /// Read a native stage predicate without changing the caller's candidate count.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn stage_boolean(
+        &self,
+        expression: &crate::simulation::protocol::program::Expression<'_>,
+        frame: &[Binding],
+        producers: &mut Producers<'_>,
+    ) -> Result<bool, Stop> {
+        Self::as_boolean(self.stage_expression(expression, frame, producers)?)
+    }
+
     fn boolean(
         &self,
         source: Option<&CheckedBody>,
@@ -1033,7 +1078,11 @@ impl Native<'_, '_, '_> {
         frame: &[Binding],
         producers: &mut Producers<'_>,
     ) -> Result<bool, Stop> {
-        match self.evaluate(source, package, frame, producers)? {
+        Self::as_boolean(self.evaluate(source, package, frame, producers)?)
+    }
+
+    fn as_boolean(original: DiagnosticEvaluation<ReferenceOrigins>) -> Result<bool, Stop> {
+        match original {
             DiagnosticEvaluation::Completed {
                 value: Value::Boolean(value),
                 ..
@@ -1502,7 +1551,7 @@ impl Native<'_, '_, '_> {
             &finish.binder.1,
             producers,
             candidates,
-            |value, origins, producers| {
+            |value, origins, producers, _counter| {
                 let produced = producers.promote_choice(
                     super::producer::Site::Control(finish.node),
                     value,

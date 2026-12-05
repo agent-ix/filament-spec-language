@@ -1837,13 +1837,7 @@ pub(crate) fn check_protocol_finalizing<F: ProtocolFinalizer>(
     finalizer: &mut F,
 ) -> F::Output {
     check_protocol_finalizing_with_accounting(
-        request,
-        constraint,
-        reductions,
-        cancel,
-        retained,
-        finalizer,
-        None,
+        request, constraint, reductions, cancel, retained, finalizer, None,
     )
 }
 
@@ -1859,14 +1853,7 @@ pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 ) -> F::Output {
     let reads = super::cycle_reads::of_item(&request.item);
     match check_protocol_prepared(
-        request,
-        constraint,
-        reductions,
-        &reads,
-        cancel,
-        retained,
-        finalizer,
-        accounting,
+        request, constraint, reductions, &reads, cancel, retained, finalizer, accounting,
     ) {
         Ok(output) => output,
         Err(refusal) => finalizer.unprepared(Err(refusal)),
@@ -4914,7 +4901,7 @@ where
                         }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
-                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                                 None,
                             )
                             .into());

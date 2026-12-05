@@ -1202,7 +1202,7 @@ pub fn temporal_batch_exit_code<'a>(outcomes: impl IntoIterator<Item = &'a Tempo
 /// The settlement of a temporal clause on one trace (FR-327 "Outputs"), as
 /// the spine reports it (FR-100-AC-8: the spine's public surface owns its
 /// types). Positions are zero-based trace indices.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum TemporalVerdict {
     /// A closed, complete trigger scope admitted no activation; no truth.
     Inactive,

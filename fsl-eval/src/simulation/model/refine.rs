@@ -915,7 +915,7 @@ impl ModelSystem<'_> {
     /// The fields of the object type `type_key`, in its effective attribute
     /// order; `None` when this system's model does not declare the type.
     pub fn fields_of(&self, type_key: &DeclarationKey) -> Option<&[StateField]> {
-        self.fields.get(type_key).map(Vec::as_slice)
+        self.fields.get(type_key).map(|fields| fields.as_slice())
     }
 
     /// The declaration key of the type of `reference`, when this system's
@@ -955,11 +955,9 @@ fn reading(
             FamilyResult::Undefined(cause) => {
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
             }
-            FamilyResult::Incomplete(cause) => {
-                RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(
-                    crate::semantic_incomplete::snapshot(cause.as_ref()),
-                ))
-            }
+            FamilyResult::Incomplete(cause) => RowReading::Undetermined(
+                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
+            ),
         });
     }
     // The probe-only variant is never built by a real evaluation.

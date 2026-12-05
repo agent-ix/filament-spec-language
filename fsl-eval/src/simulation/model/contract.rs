@@ -188,7 +188,7 @@ impl DeclaredStates<'_, '_> {
         let mut dimensions = Vec::new();
         for (slot, type_key, _) in &present {
             let fields = system.fields.get(type_key).ok_or_else(broken)?;
-            for field in fields {
+            for field in fields.iter() {
                 let domain = system
                     .field_domain(type_key, field, &references)?
                     .ok_or_else(broken)?;
@@ -437,7 +437,7 @@ impl<'a> ModelSystem<'a> {
             };
             let types = self.instantiable(&population.member_types);
             for type_key in &types {
-                for field in self.fields.get(type_key).into_iter().flatten() {
+                for field in self.fields_of(type_key).into_iter().flatten() {
                     if super::domain::Domain::of(
                         &field.value_type,
                         &[],

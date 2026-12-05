@@ -92,7 +92,7 @@ pub(super) fn send(
             &message.record.record_type,
             producers,
             candidates,
-            |value, origins, producers| {
+            |value, origins, producers, candidates| {
                 let sender =
                     producers.promote_choice(Site::Control(node), value, origins, &readable)?;
                 let mut frame = driver::reserve(readable.len(), 16, native.owner)?;

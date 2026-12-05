@@ -25,7 +25,7 @@ use crate::target::{
 };
 use crate::witness::ReplaySource;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
-use fsl_foundation::witness::InvocationDocumentRef;
+use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_foundation::BackendId;
 use fsl_foundation::Code;
 use fsl_foundation::{AccountingSetting, Setting, SettingName};

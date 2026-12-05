@@ -2849,7 +2849,7 @@ pub(crate) fn convert_outcome_resolving(
             })
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Ok(
-            CallOutcome::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause.as_ref())),
+            CallOutcome::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
         ),
         // FR-063: no arm for the probe variant under `--cfg seam_probe`
         // alone -- this crate's own seam over `FamilyOutcome` (mirroring

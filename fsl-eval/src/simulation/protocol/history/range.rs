@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One original native value chooser shared by every ranged protocol producer.
 
+use ix_trace_rs::implements;
 use std::cell::RefCell;
 
 use filament_exact::{Value, ValueType};
@@ -15,12 +16,19 @@ use crate::simulation::model::{CandidateCount, DiagnosticValueBuild};
 
 /// Visit native choices immediately; neither a second domain evaluator nor an
 /// accumulated value product precedes this request's own retention admission.
+/// The value visitor borrows the chooser's candidate counter for native extensions.
+#[implements("FR-226-AC-9", "FR-226-AC-13")]
 pub(super) fn visit<'owner>(
     native: &Native<'_, '_, '_>,
     value_type: &ValueType,
     producers: &mut Producers<'owner>,
     candidates: &mut CandidateCount,
-    visit: impl FnMut(Value, ReferenceOrigins, &mut Producers<'owner>) -> Result<(), Stop>,
+    visit: impl FnMut(
+        Value,
+        ReferenceOrigins,
+        &mut Producers<'owner>,
+        &mut CandidateCount,
+    ) -> Result<(), Stop>,
 ) -> Result<(), Stop> {
     let producers = RefCell::new(producers);
     let visitor = RefCell::new(visit);
@@ -43,10 +51,11 @@ pub(super) fn visit<'owner>(
         }
         Err(ValueConstructionStop::Expansion(original)) => Err(original),
     };
-    let on_value = |value: Value, origins: ReferenceOrigins| match visitor.borrow_mut()(
+    let on_value = |value, origins, counter: &mut CandidateCount| match visitor.borrow_mut()(
         value,
         origins,
         &mut producers.borrow_mut(),
+        counter,
     ) {
         Ok(()) => Ok(()),
         Err(original) => {

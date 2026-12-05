@@ -572,7 +572,7 @@ pub(super) struct ReplayInputs<'r, 'a> {
     /// request and envelope name.
     pub(super) backend: &'static str,
     /// The explicit caller-selected invocation identity for function replay.
-    pub(super) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+    pub(super) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// How a counterexample names its item (FR-128 Inputs): the replay target,
@@ -729,7 +729,7 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) limits: &'r AnalyzeLimits,
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
-    pub(crate) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+    pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -949,7 +949,7 @@ pub(crate) struct ProtocolReplayInputs<'r, 'a> {
     /// The engine whose run the counterexample came from.
     pub(crate) backend: &'static str,
     /// The explicit caller-selected invocation identity for function replay.
-    pub(crate) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+    pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// FR-217's replay of the protocol counterexample `payload` over the same
@@ -1052,7 +1052,7 @@ pub struct PackageClauseSubject<'a> {
     temporal: Option<super::TemporalItem>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
-    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> PackageClauseSubject<'a> {
@@ -1440,7 +1440,7 @@ struct PackageProtocolWork<'a> {
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
     protocol: ProtocolBinding,
-    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -1455,7 +1455,7 @@ pub(super) struct PackageProtocolSelection<'a> {
     /// This item's position in the request.
     pub(super) index: RequestIndex,
     /// Caller-selected invocation for derived function-target replay.
-    pub(super) invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub(super) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -2035,7 +2035,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             universes: vec![],
         };
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let invocation = fsl_foundation::witness::InvocationDocumentRef {
+        let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "agent-ix".to_owned(),
             identity: "ix://test/run".to_owned(),
             revision_namespace: "git".to_owned(),

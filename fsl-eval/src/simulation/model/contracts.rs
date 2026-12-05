@@ -52,9 +52,9 @@ pub(crate) fn verdict(
             FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
-            FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(
-                crate::semantic_incomplete::snapshot(cause.as_ref()),
-            ),
+            FamilyResult::Incomplete(cause) => {
+                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
+            }
         });
     }
     Verdict::Undecided(ClauseOutcome::NotBoolean)

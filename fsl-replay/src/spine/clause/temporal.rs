@@ -3728,7 +3728,7 @@ fn decisive_record(
         over,
         captures,
         objects,
-        fsl_eval::value::ObservationIdentity {
+        filament_semantic_value::value_path::ObservationIdentity {
             authority: document.authority.clone(),
             identity: document.identity.clone(),
         },
@@ -3747,7 +3747,7 @@ pub(super) fn decisive_over(
     over: &filament_exact::ObjectReference,
     captures: &[filament_exact::Value],
     objects: &ObjectEnvironment,
-    observation: fsl_eval::value::ObservationIdentity,
+    observation: filament_semantic_value::value_path::ObservationIdentity,
     meter: &mut Meter,
 ) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
     use filament_eval::FamilyOutcome;

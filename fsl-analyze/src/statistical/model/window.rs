@@ -1063,16 +1063,20 @@ impl Shared<'_, '_, '_> {
                 }
             };
             let clocks: &ClockValuation = clocks.as_ref().unwrap_or_else(|| state.clocks());
-            match readings.first().map(|reading| reading.at(clocks)).as_ref() {
+            let reading = readings
+                .into_iter()
+                .next()
+                .map(|reading| reading.at(clocks));
+            match reading {
                 Some(PredicateReading::True) => AtomReading::True,
                 Some(PredicateReading::False) => AtomReading::False,
                 Some(PredicateReading::Undefined { cause, .. }) => {
                     first_undefined
                         .get_or_insert((position, FormulaNodeId::from_arena_index(atom.index())));
-                    AtomReading::Undefined(cause.clone())
+                    AtomReading::Undefined(cause)
                 }
                 Some(PredicateReading::Refused(outcome)) => {
-                    failure = Some(SampleHalt::PredicateRefused(outcome.clone()));
+                    failure = Some(SampleHalt::PredicateRefused(outcome));
                     unread()
                 }
                 None => {

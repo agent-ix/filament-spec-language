@@ -450,9 +450,10 @@ pub use model_check::replay::{
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
-    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
-    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
-    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
+    settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
+    settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
+    CertificateChecker, Execution, ModelCheckRecord, RecordWarning, ResultLabel,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
@@ -741,10 +742,7 @@ pub use target::{
 // path a separating witness record carries, re-exported so CG names them
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
-pub use fsl_foundation::witness::{
-    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
-    SeparationStep, ValuePathStep, ValuePathSubject,
-};
+pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
     OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreement, ScalarClaim,

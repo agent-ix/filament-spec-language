@@ -99,6 +99,9 @@ pub enum NativeRunResultError {
     /// The canonical encoder could not write the report.
     #[error("cannot encode clause-run result canonically: {0}")]
     Canonical(#[from] filament_canonical::Error),
+    /// A semantic-incomplete result has not reached its owner-funded field boundary.
+    #[error("semantic-incomplete projection has not been admitted by its owner: {0:?}")]
+    IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
 }
 
 /// A refused `native-run-result/2` read, with the failing wire member named.
@@ -501,11 +504,13 @@ impl ClauseRunRecord {
                     cause,
                     fields,
                     occurrence_index,
+                    value_path,
                 } => NativeRunOutcome::FamilyIncomplete {
                     code,
                     cause,
                     fields: fields.as_ref(),
                     occurrence_index: *occurrence_index,
+                    value_path: value_path.as_ref(),
                 },
             })
     }
@@ -572,6 +577,8 @@ pub enum NativeRunOutcome<'a> {
         fields: Option<&'a BTreeMap<String, String>>,
         /// The source occurrence index, when supplied by the cause.
         occurrence_index: Option<usize>,
+        /// Exact typed FR-207 source path in its canonical wire form.
+        value_path: Option<&'a serde_json::Value>,
     },
 }
 
@@ -2611,8 +2618,10 @@ mod family_incomplete_call_wire_tests {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
-            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
             occurrence_index: Some(2),
+            value_path: None,
+            source: None,
         };
         let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(
             CallOutcome::FamilyIncomplete(cause),
@@ -3147,16 +3156,25 @@ impl Disposition {
                     result.outcome = Some(Outcome::metered(&incomplete.record));
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
+                    let fields = cause
+                        .projected_fields()
+                        .map_err(NativeRunResultError::IncompleteProjection)?
+                        .map(|fields| {
+                            fields
+                                .iter()
+                                .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
+                                .collect()
+                        });
+                    let value_path = cause
+                        .source_value_path()
+                        .map(crate::runtime_value_path_json)
+                        .transpose()?;
                     result.outcome = Some(Outcome::FamilyIncomplete {
                         code: cause.code.clone(),
                         cause: cause.cause.clone(),
-                        fields: cause.fields.as_ref().map(|fields| {
-                            fields
-                                .iter()
-                                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                                .collect()
-                        }),
+                        fields,
                         occurrence_index: cause.occurrence_index,
+                        value_path,
                     });
                 }
                 CallOutcome::RelationshipIncomplete(_) => {

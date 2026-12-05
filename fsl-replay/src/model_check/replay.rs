@@ -766,7 +766,7 @@ pub enum ModelTraceValue {
 }
 
 /// FR-128's settlement of a model counterexample's replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ModelTraceSettlement {
     /// `reproduced-with-evaluated-witness`.
     Reproduced {
@@ -3892,19 +3892,26 @@ pub fn behaviour_valuations(
                         // A meter stop inside the evaluator is an
                         // `Incomplete` activation, not a verdict: the
                         // work budget ended the enumeration there.
-                        let stopped =
-                            valuation
-                                .activations
-                                .iter()
-                                .find_map(|(_, outcome)| match outcome {
-                                    TemporalOutcome::Incomplete(incomplete) => {
-                                        Some(LetterStop::Incomplete(incomplete.clone()))
-                                    }
-                                    TemporalOutcome::FamilyIncomplete(cause) => {
-                                        Some(LetterStop::FamilyIncomplete(cause.clone()))
-                                    }
-                                    _ => None,
-                                });
+                        let stopped_index =
+                            valuation.activations.iter().position(|(_, outcome)| {
+                                matches!(
+                                    outcome,
+                                    TemporalOutcome::Incomplete(_)
+                                        | TemporalOutcome::FamilyIncomplete(_)
+                                )
+                            });
+                        let stopped = stopped_index.map(|index| {
+                            let (_, outcome) = valuation.activations.remove(index);
+                            match outcome {
+                                TemporalOutcome::Incomplete(incomplete) => {
+                                    LetterStop::Incomplete(incomplete)
+                                }
+                                TemporalOutcome::FamilyIncomplete(cause) => {
+                                    LetterStop::FamilyIncomplete(cause)
+                                }
+                                _ => unreachable!("the selected activation is an incomplete"),
+                            }
+                        });
                         match stopped {
                             Some(stop) => std::ops::ControlFlow::Break(
                                 fsl_eval::temporal::ValuationStop::Letter(stop),

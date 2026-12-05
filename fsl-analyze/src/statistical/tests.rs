@@ -1006,7 +1006,7 @@ fn long_run_is_accepted_by_regeneration_with_asymptotic_coverage() {
     let method = StatisticalMethod::Regenerative { min_cycles: 100 };
     let mut avail = Avail::default();
     let outcome = run(request(&claim, &tests, method, &sampler), &mut avail);
-    let verdict = completed(outcome.clone());
+    let verdict = completed(outcome);
     assert_eq!(verdict.decision, Decision::Accepted);
     assert_eq!(verdict.basis.coverage, Coverage::Asymptotic);
     assert_eq!(verdict.basis.method, method);
@@ -1042,7 +1042,7 @@ fn long_run_is_accepted_by_regeneration_with_asymptotic_coverage() {
         request(&claim, &tests, method, &sampler),
         &mut Avail::default(),
     );
-    assert_eq!(outcome, again);
+    assert_eq!(verdict, completed(again));
 
     let tight = long_run(Comparison::AtMost, ratio(9995, 10000));
     let undecided = completed(run(

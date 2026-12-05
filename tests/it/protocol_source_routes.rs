@@ -199,7 +199,7 @@ fn assessed_root() -> fsl_replay::protocol_analysis::AssessedRootDraft {
         UniverseId,
     };
     fsl_replay::protocol_analysis::AssessedRootDraft {
-        observation: Some(fsl_replay::ObservationIdentity {
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "example".into(),
             identity: "ix://example/parts/data/saga-start".into(),
         }),

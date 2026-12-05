@@ -411,20 +411,28 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             let published = self.published_point_nodes.borrow();
             let mut nodes = Vec::new();
             for keepers in [&wire.nodes, &*published] {
-                visit_program_rows(self.owner, || keepers.iter(), &mut |node| {
-                    if let Some(node) = node {
-                        field_setup_slot(self.owner, &mut nodes)?;
-                        nodes.push(node);
-                    }
-                    Ok(())
-                })
+                visit_program_rows::<_, _, native::Stop>(
+                    self.owner,
+                    || keepers.iter().map(Option::as_ref),
+                    &mut |node| {
+                        if let Some(node) = node {
+                            field_setup_slot(self.owner, &mut nodes)?;
+                            nodes.push(node);
+                        }
+                        Ok(())
+                    },
+                )
                 .map_err(before)?;
             }
-            visit_program_rows(self.owner, || data.nodes.iter(), &mut |node| {
-                field_setup_slot(self.owner, &mut nodes)?;
-                nodes.push(*node);
-                Ok(())
-            })
+            visit_program_rows::<_, _, native::Stop>(
+                self.owner,
+                || data.nodes.iter().copied(),
+                &mut |node: &filament_exact::NodeKey| {
+                    field_setup_slot(self.owner, &mut nodes)?;
+                    nodes.push(node);
+                    Ok(())
+                },
+            )
             .map_err(before)?;
             if let Some(population) = population {
                 field_setup_slot(self.owner, &mut nodes)

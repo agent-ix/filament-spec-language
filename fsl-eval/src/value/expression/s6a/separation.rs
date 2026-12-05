@@ -21,10 +21,35 @@ use std::sync::Arc;
 use filament_exact::{ObjectReference, Value, ValueArc};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-pub use fsl_foundation::witness::{
-    InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
+pub(crate) use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
 };
+use std::cmp::Ordering;
+
+/// Compare a provenance claim's shared path without imposing ordering or
+/// equality traits on typed `Value` map keys.
+pub(crate) fn runtime_value_paths_match(left: &RuntimeValuePath, right: &RuntimeValuePath) -> bool {
+    left.observation == right.observation
+        && left.subject == right.subject
+        && left.steps.len() == right.steps.len()
+        && left
+            .steps
+            .iter()
+            .zip(&right.steps)
+            .all(|(left, right)| match (left, right) {
+                (ValuePathStep::Field(left), ValuePathStep::Field(right))
+                | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left == right,
+                (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
+                (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
+                (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
+                    filament_exact::compare_keys(left, right) == Some(Ordering::Equal)
+                }
+                (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
+                _ => false,
+            })
+}
+pub use fsl_foundation::witness::SeparationStep;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::source::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::CheckedGraph;
@@ -253,7 +278,7 @@ impl Provenance {
         Self {
             observation,
             subject: ValuePathSubject::Invocation {
-                invocation,
+                invocation: InvocationIdentity::Observation(invocation),
                 binding: InvocationBinding::Receiver,
             },
             steps: vec![ValuePathStep::Field(field)],

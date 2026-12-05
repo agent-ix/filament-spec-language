@@ -362,7 +362,7 @@ impl<'a> ClauseState<'a> {
             over,
             &[],
             objects,
-            fsl_eval::value::ObservationIdentity {
+            filament_semantic_value::value_path::ObservationIdentity {
                 authority: document.authority,
                 identity: document.identity,
             },

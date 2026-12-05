@@ -505,15 +505,15 @@ fn function_replay_parameter_path_uses_the_selected_invocation_document() {
     assert_eq!(paths.len(), 1);
     assert_eq!(
         paths[0].observation,
-        fsl_eval::value::ObservationIdentity {
+        filament_semantic_value::value_path::ObservationIdentity {
             authority: expected.authority.clone(),
             identity: expected.identity.clone(),
         }
     );
     assert_eq!(
         paths[0].subject,
-        ValuePathSubject::FunctionInvocation {
-            invocation: expected,
+        ValuePathSubject::Invocation {
+            invocation: InvocationIdentity::Document(expected),
             binding: InvocationBinding::Parameter("x".to_owned()),
         }
     );

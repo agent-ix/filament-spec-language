@@ -387,8 +387,8 @@ fn completed_shapes(
     use fsl_eval::simulation::protocol::LoadBufferingShape;
     use fsl_foundation::budget::DiagnosticWarningStream;
     use fsl_replay::{
-        BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, Operation,
-        OutcomeDocument, OutcomeItem, ReplayLimits, RequestIndex,
+        BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, OutcomeItem,
+        ReplayLimits, RequestIndex,
     };
     let facts = [DiagnosticItemContext {
         request_index: RequestIndex::new(0),
@@ -423,14 +423,11 @@ fn completed_shapes(
         assert!(terminal.load_buffering_diagnostics().is_none());
         std::collections::BTreeSet::new()
     };
-    let document = OutcomeDocument::settled(
-        Operation::Prove,
-        None,
-        vec![OutcomeItem::from_terminal(&terminal)],
-    );
-    let bytes = document
-        .to_bytes()
-        .expect("the actual produced terminal writes");
+    let bytes = fsl_analyze::analyze::document::test_support_prove_item(
+        &terminal,
+        &OutcomeItem::from_terminal(&terminal),
+    )
+    .expect("the actual produced terminal writes");
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
         ReplayLimits::default(),
@@ -442,7 +439,7 @@ fn completed_shapes(
         .load_buffering_diagnostics()
         .map(|stream| serde_json::to_value(stream).expect("the original Complete codec"));
     assert_eq!(
-        read.items()[0].get("load_buffering_diagnostics"),
+        read.items()[0]["record"].get("load_buffering_diagnostics"),
         expected.as_ref()
     );
     let provider = BackendProviderSource {
@@ -1352,8 +1349,8 @@ fn assert_scoped_native_incomplete<'scope>(
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
     use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
     use fsl_replay::{
-        BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, Operation,
-        OutcomeDocument, ReplayLimits, RequestIndex,
+        BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, ReplayLimits,
+        RequestIndex,
     };
 
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
@@ -1502,8 +1499,8 @@ fn assert_scoped_native_incomplete<'scope>(
         actual_main, main,
         "every independent main verdict/evidence/identity field stays unchanged"
     );
-    let document = OutcomeDocument::settled(Operation::Prove, None, vec![item]);
-    let bytes = document.to_bytes().expect("actual produced outcome writes");
+    let bytes = fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item)
+        .expect("actual produced outcome writes");
     assert!(
         fsl_replay::read_outcome_document(&bytes).is_err(),
         "contextless read cannot admit diagnostic grant authority"
@@ -1516,7 +1513,7 @@ fn assert_scoped_native_incomplete<'scope>(
     .expect("actual contextual strict outcome reader accepts original Incomplete");
     assert_eq!(read.items().len(), 1);
     assert_eq!(
-        read.items()[0].get("load_buffering_diagnostics"),
+        read.items()[0]["record"].get("load_buffering_diagnostics"),
         Some(&expected)
     );
     assert_eq!(

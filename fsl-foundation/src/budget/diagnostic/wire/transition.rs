@@ -292,7 +292,7 @@ mod tests {
                 operation,
                 receiver,
                 arguments,
-                quire_canonical::Limits::new(128),
+                filament_canonical::Limits::new(128),
             )
             .expect_err("actual native constructor refuses this exact input");
             let (projected, wire) = encoded(DiagnosticStop::Transition(original));
@@ -386,7 +386,7 @@ mod tests {
             "null".to_string(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(1),
+            filament_canonical::Limits::new(1),
         )
         .expect_err("actual native original input-byte limit");
         let TransitionCause::InputBytes { bound, required } = original.cause() else {

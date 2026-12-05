@@ -127,7 +127,7 @@ impl Provision for Legacy {
         keys: &mut Self::Keys<'key>,
         key: &'key str,
     ) -> Result<bool, Self::Error> {
-        if keys.contains(key) {
+        if BTreeSet::contains(keys, key) {
             return Ok(false);
         }
         Ok(keys.insert(key))
@@ -146,7 +146,7 @@ impl Provision for Legacy {
         Ok(value.to_owned())
     }
     fn declaration_text(&self, key: &DeclarationKey) -> Result<String, Self::Error> {
-        super::super::encode::declaration_text(key, quire_canonical::Limits::new(u64::MAX))
+        super::super::encode::declaration_text(key, filament_canonical::Limits::new(u64::MAX))
             .map_err(|_| extent_fault("population-identity-text"))
     }
     fn declarations_equal(
@@ -400,12 +400,15 @@ pub(in crate::simulation::model) fn overlaps<P: Provision>(
 ) -> Result<bool, P::Error> {
     let mut members = provision.iter(&population.member_types)?;
     while let Some(member) = provision.next(&mut members)? {
-        let Some(member) = system.model.type_identity_with_work(member, &mut |units| {
-            for _ in 0..units {
-                provision.work(1)?;
-            }
-            Ok(())
-        })?
+        let Some(member) =
+            system
+                .model
+                .type_identity_with_work::<P::Error>(member, &mut |units| {
+                    for _ in 0..units {
+                        provision.work(1)?;
+                    }
+                    Ok(())
+                })?
         else {
             continue;
         };
@@ -700,6 +703,7 @@ pub(in crate::simulation::model) fn excluded_legacy(
 /// Same original declared-universe field expansion. Native semantic inability
 /// keeps the existing wider AnyField behavior; diagnostic resource failure
 /// propagates instead of being mistaken for a native missing universe.
+#[implements("FR-226-AC-13")]
 pub(super) fn declaring(
     system: &ModelSystem<'_>,
     field: &DeclarationKey,
@@ -712,7 +716,7 @@ pub(super) fn declaring(
         for (type_key, fields) in &system.fields {
             budget.work(1)?;
             let mut declared = false;
-            for candidate in fields {
+            for candidate in fields.iter() {
                 budget.work(1)?;
                 if budget.declarations_equal(&candidate.key, field)? {
                     declared = true;
@@ -724,7 +728,7 @@ pub(super) fn declaring(
             }
             let effective = system
                 .model
-                .type_identity_with_work(type_key, &mut |units| {
+                .type_identity_with_work::<UniverseError>(type_key, &mut |units| {
                     for _ in 0..units {
                         budget.work(1)?;
                     }

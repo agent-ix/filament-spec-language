@@ -1456,7 +1456,7 @@ impl<'s, 'a> Walk<'s, 'a> {
             return Ok(Some(super::domain::Domain::Listed(Vec::new())));
         }
         if matches!(&field.value_type, filament_exact::ValueType::Integer) {
-            return Ok(self.field_domain(type_key, field, objects));
+            return self.field_domain(type_key, field, objects);
         }
         self.attributed_value_domain(&field.value_type, objects, populations)
     }

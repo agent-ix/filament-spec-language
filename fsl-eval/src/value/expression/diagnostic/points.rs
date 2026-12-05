@@ -246,6 +246,24 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         matches!(self.owner, Owner::Package(original) if std::ptr::eq(original, world))
     }
 
+    /// Visit every original row in index order, including rows with no occurrence.
+    /// Charge each visit to the table's owner and return callback errors separately.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn try_for_each_occurrence<E>(
+        &self,
+        budget: &DiagnosticBudget,
+        visit: &mut impl FnMut(usize, Option<(&'a NodeKey, &'a Origin)>) -> Result<(), E>,
+    ) -> Result<Result<(), E>, DiagnosticFrameError> {
+        self.check_budget(budget)?;
+        for (index, row) in self.rows.iter().enumerate() {
+            work(budget, 1)?;
+            if let Err(error) = visit(index, row.occurrence) {
+                return Ok(Err(error));
+            }
+        }
+        Ok(Ok(()))
+    }
+
     /// Check every native source arena location before entering that body.
     /// Called/imported bodies are covered by the same trusted setup using their
     /// original admitted graph. This check does not claim an absent occurrence

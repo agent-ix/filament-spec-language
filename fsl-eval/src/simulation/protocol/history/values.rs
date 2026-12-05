@@ -945,8 +945,8 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
                 })
             },
         );
-        match constructed {
-            Ok(ValueType::Option(constructed)) => Ok(constructed),
+        match constructed.as_ref() {
+            Ok(ValueType::Option(payload)) => Ok(Arc::clone(payload)),
             Ok(_) => unreachable!("the same native descriptor factory returns its original Arc"),
             Err(_) => Err(failure.unwrap_or_else(|| ModelKeyError::Denied.into())),
         }
@@ -3380,7 +3380,7 @@ mod tests {
             // Genuine original native parser refusal. This tests the owned
             // carrier and first-stop order, not reachability of an unexpected
             // error from the fixed Clock encoder grammar.
-            let original = PlaceIdentity::decode("not-json", quire_canonical::Limits::new(4096))
+            let original = PlaceIdentity::decode("not-json", filament_canonical::Limits::new(4096))
                 .expect_err("the actual complete Clock decoder rejects invalid JSON");
             assert!(matches!(&original, IdentityError::Read(_)));
             let mut original = Some(original);

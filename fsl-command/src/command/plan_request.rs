@@ -677,11 +677,18 @@ fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search
                 "code": cause.code,
                 "cause": cause.cause,
             });
-            if let Some(fields) = &cause.fields {
-                value["fields"] = json!(fields);
+            let fields = cause.projected_fields().map_err(|_| {
+                fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending
+            })?;
+            if let Some(fields) = fields {
+                value["fields"] =
+                    json!(fields.iter().collect::<std::collections::BTreeMap<_, _>>());
             }
             if let Some(index) = cause.occurrence_index {
                 value["occurrence_index"] = json!(index);
+            }
+            if let Some(path) = cause.source_value_path() {
+                value["value_path"] = fsl_replay::runtime_value_path_json(path)?;
             }
             value
         }
@@ -872,11 +879,10 @@ mod tests {
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
-                    fields: Some(std::collections::BTreeMap::from([(
-                        "dynamic-key".to_owned(),
-                        "field-value".to_owned(),
-                    )])),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                     occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
                 },
             ),
         )

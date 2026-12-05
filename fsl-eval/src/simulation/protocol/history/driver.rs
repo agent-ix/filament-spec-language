@@ -348,10 +348,10 @@ pub(super) fn run_into<'program>(
             activation,
             producers,
             candidates,
-            |next| push(&mut frontier, next, owner),
+            |next| push(&mut frontier, next, owner).map_err(Stop::from),
         )?;
         advanced |= super::roles::extend(native, &configuration, producers, candidates, |next| {
-            push(&mut frontier, next, owner)
+            push(&mut frontier, next, owner).map_err(Stop::from)
         })?;
         let mut blocked_receives = Vec::new();
         let mut dependency = None;
@@ -715,6 +715,7 @@ fn install(
         },
         owner,
     )
+    .map_err(Stop::from)
 }
 
 impl Configuration {

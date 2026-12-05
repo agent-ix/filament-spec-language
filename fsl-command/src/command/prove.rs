@@ -8,7 +8,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
+use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
 use super::{CommandLimits, RunError, RunLimits};
@@ -117,6 +117,7 @@ pub fn prove_with_providers_and_limits(
 /// assurance-profile default; `Some` has the same precedence as the native
 /// request's explicit member.
 #[implements("FSpec-FR-833-AC-14")]
+#[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
     limits: RunLimits,
@@ -133,7 +134,7 @@ pub fn prove_with_providers_and_limits_and_certification(
             fsl_replay::CertificationPolicy::AdmitAny
         }
     });
-    let run = super::analyze::run_with_operation(
+    let (run, sources) = super::analyze::run_prove(
         path,
         limits,
         caller,
@@ -141,31 +142,31 @@ pub fn prove_with_providers_and_limits_and_certification(
         providers,
         options,
         controls.cancel,
-        fsl_replay::Operation::Prove,
         certification,
     )?;
-    let bytes = run.value.to_bytes().map_err(|_| {
+    let bytes = run.to_bytes().map_err(|_| {
         Box::new(RunError {
             cause: super::RunCause::AnalyzeFault,
-            sources: run.sources.clone(),
+            sources: sources.clone(),
         })
     })?;
-    let outcome = read_outcome_document(&bytes).map_err(|_| {
+    let outcome = run.read_outcome(&bytes).map_err(|_| {
         Box::new(RunError {
             cause: super::RunCause::AnalyzeFault,
-            sources: run.sources.clone(),
+            sources: sources.clone(),
         })
     })?;
     Ok(ProveResult {
         exit_code: run.exit_code,
         outcome,
-        sources: run.sources,
+        sources,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::read_outcome_document;
     use ix_trace_rs::trace;
 
     #[test]
@@ -203,7 +204,8 @@ mod tests {
             "items": [{
                 "request_index": 0,
                 "category": "refusal",
-                "record": {"settled_by": "disposition"}
+                "record": {"settled_by": "disposition"},
+                "accounting": {"request_index": 0, "settled_by": "disposition"}
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -230,7 +232,8 @@ mod tests {
             "items": [{
                 "request_index": 0,
                 "category": "success",
-                "result": "proved"
+                "result": "proved",
+                "accounting": {"request_index": 0, "settled_by": "result"}
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -253,7 +256,8 @@ mod tests {
                 "request_index": 0,
                 "category": "success",
                 "result": "proved",
-                "record": {"settled_by": "result", "result": "proved"}
+                "record": {"settled_by": "result", "result": "proved"},
+                "accounting": {"request_index": 0, "settled_by": "result"}
             }],
             "diagnostics": [],
             "artifacts": [],

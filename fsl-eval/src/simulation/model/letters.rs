@@ -1199,10 +1199,14 @@ mod family_incomplete_atom_tests {
         assert_eq!(cause.cause, "missing-required-valuation");
         assert_eq!(cause.occurrence_index, Some(2));
         assert_eq!(cause.fields, None);
-        assert_eq!(
-            LetterStop::from(AtomStop::FamilyIncomplete(cause.clone())),
-            LetterStop::FamilyIncomplete(cause)
-        );
+        let LetterStop::FamilyIncomplete(letter_cause) =
+            LetterStop::from(AtomStop::FamilyIncomplete(cause))
+        else {
+            panic!("the semantic incomplete remains distinct at the letter boundary")
+        };
+        assert_eq!(letter_cause.code, "unavailable_observation");
+        assert_eq!(letter_cause.cause, "missing-required-valuation");
+        assert_eq!(letter_cause.occurrence_index, Some(2));
     }
 
     #[test]

@@ -33,11 +33,13 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
 };
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathSubject,
+};
 use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, TemporalTrace};
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::witness::{InvocationBinding, RuntimeValuePath, ValuePathSubject};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -3397,12 +3399,12 @@ fn function_parameter_paths(
     parameter_names
         .iter()
         .map(|parameter| RuntimeValuePath {
-            observation: fsl_eval::value::ObservationIdentity {
+            observation: filament_semantic_value::value_path::ObservationIdentity {
                 authority: invocation.authority.clone(),
                 identity: invocation.identity.clone(),
             },
-            subject: ValuePathSubject::FunctionInvocation {
-                invocation: invocation.clone(),
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Document(invocation.clone()),
                 binding: InvocationBinding::Parameter(parameter.clone()),
             },
             steps: Vec::new(),

@@ -108,7 +108,7 @@ pub(super) fn extend(
             frame.extend_from_slice(&registration.captures);
             frame.push(Binding::Produced(current.over));
             let recovered =
-                super::fold::holds(native, template.recover, &frame, producers, candidates)?;
+                super::fold::holds(native, &template.recover, &frame, producers, candidates)?;
             finish(
                 native,
                 configuration,
@@ -147,7 +147,7 @@ pub(super) fn extend(
     }
     let generated = records(
         native,
-        template.attempt_type,
+        &template.attempt_type,
         Site::CompensationRecord { template: index },
         &parents,
         producers,
@@ -171,7 +171,7 @@ pub(super) fn extend(
             frame.extend_from_slice(&current.captures);
             frame.extend_from_slice(&registration.captures);
             frame.push(Binding::Produced(current.over));
-            if !super::fold::holds(native, template.retry, &frame, producers, candidates)? {
+            if !super::fold::holds(native, &template.retry, &frame, producers, candidates)? {
                 continue;
             }
         }
@@ -290,7 +290,7 @@ fn records(
         value_type,
         producers,
         candidates,
-        |value, origins, producers| {
+        |value, origins, producers, _counter| {
             let record = producers.promote_choice(site, value, origins, parents)?;
             super::witness::reserve_one(&mut records, native.owner, 16 + 8)?;
             records.push(Binding::Produced(record));

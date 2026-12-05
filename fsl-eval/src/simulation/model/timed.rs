@@ -1822,7 +1822,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(false);
         };
         let mut selected = None;
-        for declared in fields {
+        for declared in fields.iter() {
             visit(policy, 1)?;
             if declared.name == *first {
                 selected = stored.fields.get(&declared.key);
@@ -3864,23 +3864,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Some(None);
         };
         fn read<'v>(
-            fields: &std::collections::BTreeMap<
-                filament_checked::key::DeclarationKey,
-                Vec<super::StateField>,
-            >,
+            system: &ModelSystem<'_>,
             stored: &'v fsl_semantics::model::state::StateObject,
             first: &str,
         ) -> Option<&'v filament_exact::Value> {
-            fields
-                .get(&stored.type_identity)?
+            system
+                .fields_of(&stored.type_identity)?
                 .iter()
                 .find(|declared| declared.name == first)
                 .and_then(|declared| stored.fields.get(&declared.key))
         }
         let typing = self.system.typing();
         let equal = super::encode::values_equal;
-        let mut post_value = read(&self.system.fields, after, first)?;
-        let mut pre_value = read(&self.system.fields, before, first);
+        let mut post_value = read(self.system, after, first)?;
+        let mut pre_value = read(self.system, before, first);
         let mut slots = place.slots.iter();
         let mut source = Vec::with_capacity(place.slots.len());
         for step in path.get(1..through)? {

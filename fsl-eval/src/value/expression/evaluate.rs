@@ -27,9 +27,9 @@ use super::consequent::{
 };
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
-    locatable, occurrence_at, occurrence_at_ref, ComparisonReport, InvocationBinding, Provenance,
-    RuntimeValuePath, Separation, SeparationStep, StopReport, Trail, ValuePathStep,
-    ValuePathSubject, WitnessClaim,
+    locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
+    InvocationBinding, InvocationIdentity, Provenance, RuntimeValuePath, Separation,
+    SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
 };
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
@@ -1069,7 +1069,8 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// evaluators have no table and keep their existing point behavior.
     diagnostic_points: Option<&'a super::diagnostic::PreparedDiagnosticPoints<'a>>,
     diagnostic_copies: Option<&'m dyn super::diagnostic::NativeCopies>,
-    diagnostic_locus: std::cell::RefCell<Option<Option<filament_semantic_value::provenance::OccurrenceKey>>>,
+    diagnostic_locus:
+        std::cell::RefCell<Option<Option<filament_semantic_value::provenance::OccurrenceKey>>>,
     diagnostic_report_override: Option<(N, World<'a>)>,
     diagnostic_imported_world: Option<World<'a>>,
     diagnostic_native_stop:
@@ -1537,6 +1538,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         allocation: &'m mut dyn filament_exact::Reservation,
     ) -> Self {
         self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
+        self.diagnostic_work = None;
+        self.diagnostic_storage = None;
+        self.diagnostic_identity = None;
         self
     }
 
@@ -1637,7 +1641,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         world: World<'a>,
         node: N,
         location: Option<&Location>,
-    ) -> Result<(Option<Location>, Option<filament_semantic_value::provenance::OccurrenceKey>), InternalFault> {
+    ) -> Result<
+        (
+            Option<Location>,
+            Option<filament_semantic_value::provenance::OccurrenceKey>,
+        ),
+        InternalFault,
+    > {
         let Some(points) = self.diagnostic_points else {
             return Ok((location.cloned(), None));
         };
@@ -1687,19 +1697,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.diagnostic_storage = Some(storage);
         self.diagnostic_identity = Some(identity);
         self.native_funding = Some(NativeFunding::Diagnostic { allocation, denied });
-        self
-    }
-
-    /// Select the ordinary no-quota capability before running the original
-    /// frame/task loop. This creates no accounting owner or diagnostic mode.
-    pub(super) fn with_ordinary_allocation(
-        mut self,
-        allocation: &'m mut dyn filament_exact::Reservation,
-    ) -> Self {
-        self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
-        self.diagnostic_work = None;
-        self.diagnostic_storage = None;
-        self.diagnostic_identity = None;
         self
     }
 
@@ -3003,7 +3000,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(element) = found else {
             return Ok(Separation::Unmet(SeparationStep::Element));
         };
-        if provenance.path(claim.index) != *claim.value_path
+        if !runtime_value_paths_match(&provenance.path(claim.index), claim.value_path)
             || compare_keys(element, claim.element) != Some(Ordering::Equal)
         {
             return Ok(Separation::Unmet(SeparationStep::Element));
@@ -4319,7 +4316,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    #[implements("FR-093-AC-59", "FR-226-AC-16")]
     fn apply_as(
         &mut self,
         node: N,
@@ -4344,7 +4340,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::OptionSome(_)
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
-            | NodeKind::ProtocolReference { .. } => self.apply_projection_and_reach(node)?,
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. } => self.apply_projection_and_reach(node)?,
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone (`E0004`, this seam's evidence). The arm below exists
             // only in the probe's build of the crates above `fsl-eval`
@@ -4414,16 +4411,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         match applied {
             Applied::Value(value, result_origins) => {
-                self.push_value_with_origins(value, false, result_origins);
+                self.push_value_with_origins(value, false, result_origins)
             }
-            Applied::Queued => {}
+            Applied::Queued => Ok(()),
         }
-        Ok(())
     }
 
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
-    #[implements("FSpec-FR-144-AC-35")]
+    #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
@@ -4694,6 +4690,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Integer, rational, decimal, IEEE and quantity arithmetic, with the
     /// ordered-collection drops.
+    #[implements("FR-063-AC-7", "FR-093-AC-59")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_arithmetic(
         &mut self,
@@ -5131,6 +5128,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Order(..)
             | NodeKind::Equality(..)
             | NodeKind::IeeeNumericEquality(..)
@@ -5174,6 +5172,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Ordering and equality, `not`, and field, attribute, history and
     /// presence reads.
+    #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_comparison_and_read(
         &mut self,
@@ -5490,6 +5489,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -5543,7 +5543,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     /// Calls, aggregate construction, conversions and collection operators.
-    #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_construction_and_call(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
@@ -5591,7 +5591,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let site = self.observation_site(node);
                 self.observe_body(site, callable.body, None);
                 self.push_task(Task::Eval(callable.body))?;
-                return Ok(());
+                return Ok(Applied::Queued);
             }
             // ADR-015 D-5: the callee is a function of an imported library,
             // at the index check time resolved from its node id; its body
@@ -5656,7 +5656,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.push_task(Task::Return)?;
                 self.observe_body(observed_site, callable.body, None);
                 self.push_task(Task::Eval(callable.body))?;
-                return Ok(());
+                return Ok(Applied::Queued);
             }
             NodeKind::Tuple {
                 declaration,
@@ -5963,6 +5963,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -6010,6 +6011,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     /// Population navigation and queries, and dispatch.
+    #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_population_and_dispatch(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
@@ -6188,7 +6190,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         let site = self.observation_site(node);
                         self.observe_body(site, callable.body, None);
                         self.push_task(Task::Eval(callable.body))?;
-                        return Ok(());
+                        return Ok(Applied::Queued);
                     }
                     None => {
                         let callable = node
@@ -6213,7 +6215,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         let site = self.observation_site(node);
                         self.observe_body(site, callable.body, None);
                         self.push_task(Task::Eval(callable.body))?;
-                        return Ok(());
+                        return Ok(Applied::Queued);
                     }
                 }
             }
@@ -6235,6 +6237,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -6289,8 +6292,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::BytesConcat(..)
             | NodeKind::Contains(..) => return Err(invariant("evaluation-apply-node-misrouted")),
         };
-        self.push_value_with_origins(value, false, result_origins)?;
-        Ok(())
+        Ok(Applied::Value(value, result_origins))
     }
 
     /// FR-107: the `ObjectEnvironment` a model read at `node` observes --
@@ -8311,7 +8313,7 @@ mod tests {
             ] {
                 let subject = if context {
                     ValuePathSubject::Invocation {
-                        invocation: identity("i1"),
+                        invocation: InvocationIdentity::Observation(identity("i1")),
                         binding: InvocationBinding::Receiver,
                     }
                 } else {

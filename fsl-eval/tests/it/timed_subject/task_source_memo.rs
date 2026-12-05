@@ -33,7 +33,10 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let original = timed
         .guarded_expansion(initial.discrete())
         .expect("actual retained source result");

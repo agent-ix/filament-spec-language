@@ -960,7 +960,7 @@ pub(super) fn run(
                             atom,
                             over,
                             objects,
-                            fsl_eval::value::ObservationIdentity {
+                            filament_semantic_value::value_path::ObservationIdentity {
                                 authority: document.authority.clone(),
                                 identity: document.identity.clone(),
                             },

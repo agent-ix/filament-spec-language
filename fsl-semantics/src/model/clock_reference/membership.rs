@@ -375,23 +375,23 @@ impl<'a, B: ClockBudget + ?Sized> Check<'a, B> {
         let identity = match self.budget.as_deref_mut() {
             Some(budget) => match PlaceIdentity::decode_with_budget(
                 text,
-                quire_canonical::Limits::new(limit),
+                filament_canonical::Limits::new(limit),
                 budget,
             ) {
                 Ok(identity) => identity,
                 Err(IdentityError::Malformed) => return Ok(false),
                 Err(IdentityError::Read(
-                    quire_canonical::ReadError::Malformed { .. }
-                    | quire_canonical::ReadError::NumberOutOfRange { .. }
-                    | quire_canonical::ReadError::DuplicateName { .. }
-                    | quire_canonical::ReadError::Limit(_),
+                    filament_canonical::ReadError::Malformed { .. }
+                    | filament_canonical::ReadError::NumberOutOfRange { .. }
+                    | filament_canonical::ReadError::DuplicateName { .. }
+                    | filament_canonical::ReadError::Limit(_),
                 )) => return Ok(false),
-                Err(IdentityError::Canonical(quire_canonical::Error::Limit(_))) => {
+                Err(IdentityError::Canonical(filament_canonical::Error::Limit(_))) => {
                     return Ok(false)
                 }
                 Err(original) => return Err(original),
             },
-            None => match PlaceIdentity::decode(text, quire_canonical::Limits::new(limit)) {
+            None => match PlaceIdentity::decode(text, filament_canonical::Limits::new(limit)) {
                 Ok(identity) => identity,
                 Err(_) => return Ok(false), // original ordinary trusted-seam policy
             },
@@ -407,26 +407,30 @@ impl<'a, B: ClockBudget + ?Sized> Check<'a, B> {
 pub(super) fn error(original: IdentityError) -> ObservationPreparationError {
     match original {
         IdentityError::Preparation(ReferenceOriginProjectionError::Denied)
-        | IdentityError::Canonical(quire_canonical::Error::ReservationDenied { .. })
-        | IdentityError::Read(quire_canonical::ReadError::ReservationDenied { .. }) => {
+        | IdentityError::Canonical(filament_canonical::Error::ReservationDenied { .. })
+        | IdentityError::Read(filament_canonical::ReadError::ReservationDenied { .. }) => {
             ObservationPreparationError::Denied
         }
-        original @ (IdentityError::Canonical(quire_canonical::Error::AdmissionDenied {
+        original @ (IdentityError::Canonical(filament_canonical::Error::AdmissionDenied {
             ..
         })
-        | IdentityError::Read(quire_canonical::ReadError::AdmissionDenied { .. })) => {
+        | IdentityError::Read(filament_canonical::ReadError::AdmissionDenied {
+            ..
+        })) => {
             let request = match &original {
-                IdentityError::Canonical(quire_canonical::Error::AdmissionDenied { request })
-                | IdentityError::Read(quire_canonical::ReadError::AdmissionDenied { request }) => {
+                IdentityError::Canonical(filament_canonical::Error::AdmissionDenied {
+                    request,
+                })
+                | IdentityError::Read(filament_canonical::ReadError::AdmissionDenied { request }) => {
                     request
                 }
                 _ => unreachable!("the original record is retained by the arm pattern"),
             };
             if matches!(
                 request,
-                quire_canonical::ReservationRequest::Capacity { .. }
-                    | quire_canonical::ReservationRequest::Work { .. }
-                    | quire_canonical::ReservationRequest::Initialized { .. }
+                filament_canonical::ReservationRequest::Capacity { .. }
+                    | filament_canonical::ReservationRequest::Work { .. }
+                    | filament_canonical::ReservationRequest::Initialized { .. }
             ) {
                 ObservationPreparationError::Denied
             } else {
@@ -434,8 +438,8 @@ pub(super) fn error(original: IdentityError) -> ObservationPreparationError {
             }
         }
         IdentityError::Preparation(ReferenceOriginProjectionError::Allocation { requested })
-        | IdentityError::Canonical(quire_canonical::Error::Allocation { requested })
-        | IdentityError::Read(quire_canonical::ReadError::Allocation { requested }) => {
+        | IdentityError::Canonical(filament_canonical::Error::Allocation { requested })
+        | IdentityError::Read(filament_canonical::ReadError::Allocation { requested }) => {
             ObservationPreparationError::Allocation { requested }
         }
         IdentityError::Preparation(ReferenceOriginProjectionError::SizeOverflow) => {

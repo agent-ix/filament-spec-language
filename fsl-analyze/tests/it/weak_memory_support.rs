@@ -159,6 +159,7 @@ impl Case {
                     temporal_clock_selections: &self.temporal_clock_selections,
                     subject: subject(),
                     item: ModelCheckItem::DeadlockFreedom,
+                    constraint: None,
                     max_depth: Some(0),
                     max_store_buffer: None,
                     max_messages: None,
@@ -174,8 +175,6 @@ impl Case {
             drop(finalizer);
             terminal
         };
-        drop(diagnostics);
-        drop(owner);
         (terminal, grant, applicable)
     }
 
@@ -207,6 +206,7 @@ impl Case {
                     temporal_clock_selections: &self.temporal_clock_selections,
                     subject,
                     item: ModelCheckItem::DeadlockFreedom,
+                    constraint: None,
                     max_depth: Some(0),
                     max_store_buffer: None,
                     max_messages: None,
@@ -916,14 +916,14 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
     ) -> Self::Output {
         use fsl_replay::{DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticStream};
         let outcome = result?;
-        let mut record =
-            fsl_replay::model_check::settle::settle_protocol_verdict_before_diagnostics(
-                &outcome,
-                &ModelCheckLimits::default(),
-                self.certificate,
-                self.cancel,
-                |_| panic!("this depth-zero fixture does not replay a counterexample"),
-            );
+        let mut record = fsl_replay::settle_protocol_verdict_before_diagnostics(
+            &outcome,
+            &ModelCheckLimits::default(),
+            self.certificate,
+            self.cancel,
+            |_| panic!("this depth-zero fixture does not replay a counterexample"),
+        )
+        .map_err(fsl_analyze::model_check::ModelCheckRefusal::StateUnobservable)?;
         let terminal = record
             .to_terminal(
                 fsl_foundation::RequestIndex::new(0),
@@ -982,7 +982,12 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         // The original reservation admits the model and terminal references.
         // Main fields were prepared before H; only these original handles move.
         record.load_buffering_diagnostics = Some(stream.clone());
-        let terminal = terminal.with_load_buffering_diagnostics(stream);
+        let terminal = terminal
+            .try_map_load_buffering_diagnostics(|previous| {
+                assert!(previous.is_none());
+                Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(Some(stream))
+            })
+            .expect("the original diagnostic stream moves into the existing terminal");
         Ok((record, terminal))
     }
 }

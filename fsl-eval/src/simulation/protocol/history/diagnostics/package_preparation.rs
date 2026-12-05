@@ -12,13 +12,18 @@ use super::super::admission::ProjectionStop;
 use super::super::native;
 use super::super::package::PreparedSlot;
 use super::super::producer::Producers;
-use crate::simulation::protocol::program::Program;
 use super::super::values::ValueConstructionStop;
-use super::{field_setup_slot, point_fault, visit_program_rows, SetupStop};
+use super::{
+    field_setup_slot, point_fault, visit_program_rows, visit_stage_expressions, SetupStop,
+};
 use crate::simulation::model::{
     DiagnosticValueAdmission, ModelSimState, ModelSystem, StateClauseEntry,
 };
-use crate::simulation::protocol::package_program::{PackageProtocolProgram, PackageTerminal};
+use crate::simulation::protocol::package_program::{
+    PackageCapture, PackageChannel, PackageControl, PackageProtocolProgram, PackageRelated,
+    PackageTerminal,
+};
+use crate::simulation::protocol::program::Program;
 use crate::value::{ProjectedClause, ProtocolSlot};
 
 pub(super) struct PreparedPackage<'package> {
@@ -80,7 +85,7 @@ pub(super) fn prepare_package<'package>(
                     clauses: Vec::new(),
                     equality_inputs: Vec::new(),
                 };
-                visit_slots(package_program, owner, &mut |descriptor| {
+                visit_slots(package_program, program, owner, &mut |descriptor| {
                     // The public package selector owns its native metadata. This
                     // temporary and the retained H descriptor are distinct actual
                     // copies; each is funded, then native preparation runs once.
@@ -98,44 +103,57 @@ pub(super) fn prepare_package<'package>(
                     prepared.slots.push(ready);
                     Ok(())
                 })?;
-                visit_program_rows(owner, || declarations.iter(), &mut |declaration| {
-                    if !selected_clause(program, declaration, owner, admission)? {
-                        return Ok(());
-                    }
-                    let declaration = copy_clause(declaration, admission).map_err(observation)?;
-                    let clause = package
-                        .project_state_clause_with(
-                            &declaration.identity,
-                            &declaration.name,
-                            world,
-                            meter,
-                            admission,
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || declarations.iter(),
+                    &mut |declaration: &StateClauseEntry| {
+                        if !selected_clause(program, declaration, owner, admission)? {
+                            return Ok(());
+                        }
+                        let declaration =
+                            copy_clause(declaration, admission).map_err(observation)?;
+                        let clause = package
+                            .project_state_clause_with(
+                                &declaration.identity,
+                                &declaration.name,
+                                world,
+                                meter,
+                                admission,
+                            )
+                            .map_err(SetupStop::Preparation)?;
+                        let ready = ProjectedClause {
+                            declaration,
+                            clause,
+                        };
+                        field_setup_slot(owner, &mut prepared.clauses).map_err(projection_stop)?;
+                        prepared.clauses.push(ready);
+                        Ok(())
+                    },
+                )?;
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || prepared.slots.iter(),
+                    &mut |slot: &PreparedSlot| {
+                        collect_equality_inputs(
+                            package,
+                            &slot.projection,
+                            owner,
+                            &mut prepared.equality_inputs,
                         )
-                        .map_err(SetupStop::Preparation)?;
-                    let ready = ProjectedClause {
-                        declaration,
-                        clause,
-                    };
-                    field_setup_slot(owner, &mut prepared.clauses).map_err(projection_stop)?;
-                    prepared.clauses.push(ready);
-                    Ok(())
-                })?;
-                visit_program_rows(owner, || prepared.slots.iter(), &mut |slot| {
-                    collect_equality_inputs(
-                        package,
-                        &slot.projection,
-                        owner,
-                        &mut prepared.equality_inputs,
-                    )
-                })?;
-                visit_program_rows(owner, || prepared.clauses.iter(), &mut |clause| {
-                    collect_equality_inputs(
-                        package,
-                        clause.clause.projection(),
-                        owner,
-                        &mut prepared.equality_inputs,
-                    )
-                })?;
+                    },
+                )?;
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || prepared.clauses.iter(),
+                    &mut |clause: &ProjectedClause| {
+                        collect_equality_inputs(
+                            package,
+                            clause.clause.projection(),
+                            owner,
+                            &mut prepared.equality_inputs,
+                        )
+                    },
+                )?;
                 Ok::<_, SetupStop>(prepared)
             })();
             match result {
@@ -175,49 +193,83 @@ pub(super) fn prepare_package<'package>(
 #[implements("FR-226-AC-13")]
 fn visit_slots(
     program: &PackageProtocolProgram<'_>,
+    runtime: &Program<'_>,
     owner: &DiagnosticBudget,
     visit: &mut impl FnMut(&ProtocolSlot) -> Result<(), SetupStop>,
 ) -> Result<(), SetupStop> {
     (|| {
-        visit_program_rows(owner, || program.captures.iter(), &mut |capture| {
-            visit(&capture.initializer)
-        })?;
+        visit_program_rows::<_, _, SetupStop>(
+            owner,
+            || program.captures.iter(),
+            &mut |capture: &PackageCapture| visit(&capture.initializer),
+        )?;
         super::super::driver::work(owner, 1).map_err(projection_stop)?;
         if let Some(activation) = &program.activation {
             if let Some(guard) = &activation.guard {
                 visit(guard)?;
             }
         }
-        visit_program_rows(owner, || program.controls.values(), &mut |control| {
-            if let Some(slot) = &control.constraint {
-                visit(slot)?;
-            }
-            Ok(())
-        })?;
-        visit_program_rows(owner, || program.choices.values(), &mut |choices| {
-            visit_program_rows(owner, || choices.iter(), &mut |(_, slot)| visit(slot))
-        })?;
-        visit_program_rows(owner, || program.related.values(), &mut |related| {
-            visit_program_rows(owner, || related.iter(), &mut |premise| {
-                visit(&premise.ends[0])?;
-                visit(&premise.ends[1])
-            })
-        })?;
-        visit_program_rows(owner, || program.channels.iter(), &mut |channel| {
-            if let Some(key) = &channel.key {
-                visit(&key.slot)?;
-            }
-            Ok(())
-        })?;
+        visit_program_rows::<_, _, SetupStop>(
+            owner,
+            || program.controls.values(),
+            &mut |control: &PackageControl| {
+                if let Some(slot) = &control.constraint {
+                    visit(slot)?;
+                }
+                Ok(())
+            },
+        )?;
+        visit_program_rows::<_, _, SetupStop>(
+            owner,
+            || program.choices.values(),
+            &mut |choices: &Vec<(fsl_semantics::source::ProtocolNodeId, ProtocolSlot)>| {
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || choices.iter(),
+                    &mut |row: &(fsl_semantics::source::ProtocolNodeId, ProtocolSlot)| {
+                        visit(&row.1)
+                    },
+                )
+            },
+        )?;
+        visit_program_rows::<_, _, SetupStop>(
+            owner,
+            || program.related.values(),
+            &mut |related: &Vec<PackageRelated<'_>>| {
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || related.iter(),
+                    &mut |premise: &PackageRelated<'_>| {
+                        visit(&premise.ends[0])?;
+                        visit(&premise.ends[1])
+                    },
+                )
+            },
+        )?;
+        visit_program_rows::<_, _, SetupStop>(
+            owner,
+            || program.channels.iter(),
+            &mut |channel: &PackageChannel| {
+                if let Some(key) = &channel.key {
+                    visit(&key.slot)?;
+                }
+                Ok(())
+            },
+        )?;
         super::super::driver::work(owner, 1).map_err(projection_stop)?;
         if let Some(slot) = &program.finish {
             visit(slot)?;
         }
         super::super::driver::work(owner, 1).map_err(projection_stop)?;
-        match &program.terminal {
-            PackageTerminal::When(slot) => visit(slot),
-            PackageTerminal::None | PackageTerminal::Any => Ok(()),
+        if let PackageTerminal::When(slot) = &program.terminal {
+            visit(slot)?;
         }
+        visit_stage_expressions(runtime, owner, &mut |expression| match expression {
+            crate::simulation::protocol::program::Expression::Package { slot, .. } => visit(slot),
+            crate::simulation::protocol::program::Expression::Source(_) => Err(SetupStop::Native(
+                point_fault("the-package-program-retains-package-expression-authority"),
+            )),
+        })
     })()
 }
 

@@ -83,7 +83,7 @@ impl<'a> Admission<'a> {
         let mut right = right.iter();
         loop {
             self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1)))
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1u64)))
                 .map_err(ProjectionStop::Owned)?;
             match (left.next(), right.next()) {
                 (Some(left), Some(right)) if left == right => {}

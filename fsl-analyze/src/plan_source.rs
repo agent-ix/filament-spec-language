@@ -988,7 +988,7 @@ impl<'a> SourcePlan<'a> {
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Incomplete(cause),
                 ) => Err(RuleStop::FamilyIncomplete(
-                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                    fsl_eval::semantic_incomplete::snapshot(cause),
                 )),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),

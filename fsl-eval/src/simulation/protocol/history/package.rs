@@ -125,7 +125,13 @@ impl Expressions<'_> {
         points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<DiagnosticEvaluation<ReferenceOrigins>, Stop> {
         points.clear_invocation();
-        self.evaluate_using_keys(descriptor, slots, self.binder_keys, producers, points)
+        self.evaluate_using_keys(
+            self.selected(descriptor)?,
+            slots,
+            self.binder_keys.iter().map(Option::as_ref),
+            producers,
+            points,
+        )
     }
 
     /// A channel-key expression has the original channel's one record binder.
@@ -142,41 +148,92 @@ impl Expressions<'_> {
         points.clear_invocation();
         let prepared = self.selected(descriptor)?;
         match prepared.slot.sources() {
-            [] => self.evaluate_using_keys(descriptor, &[], &[], producers, points),
-            [source] => {
-                producers.retain_node(source.binder())?;
-                let keys = [Some(source.binder().clone())];
-                self.evaluate_using_keys(descriptor, &[payload], &keys, producers, points)
-            }
+            [] => self.evaluate_using_keys(prepared, &[], [].into_iter(), producers, points),
+            [source] => self.evaluate_using_keys(
+                prepared,
+                &[payload],
+                [Some(source.binder())].into_iter(),
+                producers,
+                points,
+            ),
             _ => Err(Stop::Invariant(ProtocolRefusal::fault(
                 "a-channel-key-has-only-its-declared-record-binder",
             ))),
         }
     }
 
+    /// Evaluate a compensation or role predicate using its own admitted stage binders.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn evaluate_using_keys(
+    pub(super) fn evaluate_stage_with_points(
         &self,
         descriptor: &ProtocolSlot,
         slots: &[Binding],
-        keys: &[Option<NodeKey>],
+        keys: &[NodeKey],
         producers: &mut Producers<'_>,
         points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<DiagnosticEvaluation<ReferenceOrigins>, Stop> {
-        let prepared = self.selected(descriptor)?;
+        self.evaluate_using_keys(
+            self.selected(descriptor)?,
+            slots,
+            keys.iter().map(Some),
+            producers,
+            points,
+        )
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_using_keys<'key>(
+        &self,
+        prepared: &PreparedSlot,
+        slots: &[Binding],
+        keys: impl ExactSizeIterator<Item = Option<&'key NodeKey>> + Clone,
+        producers: &mut Producers<'_>,
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
+    ) -> Result<DiagnosticEvaluation<ReferenceOrigins>, Stop> {
         if slots.len() != keys.len() {
             return Err(Stop::Invariant(ProtocolRefusal::fault(
                 "a-package-native-frame-is-aligned-to-program-binders",
             )));
         }
-        let mut frame = driver::capacity(slots.len(), self.owner)?;
-        let mut origins = driver::capacity(slots.len(), self.owner)?;
-        let mut unavailable = BTreeMap::new();
-        for (index, (binding, key)) in slots.iter().zip(keys).enumerate() {
-            driver::work(self.owner, 1)?;
-            let (value, actual_origins) = match binding {
+        let sources = prepared.slot.sources();
+        let mut frame = ProtocolFrame {
+            frame: driver::capacity(sources.len(), self.owner)?,
+            reference_origins: driver::capacity(sources.len(), self.owner)?,
+            unavailable: BTreeMap::new(),
+            binder_slots: BTreeMap::new(),
+        };
+        let mut selected = driver::capacity(sources.len(), self.owner)?;
+        for source in sources {
+            let mut chosen = None;
+            let binder = source.binder();
+            for (binding, key) in slots.iter().copied().zip(keys.clone()) {
+                driver::work(self.owner, 1)?;
+                let Some(key) = key else { continue };
+                if !crate::value::native_frame_keys_equal(binder, key, self.owner)? {
+                    continue;
+                }
+                // The same canonical binder can occur in disjoint scopes.
+                // The live occurrence wins over an unvisited sibling.
+                match (chosen, binding) {
+                    (Some(Binding::Produced(_)), Binding::Produced(_)) => {
+                        return Err(Stop::Invariant(ProtocolRefusal::fault(
+                            "a-package-native-frame-binder-has-one-live-occurrence",
+                        )));
+                    }
+                    (None | Some(Binding::Unvisited), _) | (_, Binding::Produced(_)) => {
+                        chosen = Some(binding);
+                    }
+                    (Some(Binding::Rejected | Binding::Produced(_)), _) => {}
+                }
+            }
+            let binding = chosen.ok_or_else(|| {
+                Stop::Invariant(ProtocolRefusal::fault(
+                    "a-package-native-frame-binder-belongs-to-its-stage",
+                ))
+            })?;
+            let (value, origins) = match binding {
                 Binding::Produced(producer) => {
-                    producers.frame_value(*producer)?.ok_or_else(|| {
+                    producers.frame_value(producer)?.ok_or_else(|| {
                         Stop::Invariant(ProtocolRefusal::fault(
                             "a-package-frame-producer-belongs-to-its-request",
                         ))
@@ -184,31 +241,32 @@ impl Expressions<'_> {
                 }
                 Binding::Rejected | Binding::Unvisited => (None, ReferenceOrigins::default()),
             };
-            driver::push_ready(&mut frame, value, 16, self.owner)?;
-            driver::push_ready(&mut origins, actual_origins, 256, self.owner)?;
-            if let Some(key) = key {
-                if !matches!(binding, Binding::Produced(_)) {
-                    producers.retain_node(key)?;
-                    self.owner
-                        .retain(256 + 8 + 8)
-                        .map_err(ProjectionStop::Owned)?;
-                    driver::work(
-                        self.owner,
-                        unavailable
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(driver::overflow)?,
-                    )?;
-                    unavailable.insert(index, (key.clone(), marker()));
-                }
+            let index = frame.frame.len();
+            driver::push_ready(&mut frame.frame, value, 16, self.owner)?;
+            driver::push_ready(&mut frame.reference_origins, origins, 256, self.owner)?;
+            driver::push_ready(&mut selected, binding, 16, self.owner)?;
+            producers.retain_node(binder)?;
+            self.owner.retain(256 + 8).map_err(ProjectionStop::Owned)?;
+            driver::work(
+                self.owner,
+                index.checked_add(1).ok_or_else(driver::overflow)?,
+            )?;
+            frame.binder_slots.insert(index, binder.clone());
+            if !matches!(binding, Binding::Produced(_)) {
+                self.owner
+                    .retain(256 + 8 + 8)
+                    .map_err(ProjectionStop::Owned)?;
+                driver::work(
+                    self.owner,
+                    frame
+                        .unavailable
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(driver::overflow)?,
+                )?;
+                frame.unavailable.insert(index, (binder.clone(), marker()));
             }
         }
-        let frame = ProtocolFrame {
-            frame,
-            reference_origins: origins,
-            unavailable,
-            binder_slots: BTreeMap::new(),
-        };
         let original = producers.with_copy_inputs(|admission| {
             self.model
                 .evaluate_precheck_package_frame_with_points_diagnostic(
@@ -237,7 +295,7 @@ impl Expressions<'_> {
                 location,
             });
         }
-        let unavailable = match slots.get(slot) {
+        let unavailable = match selected.get(slot) {
             Some(Binding::Rejected) => {
                 DiagnosticContextUnavailable::RequiredProducerContextUnavailable
             }

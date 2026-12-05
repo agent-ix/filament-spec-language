@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Project authenticated P from an already admitted native place/v2 seed.
 
+use filament_canonical::{Node, Reservation, ReservationDenied};
 use filament_exact::IntegerDecimalBudget;
 use ix_trace_rs::implements;
-use quire_canonical::{Node, Reservation, ReservationDenied};
 
 use super::{hex_digit, DeclarationScope, IdentityError, PlaceIdentity};
 
@@ -91,16 +91,16 @@ impl PlaceIdentity {
         work(budget, parse)?;
         let max_input =
             u64::try_from(decoded).map_err(|_| PopulationProjectionError::SizeOverflow)?;
-        let document = quire_canonical::read_exact_with_reservation(
+        let document = filament_canonical::read_exact_with_reservation(
             &bytes,
             max_input,
             &mut ReaderAdmission(budget),
         )
         .map_err(|error| match error {
-            quire_canonical::ReadError::ReservationDenied { .. } => {
+            filament_canonical::ReadError::ReservationDenied { .. } => {
                 PopulationProjectionError::Denied
             }
-            quire_canonical::ReadError::Allocation { requested } => {
+            filament_canonical::ReadError::Allocation { requested } => {
                 PopulationProjectionError::Allocation { requested }
             }
             original => PopulationProjectionError::Identity(IdentityError::Read(original)),
@@ -260,7 +260,7 @@ mod tests {
         };
         for expected in [model(), source] {
             let encoded = place(expected.clone(), "holder".into())
-                .encode(quire_canonical::Limits::new(65536))
+                .encode(filament_canonical::Limits::new(65536))
                 .expect("native wellformed place identity");
             let request = Cancel::new();
             let _request_polls = request.count_charges();
@@ -275,7 +275,7 @@ mod tests {
                 expected
             );
             assert_eq!(
-                PlaceIdentity::decode(&encoded, quire_canonical::Limits::new(65536))
+                PlaceIdentity::decode(&encoded, filament_canonical::Limits::new(65536))
                     .expect("ordinary decoder unchanged")
                     .population,
                 expected
@@ -292,7 +292,7 @@ mod tests {
         let mut usage = Vec::new();
         for holder in ["h".to_owned(), "long-original-owner".repeat(1024)] {
             let encoded = place(model(), holder)
-                .encode(quire_canonical::Limits::new(100_000))
+                .encode(filament_canonical::Limits::new(100_000))
                 .expect("same admitted P with different owner component");
             let owner = DiagnosticBudget::new(65536, limits(100_000), &Cancel::new());
             let mut budget = Admission {
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn zero_storage_work_and_malformed_native_seed_keep_distinct_causes() {
         let encoded = place(model(), "holder".into())
-            .encode(quire_canonical::Limits::new(65536))
+            .encode(filament_canonical::Limits::new(65536))
             .expect("native fixture");
         for (storage, work) in [(0, 100_000), (65536, 0)] {
             let owner = DiagnosticBudget::new(storage, limits(work), &Cancel::new());

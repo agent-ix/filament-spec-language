@@ -1643,13 +1643,13 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
         &emitted,
         &models,
         fsl_replay::CallerLimits::default(),
-        fsl_replay::InvocationDocumentRef {
+        filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "commits".to_owned(),
             revision: "a1".to_owned(),
         },
-        fsl_replay::InvocationDocumentRef {
+        filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "commits".to_owned(),

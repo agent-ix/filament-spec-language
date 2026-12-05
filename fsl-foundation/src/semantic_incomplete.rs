@@ -1,17 +1,167 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain-data snapshot of a shared semantic incomplete cause.
 
-use alloc::{collections::BTreeMap, string::String};
+use alloc::{boxed::Box, string::String};
+use filament_exact::{ValueFundingError, ValueFundingRequest};
+use filament_semantic_value::catalog::projection::ProjectedFields;
+use filament_semantic_value::incomplete::IncompleteCoded;
+use filament_semantic_value::value_path::RuntimeValuePath;
+use ix_trace_rs::implements;
 
 /// Shared code, catalog fields, and occurrence identity retained by FSL.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug)]
 pub struct SemanticIncomplete {
     /// The shared catalog code.
     pub code: String,
     /// The shared catalog cause.
     pub cause: String,
     /// The shared catalog-defined cause fields.
-    pub fields: Option<BTreeMap<String, String>>,
+    pub fields: IncompleteFields,
     /// The source occurrence index, when the cause exposes one.
     pub occurrence_index: Option<usize>,
+    /// The exact typed path to the unavailable occurrence, when the cause owns one.
+    pub value_path: Option<RuntimeValuePath>,
+    /// Original typed cause retained while its owner-funded fields/path remain pending.
+    pub source: Option<Box<dyn IncompleteCoded>>,
+}
+
+/// Whether the owning family's catalog projection has run.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IncompleteFields {
+    /// The original cause still needs an owner-funded projection.
+    Unprojected,
+    /// Projection completed; `None` means the cause exposes no fields.
+    Projected(Option<ProjectedFields>),
+    /// The owning family has no controlled projection capability.
+    Unavailable,
+}
+
+/// Why a snapshot cannot provide a projected field view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IncompleteProjectionState {
+    /// Owner-funded projection has not run.
+    Pending,
+    /// The original family has no controlled projection capability.
+    Unavailable,
+}
+
+/// A funded semantic-incomplete projection did not complete.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IncompleteProjectionFailure<E> {
+    /// No original cause is retained to project.
+    Pending,
+    /// The family has no controlled projection hook.
+    Unavailable,
+    /// The original owner's funding or native allocation stopped projection.
+    Funding(ValueFundingError<E>),
+}
+
+impl SemanticIncomplete {
+    /// Project fields under the caller's actual owner admission.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn project_fields<E>(
+        &mut self,
+        before: &mut impl FnMut(ValueFundingRequest) -> Result<(), E>,
+    ) -> Result<(), IncompleteProjectionFailure<E>> {
+        if !matches!(&self.fields, IncompleteFields::Unprojected) {
+            return match &self.fields {
+                IncompleteFields::Projected(_) => Ok(()),
+                IncompleteFields::Unavailable => Err(IncompleteProjectionFailure::Unavailable),
+                IncompleteFields::Unprojected => unreachable!(),
+            };
+        }
+        let Some(source) = &self.source else {
+            return Err(IncompleteProjectionFailure::Pending);
+        };
+        match filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
+            source.as_ref(),
+            before,
+        ) {
+            Ok(Ok(fields)) => {
+                self.fields = IncompleteFields::Projected(fields);
+                Ok(())
+            }
+            Ok(Err(_unavailable)) => {
+                self.fields = IncompleteFields::Unavailable;
+                Err(IncompleteProjectionFailure::Unavailable)
+            }
+            Err(failure) => Err(IncompleteProjectionFailure::Funding(failure)),
+        }
+    }
+
+    /// Borrow the original typed path without making an unfunded deep copy.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub fn source_value_path(&self) -> Option<&RuntimeValuePath> {
+        self.value_path
+            .as_ref()
+            .or_else(|| self.source.as_ref().and_then(|source| source.value_path()))
+    }
+
+    /// Borrow fields only after the owning incomplete hook has run.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn projected_fields(&self) -> Result<Option<&ProjectedFields>, IncompleteProjectionState> {
+        match &self.fields {
+            IncompleteFields::Unprojected => Err(IncompleteProjectionState::Pending),
+            IncompleteFields::Projected(fields) => Ok(fields.as_ref()),
+            IncompleteFields::Unavailable => Err(IncompleteProjectionState::Unavailable),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IncompleteFields, SemanticIncomplete};
+    use alloc::boxed::Box;
+    use core::convert::Infallible;
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    use ix_trace_rs::trace;
+
+    #[derive(Debug)]
+    struct Cause;
+
+    impl IncompleteCoded for Cause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "unclosed-subtypes")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("type", "Vehicle")?;
+            Ok(Some(()))
+        }
+    }
+
+    /// FSpec FR-331-AC-87: the original cause remains available until its owner funds projection.
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn incomplete_fields_project_through_the_supplied_owner() {
+        let mut cause = SemanticIncomplete {
+            code: "incomplete_population".into(),
+            cause: "unclosed-subtypes".into(),
+            fields: IncompleteFields::Unprojected,
+            occurrence_index: None,
+            value_path: None,
+            source: Some(Box::new(Cause)),
+        };
+        let mut requests = 0;
+        cause
+            .project_fields(&mut |_| {
+                requests += 1;
+                Ok::<(), Infallible>(())
+            })
+            .expect("the controlled hook projects with owner admission");
+        assert!(requests > 0);
+        assert_eq!(
+            cause
+                .projected_fields()
+                .expect("projection completed")
+                .expect("hook supplied fields")
+                .get("type"),
+            Some("Vehicle")
+        );
+    }
 }

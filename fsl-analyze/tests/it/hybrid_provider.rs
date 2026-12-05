@@ -403,8 +403,9 @@ fn a_refuted_trace_that_does_not_reproduce_settles_replay_parity() {
 #[trace("TC-1221", "FR-269-AC-5")]
 fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
     use filament_semantic_value::catalog::Category;
-    use fsl_foundation::witness::{
-        InvocationBinding, ObservationIdentity, RuntimeValuePath, ValuePathSubject,
+    use filament_semantic_value::value_path::{
+        InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+        ValuePathSubject,
     };
 
     let world = world();
@@ -492,10 +493,10 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
                 identity: "invocation".to_owned(),
             },
             subject: ValuePathSubject::Invocation {
-                invocation: ObservationIdentity {
+                invocation: InvocationIdentity::Observation(ObservationIdentity {
                     authority: "test".to_owned(),
                     identity: "invocation".to_owned(),
-                },
+                }),
                 binding: InvocationBinding::Receiver,
             },
             steps: Vec::new(),

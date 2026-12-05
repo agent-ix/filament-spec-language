@@ -695,7 +695,7 @@ pub struct RunInput<'a> {
     pub model: fsl_eval::simulation::model::ModelCheckInput<'a>,
     /// Caller-selected function invocation identity used by analyzer-generated
     /// function-target replay requests (FSL FR-620).
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> RunInput<'a> {
@@ -714,7 +714,7 @@ impl<'a> RunInput<'a> {
     #[must_use]
     pub fn with_invocation(
         mut self,
-        invocation: fsl_foundation::witness::InvocationDocumentRef,
+        invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     ) -> Self {
         self.invocation = Some(invocation);
         self
@@ -1436,7 +1436,7 @@ pub struct AnalyzeRequest<'a> {
     pub certification: CertificationPolicy,
     /// The caller-selected function invocation identity, when the selected
     /// items can emit function-target replay (FSL FR-620).
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// The outcome of analyzing a request, preserving the typed result for each
@@ -1445,6 +1445,8 @@ pub struct AnalyzeRequest<'a> {
 pub struct AnalyzeOutcome {
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
+    /// Actual dispatch and settlement facts before terminal record projection.
+    pub(crate) diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics associated with individual provider-settled items.
@@ -3484,6 +3486,8 @@ impl<Record> AnalyzeRecord<Record> {
         convert: impl FnOnce(Record) -> Result<E, (Record, F)>,
     ) -> Result<AnalyzeRecord<E>, (Self, F)> {
         let Self {
+            accounting,
+            recording_identity,
             backend_counterexample,
             reference_output_error,
             diagnostic_route,
@@ -3520,6 +3524,8 @@ impl<Record> AnalyzeRecord<Record> {
             finite_replay,
             unusable_counterexample,
             item_admission_diagnostic,
+            item_diagnostics,
+            provider_diagnostic,
         } = self;
         let settlement = match settlement {
             Settlement::Terminal(original) => match convert(original) {
@@ -3528,6 +3534,8 @@ impl<Record> AnalyzeRecord<Record> {
                     let settlement = Settlement::Terminal(original);
                     return Err((
                         Self {
+                            accounting,
+                            recording_identity,
                             backend_counterexample,
                             reference_output_error,
                             diagnostic_route,
@@ -3564,6 +3572,8 @@ impl<Record> AnalyzeRecord<Record> {
                             finite_replay,
                             unusable_counterexample,
                             item_admission_diagnostic,
+                            item_diagnostics,
+                            provider_diagnostic,
                         },
                         error,
                     ));
@@ -3572,6 +3582,8 @@ impl<Record> AnalyzeRecord<Record> {
             Settlement::Disposed(original) => Settlement::Disposed(original),
         };
         Ok(AnalyzeRecord {
+            accounting,
+            recording_identity,
             backend_counterexample,
             reference_output_error,
             diagnostic_route,
@@ -3608,6 +3620,8 @@ impl<Record> AnalyzeRecord<Record> {
             finite_replay,
             unusable_counterexample,
             item_admission_diagnostic,
+            item_diagnostics,
+            provider_diagnostic,
         })
     }
 }
@@ -4576,6 +4590,13 @@ fn settle_finished_report(
 fn verdict_cancellation(
     report: &EngineReport,
 ) -> Option<fsl_foundation::budget::VerdictCancellation> {
+    let mut report = report;
+    while let EngineReport::Accounted { original, .. }
+    | EngineReport::RecordingIdentity { original, .. }
+    | EngineReport::ConsumingUse { original, .. } = report
+    {
+        report = original;
+    }
     match report {
         EngineReport::Protocol(record, _) => record.verdict_cancellation(),
         EngineReport::FiniteReplay(report) => {
@@ -4719,7 +4740,7 @@ fn claim_terminal(
         Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
         ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
@@ -7124,6 +7145,130 @@ mod tests {
         assert_eq!(accounting.configured_limit("max_states"), Some(7));
         assert!(accounting.tool().is_some());
     }
+
+    #[trace("FR-226-AC-13", "FR-276-AC-4")]
+    #[test]
+    fn protocol_report_wrappers_preserve_the_verdict_cancellation_snapshot() {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_replay::{
+            CheckedSubject, ModelCheckOutcome, OwnedCheckItem, ProtocolCertificateRequest,
+            ProtocolCheckSubject, SubjectPackage, SubjectRunLimits,
+        };
+        use fsl_semantics::model::intake::{admit_unit, package_input};
+
+        let packages = package_input(std::iter::empty::<&[u8]>()).expect("empty domain input");
+        let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("test", "wrapped-verdict"),
+            "wrapped-verdict.native",
+            b"language \"ix:native\" edition \"1-draft\";
+              profile v = \"filament.value.complete/v1\";
+              function noop using v(): Boolean pure { true }",
+            fsl_cst::Limits::default(),
+        )
+        .expect("fixture parses");
+        let unit = fsl_forms::build_unit(&parsed).expect("fixture builds");
+        let models = admit_unit(&unit.selections().models, &packages, limits.normalization)
+            .expect("fixture declares no model imports");
+        let graph = fsl_semantics::check::PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "wrapped-verdict".to_owned(),
+            unit,
+            models,
+            Vec::new(),
+        )
+        .expect("fixture assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("fixture checks");
+        let package = fsl_package::CheckedPackage::link(graph);
+        let certificate = ProtocolCertificateRequest {
+            subject: ProtocolCheckSubject {
+                model: CheckedSubject {
+                    package: SubjectPackage::Source {
+                        package: &package,
+                        read: None,
+                    },
+                    binding: fsl_replay::SubjectBinding {
+                        packages: &packages,
+                        snapshots: &snapshots,
+                        initial: Vec::new(),
+                        universes: Vec::new(),
+                    },
+                    limits: SubjectRunLimits {
+                        normalization: limits.normalization,
+                        observation: limits.observation,
+                        expansion: limits.expansion,
+                        meter: limits.accounting,
+                        emit: limits.emit,
+                    },
+                    proof_bounds: Vec::new(),
+                },
+                protocol: "unentered".to_owned(),
+                over: fsl_eval::model_subject::ModelInstance {
+                    population: filament_checked::key::DeclarationKey {
+                        package: "wrapped-verdict".to_owned(),
+                        node: "unused".to_owned(),
+                    },
+                    key: "unused".to_owned(),
+                },
+                roles: Vec::new(),
+                capacities: Vec::new(),
+                memory: Default::default(),
+            },
+            temporal_clock_selections: &[],
+            item: OwnedCheckItem::DeadlockFreedom,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+        };
+        let request = Cancel::new();
+        let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
+            &ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: None,
+                stats: fsl_replay::RunStats::default(),
+            },
+            &fsl_replay::ModelCheckLimits::default(),
+            &certificate,
+            &request,
+            |_| panic!("the stopped outcome has no replay"),
+        )
+        .expect("the original verdict settles");
+        let snapshot = record
+            .verdict_cancellation()
+            .expect("captured verdict snapshot");
+        assert_eq!(snapshot.cause(), None);
+        let report = EngineReport::Protocol(Box::new(record), None).with_accounting(
+            fsl_replay::outcome::accounting::ItemAccounting::new(
+                RequestIndex::new(0),
+                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+            ),
+        );
+        let identity = fsl_semantics::model::observation::DocumentRef {
+            authority: "test".to_owned(),
+            identity: "recording".to_owned(),
+        };
+        let report = report.with_recording_identity(Some(&identity));
+        let report = reference_output::consuming_use(
+            report,
+            fsl_package::occurrence_source::UseSourceRefusal::SizeOverflow,
+            &OccurrenceKey::new(
+                crate::test_ids::node_key(b"claim"),
+                filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+            ),
+        );
+        request.cancel(CancelCause::Deadline);
+        assert!(request.poll());
+        assert_eq!(request.tripped(), Some(CancelCause::Deadline));
+        assert_eq!(verdict_cancellation(&report), Some(snapshot));
+    }
+
     /// FR-276 Behavior: the operation reads the handle's `tripped()` cause. A
     /// handle cancelled after an item's last charge is not tripped, so that
     /// item's verdict stands.

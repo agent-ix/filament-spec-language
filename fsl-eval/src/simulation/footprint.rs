@@ -80,7 +80,8 @@ impl Location {
                     | crate::simulation::protocol::ProtocolLocation::Registrations { .. }
                     | crate::simulation::protocol::ProtocolLocation::Registration { .. }
                     | crate::simulation::protocol::ProtocolLocation::Role { .. }
-                    | crate::simulation::protocol::ProtocolLocation::LiveInstances => return Ok(()),
+                    | crate::simulation::protocol::ProtocolLocation::LiveInstances
+                    | crate::simulation::protocol::ProtocolLocation::Global => return Ok(()),
                 },
             }
         }
@@ -338,7 +339,8 @@ fn admit_location<B: fsl_semantics::source::footprint::FootprintBudget + ?Sized>
                     }
                     ProtocolLocation::ScView
                     | ProtocolLocation::ScGraph
-                    | ProtocolLocation::LiveInstances => return Ok(()),
+                    | ProtocolLocation::LiveInstances
+                    | ProtocolLocation::Global => return Ok(()),
                 }
             }
         }

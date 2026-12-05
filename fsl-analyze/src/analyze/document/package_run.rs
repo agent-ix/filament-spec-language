@@ -314,7 +314,7 @@ pub struct PackageRun<'a> {
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
     /// The caller-selected function invocation identity.
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// One item as the package's name tables resolve it.
@@ -1280,6 +1280,14 @@ fn with_package_settlement<R>(
                     .map(|output| (record.request_index, output))
             })
             .collect();
+        let diagnostic_items = if limits.diagnostics.is_some() {
+            records
+                .iter()
+                .map(super::super::AnalyzeRecord::diagnostic_context)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (mut records, counterexamples) = super::super::split_records_over(records, None);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
@@ -1311,6 +1319,7 @@ fn with_package_settlement<R>(
         Ok(write_run(
             SettledParts {
                 records,
+                diagnostic_items,
                 counterexamples,
                 details,
                 item_diagnostics,
@@ -1345,6 +1354,7 @@ fn with_package_settlement<R>(
             &simulated,
             engines,
             operation,
+            &limits,
         )?)
     });
     Ok(visit(super::AdmittedAnalyze::new(
@@ -2118,7 +2128,7 @@ struct ClaimReads<'r, 'a> {
     subject: &'r SubjectSelection,
     registry: &'r Registry,
     explicit_items: bool,
-    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
@@ -4163,7 +4173,7 @@ struct WorkInputs<'w, 'a> {
     /// Interface mismatches recomputed from each selected admitted package
     /// composition for external-provider verdict admission.
     declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
-    invocation: Option<&'w fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> WorkInputs<'_, 'a> {

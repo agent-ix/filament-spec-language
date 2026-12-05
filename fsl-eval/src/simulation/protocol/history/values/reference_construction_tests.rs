@@ -111,7 +111,9 @@ fn attempt(
         }
     };
     let actual = RefCell::new(Vec::new());
-    let visitor = |value, _origins: ReferenceOrigins| {
+    let visitor = |value,
+                   _origins: ReferenceOrigins,
+                   _counter: &mut crate::simulation::model::CandidateCount| {
         actual.borrow_mut().push(value);
         Ok(())
     };

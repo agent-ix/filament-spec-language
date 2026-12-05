@@ -531,16 +531,17 @@ fn visit_program_source_bodies<'a>(
     add: &mut impl FnMut(&'a fsl_semantics::source::CheckedBody) -> Result<(), super::native::Stop>,
 ) -> Result<(), super::native::Stop> {
     use super::super::program::{
-        ActivationGuard, CaptureInitializer, ChannelKey, ChoiceGuard, Lifetime, LoopGuard,
-        RelatedEnds, Terminal,
+        ActivationGuard, Attempt, Capture, CaptureInitializer, Channel, ChannelKey, ChoiceGuard,
+        Expression, Loop, LoopGuard, Message, Recommendation, Record, Related, RelatedEnds,
+        Terminal,
     };
 
     // Original table references and source bodies are borrowed unchanged. Work
     // precedes acquisition and each next, including terminal empty advances.
-    visit_program_rows(
+    visit_program_rows::<_, _, super::native::Stop>(
         owner,
         || program.captures.iter(),
-        &mut |capture| match &capture.initializer {
+        &mut |capture: &Capture<'_>| match &capture.initializer {
             CaptureInitializer::Source(body) => add(body),
             CaptureInitializer::Package(_) => Err(source_program_point_fault()),
         },
@@ -553,66 +554,94 @@ fn visit_program_source_bodies<'a>(
             None => {}
         }
     }
-    visit_program_rows(owner, || program.attempts.values(), &mut |attempt| {
-        if let Some(body) = attempt.constraint {
-            add(body)?;
-        }
-        Ok(())
-    })?;
-    visit_program_rows(
+    visit_program_rows::<_, _, super::native::Stop>(
+        owner,
+        || program.attempts.values(),
+        &mut |attempt: &Attempt<'_>| {
+            if let Some(body) = attempt.constraint {
+                add(body)?;
+            }
+            Ok(())
+        },
+    )?;
+    visit_program_rows::<_, _, super::native::Stop>(
         owner,
         || program.recommendations.values(),
-        &mut |recommendation| {
+        &mut |recommendation: &Recommendation<'_>| {
             if let Some(body) = recommendation.constraint {
                 add(body)?;
             }
             Ok(())
         },
     )?;
-    visit_program_rows(
+    visit_program_rows::<_, _, super::native::Stop>(
         owner,
         || program.loops.values(),
-        &mut |repeated| match &repeated.guard {
+        &mut |repeated: &Loop<'_>| match &repeated.guard {
             LoopGuard::Source(body) => add(body),
             LoopGuard::Package => Err(source_program_point_fault()),
         },
     )?;
-    visit_program_rows(owner, || program.choices.values(), &mut |choices| {
-        visit_program_rows(owner, || choices.iter(), &mut |(_, guard)| match guard {
-            ChoiceGuard::Source(body) => add(body),
-            ChoiceGuard::Package(_) => Err(source_program_point_fault()),
-        })
-    })?;
-    visit_program_rows(owner, || program.checks.values(), &mut |body| add(body))?;
-    visit_program_rows(owner, || program.events.values(), &mut |event| {
-        if let Some(body) = event.constraint {
-            add(body)?;
-        }
-        Ok(())
-    })?;
-    visit_program_rows(owner, || program.related.values(), &mut |related| {
-        visit_program_rows(
-            owner,
-            || related.iter(),
-            &mut |premise| match &premise.ends {
-                RelatedEnds::Source(bodies) => {
-                    add(bodies[0])?;
-                    add(bodies[1])
-                }
-                RelatedEnds::Package(_) => Err(source_program_point_fault()),
-            },
-        )
-    })?;
-    visit_program_rows(owner, || program.messages.values(), &mut |message| {
-        if let Some(body) = message.record.constraint {
-            add(body)?;
-        }
-        Ok(())
-    })?;
-    visit_program_rows(
+    visit_program_rows::<_, _, super::native::Stop>(
+        owner,
+        || program.choices.values(),
+        &mut |choices: &Vec<(fsl_semantics::source::ProtocolNodeId, ChoiceGuard<'_>)>| {
+            visit_program_rows::<_, _, super::native::Stop>(
+                owner,
+                || choices.iter(),
+                &mut |row: &(fsl_semantics::source::ProtocolNodeId, ChoiceGuard<'_>)| match &row.1 {
+                    ChoiceGuard::Source(body) => add(body),
+                    ChoiceGuard::Package(_) => Err(source_program_point_fault()),
+                },
+            )
+        },
+    )?;
+    visit_program_rows::<_, _, super::native::Stop>(
+        owner,
+        || program.checks.values().copied(),
+        add,
+    )?;
+    visit_program_rows::<_, _, super::native::Stop>(
+        owner,
+        || program.events.values(),
+        &mut |event: &Record<'_>| {
+            if let Some(body) = event.constraint {
+                add(body)?;
+            }
+            Ok(())
+        },
+    )?;
+    visit_program_rows::<_, _, super::native::Stop>(
+        owner,
+        || program.related.values(),
+        &mut |related: &Vec<Related<'_>>| {
+            visit_program_rows::<_, _, super::native::Stop>(
+                owner,
+                || related.iter(),
+                &mut |premise: &Related<'_>| match &premise.ends {
+                    RelatedEnds::Source(bodies) => {
+                        add(bodies[0])?;
+                        add(bodies[1])
+                    }
+                    RelatedEnds::Package(_) => Err(source_program_point_fault()),
+                },
+            )
+        },
+    )?;
+    visit_program_rows::<_, _, super::native::Stop>(
+        owner,
+        || program.messages.values(),
+        &mut |message: &Message<'_>| {
+            if let Some(body) = message.record.constraint {
+                add(body)?;
+            }
+            Ok(())
+        },
+    )?;
+    visit_program_rows::<_, _, super::native::Stop>(
         owner,
         || program.channels.iter(),
-        &mut |channel| match &channel.key {
+        &mut |channel: &Channel<'_>| match &channel.key {
             Some(ChannelKey::Source(body)) => add(body),
             Some(ChannelKey::Package { .. }) => Err(source_program_point_fault()),
             None => Ok(()),
@@ -628,33 +657,54 @@ fn visit_program_source_bodies<'a>(
         Terminal::PackageWhen(_) => return Err(source_program_point_fault()),
         Terminal::None | Terminal::Any => {}
     }
-    visit_program_rows(
-        owner,
-        || program.replicated.iter(),
-        &mut |role| match &role.lifetime {
-            Lifetime::Until(body) => add(body),
-            Lifetime::Workflow | Lifetime::Scope => Ok(()),
-        },
-    )?;
-    visit_program_rows(owner, || program.templates.iter(), &mut |template| {
-        add(template.guard)?;
-        visit_program_rows(owner, || template.registration.iter(), &mut |(_, body)| {
-            add(body)
-        })?;
-        visit_program_rows(owner, || template.activation.iter(), &mut |(_, body)| {
-            add(body)
-        })?;
-        add(template.retry)?;
-        add(template.recover)
-    })?;
-    Ok(())
+    visit_stage_expressions(program, owner, &mut |expression| match expression {
+        Expression::Source(body) => add(body),
+        Expression::Package { .. } => Err(source_program_point_fault()),
+    })
 }
 
 #[implements("FR-226-AC-13")]
-fn visit_program_rows<I: Iterator, E: From<super::admission::ProjectionStop>>(
+fn visit_stage_expressions<'program, 'a, E: From<super::admission::ProjectionStop>>(
+    program: &'program super::super::program::Program<'a>,
+    owner: &DiagnosticBudget,
+    visit: &mut impl FnMut(&'program super::super::program::Expression<'a>) -> Result<(), E>,
+) -> Result<(), E> {
+    use super::super::program::{Expression, Lifetime, Replicated, Template};
+
+    visit_program_rows::<_, _, E>(
+        owner,
+        || program.replicated.iter(),
+        &mut |role: &'program Replicated<'a>| match &role.lifetime {
+            Lifetime::Until(expression) => visit(expression),
+            Lifetime::Workflow | Lifetime::Scope => Ok(()),
+        },
+    )?;
+    visit_program_rows::<_, _, E>(
+        owner,
+        || program.templates.iter(),
+        &mut |template: &'program Template<'a>| {
+            visit(&template.guard)?;
+            visit_program_rows::<_, _, E>(
+                owner,
+                || template.registration.iter(),
+                &mut |row: &'program (String, Expression<'a>)| visit(&row.1),
+            )?;
+            visit_program_rows::<_, _, E>(
+                owner,
+                || template.activation.iter(),
+                &mut |row: &'program (String, Expression<'a>)| visit(&row.1),
+            )?;
+            visit(&template.retry)?;
+            visit(&template.recover)
+        },
+    )
+}
+
+#[implements("FR-226-AC-13")]
+fn visit_program_rows<T, I: Iterator<Item = T>, E: From<super::admission::ProjectionStop>>(
     owner: &DiagnosticBudget,
     original: impl FnOnce() -> I,
-    visit: &mut impl FnMut(I::Item) -> Result<(), E>,
+    visit: &mut impl FnMut(T) -> Result<(), E>,
 ) -> Result<(), E> {
     super::driver::work(owner, 1).map_err(E::from)?;
     let mut rows = original();
@@ -816,11 +866,15 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        visit_program_rows(owner, || universes.iter(), &mut |universe| {
-            visit_program_rows(owner, || universe.iter(), &mut |reference| {
-                self.reference(reference, producers)
-            })
-        })
+        visit_program_rows::<_, _, super::native::Stop>(
+            owner,
+            || universes.iter(),
+            &mut |universe: &Vec<filament_exact::ObjectReference>| {
+                visit_program_rows(owner, || universe.iter(), &mut |reference| {
+                    self.reference(reference, producers)
+                })
+            },
+        )
     }
 
     #[implements("FR-226-AC-13")]
@@ -833,13 +887,21 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         universes: &'data [Vec<filament_exact::ObjectReference>],
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        visit_program_rows(owner, || universes.iter(), &mut |universe| {
-            visit_program_rows(owner, || universe.iter(), &mut |reference| {
-                field_setup_slot(owner, &mut self.references)?;
-                self.references.push(reference);
-                Ok(())
-            })
-        })
+        visit_program_rows::<_, _, super::native::Stop>(
+            owner,
+            || universes.iter(),
+            &mut |universe: &Vec<filament_exact::ObjectReference>| {
+                visit_program_rows::<_, _, super::native::Stop>(
+                    owner,
+                    || universe.iter(),
+                    &mut |reference| {
+                        field_setup_slot(owner, &mut self.references)?;
+                        self.references.push(reference);
+                        Ok(())
+                    },
+                )
+            },
+        )
     }
 
     fn value(
@@ -895,13 +957,18 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         program: &'data super::super::program::Program<'_>,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
+        use super::super::program::{Attempt, Message, Recommendation, Record, Template};
         let owner = self.owner;
-        visit_program_rows(owner, || program.package_binder_keys.iter(), &mut |key| {
-            if let Some(key) = key {
-                self.node(key, producers)?;
-            }
-            Ok::<_, super::native::Stop>(())
-        })?;
+        visit_program_rows(
+            owner,
+            || program.package_binder_keys.iter().map(Option::as_ref),
+            &mut |key| {
+                if let Some(key) = key {
+                    self.node(key, producers)?;
+                }
+                Ok::<_, super::native::Stop>(())
+            },
+        )?;
         program.try_for_each_binder_type_with_work(
             &mut |units| {
                 let units = usize::try_from(units).map_err(|_| point_overflow())?;
@@ -909,29 +976,51 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             },
             &mut |value_type| self.value_type(value_type, producers),
         )?;
-        visit_program_rows(owner, || program.attempts.values(), &mut |attempt| {
-            self.contracts(&attempt.contracts, producers)
-        })?;
+        visit_program_rows(
+            owner,
+            || program.attempts.values(),
+            &mut |attempt: &Attempt<'_>| self.contracts(&attempt.contracts, producers),
+        )?;
         visit_program_rows(
             owner,
             || program.recommendations.values(),
-            &mut |recommendation| self.contracts(&recommendation.contracts, producers),
+            &mut |recommendation: &Recommendation<'_>| {
+                self.contracts(&recommendation.contracts, producers)
+            },
         )?;
-        visit_program_rows(owner, || program.events.values(), &mut |record| {
+        visit_program_rows(owner, || program.events.values(), &mut |record: &Record<
+            '_,
+        >| {
             self.value_type(&record.record_type, producers)
         })?;
-        visit_program_rows(owner, || program.messages.values(), &mut |message| {
-            self.value_type(&message.record.record_type, producers)
-        })?;
+        visit_program_rows(
+            owner,
+            || program.messages.values(),
+            &mut |message: &Message<'_>| self.value_type(&message.record.record_type, producers),
+        )?;
         self.value_type(&program.finish.binder.1, producers)?;
         if let Some(activation) = &program.activation {
             self.value_type(&activation.record_type, producers)?;
         }
-        visit_program_rows(owner, || program.templates.iter(), &mut |template| {
-            self.value_type(&template.trigger, producers)?;
-            self.value_type(template.attempt_type, producers)?;
-            self.value_type(&template.recovery_type, producers)
-        })?;
+        visit_program_rows(
+            owner,
+            || program.templates.iter(),
+            &mut |template: &Template<'_>| {
+                self.value_type(&template.trigger, producers)?;
+                self.value_type(&template.attempt_type, producers)?;
+                self.value_type(&template.recovery_type, producers)
+            },
+        )?;
+        if !program.package_binder_keys.is_empty() {
+            visit_stage_expressions::<super::native::Stop>(program, owner, &mut |expression| {
+                if let super::super::program::Expression::Package { binder_keys, .. } = expression {
+                    visit_program_rows(owner, || binder_keys.iter(), &mut |node| {
+                        self.node(node, producers)
+                    })?;
+                }
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 
@@ -961,15 +1050,23 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                 self.source_body(function.body.body(), producers)?;
                 function_index = function_index.checked_add(1).ok_or_else(point_overflow)?;
             }
-            visit_program_rows(owner, || graph.state_clauses().iter(), &mut |clause| {
-                self.source_body(clause.body().body(), producers)
-            })?;
-            visit_program_rows(owner, || graph.operation_clauses().iter(), &mut |clause| {
-                if let Some(body) = clause.body() {
-                    self.source_body(body.body(), producers)?;
-                }
-                Ok(())
-            })?;
+            visit_program_rows(
+                owner,
+                || graph.state_clauses().iter(),
+                &mut |clause: &fsl_semantics::source::CheckedStateClause| {
+                    self.source_body(clause.body().body(), producers)
+                },
+            )?;
+            visit_program_rows::<_, _, super::native::Stop>(
+                owner,
+                || graph.operation_clauses().iter(),
+                &mut |clause: &fsl_semantics::source::CheckedOperationClause| {
+                    if let Some(body) = clause.body() {
+                        self.source_body(body.body(), producers)?;
+                    }
+                    Ok(())
+                },
+            )?;
             graph_index = graph_index.checked_add(1).ok_or_else(point_overflow)?;
         }
         visit_program_source_bodies(program, owner, &mut |body| {
@@ -1006,16 +1103,30 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         visit_program_rows(owner, || keys.compensations.values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.binders.iter(), &mut |binder| {
-            self.node(&binder.node, producers)?;
-            self.node(&binder.semantic_type, producers)
-        })?;
-        visit_program_rows(owner, || keys.expressions.iter(), &mut |expression| {
-            visit_program_rows(owner, || expression.binders.iter(), &mut |binder| {
+        visit_program_rows::<_, _, super::native::Stop>(
+            owner,
+            || keys.binders.iter(),
+            &mut |binder: &fsl_semantics::check::CheckedProtocolBinderKey| {
                 self.node(&binder.node, producers)?;
                 self.node(&binder.semantic_type, producers)
-            })
-        })
+            },
+        )?;
+        super::driver::work(owner, 1)?;
+        let mut expressions = keys.expressions.iter();
+        loop {
+            super::driver::work(owner, 1)?;
+            let Some(expression) = expressions.next() else {
+                return Ok(());
+            };
+            visit_program_rows::<_, _, super::native::Stop>(
+                owner,
+                || expression.binders.iter(),
+                &mut |binder: &fsl_semantics::check::CheckedProtocolBinderKey| {
+                    self.node(&binder.node, producers)?;
+                    self.node(&binder.semantic_type, producers)
+                },
+            )?;
+        }
     }
 
     /// Inspect the ACTUAL evaluator view, whose scalar/text clones can own

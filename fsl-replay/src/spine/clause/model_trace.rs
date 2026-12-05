@@ -13,13 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::ValueType;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_eval::simulation::model::{
     ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
     PopulationUniverse,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_eval::temporal::{DecisiveStop, TemporalOutcome, TemporalRefusal};
-use fsl_eval::value::ObservationIdentity;
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
 use ix_trace_rs::implements;

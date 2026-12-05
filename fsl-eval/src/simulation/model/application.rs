@@ -448,6 +448,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// Returns the first original candidate, construction or visitor stop.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(crate) fn visit_diagnostic_values(
         &self,
         observed: &ModelSimState,
@@ -460,6 +461,7 @@ impl<'a> ModelSystem<'a> {
         visitor: &dyn Fn(
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
+            &mut CandidateCount,
         ) -> Result<(), ExpansionStop>,
     ) -> Result<(), ExpansionStop> {
         let mut walk = diagnostic_walk_with_observation(
@@ -480,7 +482,7 @@ impl<'a> ModelSystem<'a> {
             let (value, origins) = walk
                 .chosen_origins(&domain, index)?
                 .ok_or_else(|| stop(BROKEN))?;
-            visitor(value, origins)?;
+            visitor(value, origins, candidates)?;
         }
         Ok(())
     }

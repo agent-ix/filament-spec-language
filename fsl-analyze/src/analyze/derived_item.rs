@@ -254,7 +254,7 @@ pub struct PackageDeadlockSubject<'a> {
     form: TemporalItem,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
-    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> PackageDeadlockSubject<'a> {

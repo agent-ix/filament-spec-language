@@ -91,7 +91,7 @@ pub(super) fn transition(
             operation,
             Some(receiver),
             arguments,
-            quire_canonical::Limits::new(identity.input_bytes),
+            filament_canonical::Limits::new(identity.input_bytes),
             &mut |requested| {
                 admission
                     .budget
@@ -122,7 +122,7 @@ pub(super) fn bytes(
     transition: &ModelTransition,
 ) -> Result<Vec<u8>, ExpansionStop> {
     if walk.diagnostic_value_constructor.is_none() {
-        return quire_canonical::to_vec(transition, super::text_limits())
+        return filament_canonical::to_vec(transition, super::text_limits())
             .map_err(|_| super::stop(super::BROKEN));
     }
     let identity = identity(walk)?;

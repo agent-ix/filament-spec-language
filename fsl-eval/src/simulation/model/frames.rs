@@ -855,14 +855,14 @@ fn apply_argument(
         return Ok(());
     }
 
-    let transition = transition.as_ref().ok_or_else(|| stop(BROKEN))?;
+    let transition = transition.ok_or_else(|| stop(BROKEN))?;
     let transition_bytes = transition_bytes.as_deref().ok_or_else(|| stop(BROKEN))?;
     let application_run = Run {
         walk,
         row,
         application,
         args: &args,
-        transition,
+        transition: &transition,
         transition_bytes,
         postconditions,
         operation_postconditions: &clauses.operation_postconditions,
@@ -1321,6 +1321,7 @@ pub(super) fn apply_bound(
             row,
             application,
             clauses,
+            argument_origins: None,
         },
         args,
         &ArgumentFrames::default(),
@@ -1420,9 +1421,7 @@ fn diagnostic_value_origins(
             let copied = values.required(copied)?;
             let entry = values.storage(256);
             values.required(entry)?;
-            let origins = original
-                .try_clone_with_budget(values.budget)
-                .map_err(super::ModelKeyError::Origins)?;
+            let origins = super::diagnostic_frames::clone_origins(values, original)?;
             for key in parameters.keys() {
                 let units = name
                     .len()
@@ -1436,11 +1435,7 @@ fn diagnostic_value_origins(
             parameters.insert(copied, origins);
         }
         let result = result
-            .map(|original| {
-                original
-                    .try_clone_with_budget(values.budget)
-                    .map_err(super::ModelKeyError::Origins)
-            })
+            .map(|original| super::diagnostic_frames::clone_origins(values, original))
             .transpose()?
             .unwrap_or_default();
         Ok(AdmittedValueOrigins { parameters, result })
@@ -2139,7 +2134,7 @@ impl Run<'_, '_, '_> {
                                 .system
                                 .fields
                                 .values()
-                                .flatten()
+                                .flat_map(|fields| fields.iter())
                                 .find(|candidate| candidate.name == field)
                                 .is_some_and(|candidate| {
                                     matches!(&candidate.value_type, ValueType::Integer)
@@ -2150,7 +2145,7 @@ impl Run<'_, '_, '_> {
                                 .system
                                 .fields
                                 .values()
-                                .flatten()
+                                .flat_map(|fields| fields.iter())
                                 .find(|candidate| candidate.name == field)
                                 .map(|candidate| &candidate.value_type);
                             if field_type
@@ -2357,7 +2352,7 @@ impl Run<'_, '_, '_> {
             let Some(fields) = system.fields.get(member.type_key) else {
                 return Err(stop(BROKEN));
             };
-            for field in fields {
+            for field in fields.iter() {
                 if !member.created
                     && !plan
                         .writable
@@ -2798,7 +2793,7 @@ impl Run<'_, '_, '_> {
         for row in &self.walk.rows {
             let type_key = &row.type_key;
             let fields = system.fields.get(type_key).ok_or_else(|| stop(BROKEN))?;
-            for field in fields {
+            for field in fields.iter() {
                 let current = pre
                     .populations
                     .get(&row.population)
@@ -2916,7 +2911,7 @@ impl Run<'_, '_, '_> {
                     .fields
                     .get(&before.type_identity)
                     .ok_or_else(|| stop(BROKEN))?;
-                for field in fields {
+                for field in fields.iter() {
                     let (left, right) =
                         (before.fields.get(&field.key), after.fields.get(&field.key));
                     let same = match (left, right) {

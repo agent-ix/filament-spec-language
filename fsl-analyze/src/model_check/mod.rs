@@ -49,6 +49,7 @@ pub use ample::{Atoms, Por};
 pub use check::check_model_with_probe_counters;
 #[cfg(feature = "test-support")]
 pub use check::choose_protocol_ample_for_test;
+#[cfg(not(feature = "test-support"))]
 pub(crate) use check::ProtocolFinalizer;
 pub use check::{
     check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,

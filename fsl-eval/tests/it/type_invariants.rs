@@ -15,10 +15,12 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::{
-    CheckedPackageEvaluation, InvocationBinding, ObservationIdentity, QualifiedName,
-    RuntimeValuePath, ValueInvariantEvaluation, ValueInvariantOutcome, ValuePathStep,
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
+};
+use fsl_eval::value::{
+    CheckedPackageEvaluation, QualifiedName, ValueInvariantEvaluation, ValueInvariantOutcome,
 };
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
@@ -883,7 +885,7 @@ fn parameter_path(observation: &str, invocation: &str, name: &str) -> RuntimeVal
     RuntimeValuePath {
         observation: identity_of(observation),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of(invocation),
+            invocation: InvocationIdentity::Observation(identity_of(invocation)),
             binding: InvocationBinding::Parameter(name.to_owned()),
         },
         steps: Vec::new(),
@@ -1587,7 +1589,7 @@ fn a_state_machine_invariant_is_evaluated_over_each_side_of_the_invocation() {
     let receiver = |label: &str| RuntimeValuePath {
         observation: identity_of(label),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of("i1"),
+            invocation: InvocationIdentity::Observation(identity_of("i1")),
             binding: InvocationBinding::Receiver,
         },
         steps: Vec::new(),
@@ -1777,7 +1779,7 @@ fn a_context_selection_locates_the_machine_at_the_receiver_binding() {
     let receiver = |label: &str| RuntimeValuePath {
         observation: identity_of(label),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of("i1"),
+            invocation: InvocationIdentity::Observation(identity_of("i1")),
             binding: InvocationBinding::Receiver,
         },
         steps: Vec::new(),

@@ -550,14 +550,14 @@ fn unbounded_failure(
 ) -> EngineReport {
     match error {
         UnboundedError::MaxPolicyIterations => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
                 value: limits.max_policy_iterations,
             },
             subject,
         ),
         UnboundedError::MaxRationalBits => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
                 value: limits.max_rational_bits,
             },
@@ -567,7 +567,7 @@ fn unbounded_failure(
             document_failure(ProbabilityDocumentError::Accounting(error), subject)
         }
         UnboundedError::WorkLimit => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::EvaluationMeter {
                     counter: filament_exact::LimitKind::WorkUnits,
                 },
@@ -577,7 +577,7 @@ fn unbounded_failure(
         ),
         UnboundedError::MaxWorkingBytes => working_bytes_limit(limits, subject),
         UnboundedError::Cancelled(cause) => {
-            settled(&ExactProbBuildIssue::Cancelled(cause), subject)
+            settled(ExactProbBuildIssue::Cancelled(cause), subject)
         }
         _ => broken(),
     }
@@ -750,7 +750,7 @@ fn try_early_bounded_always_refutation(
         if let Err(issue) =
             witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
         {
-            return Some(settled(&issue, subject));
+            return Some(settled(issue, subject));
         }
         if state.pending.is_some() || state.accumulator.is_some() {
             return None;
@@ -761,7 +761,7 @@ fn try_early_bounded_always_refutation(
         if let Err(issue) =
             witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
         {
-            return Some(settled(&issue, subject));
+            return Some(settled(issue, subject));
         }
         let Some(value) = terminal.get_mut(state.index()) else {
             return Some(broken());
@@ -818,7 +818,7 @@ fn try_early_bounded_always_refutation(
             }
             Err(crate::exact_probabilistic::QualifiedFhError::Graph(
                 crate::exact_probabilistic::FhError::Cancelled(cause),
-            )) => return Some(settled(&ExactProbBuildIssue::Cancelled(cause), subject)),
+            )) => return Some(settled(ExactProbBuildIssue::Cancelled(cause), subject)),
             Err(crate::exact_probabilistic::QualifiedFhError::Graph(_)) => return None,
         }
     };
@@ -849,7 +849,7 @@ fn try_early_bounded_always_refutation(
         if let Err(issue) =
             witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
         {
-            return Some(settled(&issue, subject));
+            return Some(settled(issue, subject));
         }
         let (Some(reject), Some(stop)) = (
             rejecting.get_mut(state.index()),
@@ -922,14 +922,14 @@ fn try_early_bounded_always_refutation(
             return Some(document_failure_at_claim(error, subject, claim));
         }
         if let Some(issue) = producer_issue.take() {
-            return Some(settled(&issue, subject));
+            return Some(settled(issue, subject));
         }
         let witness = match witness {
             Ok(Some(witness)) => witness,
             Ok(None) => continue,
             Err(WitnessError::Limit { limit, value }) => {
                 return Some(settled(
-                    &ExactProbBuildIssue::Limit { limit, value },
+                    ExactProbBuildIssue::Limit { limit, value },
                     subject,
                 ));
             }
@@ -1009,7 +1009,7 @@ fn working_bytes_limit(
     subject: SubjectLimits<'_>,
 ) -> EngineReport {
     settled(
-        &ExactProbBuildIssue::Limit {
+        ExactProbBuildIssue::Limit {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes,
             value: limits.document.storage_bytes,
         },
@@ -1025,14 +1025,14 @@ fn bounded_solve_failure(
 ) -> EngineReport {
     match error {
         FhError::PolicyIterationLimit => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
                 value: limits.max_policy_iterations,
             },
             subject,
         ),
         FhError::MaxWorkingBytes => working_bytes_limit(limits, subject),
-        FhError::Cancelled(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),
+        FhError::Cancelled(cause) => settled(ExactProbBuildIssue::Cancelled(cause), subject),
         _ => broken(),
     }
 }
@@ -1044,7 +1044,7 @@ fn max_states_limit(
     subject: SubjectLimits<'_>,
 ) -> EngineReport {
     settled(
-        &ExactProbBuildIssue::Limit {
+        ExactProbBuildIssue::Limit {
             limit: ModelCheckLimit::ExactProbMaxStates,
             value: u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX),
         },
@@ -1060,7 +1060,7 @@ fn rational_bits_limit(
     subject: SubjectLimits<'_>,
 ) -> EngineReport {
     settled(
-        &ExactProbBuildIssue::Limit {
+        ExactProbBuildIssue::Limit {
             limit: ModelCheckLimit::ExactProbMaxRationalBits,
             value: limits.max_rational_bits,
         },
@@ -1091,10 +1091,10 @@ pub(super) fn graph_failure_at_claim(
     let configured = |bound: usize| u64::try_from(bound).unwrap_or(u64::MAX);
     match error {
         ExactProbabilityGraphError::Cancelled(cause) => {
-            settled(&ExactProbBuildIssue::Cancelled(cause), subject)
+            settled(ExactProbBuildIssue::Cancelled(cause), subject)
         }
         ExactProbabilityGraphError::LimitReached => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxStates,
                 value: configured(limits.model.limits.max_states),
             },
@@ -1102,7 +1102,7 @@ pub(super) fn graph_failure_at_claim(
         ),
         ExactProbabilityGraphError::EdgeLimitReached | ExactProbabilityGraphError::TooManyEdges => {
             settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: ModelCheckLimit::ExactProbMaxTransitions,
                     value: configured(limits.model.limits.max_transitions),
                 },
@@ -1125,7 +1125,7 @@ pub(super) fn graph_failure_at_claim(
             fsl_replay::IncompleteCause::ResourceExhausted,
         )),
         ExactProbabilityGraphError::AutomatonStateLimit { limit } => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
                 value: limit,
             },
@@ -1245,12 +1245,12 @@ fn bounded_monitor_failure(
 #[implements("FR-203-AC-2")]
 fn precision_budget(lower: Rational, upper: Rational, subject: SubjectLimits<'_>) -> EngineReport {
     settled(
-        &ExactProbBuildIssue::PrecisionBudget { lower, upper },
+        ExactProbBuildIssue::PrecisionBudget { lower, upper },
         subject,
     )
 }
 
-fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineReport {
+fn settled(issue: ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineReport {
     match fsl_replay::settle_exact_prob_build_issue(issue, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
@@ -1328,7 +1328,7 @@ fn run_timed(
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
@@ -1346,7 +1346,7 @@ fn run_timed(
     };
     let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
-        Err(stop) => return settled(&stop_issue(stop), subject),
+        Err(stop) => return settled(stop_issue(stop), subject),
     };
     // FR-204 "Time-window measures", pending QSL-3683: only the digital
     // product is decided here, and under a workload only with every delay
@@ -2533,7 +2533,7 @@ fn run_timed_mean(
     };
     let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
-        Err(stop) => return settled(&stop_issue(stop), subject),
+        Err(stop) => return settled(stop_issue(stop), subject),
     };
     let route = if region {
         TimedProbabilityRoute::Region
@@ -2623,7 +2623,7 @@ fn run_timed_mean(
         Ok(solved) => solved,
         Err(UnboundedError::MaxPolicyIterations) => {
             return settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
                     value: limits.max_policy_iterations,
                 },
@@ -2632,7 +2632,7 @@ fn run_timed_mean(
         }
         Err(UnboundedError::MaxRationalBits) => {
             return settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: ModelCheckLimit::ExactProbMaxRationalBits,
                     value: limits.max_rational_bits,
                 },
@@ -2643,7 +2643,7 @@ fn run_timed_mean(
             return working_bytes_limit(&limits, subject);
         }
         Err(UnboundedError::Cancelled(cause)) => {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         Err(_) => {
             return broken();
@@ -2681,7 +2681,7 @@ fn run_timed_mean(
         && (!holds || (region && !(infinite && matches!(bound, Bound::AtLeast(_)))))
     {
         return settled(
-            &ExactProbBuildIssue::RegionNotBuilt(
+            ExactProbBuildIssue::RegionNotBuilt(
                 fsl_eval::simulation::model::RegionCause::Fairness,
             ),
             subject,
@@ -3076,7 +3076,7 @@ fn region_not_built(
         Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
         Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
     };
-    Err(Box::new(settled(&issue, subject)))
+    Err(Box::new(settled(issue, subject)))
 }
 
 /// The route of a timed claim: the one `region_not_built` already read, or the
@@ -3419,7 +3419,7 @@ fn run(
         }
         let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
         if let Some(cause) = cancel.tripped() {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         let system = match admitted {
             Ok(system) => system,
@@ -3455,11 +3455,11 @@ fn run(
             Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
         };
         if let Some(cause) = cancel.tripped() {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         let initial = match system.try_initial() {
             Ok(initial) => initial,
-            Err(stop) => return settled(&ExactProbBuildIssue::Expansion(stop), subject),
+            Err(stop) => return settled(ExactProbBuildIssue::Expansion(stop), subject),
         };
         if initial.len() > 1 {
             return not_yet();
@@ -4056,7 +4056,7 @@ fn run(
                                 );
                             }
                         };
-                        return settled(&ExactProbBuildIssue::Limit { limit, value }, subject);
+                        return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
                     }
                     Err(error) => return unbounded_failure(error, &limits, subject),
                 }
@@ -4169,7 +4169,7 @@ fn run(
     };
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let Ok(system) = admitted else {
         return broken();
@@ -5002,17 +5002,17 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             build_refusal(ProductRefusal::Admission(*error), subject)
         }
         ProbabilityDocumentError::Cancelled(cause) => {
-            settled(&ExactProbBuildIssue::Cancelled(cause), subject)
+            settled(ExactProbBuildIssue::Cancelled(cause), subject)
         }
         ProbabilityDocumentError::Limit { limit, bound, .. } => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: limit.model_limit(),
                 value: bound,
             },
             subject,
         ),
         ProbabilityDocumentError::Accounting(incomplete) => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::EvaluationMeter {
                     counter: incomplete.limit_kind,
                 },
@@ -5021,7 +5021,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             subject,
         ),
         ProbabilityDocumentError::IntegerText { bit_bound, .. } => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
                 value: bit_bound,
             },
@@ -5030,7 +5030,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
             limit,
         )) => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::IdentityInputBytes,
                 value: limit.configured_bound(),
             },
@@ -5056,9 +5056,9 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             ),
         )),
         ProbabilityDocumentError::KeyDenied => broken(),
-        ProbabilityDocumentError::Build(issue) => settled(&issue, subject),
+        ProbabilityDocumentError::Build(issue) => settled(issue, subject),
         ProbabilityDocumentError::BuildOutput { issue, transition } => {
-            match fsl_replay::settle_exact_prob_build_issue(&issue, subject) {
+            match fsl_replay::settle_exact_prob_build_issue(issue, subject) {
                 Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(
                     record.with_backend_transition(transition),
                 ))),
@@ -5361,7 +5361,7 @@ fn interval_failure(
         return document_failure(error, subject);
     }
     let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
-    settled(&ExactProbBuildIssue::Limit { limit, value }, subject)
+    settled(ExactProbBuildIssue::Limit { limit, value }, subject)
 }
 
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
@@ -5859,7 +5859,7 @@ fn replay_refutation(
                 limits,
                 cancel,
             ) {
-                return settled(&issue, subject);
+                return settled(issue, subject);
             }
             let mut terminal = Vec::new();
             let mut outcomes = Vec::new();
@@ -5867,7 +5867,7 @@ fn replay_refutation(
                 || outcomes.try_reserve(product.states.len()).is_err()
             {
                 return settled(
-                    &ExactProbBuildIssue::Limit {
+                    ExactProbBuildIssue::Limit {
                         limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                         value: limits.document.storage_bytes,
                     },
@@ -5883,7 +5883,7 @@ fn replay_refutation(
                     limits,
                     cancel,
                 ) {
-                    return settled(&issue, subject);
+                    return settled(issue, subject);
                 }
                 if !matches!(
                     edge.choice,
@@ -5906,7 +5906,7 @@ fn replay_refutation(
                     limits,
                     cancel,
                 ) {
-                    return settled(&issue, subject);
+                    return settled(issue, subject);
                 }
                 let Some(terminal) = terminal.get(index).copied() else {
                     return broken();
@@ -6063,11 +6063,11 @@ fn replay_refutation(
     }
     if cancel.poll() {
         if let Some(cause) = cancel.tripped() {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
     }
     if let Some(issue) = producer_issue {
-        return settled(&issue, subject);
+        return settled(issue, subject);
     }
     let produced = match produced {
         Ok(witness) => match require_witness(witness) {
@@ -6075,7 +6075,7 @@ fn replay_refutation(
             Err(report) => return *report,
         },
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-            return settled(&ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
         }
         Err(_) => return broken(),
     };
@@ -6195,11 +6195,11 @@ fn replay_fair_refutation(
     );
     if cancel.poll() {
         if let Some(cause) = cancel.tripped() {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
     }
     if let Some(issue) = producer_issue {
-        return settled(&issue, subject);
+        return settled(issue, subject);
     }
     let produced = match produced {
         Ok(Some(witness)) => witness,
@@ -6249,7 +6249,7 @@ fn replay_fair_refutation(
             );
         }
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-            return settled(&ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
         }
         Err(_) => return broken(),
     };
@@ -6420,14 +6420,14 @@ fn replay_produced_witness(
                     limits,
                     cancel,
                 ) {
-                    return settled(&issue, subject);
+                    return settled(issue, subject);
                 }
                 residual_used.insert(pending);
                 step.to = resolved.to;
             }
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
-                    return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                    return settled(ExactProbBuildIssue::Cancelled(cause), subject);
                 }
             }
             if !measure && matches!(&step.action, ProductAction::TerminalStutter) {
@@ -6451,7 +6451,7 @@ fn replay_produced_witness(
                 conversion_work = conversion_work.saturating_add(1);
                 if conversion_work > limits.model.limits.max_transitions {
                     return settled(
-                        &ExactProbBuildIssue::Limit {
+                        ExactProbBuildIssue::Limit {
                             limit: ModelCheckLimit::ExactProbMaxTransitions,
                             value: u64::try_from(limits.model.limits.max_transitions)
                                 .unwrap_or(u64::MAX),
@@ -6466,7 +6466,7 @@ fn replay_produced_witness(
                     limits,
                     cancel,
                 ) {
-                    return settled(&issue, subject);
+                    return settled(issue, subject);
                 }
                 let ProductAction::Identity(identity) = &step.action else {
                     if !matches!(
@@ -6497,11 +6497,11 @@ fn replay_produced_witness(
                 };
                 let result = system.actions_with_cancel(&state, cancel);
                 if let Some(cause) = cancel.tripped() {
-                    return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                    return settled(ExactProbBuildIssue::Cancelled(cause), subject);
                 }
                 let actions = match result {
                     Ok(Ok(actions)) => actions,
-                    Err(stop) => return settled(&ExactProbBuildIssue::Expansion(stop), subject),
+                    Err(stop) => return settled(ExactProbBuildIssue::Expansion(stop), subject),
                     Ok(Err(_)) => return broken(),
                 };
                 let mut candidates = Vec::new();
@@ -6533,11 +6533,11 @@ fn replay_produced_witness(
                                     limits,
                                     cancel,
                                 ) {
-                                    return settled(&issue, subject);
+                                    return settled(issue, subject);
                                 }
                                 if candidates.try_reserve(1).is_err() {
                                     return settled(
-                                        &ExactProbBuildIssue::Limit {
+                                        ExactProbBuildIssue::Limit {
                                             limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                                             value: limits.document.storage_bytes,
                                         },
@@ -6566,7 +6566,7 @@ fn replay_produced_witness(
                         >= limits.max_witness_paths
                     {
                         return settled(
-                            &ExactProbBuildIssue::Limit {
+                            ExactProbBuildIssue::Limit {
                                 limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
                                 value: limits.max_witness_paths,
                             },
@@ -6584,11 +6584,11 @@ fn replay_produced_witness(
                         limits,
                         cancel,
                     ) {
-                        return settled(&issue, subject);
+                        return settled(issue, subject);
                     }
                     if next.try_reserve(1).is_err() {
                         return settled(
-                            &ExactProbBuildIssue::Limit {
+                            ExactProbBuildIssue::Limit {
                                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                                 value: limits.document.storage_bytes,
                             },
@@ -6598,7 +6598,7 @@ fn replay_produced_witness(
                     let mut extended = Vec::new();
                     if extended.try_reserve(steps.len().saturating_add(1)).is_err() {
                         return settled(
-                            &ExactProbBuildIssue::Limit {
+                            ExactProbBuildIssue::Limit {
                                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                                 value: limits.document.storage_bytes,
                             },
@@ -6815,7 +6815,7 @@ fn finish_replay(
         Err(ProbabilityWitnessError::Subject(error)) => {
             build_refusal(ProductRefusal::Admission(*error), subject)
         }
-        Err(ProbabilityWitnessError::Build(issue)) => settled(&issue, subject),
+        Err(ProbabilityWitnessError::Build(issue)) => settled(issue, subject),
         Err(ProbabilityWitnessError::CertificateRejected(rejection)) => checked_report(
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection)),
             ExactProbabilityCertificate { values: Vec::new() },
@@ -6827,7 +6827,7 @@ fn finish_replay(
             EngineReport::Exact(Box::new(ExactReport::ReplayRefused))
         }
         Err(ProbabilityWitnessError::Limit { limit, value }) => {
-            settled(&ExactProbBuildIssue::Limit { limit, value }, subject)
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject)
         }
         Err(ProbabilityWitnessError::Graph(error)) => {
             graph_failure_at_claim(error, limits, subject, Some(claim))
@@ -7002,12 +7002,12 @@ fn replay_timed_refutation(
         &mut control,
     );
     if let Some(issue) = producer_issue {
-        return settled(&issue, subject);
+        return settled(issue, subject);
     }
     let produced = match produced {
         Ok(produced) => produced,
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
-            return settled(&ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
         }
         Err(_) => return broken(),
     };
@@ -7117,7 +7117,7 @@ fn replay_timed_paths(
             from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
-                    return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                    return settled(ExactProbBuildIssue::Cancelled(cause), subject);
                 }
             }
             let Some(to) = product.states.get(step.to.index()) else {
@@ -7166,12 +7166,12 @@ fn replay_timed_paths(
                         Some(ran) => {
                             let result = system.actions_with_cancel(&state, cancel);
                             if let Some(cause) = cancel.tripped() {
-                                return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                                return settled(ExactProbBuildIssue::Cancelled(cause), subject);
                             }
                             let actions = match result {
                                 Ok(Ok(actions)) => actions,
                                 Err(stop) => {
-                                    return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                                    return settled(ExactProbBuildIssue::Expansion(stop), subject);
                                 }
                                 Ok(Err(_)) => return broken(),
                             };
@@ -7619,24 +7619,24 @@ fn timed_step_failure(
 ) -> EngineReport {
     use fsl_eval::simulation::model::TimedStop;
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     match failure {
         TimedStepFailure::Unbuilt => not_yet(),
         TimedStepFailure::Subject(refusal) => EngineReport::Refused(subject_refusal(&refusal)),
         TimedStepFailure::Stopped(TimedStop::MaxClocks { max_clocks }) => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::MaxClocks,
                 value: max_clocks,
             },
             subject,
         ),
         TimedStepFailure::Stopped(TimedStop::Expansion(stop)) => {
-            settled(&ExactProbBuildIssue::Expansion(stop), subject)
+            settled(ExactProbBuildIssue::Expansion(stop), subject)
         }
-        TimedStepFailure::Stopped(_) => settled(&ExactProbBuildIssue::UndecidedSuccessor, subject),
+        TimedStepFailure::Stopped(_) => settled(ExactProbBuildIssue::UndecidedSuccessor, subject),
         TimedStepFailure::Key(error) => document_failure(error, subject),
-        TimedStepFailure::Issue(issue) => settled(&issue, subject),
+        TimedStepFailure::Issue(issue) => settled(issue, subject),
         TimedStepFailure::Fault => broken(),
     }
 }

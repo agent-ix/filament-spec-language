@@ -877,8 +877,8 @@ pub(super) struct InvocationSelection {
 }
 
 impl InvocationSelection {
-    pub fn document_ref(&self) -> fsl_foundation::witness::InvocationDocumentRef {
-        fsl_foundation::witness::InvocationDocumentRef {
+    pub fn document_ref(&self) -> filament_semantic_value::value_path::InvocationDocumentRef {
+        filament_semantic_value::value_path::InvocationDocumentRef {
             authority: self.authority.clone(),
             identity: self.identity.clone(),
             revision_namespace: self.revision_namespace.clone(),
@@ -891,7 +891,7 @@ impl AnalyzeRequest {
     #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
     pub fn invocation_document_ref(
         &self,
-    ) -> super::Result<Option<fsl_foundation::witness::InvocationDocumentRef>> {
+    ) -> super::Result<Option<filament_semantic_value::value_path::InvocationDocumentRef>> {
         let Some(value) = self.invocation.as_ref() else {
             return Ok(None);
         };

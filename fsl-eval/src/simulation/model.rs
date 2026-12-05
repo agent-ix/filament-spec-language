@@ -135,7 +135,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
-use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::domain_package::OperationEffect;
@@ -632,7 +631,7 @@ pub struct WrittenSlots {
 
 /// How a clause evaluation that decided no Boolean ended (FR-120 "Contract
 /// clauses"), kept as data so a finding is `Clone + Eq`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ClauseOutcome {
     /// An original native allocation failed at this evaluation's available
     /// checked location, without reaching a configured limit.
@@ -669,7 +668,7 @@ impl ClauseOutcome {
     /// Snapshot a family-owned incomplete cause into the shared clause result.
     #[implements("FR-090-AC-27")]
     pub(crate) fn from_incomplete_cause(
-        cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
+        cause: Box<dyn filament_semantic_value::incomplete::IncompleteCoded>,
     ) -> Self {
         Self::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
     }
@@ -680,10 +679,7 @@ impl ClauseOutcome {
     /// that preserve semantic incomplete causes. A new clause-outcome variant
     /// must be classified here before any route can compile again.
     #[implements("FR-090-AC-27")]
-    pub fn map_family_incomplete<T>(
-        &self,
-        map: impl FnOnce(&SemanticIncomplete) -> T,
-    ) -> Option<T> {
+    pub fn into_family_incomplete<T>(self, map: impl FnOnce(SemanticIncomplete) -> T) -> Option<T> {
         match self {
             Self::FamilyIncomplete(cause) => Some(map(cause)),
             Self::KernelUndefined(_)
@@ -3168,7 +3164,7 @@ impl<'a> ModelSystem<'a> {
         member_bounds.retain(|bound| {
             fields
                 .values()
-                .flatten()
+                .flat_map(|fields| fields.iter())
                 .any(|field| field.key == bound.member)
         });
         input
@@ -7199,28 +7195,23 @@ mod tests {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "observation_not_supplied".to_owned(),
-            fields: Some(BTreeMap::from([(
-                "source".to_owned(),
-                "fixture".to_owned(),
-            )])),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
             occurrence_index: Some(3),
+            value_path: None,
+            source: None,
         };
-        let outcome = ClauseOutcome::FamilyIncomplete(cause.clone());
-
-        assert_eq!(
-            outcome.map_family_incomplete(Clone::clone),
-            Some(cause.clone())
-        );
-        assert_eq!(
-            ClauseOutcome::NotBoolean.map_family_incomplete(Clone::clone),
-            None
-        );
-        assert_eq!(
-            ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
-                .map_family_incomplete(Clone::clone),
-            None,
-            "family refusal remains a distinct outcome"
-        );
+        let outcome = ClauseOutcome::FamilyIncomplete(cause);
+        let mapped = outcome
+            .into_family_incomplete(|cause| cause)
+            .expect("family cause maps");
+        assert_eq!(mapped.code, "unavailable_observation");
+        assert_eq!(mapped.occurrence_index, Some(3));
+        assert!(ClauseOutcome::NotBoolean
+            .into_family_incomplete(|cause| cause)
+            .is_none());
+        assert!(ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
+            .into_family_incomplete(|cause| cause)
+            .is_none(), "family refusal remains a distinct outcome");
         assert_eq!(
             ClauseOutcome::Incomplete(Incomplete {
                 limit_kind: filament_exact::LimitKind::WorkUnits,
@@ -7229,7 +7220,7 @@ mod tests {
                 next_charge: filament_exact::Integer::from(1_u64),
                 charge_point: filament_exact::ChargePoint::FunctionCall,
             })
-            .map_family_incomplete(Clone::clone),
+            .into_family_incomplete(|cause| cause),
             None,
             "meter incompleteness remains a distinct outcome"
         );

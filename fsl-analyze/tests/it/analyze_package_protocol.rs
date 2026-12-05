@@ -4106,6 +4106,141 @@ fn native_diagnostic_request_requires_grant_on_both_protocol_routes() {
     }
 }
 
+/// The real diagnostic stop survives both final Prove reads on both routes.
+#[trace(
+    "FR-226-AC-13",
+    "FR-226-AC-15",
+    "FSpec-FR-331-AC-81",
+    "FSpec-FR-833-AC-20"
+)]
+#[test]
+fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
+    use fsl_foundation::budget::{
+        BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
+    };
+    use fsl_replay::{
+        DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, OutcomeReadError,
+        ReplayLimits, RequestIndex,
+    };
+
+    let ws = Workspace::new("prove-native-diagnostic-read");
+    let grant = DiagnosticGrant {
+        retained_bytes: 0,
+        scalar_limits: fsl_replay::spine::default_accounting(1_000_000_000),
+        max_candidates: 1_000_000,
+    };
+    let body = sb_unit(&sb_run("", "release", "acquire"));
+    let mut extra = request_extra(json!([{"claim": "NoBothZero"}]));
+    extra["memory"][0]["model"] = json!("ra");
+    extra["diagnostics"] = json!({"load_buffering": grant});
+    let source_path = litmus_request(&ws, &body, extra);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(source_path).expect("source request exists"))
+            .expect("source request is JSON");
+    let (package, _) = package_selection(&ws, &request["request"]);
+
+    for (route, members) in [("source", request["request"].clone()), ("package", package)] {
+        let document = json!({"format": "native-prove/1", "request": members});
+        let path = ws.write(
+            &format!("prove-{route}.json"),
+            document.to_string().as_bytes(),
+        );
+        let result = fsl_command::command::prove(
+            &path,
+            &crate::analyze_cli_support::Fr290,
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap_or_else(|error| {
+            panic!("{route} validates its originally granted outcome: {error:?}")
+        });
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["record"]["settled_by"], "result");
+        assert!(result.outcome.accounting(0).is_some());
+        assert!(item.get("load_buffering_diagnostics").is_none());
+        let stream: fsl_replay::RecordedDiagnosticStream =
+            serde_json::from_value(item["record"]["load_buffering_diagnostics"].clone())
+                .expect("the canonical record holds the native diagnostic stream");
+        let DiagnosticWarningStream::Incomplete {
+            warnings, cause, ..
+        } = stream.native()
+        else {
+            panic!("the zero grant must retain the original incomplete diagnostic");
+        };
+        assert!(warnings.is_empty());
+        assert!(matches!(
+            cause.native_stop(),
+            Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
+                    && limit.configured_bound() == 0
+        ));
+
+        let bytes = result
+            .outcome
+            .to_bytes()
+            .expect("the validated outcome writes");
+        assert!(matches!(
+            fsl_replay::read_outcome_document(&bytes),
+            Err(OutcomeReadError::Diagnostics(
+                DiagnosticReadError::ContextRequired
+            ))
+        ));
+        let wrong_route = [DiagnosticItemContext {
+            request_index: RequestIndex::new(0),
+            applicable: false,
+            disposition_settled: false,
+        }];
+        let context = DiagnosticReadContext {
+            grant: Some(&grant),
+            items: &wrong_route,
+        };
+        assert!(matches!(
+            fsl_replay::read_outcome_document_with_diagnostics(
+                &bytes,
+                ReplayLimits::default(),
+                &context,
+            ),
+            Err(OutcomeReadError::Diagnostics(
+                DiagnosticReadError::InapplicableStream(_)
+            ))
+        ));
+    }
+}
+
+#[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
+#[test]
+fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
+    let ws = Workspace::new("native-diagnostic-no-endpoints");
+    let body = sb_unit(
+        "parallel Both {
+            branch left sequence Left { }
+            branch right sequence Right { }
+        } join all [left, right];",
+    );
+    let mut extra = request_extra(json!([
+        {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
+    ]));
+    extra["memory"][0]["model"] = json!("ra");
+    extra["diagnostics"] = json!({"load_buffering": zero_diagnostic_grant()});
+    let source_request = litmus_request(&ws, &body, extra);
+
+    for run in [analyze(&source_request), package_run(&ws, &source_request)] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["settled_by"], "result", "{item}");
+        let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
+            item["record"]["load_buffering_diagnostics"].clone(),
+        )
+        .unwrap_or_else(|error| panic!("the native RA result records its stream: {error}: {item}"));
+        let fsl_foundation::budget::DiagnosticWarningStream::Complete { warnings, usage } =
+            stream.native()
+        else {
+            panic!("no endpoints prove an empty frontier: {item}");
+        };
+        assert!(warnings.is_empty());
+        assert_eq!(usage.work_units, 0);
+        assert_eq!(usage.retained_bytes, 0);
+    }
+}
+
 /// Release/acquire uses the same package protocol, effective memory model
 /// and bytes-only counterexample replay as the source route.
 #[trace("TC-2958", "FR-940-AC-6")]
@@ -4939,20 +5074,24 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
             let outcome =
                 capacity_outcome(copy_capacity_subject(&subject)).expect("false guard checks");
             let limits = fsl_replay::ModelCheckLimits::default();
+            let certificate = fsl_analyze::model_check::protocol_certificate_request(
+                subject,
+                &[],
+                fsl_replay::ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the selected route supplies a checked certificate subject");
             let record = fsl_replay::settle_protocol_check(
                 &outcome,
                 &limits,
-                &fsl_replay::ProtocolCertificateRequest {
-                    temporal_clock_selections: &[],
-                    subject,
-                    item: fsl_replay::ModelCheckItem::DeadlockFreedom,
-                    max_store_buffer: None,
-                    max_messages: None,
-                    max_live_instances: None,
-                },
+                &certificate,
                 &filament_exact::Cancel::new(),
                 |_| panic!("false activation guard has no counterexample to replay"),
-            );
+            )
+            .expect("the false activation guard settles without a native construction stop");
             assert_eq!(record.label, fsl_replay::ResultLabel::Proved);
             assert_eq!(
                 record.instance_bound,

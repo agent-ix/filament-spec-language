@@ -4,7 +4,7 @@
 use super::super::BudgetStop;
 use crate::diagnostic::RefusalRecord;
 use alloc::collections::BTreeMap;
-use alloc::string::String;
+use alloc::{boxed::Box, string::String};
 use filament_exact::{Incomplete, LimitKind, Meter, Refusal, Undefined};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault, UndefinedRecord};
@@ -29,7 +29,7 @@ pub enum DiagnosticContextUnavailable {
 /// move unchanged, including admission paths, kernel causes, named fault data
 /// and undefined payloads. This type defines no wire encoding. The owning
 /// conversion must retain the evaluation point separately when one is known.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[must_use = "retain the native stop with the incomplete diagnostic stream"]
 #[implements("FR-226-AC-13")]
 pub enum DiagnosticStop {
@@ -60,6 +60,17 @@ pub enum DiagnosticStop {
         code: CatalogCode,
         /// The original native controlled projection, moved without copying.
         fields: Option<filament_semantic_value::catalog::projection::ProjectedFields>,
+    },
+    /// Owner-funded fields for an original semantic-incomplete cause.
+    ProjectedFamilyIncomplete {
+        /// The original family's allocation-free catalog pair.
+        code: CatalogCode,
+        /// The original native controlled projection, borrowed by consumers.
+        fields: Option<filament_semantic_value::catalog::projection::ProjectedFields>,
+        /// The original unavailable source occurrence, if present.
+        occurrence_index: Option<usize>,
+        /// Original source retained for typed value-path access.
+        source: Box<dyn filament_semantic_value::incomplete::IncompleteCoded>,
     },
     /// A refused admission with its original ordered path and kernel cause.
     AdmissionRefused(AdmissionRecord),

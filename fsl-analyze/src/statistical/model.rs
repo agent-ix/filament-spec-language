@@ -2216,8 +2216,11 @@ impl ModelWalk<'_, '_, '_> {
                     timed: true,
                 });
             }
-            PredicateReading::Refused(outcome) => {
-                return Err(SampleHalt::PredicateRefused(outcome.clone()).into());
+            PredicateReading::Refused(_) => {
+                let PredicateReading::Refused(outcome) = readings.remove(0) else {
+                    unreachable!("the first reading was refused")
+                };
+                return Err(SampleHalt::PredicateRefused(outcome).into());
             }
         };
         if let Some(cause) = cancel.cause() {

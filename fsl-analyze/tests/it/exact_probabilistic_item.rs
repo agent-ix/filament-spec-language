@@ -1733,7 +1733,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             panic!("expected typed replay exhaustion, got {error:?}");
         };
         let settled = fsl_replay::settle_exact_prob_build_issue(
-            &issue,
+            issue,
             fsl_replay::statistical::SubjectLimits {
                 expansion,
                 meter: &meter,
