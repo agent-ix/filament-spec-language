@@ -143,6 +143,11 @@ fn fspec_repository() -> TempDir {
     xtask::published_fspec::directory("proposals/")
 }
 
+/// A refusal whose applicability excludes the synthetic capability subject.
+fn authored_refusal(subject: &str, operation: &str) -> Value {
+    json!({"id":"V1-TOOL-004-authored-refusal", "capability_id":"V1-TOOL-004", "class":"refusal", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":["monitor"]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":{"disposition":"refusal","code":"invalid_syntax","cause":"unexpected-token"}})
+}
+
 impl Fixture {
     fn new(subject: &str, operation: &str, source: &str, expected: Value) -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -195,9 +200,18 @@ impl Fixture {
     }
 
     fn write(&self) {
+        // The authored refusal belongs to whichever capability the test
+        // relabels the executed vector to.
+        let mut value = self.value.clone();
+        let capability = value["vectors"][0]["capability_id"].clone();
+        for vector in value["vectors"].as_array_mut().unwrap() {
+            if vector["id"] == "V1-TOOL-004-authored-refusal" {
+                vector["capability_id"] = capability.clone();
+            }
+        }
         fs::write(
             self.corpus.join("complete-v1.json"),
-            serde_json_canonicalizer::to_vec(&self.value).unwrap(),
+            serde_json_canonicalizer::to_vec(&value).unwrap(),
         )
         .unwrap();
     }
@@ -754,6 +768,14 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
             refusal["capability_id"] = json!(capability);
             vectors.push(refusal);
         }
+    }
+    // Each covered capability authors the refusal vector it requires, which
+    // no subject selects (FSpec-FR-311-AC-5, FR-350-AC-48).
+    for capability in ["CAP-A", "CAP-B", "CAP-C"] {
+        let mut refusal = authored_refusal("runtime", "run");
+        refusal["id"] = json!(format!("{capability}-authored-refusal"));
+        refusal["capability_id"] = json!(capability);
+        vectors.push(refusal);
     }
     fixture.value["vectors"] = json!(vectors);
     let first = fixture.execute(&[]);
@@ -2521,18 +2543,17 @@ fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
 
 #[test]
 #[trace("FR-350-AC-26")]
+    // `verification_plan`, `synthesis` and `model_based_test` select the
+    // specialized-run route (FR-350-AC-37, FR-350-AC-42), not an excluded family.
 fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
     for (member, value) in [
         ("items", json!([])),
-        ("verification_plan", json!({})),
         (
             "export",
             json!({"observer":"symbolic-transition-system/v1"}),
         ),
         ("requirements", json!({"backend":"not-a-backend"})),
-        ("synthesis", json!({})),
         ("tl_lowering", json!({})),
-        ("model_based_test", json!({})),
         ("refinement_transfer", json!({})),
         ("export_evidence", json!({})),
         ("future_route", json!({})),
