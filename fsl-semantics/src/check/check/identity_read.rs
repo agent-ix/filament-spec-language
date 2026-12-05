@@ -51,7 +51,7 @@ impl Typer<'_> {
         if name.segments.len() < 2 {
             return Err(ineligible(location));
         }
-        let Some(targets) = self.scope.step_targets() else {
+        let Some(targets) = self.step_targets else {
             return Err(SemanticCheckRefusal {
                 location: argument_location,
                 cause: Box::new(CheckCause::MissingName(name.name.clone())),
