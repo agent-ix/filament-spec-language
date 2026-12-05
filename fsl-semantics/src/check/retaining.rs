@@ -13,7 +13,7 @@ use filament_exact::{Meter, ScalarLimits};
 macro_rules! checkout {
     ($cx:ident; $($n:ident),* $(,)?) => {
         $(
-            #[allow(unused_mut)]
+            #[allow(unused_mut, reason = "a stage reads some checked-out fields and rebinds others")]
             let mut $n = $cx.$n.take();
         )*
     };
@@ -2870,7 +2870,9 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
         &source,
         &package_name,
     );
-    scope.set_step_targets(&package_name, &checked_protocols);
+    let step_targets = step_read::StepReadTargets::of(&package_name, &checked_protocols, |name| {
+        scope.protocol_named(name)
+    });
     let temporal_declarations = temporal_clause::TemporalDeclarations {
         scope: &scope,
         selections: &self_temporal_selections,
@@ -2935,6 +2937,7 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
                 index,
                 &clause.form,
                 &condition_declarations,
+                &step_targets,
                 &mut condition_cx.reborrow(&scope),
             ) {
                 refusals.push(refusal);
@@ -2973,6 +2976,7 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
                     &clause.form,
                     &checked,
                     &condition_declarations,
+                    &step_targets,
                     &mut condition_cx.reborrow(&scope),
                 ) {
                     Ok((conditions, used)) => {
