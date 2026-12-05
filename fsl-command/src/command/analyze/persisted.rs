@@ -545,6 +545,19 @@ impl<'a> AnalyzeReadContext<'a> {
             let kind = expected["kind"]
                 .as_str()
                 .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
+            if let Some(record) = read
+                .record
+                .as_object_mut()
+                .and_then(|record| record.remove("record"))
+            {
+                let record: fsl_replay::outcome::OutcomeItemRecord =
+                    serde_json::from_value(record)?;
+                if record.settled_by()
+                    != fsl_replay::outcome::accounting::AccountingSettlement::Result
+                {
+                    return Err(AnalyzeReadError::Context("/items/record/record"));
+                }
+            }
             if let Some(accounting) = read
                 .record
                 .as_object_mut()

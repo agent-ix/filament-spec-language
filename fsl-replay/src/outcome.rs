@@ -1353,12 +1353,18 @@ pub struct OutcomeItem {
 }
 
 /// The settlement member of a terminal outcome item's `record` envelope.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-struct OutcomeItemRecord {
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutcomeItemRecord {
     settled_by: accounting::AccountingSettlement,
 }
 
 impl OutcomeItemRecord {
+    /// The original terminal settlement owner.
+    pub const fn settled_by(&self) -> accounting::AccountingSettlement {
+        self.settled_by
+    }
+
     #[implements("FR-286-AC-3")]
     fn from_terminal(record: &TerminalRecord) -> Self {
         let settled_by = if record.settled_by_disposition() {
