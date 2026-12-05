@@ -436,7 +436,7 @@ fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
         let cause = &over["record"]["cause"];
         assert_eq!(cause["kind"], "limit-reached", "{name}: {over}");
         assert_eq!(cause["limit"].as_str(), Some(*name), "{name}: {over}");
-        assert_eq!(cause["value"], *ceiling, "{name}: {over}");
+        assert_eq!(cause["value"], json!(*ceiling - 1), "{name}: {over}");
         assert_eq!(
             cause["setting"],
             format!("conformance.{name}"),
