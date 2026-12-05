@@ -295,7 +295,10 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
                 &CommandLimits::analyze(),
                 &fsl_replay::Cancel::new(),
             )
-            .expect("genuine admitted-package refinement route");
+            .unwrap_or_else(|error| {
+                let retained = directory.keep();
+                panic!("genuine admitted-package refinement route: {error:?}; original emitted package/handoff retained at {}", retained.display());
+            });
         let projected = super::protocol_refinement::project(package.value.as_value()).unwrap();
         let wire = serde_json::to_vec(package.value.as_value()).unwrap();
         fsl_replay::read_outcome_document(&wire)
