@@ -1594,17 +1594,33 @@ fn the_public_request_selects_its_starting_engine_set() {
     for (selector, exit, expected) in [("empty", 21, "unsupported"), ("linked", 0, "proved")] {
         let mut input = request(json!([{"claim": "WithinCapacity"}]));
         input["request"]["engine_set"] = json!(selector);
-        let (_case, path) = counter(SOURCE.as_bytes(), &input);
-        let outcome = analyze(&path);
-        assert_eq!(outcome.exit, exit, "{selector}: {}", outcome.document);
-        assert_eq!(results(&outcome.document), [expected]);
-        if selector == "empty" {
-            assert_eq!(
-                outcome.document["items"][0]["record"]["diagnostic"]["detail"]["kind"],
-                "temporal-satisfaction"
-            );
-        } else {
-            assert_eq!(outcome.document["items"][0]["record"]["backend"], "en-1");
+        let (case, path) = counter(SOURCE.as_bytes(), &input);
+        let compile = json!({"format":"native-compile/1","request":{
+            "program":input["request"]["program"], "models":input["request"]["models"],
+            "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
+            "package_name":"registry-controls", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+        }});
+        fsl_command::command::compile(&case.json("compile.json", &compile))
+            .expect("public package handoff");
+        let mut packaged = input;
+        packaged["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("program");
+        packaged["request"]["package"] = json!({"directory":"handoff"});
+        let package_path = case.json("analyze-package.json", &packaged);
+        for path in [path, package_path] {
+            let outcome = analyze(&path);
+            assert_eq!(outcome.exit, exit, "{selector}: {}", outcome.document);
+            assert_eq!(results(&outcome.document), [expected]);
+            if selector == "empty" {
+                assert_eq!(
+                    outcome.document["items"][0]["record"]["diagnostic"]["detail"]["kind"],
+                    "temporal-satisfaction"
+                );
+            } else {
+                assert_eq!(outcome.document["items"][0]["record"]["backend"], "en-1");
+            }
         }
     }
 }
@@ -1618,9 +1634,7 @@ fn invalid_public_engine_set_selectors_refuse_before_analysis() {
         let (_case, path) = counter(SOURCE.as_bytes(), &input);
         let outcome = analyze(&path);
         outcome.refused("analyze", 20, "invalid-request");
-        assert!(outcome.document["items"]
-            .as_array()
-            .is_none_or(|items| items.is_empty()));
+        assert_eq!(outcome.document["items"], json!([]));
     }
 }
 
