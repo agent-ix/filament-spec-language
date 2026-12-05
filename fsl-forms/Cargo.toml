@@ -7,6 +7,9 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "ADR-011 §6.1 layer 2: S2 parsed semantic forms -- the forms core's closed dispatch entry table, the parsed-form contract and the shared parsed-form types."
 
+[features]
+test-support = []
+
 # ADR-011 §6.1 layer 2 depends on "1, F, SV, K" and the shared walker leaf W
 # (`filament-walk`, ADR-030 D-1 item 2). Layer SV
 # (`filament-semantic-value`) declares the plain values the forms carry

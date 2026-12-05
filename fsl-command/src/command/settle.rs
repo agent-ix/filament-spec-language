@@ -21,7 +21,7 @@ use super::{Result, RunCause};
 pub(super) struct Settle<'a> {
     /// The caller's negotiator (FSpec FR-711).
     pub negotiate: &'a dyn Negotiate,
-    /// `Engines::fsl()` with the caller's providers registered beside it.
+    /// The selected starting registry with the caller's providers added.
     pub engines: &'a Engines,
     /// The settlement's cancel handle.
     pub cancel: &'a Cancel,

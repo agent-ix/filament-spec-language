@@ -7,6 +7,7 @@ use filament_contract_model::{
     NativeJoinLocusSource,
 };
 use filament_exact::{EnumShape, Integer, UnitId, ValueType};
+use ix_trace_rs::implements;
 
 /// Stable conditions returned by selected-row materialization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,6 +202,7 @@ pub(crate) fn node(
     Ok(())
 }
 
+#[implements("FSpec-FR-322-AC-666")]
 pub(crate) fn source_map(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
@@ -211,6 +213,16 @@ pub(crate) fn source_map(
     for region in &value.regions {
         text(budget, locus, &region.source.authority)?;
         text(budget, locus, &region.source.identity)?;
+    }
+    if let Some(intervals) = &value.temporal_intervals {
+        items(budget, locus, intervals.len())?;
+        for interval in intervals {
+            work(budget, locus, 1)?;
+            for region in [&interval.operator_region, &interval.region] {
+                text(budget, locus, &region.source.authority)?;
+                text(budget, locus, &region.source.identity)?;
+            }
+        }
     }
     Ok(())
 }

@@ -391,6 +391,32 @@ fn native_synthesis_selection_refusal_retains_completed_package_stage() {
 }
 
 #[test]
+#[trace("FR-1037-AC-3")]
+fn v1_run_019_refusal_packet_matches_the_native_outcome() {
+    let directory = tempfile::tempdir().expect("request directory");
+    for name in ["run-019.native", "run-019-refusal-run.json"] {
+        let bytes = fsl_conformance::specialized_test_assets::file(name)
+            .unwrap_or_else(|| panic!("the shared V1-RUN-019 packet contains {name}"));
+        std::fs::write(directory.path().join(name), bytes)
+            .unwrap_or_else(|error| panic!("write packet file {name}: {error}"));
+    }
+    let expected_packet: Value = serde_json::from_slice(
+        fsl_conformance::specialized_test_assets::file("run-019-expected.json")
+            .expect("the shared V1-RUN-019 packet contains its expected document"),
+    )
+    .expect("the packet expected document is JSON");
+    let request = directory.path().join("run-019-refusal-run.json");
+    let error = fsl_command::command::run(&request, &crate::negotiation::Fr290)
+        .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
+    let actual = error.outcome_document(fsl_replay::Operation::Execute);
+    let actual: Value =
+        serde_json::from_slice(&actual.to_bytes().expect("native outcome serializes"))
+            .expect("native outcome is JSON");
+    assert_eq!(error.category().exit_code(), 20, "{actual}");
+    assert_eq!(actual, expected_packet["refusal"]["value"]);
+}
+
+#[test]
 #[trace("FR-1037-AC-3", "FR-1037-AC-4")]
 fn early_synthesis_decoder_refusal_keeps_no_reached_stage() {
     let (exit, document) = synthesis_refusal_document(

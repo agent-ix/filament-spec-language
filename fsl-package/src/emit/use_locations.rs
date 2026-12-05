@@ -26,6 +26,19 @@ pub(crate) trait UseProducerBudget: SourceUseBudget<Error = EmitRefusal> {
     fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal>;
 }
 
+impl<B: UseProducerBudget + ?Sized> UseProducerBudget for &mut B {
+    fn node_copy(
+        &mut self,
+        node: &CheckedNodeId,
+        locus: SourceUseLocus,
+    ) -> Result<(), EmitRefusal> {
+        (**self).node_copy(node, locus)
+    }
+    fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal> {
+        (**self).text_copy(text, locus)
+    }
+}
+
 struct SourceEntry {
     key: usize,
     original: usize,

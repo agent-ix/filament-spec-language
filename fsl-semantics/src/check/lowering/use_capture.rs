@@ -40,6 +40,19 @@ pub trait SourceUseBudget {
     ) -> Result<(), Self::Error>;
 }
 
+impl<B: SourceUseBudget + ?Sized> SourceUseBudget for &mut B {
+    type Error = B::Error;
+    #[implements("FSpec-FR-322-AC-666")]
+    fn charge(
+        &mut self,
+        kind: NativeJoinChargeKind,
+        amount: u128,
+        locus: SourceUseLocus,
+    ) -> Result<(), Self::Error> {
+        (**self).charge(kind, amount, locus)
+    }
+}
+
 /// Stable conditions for reading original source-use captures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceUseRefusalCode {

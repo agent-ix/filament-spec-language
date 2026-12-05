@@ -298,6 +298,10 @@ pub struct CheckedOperator {
     /// operator under infinite-trace or the timed profile, `None` on an
     /// unbounded operator and on a connective (ADR-014 TR-3, FR-234).
     pub interval: Option<CheckedInterval>,
+    /// Whether the source wrote an interval on this operator, including a
+    /// `[0, *]` that normalizes to `None` (FSpec FR-322 "Authored temporal
+    /// interval members", AC-664).
+    pub written_interval: bool,
 }
 
 /// A node of a [`CheckedFormula`], by its index in the formula's arena.
@@ -454,6 +458,18 @@ pub struct DurationWindow {
 }
 
 impl DurationWindow {
+    /// A window read from a package: its bounds and the unit node they are
+    /// written in. The model-owned nominal closure is the emitter's, so a
+    /// read window holds none.
+    pub fn of_package(lower: Rational, upper: Rational, unit: NodeKey) -> Self {
+        Self {
+            lower,
+            upper,
+            unit,
+            nominal_nodes: Vec::new(),
+        }
+    }
+
     /// The actual selected clock unit to which both bounds were normalized.
     pub fn unit(&self) -> &NodeKey {
         &self.unit
@@ -1532,6 +1548,7 @@ pub(crate) fn checked_operators(
             node: id,
             operator: operator.operator,
             interval,
+            written_interval: operator.interval.is_some(),
         });
     }
     Ok((operators, punctual))
@@ -1676,10 +1693,17 @@ fn check_clause(
     // before an earlier capture's ill-typed initializer; both are single
     // refusals with their own code, and AC-8's vectors hold.
     for (position, parameter) in parameters(form).into_iter().enumerate() {
-        let resolved = super::type_form::resolve_form(
-            &declarations.scope.for_declaration(&form.name.name),
-            &parameter.value_type,
-        )
+        let names = declarations.scope.for_declaration(&form.name.name);
+        // FSpec FR-828: the step identity types are admitted as a capture's
+        // declared type only.
+        let resolved = if position >= binders {
+            super::type_form::resolve_form(
+                &super::type_form::CaptureTypeNames::new(names, declarations.package_name),
+                &parameter.value_type,
+            )
+        } else {
+            super::type_form::resolve_form(&names, &parameter.value_type)
+        }
         .map_err(|error| {
             refuse(TemporalCause::ParameterType {
                 parameter: parameter.name.name.clone(),
@@ -2999,6 +3023,9 @@ pub struct PackageClauseForm {
     pub captures: Vec<(String, ValueType)>,
     /// The formula's nodes in arena order; the root is the first.
     pub formula: Vec<PackageFormulaNode>,
+    /// Exact authored interval members, indexed by the admitted Formula visit.
+    /// The shared pair retains its original source-arena ordinal separately.
+    pub temporal_intervals: Vec<Option<filament_contract_model::CheckedTemporalIntervalSource>>,
     /// The admitted model-operation fairness constraints, in first-occurrence
     /// order, with their authenticated effective declaring identities.
     pub fairness: Vec<FairnessConstraint>,
@@ -3024,7 +3051,7 @@ pub enum PackageClauseRefusal {
     /// The parameter types do not classify within the position limit.
     #[error("the clause's parameter domains do not classify: {0:?}")]
     Domains(crate::family::ClassifyFailure),
-    /// The package form's predicates do not fit its state-graph form.
+    /// The package form's predicates or admitted source facts do not fit its clause.
     #[error("the package state-graph predicates do not fit the claim form")]
     Shape,
     /// The clause's clock binding key is not a node key.
@@ -3316,6 +3343,7 @@ impl CheckedFormula {
                 operators.push(CheckedOperator {
                     node: TemporalNodeId::from_index(index),
                     operator,
+                    written_interval: interval.is_some(),
                     interval,
                 });
             }
@@ -3384,6 +3412,74 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
 }
 
 impl CheckedTemporalClause {
+    /// Rebuild a timed model clause using its admitted model-time binding.
+    /// Trace-run forms remain independent of the model's clock selection.
+    ///
+    /// # Errors
+    /// Returns the ordinary package-form refusal for malformed facts, a
+    /// mismatched profile or clock, or an unavailable punctual source span.
+    #[implements("FR-234-AC-1", "FR-234-AC-3", "FR-940-AC-6", "FSpec-FR-322-AC-664")]
+    pub fn of_package_model_time_form(
+        form: PackageClauseForm,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+        position_limit: u64,
+        binding: ModelTimeBinding,
+    ) -> Result<Self, PackageClauseRefusal> {
+        if form.profile != TemporalProfile::Timed {
+            return Err(PackageClauseRefusal::Profile(form.profile));
+        }
+        if form.clock != timed::MODEL_TIME || !matches!(form.over.1, ValueType::Reference(_)) {
+            return Err(PackageClauseRefusal::ClockBinding);
+        }
+        let mut first_punctual = None;
+        for (position, node) in form.formula.iter().enumerate() {
+            let interval = match node {
+                PackageFormulaNode::Unary { interval, .. }
+                | PackageFormulaNode::Binary { interval, .. } => interval.as_ref(),
+                _ => None,
+            };
+            if matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
+            {
+                let source = form
+                    .temporal_intervals
+                    .get(position)
+                    .and_then(Option::as_ref)
+                    .ok_or(PackageClauseRefusal::Shape)?;
+                if first_punctual
+                    .as_ref()
+                    .is_none_or(|(ordinal, _)| source.source_ordinal < *ordinal)
+                {
+                    let span = Span {
+                        start: usize::try_from(source.region.start)
+                            .map_err(|_| PackageClauseRefusal::Shape)?,
+                        end: usize::try_from(source.region.end)
+                            .map_err(|_| PackageClauseRefusal::Shape)?,
+                    };
+                    first_punctual = Some((source.source_ordinal, span));
+                }
+            }
+        }
+        let mut clause = Self::of_package_run_form(form, types, position_limit)?;
+        let property = timed::property_form(&clause.formula, clause.activation);
+        let punctual = clause.operators.iter().any(|operator| {
+            matches!(&operator.interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
+        });
+        if punctual && !matches!(property, TimedPropertyForm::BoundedWindow { .. }) {
+            clause.claim.punctual = first_punctual.map(|(_, span)| span);
+        }
+        clause.clock_binding = clock_binding(
+            clause.clock_binding.package(),
+            &clause.clock,
+            timed::MODEL_TIME,
+            Some(&binding.unit),
+        )
+        .map_err(|_| PackageClauseRefusal::ClockBinding)?;
+        clause.time_binding = Some(binding);
+        clause.timed_form = Some(property);
+        clause.timed = true;
+        Ok(clause)
+    }
+
     /// FR-940: the model-check form of a temporal clause a checked package
     /// carries, rebuilt from `form` as S3 builds it from source: the same
     /// operators, formula, claim, property form and clock binding, so the
@@ -3529,6 +3625,7 @@ mod package_property_budget_tests {
             trigger: None,
             captures: vec![],
             formula,
+            temporal_intervals: vec![],
             fairness: vec![],
             populations: vec![],
         }

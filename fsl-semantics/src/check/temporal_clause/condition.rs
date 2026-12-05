@@ -567,7 +567,10 @@ fn type_condition(
         .with_cancel(input.cancel)
         .with_context(cx.reborrow(input.scope))
         // FR-391: a `holds` atom and a guard are population positions.
-        .with_named_populations(named.clone());
+        .with_named_populations(named.clone())
+        // FSpec FR-828: a step identity read is legal in a `holds` atom, a
+        // capture initialiser and the `when` guard.
+        .with_step_reads();
         bind_parameters(&mut typer, bound, &location)?;
         typer.enter_state_clause(StateContext {
             parent_projections: BTreeMap::new(),

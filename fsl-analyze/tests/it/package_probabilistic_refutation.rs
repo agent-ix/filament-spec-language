@@ -685,6 +685,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             bare.world().expect("the package world").types(),
             &objects,
             Some(over),
+            Vec::new(),
             &mut package_meter,
         )
         .expect("the package probability predicate evaluates");

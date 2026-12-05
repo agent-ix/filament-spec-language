@@ -3478,7 +3478,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::OptionSome(_)
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
-            | NodeKind::ProtocolReference { .. } => self.apply_projection_and_reach(node)?,
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. } => self.apply_projection_and_reach(node)?,
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone (`E0004`, this seam's evidence). The arm below exists
             // only in the probe's build of the crates above `fsl-eval`
@@ -3747,7 +3748,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             // FR-308: the value of a protocol reference is the value of its
             // protocol clause, which nothing evaluates.
-            NodeKind::ProtocolReference { .. } => {
+            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
                 ))));
@@ -4262,6 +4263,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Order(..)
             | NodeKind::Equality(..)
             | NodeKind::IeeeNumericEquality(..)
@@ -4627,6 +4629,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -5097,6 +5100,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -5369,6 +5373,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -6315,28 +6320,34 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Query { source, .. } | NodeKind::Fold { source, .. } => node.at(*source),
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        let population_origin = loop {
-            if let Some(declared) = declared_population(operand) {
-                let objects = self.objects_for(node)?;
-                break objects
-                    .population_node(declared)
-                    .filter(|key| objects.population_provenance(key).is_some())
-                    .map(|population| {
-                        ReferenceOrigins::from_occurrences(vec![
-                            fsl_semantics::model::object_environment::ReferenceOccurrence {
-                                path: Vec::new(),
-                                population: population.clone(),
-                            },
-                        ])
-                    });
-            }
-            match operand.kind() {
-                NodeKind::Query {
-                    visit: Visit::Filter,
-                    source,
-                    ..
-                } => operand = operand.at(*source),
-                _ => break None,
+        let population_origin = if self.enclosing_row.is_some() {
+            // FR-106's refinement-row boundary: a row cannot mint a clock
+            // place identity from the population it is currently iterating.
+            None
+        } else {
+            loop {
+                if let Some(declared) = declared_population(operand) {
+                    let objects = self.objects_for(node)?;
+                    break objects
+                        .population_node(declared)
+                        .filter(|key| objects.population_provenance(key).is_some())
+                        .map(|population| {
+                            ReferenceOrigins::from_occurrences(vec![
+                                fsl_semantics::model::object_environment::ReferenceOccurrence {
+                                    path: Vec::new(),
+                                    population: population.clone(),
+                                },
+                            ])
+                        });
+                }
+                match operand.kind() {
+                    NodeKind::Query {
+                        visit: Visit::Filter,
+                        source,
+                        ..
+                    } => operand = operand.at(*source),
+                    _ => break None,
+                }
             }
         };
         let source = self.pop_collection()?;

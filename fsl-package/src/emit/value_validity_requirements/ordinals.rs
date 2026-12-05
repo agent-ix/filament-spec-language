@@ -96,7 +96,7 @@ impl Renumbering {
         &self,
         ids: &HashMap<NodeKey, CheckedNodeId>,
         data: &mut filament_contract_model::CheckedTermDataV2,
-        use_budget: &mut crate::emit::UseEmissionBudget<'_>,
+        use_budget: &mut crate::emit::UseEmissionBudget,
     ) -> Result<(), EmitRefusal> {
         use_budget.inspect_use_rows(data)?;
         let by_id = self.by_id(ids);
@@ -676,7 +676,7 @@ pub(in crate::emit) fn relabel_term_data_with_budget(
     by_id: &BTreeMap<CheckedNodeId, Mapping>,
     synthetics: &Synthetics,
     data: &mut filament_contract_model::CheckedTermDataV2,
-    use_budget: &mut crate::emit::UseEmissionBudget<'_>,
+    use_budget: &mut crate::emit::UseEmissionBudget,
 ) -> Result<(), EmitRefusal> {
     use_budget.inspect_use_rows(data)?;
     relabel_term_data(by_id, synthetics, data)

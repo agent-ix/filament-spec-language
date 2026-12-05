@@ -404,7 +404,7 @@ impl ResetProof<'_> {
         "FSpec-FR-412-AC-38",
         "FSpec-FR-412-AC-39"
     )]
-    fn check(
+    fn verify_policy(
         &self,
         policy: &[crate::LongRunPolicyRow],
         minimum: bool,
@@ -848,7 +848,7 @@ pub(super) fn check(
             .map(|row| (&row.state, &row.value))
             .collect(),
     };
-    if let Some(rejection) = proof.check(&reset.policy, minimum, budget)? {
+    if let Some(rejection) = proof.verify_policy(&reset.policy, minimum, budget)? {
         return Ok(Some(part(rejection, ProbabilityCertificatePart::Reset)));
     }
     let mut expected = BTreeMap::new();
@@ -1943,7 +1943,7 @@ mod tests {
             }];
             assert!(
                 matches!(
-                    proof.check(&policy, true, budget).unwrap(),
+                    proof.verify_policy(&policy, true, budget).unwrap(),
                     Some(ProbabilityCertificateRejection {
                         rule: ProbabilityCertificateRule::RankBroken,
                         ..
@@ -1960,7 +1960,7 @@ mod tests {
                 "an accounting row has no optional end even in a physical lock"
             );
             proof.values.insert(&root, &one);
-            assert!(matches!(proof.check(&policy, true, budget).unwrap(),
+            assert!(matches!(proof.verify_policy(&policy, true, budget).unwrap(),
                 Some(ProbabilityCertificateRejection { rule: ProbabilityCertificateRule::InequalityFails, .. })),
                 "the preserved activation continuation bounds the minimum even when Reset is selected");
         });
@@ -2215,7 +2215,7 @@ mod tests {
                 post: BTreeMap::from([(&terminal, &half)]),
             };
             proof
-                .check(
+                .verify_policy(
                     &[crate::LongRunPolicyRow {
                         state: waiting.clone(),
                         choice,
