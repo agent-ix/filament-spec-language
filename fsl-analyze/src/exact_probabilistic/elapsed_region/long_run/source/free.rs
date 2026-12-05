@@ -49,7 +49,11 @@ where
     /// identity of its original Ready is still legal there is therefore a
     /// dead corner behind a mandatory proposal: the source is incomplete,
     /// and no lock or payoff may be derived from it (FR-204-AC-44).
-    /// Workload races fix every identity's delay and are not affected.
+    /// A dropped wait that ends where no wait or step remains under a strict
+    /// upper bound, which time only approaches, is such a corner too: it is no
+    /// lock, and dropping it would leave the zero-time cycle with no delay
+    /// exit, read as a lock paying 0. Workload races fix every identity's
+    /// delay and are not affected.
     #[implements("FR-204-AC-44", "FR-204-AC-45")]
     fn refuse_dead_corner_behind_mandatory_proposal(
         &mut self,
@@ -66,6 +70,16 @@ where
             };
             if eligible[at] || position.tail != DigitalTail::Running {
                 continue;
+            }
+            if self.source.dead.contains(&ProbStateId(at)) {
+                let model = Rc::clone(&self.source.positions[at].model);
+                let invariants = admitted_invariants(self.timed, &model, &mut self.admission)?;
+                if !TimedSystem::upper_bounds_attained(&invariants) {
+                    return Err(
+                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage
+                            .into(),
+                    );
+                }
             }
             let ready = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?
                 .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;

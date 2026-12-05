@@ -86,7 +86,13 @@ fn finish(
 /// Retain exactly the Free prefixes that can complete a lawful original plan.
 /// All actual/committed stages, causal laws and original race inventories stay
 /// intact. An unestablished original start remains unavailable, never payoff zero.
-#[implements("FR-196-AC-29", "FR-196-AC-30", "FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements(
+    "FR-196-AC-29",
+    "FR-196-AC-30",
+    "FR-204-AC-44",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16"
+)]
 pub(super) fn qualify_every(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,
@@ -112,8 +118,9 @@ pub(super) fn qualify(
 
 /// `race` is the source caps of a non-workload claim: under every scheduler a
 /// free identity's window may close unfired, so a lawful wait that is dropped
-/// although a free racer is legal there is a dead corner behind a mandatory
-/// earlier proposal. The source is then incomplete and unavailable, never a
+/// although a free racer is legal there, or that ends with no further wait and
+/// no proven lock (a strict bound only approached), is a dead corner behind a
+/// mandatory earlier proposal. The source is then incomplete and unavailable, never a
 /// lock of payoff zero (FR-204-AC-44). Workload delays are fixed, not free.
 fn qualify_with(
     graph: &mut SourceGraph,
@@ -186,6 +193,15 @@ fn qualify_with(
             };
             if node.tail != DigitalTail::Running {
                 continue;
+            }
+            // A dropped wait with no further wait or step under a strict upper
+            // bound ends where time only approaches the bound: no lock, so the
+            // source is incomplete.
+            if node.actions.is_empty() {
+                let invariants = budget.invariants(timed, &node.frame.state)?;
+                if !TimedSystem::upper_bounds_attained(&invariants) {
+                    return Err(unavailable());
+                }
             }
             let original = graph.nodes.get(original).ok_or_else(unavailable)?;
             if plans::free_racer_legal_at(&original.frame, &node.frame, &source, budget)? {
@@ -465,6 +481,66 @@ mod tests {
                     if matches!(*issue, crate::ExactProbBuildIssue::RegionNotBuilt(_)) => {}
                 (_, other) => panic!(
                     "again enabled at 0 ms: {again}, expected refusal {refused}, got ok={}",
+                    other.is_ok()
+                ),
+            }
+        }
+    }
+
+    /// A wait dropped because it ends at a strict bound that time only
+    /// approaches is no lock: the checker refuses the source as incomplete
+    /// and cannot accept a certificate that reads the dropped wait as a lock
+    /// paying 0 (FR-204-AC-44, FR-921-AC-33). The attained bound `x <= 2 ms`
+    /// is a genuine lock and still builds.
+    #[trace("FR-204-AC-44", "FR-921-AC-33")]
+    #[test]
+    fn a_wait_dropped_at_a_strict_bound_is_not_a_complete_source() {
+        for (strict, refused) in [(false, false), (true, true)] {
+            let source = crate::timed_world::document(&["x"], &[("tick", &["phase"])]);
+            let cmp = if strict { "<" } else { "<=" };
+            let body = format!(
+                "{}\
+                pre Tick using v on M::Call::tick {{ self.phase = 0 and self.x = 1 ms }}\n\
+                post Ticked using v on M::Call::tick {{ self.phase = 0 }}\n\
+                time invariant Bound when {{ true }} {{ self.x {cmp} 2 ms }}\n\
+                probabilistic Zero using inf on M over (c: M::Call) under every scheduler on origin \
+                {{ long_run_fraction holds(true) weighted by delay <= rational(1, 2) }}\n",
+                crate::timed_world::DENSE
+            );
+            let world =
+                crate::timed_world::world(&source, crate::timed_hand_models::PROFILES, &body);
+            let system = world.system();
+            let original = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .find(|claim| claim.name == "Zero")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.states = 16384;
+            limits.edges = 65536;
+            limits.storage_bytes = 512_000_000;
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+            let built = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget);
+            match (refused, built) {
+                (false, Ok(_)) => {}
+                (true, Err(Error::Build(issue)))
+                    if matches!(*issue, crate::ExactProbBuildIssue::RegionNotBuilt(_)) => {}
+                (_, other) => panic!(
+                    "strict bound: {strict}, expected refusal {refused}, got ok={}",
                     other.is_ok()
                 ),
             }
