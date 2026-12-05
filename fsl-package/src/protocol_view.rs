@@ -2248,3 +2248,50 @@ mod stack_safety {
         });
     }
 }
+
+/// The protocol clause nodes of `package` in package order, each with its
+/// execution view. The position in this list is the protocol index a step
+/// read and a step position share on the package route.
+fn protocol_views(
+    package: &CheckedPackageV2,
+) -> impl Iterator<Item = ProtocolExecutionView<'_>> {
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter(|node| {
+            package.node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::Protocol(
+                    filament_contract_model::ProtocolForm::ProtocolClause,
+                ))
+        })
+        .filter_map(|node| protocol_execution_view(package, &node.node_id).ok())
+}
+
+/// The protocol index and control id of the control node `target`: the
+/// numbering a protocol step read (`NodeKind::StepRead`) and a protocol step
+/// position (`StepPosition`) share on the package route (FSpec FR-828 "Values
+/// at a position"). `None` for a node that is no control of any protocol.
+#[must_use]
+#[implements("FSpec-FR-828-AC-3")]
+pub fn step_read_site(
+    package: &CheckedPackageV2,
+    target: &CheckedNodeId,
+) -> Option<(usize, ProtocolNodeId)> {
+    protocol_views(package)
+        .enumerate()
+        .find_map(|(protocol, view)| {
+            view.controls
+                .iter()
+                .find(|control| &control.node.node_id == target)
+                .map(|control| (protocol, control.id))
+        })
+}
+
+/// The index of the protocol named `name` among the protocols of `package`,
+/// the protocol index of its step positions.
+#[must_use]
+#[implements("FSpec-FR-828-AC-3")]
+pub fn protocol_index(package: &CheckedPackageV2, name: &str) -> Option<usize> {
+    protocol_views(package).position(|view| view.name == name)
+}

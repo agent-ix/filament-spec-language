@@ -353,3 +353,36 @@ fn a_terminal_stutter_reads_no_step_identity_in_replay() {
     assert_eq!(item["record"]["result"], "refuted", "{}", source.document());
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }
+
+/// QSL-4287, FSpec FR-322 "Equality" and FR-828 "Identities and types": an
+/// identity read compared with `none`, `!= none` and itself settles on the
+/// package route as on the source route. The reads sit at the step that
+/// carries them, so `= none` and `!= none` are each refuted at some position
+/// and the self comparison never is; a package route that cannot project a
+/// step read, that answers `none` for every read, or that reads the wrong
+/// protocol's step differs from the source route here.
+#[trace("TC-2068", "FSpec-FR-828-AC-3")]
+#[test]
+fn identity_equality_settles_alike_on_the_package_route() {
+    let read = "filament::protocol::effect(Independent::Paid)";
+    let claims = [
+        (format!("always holds({read} = none)"), Some("refuted")),
+        (format!("always holds({read} != none)"), Some("refuted")),
+        (format!("always holds({read} = {read})"), None),
+    ];
+    for (claim, expected) in claims {
+        let (source, package) = both_routes(&claim, json!({}));
+        let (source, package) = (source.item(0), package.item(0));
+        if let Some(expected) = expected {
+            assert_eq!(source["record"]["result"], expected, "{claim}: {source}");
+        } else {
+            assert_ne!(source["record"]["result"], "refuted", "{claim}: {source}");
+        }
+        for member in ["result", "cause"] {
+            assert_eq!(
+                package["record"][member], source["record"][member],
+                "{claim}: the package route settles as the source route ({member}): {package}"
+            );
+        }
+    }
+}

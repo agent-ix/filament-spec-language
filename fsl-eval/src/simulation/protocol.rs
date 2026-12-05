@@ -4365,16 +4365,21 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         transition: Option<&ProtocolTransition>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
         use filament_checked::node::StepIdentityField;
-        if self.package_program.is_some() {
-            return None;
-        }
-        let protocol = self
-            .model
-            .source_package()?
-            .graph()
-            .protocols()
-            .iter()
-            .position(|checked| checked.name == self.protocol_name)?;
+        // The package route numbers the protocol and its controls through the
+        // admitted package, as its step reads do (`fsl_package::protocol_view`).
+        let protocol = if self.package_program.is_some() {
+            fsl_package::protocol_view::protocol_index(
+                self.model.input().admitted_package()?,
+                &self.protocol_name,
+            )?
+        } else {
+            self.model
+                .source_package()?
+                .graph()
+                .protocols()
+                .iter()
+                .position(|checked| checked.name == self.protocol_name)?
+        };
         let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
         let Some(transition) = transition else {
             return Some(position);

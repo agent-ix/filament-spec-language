@@ -2908,6 +2908,31 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let (kind, children) = self.record_value(id, members, context, locals)?;
                 (kind, children, None)
             }
+            // FSpec FR-828 "Values at a position": a read of the step identity
+            // at a control. A target that is no control of any protocol has no
+            // step to read and stays unsupported.
+            CheckedTerm::StepRead { field, target } => {
+                use filament_checked::node::StepIdentityField as Checked;
+                let Some((protocol, control)) =
+                    crate::protocol_view::step_read_site(self.index.admitted, target)
+                else {
+                    return Err(unsupported_operation(id, "step read of a non-control".to_owned()));
+                };
+                let field = match field {
+                    filament_contract_model::StepIdentityField::Message => Checked::Message,
+                    filament_contract_model::StepIdentityField::Delivery => Checked::Delivery,
+                    filament_contract_model::StepIdentityField::Effect => Checked::Effect,
+                };
+                (
+                    NodeKind::StepRead {
+                        field,
+                        protocol,
+                        node: filament_checked::construct::protocol_node_id(control.0),
+                    },
+                    Vec::new(),
+                    None,
+                )
+            }
             CheckedTerm::Reference { target } => {
                 if let Some(slot) = locals.get(target).copied() {
                     (NodeKind::Local(slot), Vec::new(), None)
