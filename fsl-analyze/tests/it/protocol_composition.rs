@@ -936,26 +936,41 @@ fn an_eventually_clause_satisfied_by_the_replayed_prefix_holds_under_the_infinit
     assert_eq!(item["record"]["steps"], 3, "{item}");
 }
 
-/// FR-636: finite replay supplies the incoming step identity to each clause
-/// position, including the first position entered by a send.
+/// FR-828-AC-9: a request checks the identity-reading clause over the protocol
+/// it names, with the incoming send identity available at that position.
 #[trace("FSpec-FR-828-AC-3")]
 #[test]
-fn finite_replay_reads_the_message_identity_at_the_position_entered_by_send() {
-    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
-    let run = replay_item_over(
-        "step-identity-read",
-        &order_requiring(&[(
-            "R",
-            "always holds(not present(filament::protocol::message(Flow::Placed)))",
-        )]),
-        &trace_document("step-identity-read", &steps),
+fn request_claim_reads_the_message_identity_at_the_position_entered_by_send() {
+    let echo = order_protocol(true)
+        .replace("protocol Flow", "protocol Echo")
+        .replace("record Ack", "record EchoAck")
+        .replace("carries Ack", "carries EchoAck")
+        .replace(": Ack", ": EchoAck")
+        .replace(" via Order", " via EchoOrder")
+        .replace("channel Order", "channel EchoOrder");
+    let body = format!(
+        "temporal R using t0 over (k: M::Core) clock \"model-steps\" on origin {{ always holds(not present(filament::protocol::message(Echo::Main::Placed))) }}\n{}",
+        echo,
     );
+    let ws = Workspace::new("protocol-step-identity-request");
+    let run = analyze(&litmus_request(
+        &ws,
+        &body,
+        json!({
+            "subject": {"protocol": {
+                "protocol": "Echo",
+                "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
+                "roles": {
+                    "Buyer": {"type": "model-binding", "selection": "test/litmus"},
+                    "Seller": {"type": "model-binding", "selection": "test/litmus"}
+                }
+            }},
+            "items": [{"claim": "R"}]
+        }),
+    ));
     let item = run.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
-    assert_eq!(
-        item["counterexample"]["kind"]["where"]["position"], 1,
-        "{item}"
-    );
+    assert_eq!(item["counterexample"]["trace_position"], 1, "{item}");
 }
 
 /// FR-225-AC-6 (TC-2986): `max_messages` also bounds each channel's occupancy,

@@ -157,7 +157,7 @@ pub(crate) fn checked_clause_on(
     (CheckedPackage::link(graph), atom_count)
 }
 
-#[trace("TC-706", "FSpec-FR-828-AC-3")]
+#[trace("TC-706", "FSpec-FR-828-AC-7")]
 #[test]
 fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     let (package, atom_count) = checked_clause(
@@ -187,17 +187,54 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     assert_eq!(plan.program().atoms().len(), 2);
     assert_eq!(
         plan.step_reads(),
-        &fsl_eval::simulation::protocol::StepReads::Source(
-            package.graph().temporal_clauses()[0].step_reads(),
-        ),
-        "the plan retains identity reads from the checked clause"
+        &fsl_eval::simulation::protocol::StepReads::Unread,
+        "a clause with no identity reads has the canonical unread plan"
+    );
+    assert_eq!(
+        plan.id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unread)
+            .id(),
+        "producer and constructor agree on the no-read identity"
+    );
+    let reads = fsl_semantics::source::ClauseStepReads {
+        message: std::collections::BTreeSet::from([fsl_semantics::check::ProtocolNodeId(1)]),
+        ..Default::default()
+    };
+    let other_reads = fsl_semantics::source::ClauseStepReads {
+        message: std::collections::BTreeSet::from([fsl_semantics::check::ProtocolNodeId(2)]),
+        ..Default::default()
+    };
+    assert_ne!(
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                reads.clone()
+            ))
+            .id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                other_reads
+            ))
+            .id(),
+        "distinct non-empty read sets change the immutable plan identity"
+    );
+    assert_eq!(
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                reads.clone()
+            ))
+            .id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(reads))
+            .id(),
+        "equal read sets preserve the immutable plan identity"
     );
     assert_ne!(
         plan.id(),
         plan.clone()
             .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unknown)
             .id(),
-        "step reads are part of the immutable plan identity"
+        "unknown reads differ from the canonical no-read identity"
     );
     assert_eq!(plan.intervals().len(), 1);
     assert_eq!(plan.intervals()[0].1.lower(), &ratio(0, 1));
