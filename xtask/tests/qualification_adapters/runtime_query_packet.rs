@@ -33,6 +33,12 @@ fn packet(case: &str) -> Fixture {
     fixture.value["vectors"][0]["capability_id"] = json!("V1-RUN-007");
     fixture.value["coverage"]["primary"][0]["capability_id"] = json!("V1-RUN-007");
     fixture.value["vectors"][0]["input"]["files"] = json!([]);
+    // Owner vectors run without a qualification verdict, so the formatter
+    // refusal vector the fixture carries is not part of them.
+    fixture.value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|vector| vector["class"] != "refusal");
     let manifest: Value =
         serde_json::from_slice(&fs::read(packet_root().join("manifest.json")).unwrap()).unwrap();
     for entry in manifest["files"].as_array().unwrap() {
