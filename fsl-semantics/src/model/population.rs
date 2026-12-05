@@ -2195,7 +2195,7 @@ mod tests {
         }
     }
 
-    /// The default admission limits are the requirement's finite ceilings.
+ /// The default admission limits are the requirement's finite ceilings.
     #[trace("TC-434")]
     #[test]
     fn the_default_admission_limits_are_finite() {
@@ -2275,10 +2275,7 @@ mod tests {
         };
         assert_eq!(complete_binding.members().len(), document().members.len());
 
-        assert_ne!(
-            limited, empty,
-            "unknown membership is not an empty population"
-        );
+        assert_ne!(limited, empty, "unknown membership is not an empty population");
         assert_ne!(
             limited, complete,
             "unknown membership is not a complete population"
