@@ -72,7 +72,7 @@ pub(crate) const fn identity_field(kind: StepIdentityKind) -> StepIdentityField 
 }
 
 /// The checker-local type of `kind` in `package`.
-pub(crate) fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<ValueType> {
+pub fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<ValueType> {
     let key = NodeKey::new(
         package,
         vec![

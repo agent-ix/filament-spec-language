@@ -2916,7 +2916,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let Some((protocol, control)) =
                     crate::protocol_view::step_read_site(self.index.admitted, target)
                 else {
-                    return Err(unsupported_operation(id, "step read of a non-control".to_owned()));
+                    return Err(unsupported_operation(
+                        id,
+                        "step read of a non-control".to_owned(),
+                    ));
                 };
                 let field = match field {
                     filament_contract_model::StepIdentityField::Message => Checked::Message,
@@ -5078,12 +5081,12 @@ fn step_identity_carrier_type(
     let Some((layers, leaf)) = type_layers(index, carrier)? else {
         return Ok(None);
     };
-    if !matches!(leaf.body, CheckedTerm::StepIdentityType { .. }) {
+    let CheckedTerm::StepIdentityType { kind } = leaf.body else {
         return Ok(None);
-    }
-    let key = index.graph.key(&leaf.node_id)
-        .map_err(|_| fault("reader-step-identity-has-structural-key"))?;
-    Ok(Some(wrap_layers(ValueType::Composite(key), layers)))
+    };
+    let identity = fsl_semantics::source::step_identity_value_type(kind, index.admitted.name())
+        .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
+    Ok(Some(wrap_layers(identity, layers)))
 }
 
 /// The type the type node `id` declares, as a source-object row's data entry

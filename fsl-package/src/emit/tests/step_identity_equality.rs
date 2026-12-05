@@ -109,7 +109,10 @@ fn identities_of(clause: &str, admit: bool) -> Vec<String> {
             let CheckedTerm::Application { operation, .. } = &node.body else {
                 panic!("an equality row names an application");
             };
-            operation.identity().expect("an equality has an identity").to_owned()
+            operation
+                .identity()
+                .expect("an equality has an identity")
+                .to_owned()
         })
         .collect();
     identities.sort();
@@ -175,9 +178,28 @@ fn an_identity_equality_emits_reads_back_and_is_admitted() {
 fn an_option_identity_equality_is_structural_and_a_bare_one_is_step_identity() {
     let added = |comparison: &str| added_identities(&option_clause(comparison), true);
     let read = "filament::protocol::message(OrderFlow::Requested)";
-    assert_eq!(added(&format!("{read} = none")), ["filament.op.structural.eq"]);
-    assert_eq!(added(&format!("{read} != none")), ["filament.op.structural.ne"]);
-    assert_eq!(added(&format!("{read} = sent")), ["filament.op.structural.eq"]);
+    assert_eq!(
+        added(&format!("{read} = none")),
+        ["filament.op.structural.eq"]
+    );
+    assert_eq!(
+        added(&format!("{read} != none")),
+        ["filament.op.structural.ne"]
+    );
+    assert_eq!(
+        added(&format!("{read} = sent")),
+        ["filament.op.structural.eq"]
+    );
+    let delivery = CLAUSE
+        .replace("protocol::Message>", "protocol::Delivery>")
+        .replace(
+            "message(OrderFlow::Requested)",
+            "delivery(OrderFlow::Received)",
+        );
+    assert_eq!(
+        added_identities(&delivery, true),
+        ["filament.op.structural.eq"]
+    );
     assert_eq!(
         added_identities(BARE, true),
         ["filament.op.step_identity.eq"],
@@ -212,9 +234,7 @@ fn a_bare_identity_equality_refuses_another_operation_family() {
         .as_array()
         .expect("emitted nodes")
         .iter()
-        .position(|node| {
-            node["body"]["operation"]["identity"] == "filament.op.step_identity.eq"
-        })
+        .position(|node| node["body"]["operation"]["identity"] == "filament.op.step_identity.eq")
         .expect("bare identity equality");
     for operation in [
         "filament.op.structural.eq",
@@ -228,7 +248,11 @@ fn a_bare_identity_equality_refuses_another_operation_family() {
         let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) = outcome else {
             panic!("{operation} over identities must refuse");
         };
-        assert_eq!(refusal.code, CheckedPackageRefusalCode::IllTyped, "{operation}: {refusal:?}");
+        assert_eq!(
+            refusal.code,
+            CheckedPackageRefusalCode::IllTyped,
+            "{operation}: {refusal:?}"
+        );
         assert_eq!(
             refusal.cause,
             Some(CheckedPackageRefusalCause::OperatorIneligible),
@@ -246,11 +270,18 @@ fn a_step_identity_read_refuses_a_target_without_a_control_position() {
 
     let (emission, document) = emitted(CLAUSE);
     let mut edited = wire(&emission);
-    let nodes = edited["semantic_graph"]["nodes"].as_array().expect("emitted nodes");
-    let position = nodes.iter().position(|node| node["semantic_form"] == "step_read")
+    let nodes = edited["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("emitted nodes");
+    let position = nodes
+        .iter()
+        .position(|node| node["semantic_form"] == "step_read")
         .expect("identity read");
-    let target = nodes.iter().find(|node| node["semantic_form"] == "protocol_clause")
-        .expect("protocol declaration")["node_id"].clone();
+    let target = nodes
+        .iter()
+        .find(|node| node["semantic_form"] == "protocol_clause")
+        .expect("protocol declaration")["node_id"]
+        .clone();
     edited["semantic_graph"]["nodes"][position]["body"]["target"] = target.clone();
     edited["semantic_graph"]["nodes"][position]["dependencies"] = json!([target]);
     super::protocol_controls::assert_refused_at(
@@ -259,4 +290,71 @@ fn a_step_identity_read_refuses_a_target_without_a_control_position() {
         Some(CheckedPackageRefusalCause::OperatorIneligible),
         &format!("/semantic_graph/nodes/{position}/body/target"),
     );
+}
+
+/// The bytes route projects the same opaque identity type and protocol
+/// position as the source route before an evaluator consumes the atom.
+#[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
+#[test]
+fn a_step_identity_option_equality_projects_on_the_package_route() {
+    let (emission, document) = emitted(CLAUSE);
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document(package_identity(&document), &document)
+        .unwrap();
+    let Read::Verified { admitted, .. } = read_with(&emission, &evidence) else {
+        panic!("identity fixture admitted");
+    };
+    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+    let identities = emission
+        .identity_rows(&admitted, &mut budget)
+        .expect("identity rows");
+    let witness = emission
+        .equality_witness(&admitted, &mut budget)
+        .expect("equality witness");
+    let bytes = witness.to_bytes(&admitted).expect("equality bytes");
+    let equality = crate::ReadEqualityRows::read(&bytes, &admitted).expect("read equality rows");
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("bytes view");
+    bare.world()
+        .expect("the bytes world reads the declarations");
+    let clause = admitted
+        .temporal_clause_names()
+        .expect("temporal names")
+        .iter()
+        .find(|row| &*row.name == "Same")
+        .expect("identity clause");
+    let subject = crate::checked_views::temporal_subject(&admitted, &clause.declaration)
+        .expect("temporal subject");
+    let position = subject
+        .formula_graph()
+        .iter()
+        .position(|entry| entry.kind() == Some(crate::checked_views::FormulaOperation::Holds))
+        .expect("holds atom");
+    let key = crate::checked_v2::wire_graph(&admitted)
+        .unwrap()
+        .key(&clause.declaration)
+        .unwrap();
+    let term = bare
+        .project_holds(&key, position)
+        .expect("identity atom projects");
+    let projection = term.projection();
+    let read = projection
+        .nodes
+        .iter()
+        .find(|node| matches!(node.kind, filament_checked::node::NodeKind::StepRead { .. }))
+        .expect("projected identity read");
+    let expected = fsl_semantics::source::step_identity_value_type(
+        filament_contract_model::StepIdentityKind::Message,
+        admitted.name(),
+    )
+    .expect("canonical identity type");
+    assert_eq!(read.value_type, ValueType::option(expected));
 }

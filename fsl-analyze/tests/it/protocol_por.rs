@@ -408,6 +408,11 @@ fn identity_equality_uses_the_selected_protocol_on_both_routes() {
     let body = format!("{}{earlier}{}", &body[..start], &body[start..]);
     let (source, package) = both_routes_with_declarations(&body, json!({}));
     for route in [source, package] {
-        assert_eq!(route.item(0)["record"]["result"], "refuted", "{}", route.document());
+        assert_eq!(
+            route.item(0)["record"]["result"],
+            "refuted",
+            "{}",
+            route.document()
+        );
     }
 }
