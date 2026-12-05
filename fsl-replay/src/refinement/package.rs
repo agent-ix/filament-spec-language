@@ -211,6 +211,15 @@ pub struct OperationTarget<'a> {
 pub enum Target<'a> {
     /// A declared abstract operation application.
     Operation(Box<OperationTarget<'a>>),
+    /// A protocol node identified by its admitted class and declaration.
+    ProtocolNode {
+        /// The original selected protocol name.
+        protocol: String,
+        /// Original alias-free node path.
+        node: String,
+        /// Original argument expressions, with explicit open slots.
+        arguments: Vec<Option<Expression<'a>>>,
+    },
     /// An authored stuttering step.
     Stutter,
     /// An authored unrestricted abstract step.
@@ -222,6 +231,10 @@ pub struct Step<'a> {
     pub class: StepClass,
     /// The abstract target written by this step row.
     pub target: Target<'a>,
+    /// The original admitted concrete class spelling.
+    pub source_class: &'a str,
+    /// The original declaration owning that class, when declaration backed.
+    pub source_node: Option<&'a CheckedNodeId>,
 }
 impl read::sealed::Sealed for Step<'_> {}
 impl StepMapping for Step<'_> {
@@ -251,6 +264,22 @@ impl StepMapping for Step<'_> {
             },
             Target::Stutter => MappingTarget::Stutter,
             Target::Any => MappingTarget::Any,
+            Target::ProtocolNode {
+                protocol,
+                node,
+                arguments,
+            } => MappingTarget::Node {
+                protocol,
+                node,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| {
+                        argument
+                            .as_ref()
+                            .map(|argument| argument as &dyn MappingExpression)
+                    })
+                    .collect(),
+            },
         }
     }
 }
@@ -272,14 +301,33 @@ pub struct PackageRefinement<'a> {
     pub steps: Vec<Step<'a>>,
     /// The generated claim occurrences supplied by the admitted package.
     pub occurrences: &'a [filament_contract_model::CheckedOccurrence],
+    /// The authenticated abstract protocol declaration's original name.
+    pub abstract_side: AbstractSide,
+    /// Exact selected protocol node and owning dependency from the checked body.
+    pub protocol: Option<&'a RefinementKey>,
+    /// Original admitted internal-class spellings, without source reconstruction.
+    pub internal_classes: &'a [Box<str>],
+    /// Original declaration correspondence retained by admission.
+    pub class_catalog: Option<&'a filament_contract_model::RefinementClassCatalog>,
 }
 
-fn local(key: &RefinementKey) -> Result<&CheckedNodeId, PackageRefinementRefusal> {
+fn selected<'a, 'p>(
+    package: &'a BarePackage<'p>,
+    key: &'a RefinementKey,
+) -> Result<(&'a BarePackage<'p>, &'a CheckedNodeId), PackageRefinementRefusal> {
     match key {
-        RefinementKey::Local(node) => Ok(node),
-        RefinementKey::External(_) => Err(PackageRefinementRefusal::Unsupported(
-            "external abstract owner",
-        )),
+        RefinementKey::Local(node) => Ok((package, node)),
+        RefinementKey::External(key) => package
+            .dependency_views()
+            .iter()
+            .find(|owner| {
+                owner.package().name() == key.package.as_ref()
+                    && owner.package().term(&key.node).is_some()
+            })
+            .map(|owner| (owner, &key.node))
+            .ok_or(PackageRefinementRefusal::Unsupported(
+                "external abstract owner",
+            )),
     }
 }
 
@@ -337,14 +385,14 @@ impl<'a> PackageRefinement<'a> {
         let world = input.refinement_world();
         let mut populations = Vec::new();
         for row in view.populations() {
-            let abstract_node = local(&row.r#abstract)?;
-            let abstract_key = package
+            let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
+            let abstract_key = abstract_owner
                 .node_key(abstract_node)
                 .ok_or_else(|| unsupported("abstract population identity"))?;
             let concrete_key = package
                 .node_key(&row.concrete)
                 .ok_or_else(|| unsupported("concrete population identity"))?;
-            let (abstract_population, _) = package
+            let (abstract_population, _) = abstract_owner
                 .population_types(&abstract_key)
                 .ok_or_else(|| unsupported("abstract population identity"))?;
             let (concrete_population, _) = package
@@ -358,10 +406,10 @@ impl<'a> PackageRefinement<'a> {
         }
         let mut objects = Vec::new();
         for row in view.objects() {
-            let abstract_node = local(&row.abstract_type)?;
-            let abstract_type = object_key(package, abstract_node)?;
+            let (abstract_owner, abstract_node) = selected(package, &row.abstract_type)?;
+            let abstract_type = object_key(abstract_owner, abstract_node)?;
             let concrete_type = object_key(package, &row.concrete_type)?;
-            let declared = package
+            let declared = abstract_owner
                 .package()
                 .model_object_fields(abstract_node)
                 .map_err(|_| unsupported("abstract field declarations"))?;
@@ -371,7 +419,7 @@ impl<'a> PackageRefinement<'a> {
                 // the field name appended (FR-106). The admitted model field
                 // table supplies both facts; exact-field rows in
                 // `identities.json` describe record value types instead.
-                let owner = object_key(package, field.declaring_node_id())?;
+                let owner = object_key(abstract_owner, field.declaring_node_id())?;
                 Ok(DeclarationKey {
                     package: owner.package,
                     node: format!("{}/{}", owner.node, field.name()),
@@ -425,8 +473,10 @@ impl<'a> PackageRefinement<'a> {
                     receiver,
                     arguments,
                 } => {
-                    let abstract_operation = operation(package, input, local(target)?)?;
-                    let target_type = object_key(package, local(target_type)?)?;
+                    let (operation_owner, operation_node) = selected(package, target)?;
+                    let abstract_operation = operation(operation_owner, input, operation_node)?;
+                    let (type_owner, type_node) = selected(package, target_type)?;
+                    let target_type = object_key(type_owner, type_node)?;
                     if arguments.len() != abstract_operation.parameters.len() {
                         return Err(unsupported("step argument arity"));
                     }
@@ -473,13 +523,57 @@ impl<'a> PackageRefinement<'a> {
                 }
                 RefinementStepTarget::Stutter => Target::Stutter,
                 RefinementStepTarget::Any => Target::Any,
-                RefinementStepTarget::ProtocolStep { .. } => {
-                    return Err(unsupported("protocol step"));
+                RefinementStepTarget::ProtocolStep {
+                    class,
+                    node,
+                    arguments,
+                } => {
+                    let node_key = node
+                        .as_ref()
+                        .ok_or_else(|| unsupported("abstract protocol node"))?;
+                    let (owner, node_key) = selected(package, node_key)?;
+                    if owner.package().term(node_key).is_none() {
+                        return Err(unsupported("abstract protocol node"));
+                    }
+                    let (protocol, node) = class
+                        .split_once("::")
+                        .filter(|(protocol, _)| !protocol.contains(' '))
+                        .ok_or_else(|| unsupported("abstract protocol class"))?;
+                    let arguments = arguments
+                        .iter()
+                        .map(|argument| match argument {
+                            filament_contract_model::RefinementStepArgument::Term(term) => {
+                                Ok(Some(Expression {
+                                    world,
+                                    projection: package.project_refinement_row(
+                                        term,
+                                        step_region,
+                                        world,
+                                    )?,
+                                }))
+                            }
+                            filament_contract_model::RefinementStepArgument::Open(_)
+                                if open_arguments == OpenArgumentRows::Admit =>
+                            {
+                                Ok(None)
+                            }
+                            filament_contract_model::RefinementStepArgument::Open(_) => {
+                                Err(unsupported("open step arguments"))
+                            }
+                        })
+                        .collect::<Result<Vec<_>, PackageRefinementRefusal>>()?;
+                    Target::ProtocolNode {
+                        protocol: protocol.to_owned(),
+                        node: node.replace("::", "/"),
+                        arguments,
+                    }
                 }
             };
             steps.push(Step {
                 class: StepClass::Operation(concrete.key.clone()),
                 target,
+                source_class: &row.source_class,
+                source_node: row.source_node.as_ref(),
             });
         }
         let (concrete_model, abstract_model) = populations
@@ -507,6 +601,25 @@ impl<'a> PackageRefinement<'a> {
             .find(|node| node.node_id == *view.node())
             .map(|node| node.occurrences.as_slice())
             .ok_or_else(|| unsupported("refinement occurrences"))?;
+        let abstract_side = match view.protocol() {
+            None => AbstractSide::Model,
+            Some(key) => {
+                let (owner, node) = selected(package, key)?;
+                let declaration = owner
+                    .package()
+                    .resolved_graph()
+                    .nodes
+                    .iter()
+                    .find(|candidate| candidate.node_id == *node)
+                    .and_then(|candidate| candidate.declaration.as_ref())
+                    .and_then(|declaration| declaration.qualified_name.last())
+                    .ok_or_else(|| unsupported("abstract protocol declaration"))?;
+                AbstractSide::Protocol {
+                    clause: declaration.to_string(),
+                    dependency: None,
+                }
+            }
+        };
         Ok(Self {
             name: view.name(),
             concrete_model,
@@ -515,6 +628,10 @@ impl<'a> PackageRefinement<'a> {
             objects,
             steps,
             occurrences,
+            abstract_side,
+            protocol: view.protocol(),
+            internal_classes: view.abstract_internal(),
+            class_catalog: view.class_catalog(),
         })
     }
 }
@@ -537,7 +654,7 @@ impl RefinementRead for PackageRefinement<'_> {
         Some((&self.concrete_model, &self.abstract_model))
     }
     fn abstract_side(&self) -> &AbstractSide {
-        &AbstractSide::Model
+        &self.abstract_side
     }
     fn concrete_protocol(&self) -> Option<&NodeKey> {
         None
@@ -567,6 +684,9 @@ impl RefinementRead for PackageRefinement<'_> {
     fn abstract_internal(&self) -> &[AbstractStepClass] {
         &[]
     }
+    fn abstract_internal_names(&self) -> Box<dyn Iterator<Item = &str> + '_> {
+        Box::new(self.internal_classes.iter().map(AsRef::as_ref))
+    }
     fn concrete_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
         Box::new(std::iter::empty())
     }
@@ -579,6 +699,164 @@ impl RefinementRead for PackageRefinement<'_> {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-630-AC-13")]
+    fn package_protocol_rows_open_the_admitted_protocol_with_original_internal_classes() {
+        use crate::refinement_cas::{key, Variant, World, SPEC, UNLIMITED};
+        use fsl_semantics::model::accounting::ModelNormalizationLimits;
+        let source = r#"profile p = "filament.protocol.finite-global/v1";
+protocol Twice using p over (c: Spec::Counter) on origin {
+role w on Spec::Counter; scheduling adversarial;
+run sequence Main {
+attempt a1 by w on Spec::Counter::inc contracts [] as (r1: Spec::Counter) { true };
+attempt a2 by w on Spec::Counter::inc contracts [] as (r2: Spec::Counter) { true };
+}
+finish Done as (d: Boolean) { true };
+}
+refinement CasTwice using inf abstract Spec::Twice concrete Impl {
+population Spec::counters from Impl::counters;
+object Spec::Counter from Impl::Counter { value = self.value; }
+step Impl::Counter::commitA -> Spec::Counter::inc(self);
+step Impl::Counter::commitB -> Spec::Counter::inc(self);
+step Impl::Counter::beginA -> stutter;
+step Impl::Counter::beginB -> stutter;
+step Impl::Counter::retryA -> stutter;
+step Impl::Counter::retryB -> stutter;
+}"#;
+        let world = World::with_internals(
+            Variant::CAS,
+            source,
+            serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
+        );
+        let emitted =
+            fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
+                .expect("the checked protocol package emits");
+        let read = fsl_package::read_evaluation_emission(
+            world.package(),
+            &emitted,
+            fsl_semantics::library::LibraryName::new(emitted.package().name())
+                .expect("library identity"),
+            world.package_provision(),
+            fsl_package::V2ReadLimits::fixture(),
+            fsl_package::EmitLimits::fixture(),
+            fsl_package::SourceWitnessSupplier::new(&emitted),
+        )
+        .expect("the protocol package reads");
+        let admitted = read.admitted();
+        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let identities = emitted
+            .identity_rows(admitted, &mut budget)
+            .expect("original identities");
+        let equality = emitted
+            .equality_witness(admitted, &mut budget)
+            .expect("original equality");
+        let bare = BarePackage::new(admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("the package joins its own identity supply");
+        let input = PackageModelInput::of(
+            &bare,
+            world.package_provision(),
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the package model input admits");
+        let node = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| node.semantic_form.as_ref() == "refinement")
+            .expect("one refinement");
+        let view =
+            fsl_package::AnalysisView::refinement(&bare, &node.node_id).expect("protocol view");
+        let missing_owner =
+            RefinementKey::External(filament_contract_model::RefinementPackageNodeKey {
+                package: "missing/owner".into(),
+                node: view.node().clone(),
+            });
+        assert!(
+            matches!(
+                selected(&bare, &missing_owner),
+                Err(PackageRefinementRefusal::Unsupported(
+                    "external abstract owner"
+                ))
+            ),
+            "a foreign key cannot borrow this root's declaration by matching node alone"
+        );
+        assert!(
+            view.protocol().is_some(),
+            "the admitted protocol is retained"
+        );
+        assert!(
+            view.class_catalog().is_some(),
+            "the admitted class correspondence is retained"
+        );
+        let refinement = PackageRefinement::read(view, &bare, &input, OpenArgumentRows::Refuse)
+            .expect("the package rows read without a source refinement substitute");
+        assert_eq!(
+            refinement.abstract_internal_names().collect::<Vec<_>>(),
+            ["Twice::Done"]
+        );
+        assert_eq!(
+            refinement
+                .steps
+                .iter()
+                .map(|row| row.source_class)
+                .collect::<Vec<_>>(),
+            view.steps()
+                .iter()
+                .map(|row| row.source_class.as_ref())
+                .collect::<Vec<_>>()
+        );
+        let mut concrete = world.concrete_request(UNLIMITED);
+        concrete.input = input.input();
+        super::super::subject::with_protocol_systems_with_initial_limit(
+            &refinement,
+            &concrete,
+            &input,
+            super::super::subject::AbstractInitial::Snapshots(vec![world.abstract_initial()]),
+            fsl_eval::model_subject::ModelInstance {
+                population: key(SPEC, "counters"),
+                key: "c".to_owned(),
+            },
+            &[],
+            Some(100),
+            |systems| {
+                assert!(systems
+                    .abstract_request
+                    .input
+                    .reference_source_owner()
+                    .is_none());
+                let protocol = systems
+                    .abstract_protocol
+                    .as_ref()
+                    .expect("the package protocol opened");
+                assert_eq!(protocol.protocol_name(), "Twice");
+                let initial = protocol
+                    .initial()
+                    .collect::<Result<Vec<_>, _>>()
+                    .expect("protocol initial states");
+                assert_eq!(
+                    initial.len(),
+                    1,
+                    "the declared initial counter has one protocol entry"
+                );
+                let expanded = protocol
+                    .successors(&initial[0])
+                    .expect("the package first attempt executes");
+                assert!(
+                    !expanded.successors.is_empty(),
+                    "the admitted protocol has an executable first attempt"
+                );
+            },
+        )
+        .expect("the admitted protocol executes through its package owner");
+    }
 
     fn declaration_key(index: usize) -> DeclarationKey {
         DeclarationKey {

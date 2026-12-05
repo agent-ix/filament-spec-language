@@ -550,11 +550,7 @@ fn protocol_initial_closure(
         .abstract_system
         .state_key_of(&visible)
         .map_err(|_| fault("assumption-replay-mapped-initial-has-a-key"))?;
-    let internal: BTreeSet<_> = refinement
-        .abstract_internal()
-        .iter()
-        .map(|class| class.spelling())
-        .collect();
+    let internal: BTreeSet<_> = refinement.abstract_internal_names().collect();
     let mut queue = VecDeque::new();
     let mut seen = BTreeSet::new();
     for root in protocol.initial() {
@@ -2540,9 +2536,8 @@ fn replay_protocol_divergence(
                 crate::refinement::protocol_transition_class(protocol, transition).as_deref()
                     == Some(class)
                     && !_refinement
-                        .abstract_internal()
-                        .iter()
-                        .any(|internal| internal.spelling() == class)
+                        .abstract_internal_names()
+                        .any(|internal| internal == class)
             }) {
                 return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
                     Category::Success,

@@ -346,6 +346,9 @@ pub enum ModelCheckRefusal {
     /// The subject's protocol system does not build (FR-205).
     #[error(transparent)]
     Protocol(ProtocolRefusal),
+    /// The refinement's authenticated abstract owner did not open.
+    #[error("the refinement subject did not admit: {0:?}")]
+    RefinementSubject(Box<fsl_replay::ProtocolSystemsRefusal>),
     /// The race-freedom item (FR-224) over a model subject, which has no
     /// memory model and so no data race.
     #[error("the race-freedom item is decided over a protocol subject only")]

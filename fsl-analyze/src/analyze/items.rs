@@ -1645,6 +1645,7 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
+        ModelCheckRefusal::RefinementSubject(refusal) => refinement_owner_refusal(refusal),
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
             native_construction(*stop)
         }
@@ -1854,6 +1855,71 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     }
 }
 
+/// Classify the original dependency-input refusal after its native owner has
+/// attached the diagnostic from the same cumulative ledger that refused it.
+fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Refusal {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_replay::ProtocolSystemsRefusal;
+    match refusal {
+        ProtocolSystemsRefusal::Package(
+            PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure))
+            | PendingPackageForm::Reward(fsl_package::BareSelectionFailure::NativeJoin(failure)),
+        ) => match failure.limit() {
+            Some(limit) => {
+                let detail = limit
+                    .catalog_fields()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                    .collect();
+                Refusal::failed_with_detail(limit.catalog_code(), detail)
+            }
+            None => Refusal::Failed(BROKEN),
+        },
+        ProtocolSystemsRefusal::Package(PendingPackageForm::Model(failure)) => {
+            if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
+                failure
+            {
+                if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
+                    return super::document::effect_decision::allocation_refusal(record);
+                }
+            }
+            admission(failure)
+        }
+        ProtocolSystemsRefusal::Package(
+            PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure),
+        ) => match failure.clone().into_view("") {
+            Ok(view) => {
+                let (code, cause) = view.catalog();
+                Refusal::Unsupported(CatalogCode::new(code, cause))
+            }
+            Err(fsl_package::SlotSelectionFailure::Fault(fault)) => {
+                Refusal::Failed(fault.catalog_code())
+            }
+            Err(_) => Refusal::Failed(INVALID_VALUE),
+        },
+        ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
+            Refusal::Failed(refusal.catalog_code())
+        }
+        ProtocolSystemsRefusal::Package(
+            PendingPackageForm::Form { .. }
+            | PendingPackageForm::MultipleTimedPreconditions { .. }
+            | PendingPackageForm::MultipleTimedPostconditions { .. }
+            | PendingPackageForm::Probabilistic(_),
+        ) => Refusal::Unsupported(NOT_YET),
+        ProtocolSystemsRefusal::Package(
+            PendingPackageForm::SourceModel(_) | PendingPackageForm::ProbabilisticNodes(_),
+        ) => Refusal::Failed(BROKEN),
+        ProtocolSystemsRefusal::BudgetUnavailable => Refusal::Failed(BROKEN),
+        // The checker forwards these through their existing ModelCheckRefusal
+        // variants; wrapping them as an owner-construction failure is a fault.
+        ProtocolSystemsRefusal::Subject(_)
+        | ProtocolSystemsRefusal::Protocol(_)
+        | ProtocolSystemsRefusal::Capacity(_)
+        | ProtocolSystemsRefusal::UnboundCapacity(_) => Refusal::Failed(BROKEN),
+    }
+}
+
 /// An EN-4 refusal: FR-192's map settles most; the rest are the "Engine
 /// refusals" rows.
 pub(super) fn statistical_refusal(
@@ -1907,6 +1973,54 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[test]
+    #[trace("FR-630-AC-13")]
+    fn refinement_dependency_native_denial_keeps_original_stage_budget() {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        let mut budget = NativeJoinBudget::new(3, 7);
+        let denied = budget.accounted_charge(
+            NativeJoinChargeKind::Work,
+            4,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "refinement_abstract_owner",
+            },
+        );
+        assert!(
+            denied.is_err(),
+            "the actual original owner's allowance is exhausted"
+        );
+        let failure = fsl_package::NativeJoinFailure::UnitDefinitions {
+            setting: fsl_foundation::Setting::I2WorkUnits,
+        }
+        .with_budget(&budget);
+        let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
+            fsl_replay::ProtocolSystemsRefusal::Package(
+                fsl_eval::simulation::model::PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
+            ),
+        )));
+        let Refusal::FailedWithDetail(code, detail) = refusal else {
+            panic!("the native stage limit must retain its own diagnostic");
+        };
+        assert_eq!(
+            code,
+            CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
+        );
+        assert_eq!(detail["setting"], "i2.work_units");
+        assert_eq!(detail["bound"], "3");
+        assert_eq!(detail["actual"], "4");
+        assert!(
+            matches!(model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
+            fsl_replay::ProtocolSystemsRefusal::BudgetUnavailable,
+        ))), Refusal::Failed(code) if code == BROKEN),
+            "missing or poisoned authority invents no replacement budget limit"
+        );
+    }
 
     #[test]
     #[trace("FR-621-AC-40")]

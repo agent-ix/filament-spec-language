@@ -64,8 +64,11 @@ pub struct RefinementView<'p> {
     steps: &'p [RefinementStep],
     assume: &'p [filament_contract_model::RefinementAssume],
     ensure: &'p [filament_contract_model::RefinementEnsure],
-    abstract_root: &'p CheckedNodeId,
+    abstract_root: &'p RefinementKey,
     concrete_root: &'p CheckedNodeId,
+    protocol: Option<&'p RefinementKey>,
+    abstract_internal: &'p [Box<str>],
+    class_catalog: Option<&'p filament_contract_model::RefinementClassCatalog>,
 }
 
 impl<'p> RefinementView<'p> {
@@ -101,9 +104,21 @@ impl<'p> RefinementView<'p> {
     pub fn ensure(self) -> &'p [filament_contract_model::RefinementEnsure] {
         self.ensure
     }
-    /// The exact admitted abstract model root.
-    pub fn abstract_root(self) -> &'p CheckedNodeId {
+    /// The exact admitted abstract subject selection, retaining its dependency owner.
+    pub fn abstract_root(self) -> &'p RefinementKey {
         self.abstract_root
+    }
+    /// The original selected abstract protocol, including its dependency owner.
+    pub fn protocol(self) -> Option<&'p RefinementKey> {
+        self.protocol
+    }
+    /// The admitted alias-free internal class spellings.
+    pub fn abstract_internal(self) -> &'p [Box<str>] {
+        self.abstract_internal
+    }
+    /// The admitted correspondence of classes and their declaration nodes.
+    pub fn class_catalog(self) -> Option<&'p filament_contract_model::RefinementClassCatalog> {
+        self.class_catalog
     }
     /// The exact admitted concrete model root.
     pub fn concrete_root(self) -> &'p CheckedNodeId {
@@ -198,26 +213,12 @@ fn refinement_view_inner<'p>(
     else {
         return Err(RefinementViewRefusal::new(Code::WrongForm, "declaration"));
     };
-    if protocol.is_some()
-        || abstract_internal
-            .as_ref()
-            .is_some_and(|rows| !rows.is_empty())
-        || class_catalog.is_some()
-    {
-        return Err(RefinementViewRefusal::new(Code::Protocol, "protocol"));
-    }
     if !histories.is_empty() {
         return Err(RefinementViewRefusal::new(Code::History, "history"));
     }
     if reject_fairness && (!assume.is_empty() || !ensure.is_empty()) {
         return Err(RefinementViewRefusal::new(Code::Fairness, "fairness"));
     }
-    let RefinementKey::Local(abstract_root) = abstract_key.as_ref() else {
-        return Err(RefinementViewRefusal::new(
-            Code::ExternalOwner,
-            "external abstract owner",
-        ));
-    };
     let concrete_root = package
         .resolved_graph()
         .nodes
@@ -234,8 +235,11 @@ fn refinement_view_inner<'p>(
         steps,
         assume,
         ensure,
-        abstract_root,
+        abstract_root: abstract_key,
         concrete_root,
+        protocol: protocol.as_deref(),
+        abstract_internal: abstract_internal.as_deref().unwrap_or_default(),
+        class_catalog: class_catalog.as_ref(),
     })
 }
 

@@ -39,17 +39,26 @@ pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRo
     }
 }
 
-pub(crate) fn abstract_internal(refinement: &dyn RefinementRead) -> &[AbstractStepClass] {
-    match refinement.member_view() {
-        RefinementMemberView::Source(owner) => owner.abstract_internal(),
-        RefinementMemberView::Package(_) => &[],
-    }
-}
-
 pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.abstract_side(),
-        RefinementMemberView::Package(_) => &AbstractSide::Model,
+        RefinementMemberView::Package(owner) => &owner.abstract_side,
+    }
+}
+
+pub(crate) fn abstract_internal_names(
+    refinement: &dyn RefinementRead,
+) -> Box<dyn Iterator<Item = &str> + '_> {
+    match refinement.member_view() {
+        RefinementMemberView::Source(owner) => Box::new(
+            owner
+                .abstract_internal()
+                .iter()
+                .map(AbstractStepClass::spelling),
+        ),
+        RefinementMemberView::Package(owner) => {
+            Box::new(owner.internal_classes.iter().map(AsRef::as_ref))
+        }
     }
 }
 
@@ -205,6 +214,22 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
             }
             fsl_replay::refinement_data::PackageTarget::Stutter => MappingTarget::Stutter,
             fsl_replay::refinement_data::PackageTarget::Any => MappingTarget::Any,
+            fsl_replay::refinement_data::PackageTarget::ProtocolNode {
+                protocol,
+                node,
+                arguments,
+            } => MappingTarget::Node {
+                protocol,
+                node,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| {
+                        argument
+                            .as_ref()
+                            .map(|argument| argument as &dyn MappingExpression)
+                    })
+                    .collect(),
+            },
         },
     }
 }

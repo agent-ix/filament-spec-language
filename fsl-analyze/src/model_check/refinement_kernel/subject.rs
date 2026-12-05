@@ -168,8 +168,11 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
             admitted.unbound().to_vec(),
         ));
     }
-    let memory =
-        ResolvedMemory::resolve(protocol, &[]).map_err(|_| SubjectRefusal::ProtocolAbstractSide)?;
+    let memory = ResolvedMemory::resolve(protocol, &[]).map_err(|cause| {
+        ProtocolSystemsRefusal::Protocol(fsl_eval::simulation::protocol::ProtocolRefusal::Memory(
+            cause,
+        ))
+    })?;
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: systems.abstract_request.clone(),
@@ -199,9 +202,135 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         model
     };
     let protocol_system = super::protocol_system::AbstractProtocolSystem::new(model, &subject)
-        .map_err(|_| SubjectRefusal::ProtocolAbstractSide)?;
+        .map_err(ProtocolSystemsRefusal::Protocol)?;
     systems.abstract_protocol = Some(protocol_system);
     Ok(systems)
+}
+
+/// Keep the admitted protocol subject alive throughout checking, replay or output.
+pub fn with_protocol_systems_with_initial_limit<R>(
+    refinement: &dyn RefinementRead,
+    concrete: &ModelSimulationRequest<'_>,
+    abstract_package: &dyn RefinementWorld,
+    abstract_initial: AbstractInitial,
+    over: ModelInstance,
+    capacities: &[CapacityBinding],
+    max_states: Option<usize>,
+    visit: impl FnOnce(RefinementSystems<'_>) -> R,
+) -> Result<R, ProtocolSystemsRefusal> {
+    if abstract_package.source_package().is_some() {
+        return open_protocol_systems_with_initial_limit(
+            refinement,
+            concrete,
+            abstract_package,
+            abstract_initial,
+            over,
+            capacities,
+            max_states,
+        )
+        .map(visit);
+    }
+    let mapped = matches!(abstract_initial, AbstractInitial::Mapped);
+    let mut systems = open_systems_inner(
+        refinement,
+        concrete,
+        abstract_package,
+        abstract_initial,
+        true,
+        max_states,
+    )?;
+    let AbstractSide::Protocol { clause, .. } = super::read::abstract_side(refinement) else {
+        return Err(SubjectRefusal::ProtocolAbstractSide.into());
+    };
+    let input = &systems.abstract_request.input;
+    let definition = input
+        .protocol_definition(clause)
+        .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+    let admitted = Capacities::admit_definition(&definition, capacities)
+        .map_err(ProtocolSystemsRefusal::Protocol)?;
+    if !admitted.unbound().is_empty() {
+        return Err(ProtocolSystemsRefusal::UnboundCapacity(
+            admitted.unbound().to_vec(),
+        ));
+    }
+    let memory = ResolvedMemory::resolve_definition(&definition, &[]).map_err(|cause| {
+        ProtocolSystemsRefusal::Protocol(fsl_eval::simulation::protocol::ProtocolRefusal::Memory(
+            cause,
+        ))
+    })?;
+    let fsl_eval::simulation::model::ProtocolDefinition::Package(form) = definition else {
+        return Err(SubjectRefusal::ProtocolAbstractSide.into());
+    };
+    if !form.protocol.requirements().is_empty() {
+        return Err(SubjectRefusal::ProtocolAbstractSide.into());
+    }
+    if let fsl_replay::refinement_data::RefinementMemberView::Package(owner) =
+        refinement.member_view()
+    {
+        let selected = match owner.protocol {
+            Some(filament_contract_model::RefinementKey::Local(node)) => node,
+            Some(filament_contract_model::RefinementKey::External(key)) => {
+                if input.admitted_package().map(|package| package.name())
+                    != Some(key.package.as_ref())
+                {
+                    return Err(SubjectRefusal::ProtocolAbstractSide.into());
+                }
+                &key.node
+            }
+            None => return Err(SubjectRefusal::ProtocolAbstractSide.into()),
+        };
+        if form.protocol.clause() != selected {
+            return Err(SubjectRefusal::ProtocolAbstractSide.into());
+        }
+    }
+    let program = fsl_eval::simulation::protocol::PackageProtocolProgram::with_memory(
+        input,
+        *form,
+        memory.clone(),
+    )
+    .map_err(|cause| ProtocolSystemsRefusal::Protocol(cause.into_protocol()))?;
+    let roles = program
+        .roles
+        .iter()
+        .filter(|role| !role.replicated && !role.whole_model)
+        .map(|role| RoleBinding {
+            role: role.name.clone(),
+            model: role.model_package.clone(),
+        })
+        .collect();
+    let subject = ProtocolSubject {
+        model: ModelSubject {
+            simulation: systems.abstract_request.clone(),
+            proof_bounds: Vec::new(),
+        },
+        protocol: clause.clone(),
+        over,
+        roles,
+        capacities: capacities.to_vec(),
+        memory,
+    };
+    let model = ModelSystem::over_model(subject.model.simulation.clone(), &systems.abstract_model)
+        .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
+    let model = if mapped {
+        let initial = systems
+            .abstract_system
+            .initial_states()
+            .map_err(SubjectRefusal::Stopped)?
+            .iter()
+            .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
+            .collect::<Result<Vec<_>, ExpansionStop>>()
+            .map_err(SubjectRefusal::Stopped)?;
+        model
+            .with_initial_states(initial)
+            .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?
+    } else {
+        model
+    };
+    systems.abstract_protocol = Some(
+        super::protocol_system::AbstractProtocolSystem::new_package(model, &subject)
+            .map_err(ProtocolSystemsRefusal::Protocol)?,
+    );
+    Ok(visit(systems))
 }
 
 #[implements("FR-940-AC-61")]
