@@ -40,8 +40,8 @@ fn byte_intake_retains_every_fcd_validation_diagnostic() {
         "../../../tests/fixtures/spine-model.semantic-ir.json"
     ))
     .expect("the authored model fixture is JSON");
-    document["unrecognizedTopLevel"] = serde_json::json!(true);
     document["types"][0]["unrecognizedTypeMember"] = serde_json::json!(true);
+    document["types"][1]["anotherUnrecognizedTypeMember"] = serde_json::json!(true);
     let bytes = document.to_string();
 
     let refusal = parse_document(bytes.as_bytes(), IntakeLimits::default())
@@ -70,8 +70,8 @@ fn byte_intake_retains_every_fcd_validation_diagnostic() {
         "each retained diagnostic keeps its FR-154 mapping: {}",
         refusal.detail
     );
-    assert!(refusal.detail.contains("unrecognizedTopLevel"));
     assert!(refusal.detail.contains("unrecognizedTypeMember"));
+    assert!(refusal.detail.contains("anotherUnrecognizedTypeMember"));
 }
 
 #[trace("FR-260-AC-2", "FR-260-AC-6", "TC-730")]
