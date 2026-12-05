@@ -1017,6 +1017,7 @@ fn lockstep(
 /// them by the witness product (FR-177's rule, under `max_witness_set`). The
 /// counterexample reproduces when `X_position` is empty and every earlier set
 /// is not.
+#[implements("FR-183-AC-1", "FR-183-AC-4")]
 fn witness_exhausted(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,

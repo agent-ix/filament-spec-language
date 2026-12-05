@@ -145,6 +145,7 @@ fn case_budget(request: &ContractRequest<'_>) -> u64 {
         .get()
 }
 
+#[implements("FR-621-AC-37")]
 fn case_accounting(
     index: RequestIndex,
     budget: u64,
@@ -573,7 +574,7 @@ pub fn contract_item<'a>(
 /// The generated relation contract claim settled from its package-owned input.
 /// The admitted input guarantees a binding, so the existing claim refusal is
 /// decided before the source-backed checker opens any model systems.
-#[implements("FR-940-AC-53")]
+#[implements("FR-940-AC-53", "FR-621-AC-37")]
 pub(crate) fn package_step_relation_item<'a>(
     index: RequestIndex,
     claim: OccurrenceKey,
