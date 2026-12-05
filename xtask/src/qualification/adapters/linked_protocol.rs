@@ -115,7 +115,7 @@ pub(super) fn execute(
             });
         }
     };
-    let models = fsl_semantics::model::intake::package_input(inputs.models())
+    let models = fsl_model_intake::package_input(inputs.models())
         .map_err(|error| Failure::decode("/request/models", format!("{error:?}")))?;
     let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
         .map_err(|error| Failure::decode("/request/models", format!("{error:?}")))?;
