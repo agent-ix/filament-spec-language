@@ -716,7 +716,17 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         for (name, _) in document["request"].as_object().unwrap() {
             let mut reduced = document.clone();
             reduced["request"].as_object_mut().unwrap().remove(name);
-            let (value, exit) = refusal(entry, &reduced);
+            let (value, exit) = if format == "native-replay/1" && name == "invocation" {
+                // The request reads its byte provision before it checks the
+                // invocation, so the provided file exists.
+                let directory = tempfile::tempdir().unwrap();
+                std::fs::write(directory.path().join("entry.fsl"), "").unwrap();
+                let path = directory.path().join("request.json");
+                std::fs::write(&path, reduced.to_string()).unwrap();
+                call(entry, &path).expect("the request is refused")
+            } else {
+                refusal(entry, &reduced)
+            };
             assert_eq!(exit, 20, "{format} without {name}: {value}");
             if format == "native-replay/1" && name == "invocation" {
                 // Required only of a function-target replay, so the request
