@@ -1258,6 +1258,9 @@ impl StateGraphInstance {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct OutcomeItem {
     request_index: usize,
+    /// Whether a result or a disposition settled this terminal item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<OutcomeItemRecord>,
     /// The record's `result`; absent on a record settled by an
     /// `invalid-request` disposition, which carries no result (FSpec
     /// FR-331, FR-621).
@@ -1344,6 +1347,24 @@ pub struct OutcomeItem {
     protocol_conformance: Option<ProtocolConformanceOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
+}
+
+/// The settlement member of a terminal outcome item's `record` envelope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+struct OutcomeItemRecord {
+    settled_by: accounting::AccountingSettlement,
+}
+
+impl OutcomeItemRecord {
+    #[implements("FR-286-AC-3")]
+    fn from_terminal(record: &TerminalRecord) -> Self {
+        let settled_by = if record.settled_by_disposition() {
+            accounting::AccountingSettlement::Disposition
+        } else {
+            accounting::AccountingSettlement::Result
+        };
+        Self { settled_by }
+    }
 }
 
 /// The extra FSpec FR-059 result members of a `global-conformance` item.
@@ -1553,6 +1574,7 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
+    #[implements("FR-286-AC-3")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
@@ -1830,6 +1852,7 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
+            record: Some(OutcomeItemRecord::from_terminal(record)),
             result: (!invalid_request).then_some(result),
             label: result,
             cause: if invalid_request
@@ -1982,6 +2005,9 @@ impl OutcomeItem {
     ) -> Self {
         Self {
             request_index: request_index.get(),
+            record: Some(OutcomeItemRecord {
+                settled_by: accounting::AccountingSettlement::Result,
+            }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
             cause: ItemCauseMember::Present {
@@ -2051,6 +2077,7 @@ impl OutcomeItem {
         let record = item_record(report)?;
         Ok(Self {
             request_index: request_index.get(),
+            record: None,
             result: Some(result),
             label: result,
             diagnostic: clause_run_diagnostic(report),
