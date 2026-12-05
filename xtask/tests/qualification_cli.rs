@@ -156,6 +156,48 @@ fn qualify_runs_fspec_formatter_fixture_and_reports_a_qualified_scope() {
     );
 }
 
+#[test]
+#[trace("TC-880", "FR-353-AC-1")]
+fn qualify_runs_the_unmodified_published_formatter_refusal() {
+    let temp = tempfile::tempdir().unwrap();
+    let corpus = copy_fixture(&temp);
+    let corpus_file = corpus.join("complete-v1.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&corpus_file).unwrap()).unwrap();
+    let published = filament_specification::published_file(
+        "proposals/conformance-corpus-v1/fixtures/complete-v1.json",
+    )
+    .expect("the pinned standard publishes the corpus");
+    let published: Value = serde_json::from_slice(published).unwrap();
+    let refusal = published["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
+        .expect("the published formatter refusal");
+    assert_eq!(
+        refusal["expected"]["details"]["locus"]["source"]["identity"],
+        "inputs/tool-invalid.native"
+    );
+    value["vectors"] = serde_json::json!([value["vectors"][0], refusal]);
+    write_canonical(&corpus_file, &value);
+
+    let output = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", utf8(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    assert_eq!(report["verdict"], "qualified");
+    assert_eq!(report["counts"]["passed"], 2);
+    assert_eq!(report["coverage"]["passed"], 1);
+    assert_eq!(report["coverage"]["in_scope"], 1);
+    let vectors = report["capabilities"][0]["vectors"].as_array().unwrap();
+    assert_eq!(vectors.len(), 2);
+    assert!(vectors.iter().all(|vector| vector["outcome"] == "passed"));
+    assert!(vectors.iter().any(|vector| {
+        vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax"
+            && vector["expected"] == refusal["expected"]
+    }));
+}
+
 /// FR-353-AC-3: a caller-selected passing capability is qualified under its
 /// named scope, without claiming complete-v1; FR-567 still gates the same run
 /// on the lifecycle matrix and linked-backend parity part.
