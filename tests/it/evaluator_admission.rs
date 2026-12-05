@@ -258,3 +258,24 @@ fn std_admission_refuses_invalid_cases_before_any_case_is_evaluated() {
         assert_eq!(refusal.catalog_code, catalog_code, "{name}");
     }
 }
+
+#[test]
+#[trace("FR-402-AC-5")]
+fn later_invalid_case_refuses_before_evaluator_construction() {
+    let valid = count_case();
+    let mut invalid_members = valid.members().clone();
+    invalid_members.case_id = "fr402/count-invalid-later".to_owned();
+    invalid_members.function = "nope".to_owned();
+    let invalid = CaseRecord::new(invalid_members);
+
+    let directory = tempfile::tempdir().expect("a scratch bundle directory");
+    write_bundle(directory.path(), &[valid, invalid.clone()]);
+    let result = run_bundles(&[("atomic", directory.path())], &never_evaluate);
+    let Err(RunFailure::Admission(refusal)) = result else {
+        panic!("the later invalid record must refuse admission before evaluation");
+    };
+    assert_eq!(refusal.bundle, "atomic");
+    assert_eq!(refusal.case_id, invalid.case_id());
+    assert_eq!(refusal.code, AdmissionCode::UnknownFunction);
+    assert_eq!(refusal.pointer, "/function");
+}

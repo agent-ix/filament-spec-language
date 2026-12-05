@@ -289,6 +289,16 @@ fn every_generated_unit_compiles() {
 #[test]
 #[trace("FR-402-AC-8", "FR-402-AC-9")]
 fn generated_packages_give_equal_outcome_and_charge_log() {
+    let expected_ids: Vec<String> = (0..generator::COUNT)
+        .map(|index| format!("gen/{index:03}"))
+        .collect();
+    let generated = generated_records();
+    let generated_ids: Vec<String> = generated
+        .iter()
+        .map(|case| case.case_id().to_owned())
+        .collect();
+    assert_eq!(generated_ids, expected_ids);
+
     let first = bundle_bytes(&generated_records());
     let second = bundle_bytes(&generated_records());
     assert_eq!(first, second, "the generator is deterministic");
