@@ -6156,31 +6156,9 @@ impl<'a> Lowering<'a> {
                 Keyed::Application(Operator::Pre, plain("filament.op.state.pre")),
                 Operands::One(operand),
             ),
-            // FR-828 step-identity reads are evaluated by the protocol
-            // checker; the expression lowering carries no term for them.
-            NodeKind::StepRead { .. } => {
-                return Err(refuse(
-                    node.location(),
-                    CheckCause::UnsupportedFeature {
-                        loci: vec![node.location().clone()],
-                    },
-                ));
-            }
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)
-                    .map(CapturedLeaf::atomic)
-                    .map(LowerStep::Lowered);
-            }
-            // A protocol step identity read (FSpec FR-828, FR-322): the carrier
-            // of the read at the protocol's control node.
-            NodeKind::StepRead {
-                field,
-                protocol,
-                node: step,
-            } => {
-                return self
-                    .step_read(node, *field, *protocol, step.index())
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }

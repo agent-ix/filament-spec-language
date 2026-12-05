@@ -15,7 +15,7 @@ use super::{FslCheckedGraph, Reward};
 /// Fields retain the evaluator's structured diagnostic payload. The reward
 /// checker supplies the reward's source region when it turns this into an S3
 /// refusal.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug)]
 pub struct RewardEvaluationFailure {
     /// The stable FSL diagnostic code associated with the kernel result.
     pub diagnostic_code: Code,
