@@ -1212,8 +1212,8 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     assert_eq!(
         class,
         BTreeSet::from([
-            (StepKind::Fork, "Main/Both".to_owned()),
-            (StepKind::Join, "Main/Both".to_owned()),
+            (StepKind::Fork, "Both".to_owned()),
+            (StepKind::Join, "Both".to_owned()),
             (StepKind::Finish, "Done".to_owned()),
         ])
     );
