@@ -10,6 +10,7 @@ use filament_contract_model::{
     ClaimForm, ClockConfiguration, ExecutionPoint, ProtocolForm, TemporalForm,
 };
 use fsl_semantics::check::{Activation, TemporalProfile};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::{Error, SELECTION_FORMAT};
@@ -379,6 +380,7 @@ impl Selection {
     /// The sidecar of `compiled` under `request`, from the in-process checked
     /// unit. `bytes` only joins each node to its wire id.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-74")]
     pub(super) fn derive(
         compiled: &Compiled,
         request: &Request,
