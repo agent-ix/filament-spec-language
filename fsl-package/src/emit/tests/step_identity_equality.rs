@@ -262,6 +262,93 @@ fn a_bare_identity_equality_refuses_another_operation_family() {
     }
 }
 
+/// A producer cannot disguise bytes or another identity kind as operand 1
+/// of a message identity equality.
+#[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
+#[test]
+fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
+    use crate::checked_v2::V2ReadRefusal;
+    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
+    let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
+      capture sent: Option<filament::protocol::Message> = filament::protocol::message(OrderFlow::Requested);
+      capture again: Option<filament::protocol::Message> = filament::protocol::message(OrderFlow::Requested);
+      capture raw: Option<Bytes> = none;
+      capture delivered: Option<filament::protocol::Delivery> = filament::protocol::delivery(OrderFlow::Received);
+      always[0,3] holds(
+        (if present(sent) and present(again) then value(sent) = value(again) else true) and
+        (if present(raw) then value(raw) = value(raw) else true) and
+        (if present(delivered) then value(delivered) = value(delivered) else true))
+    }"#;
+    let (emission, document) = emitted(clause);
+    let original = wire(&emission);
+    let nodes = original["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("emitted nodes");
+    let type_of = |kind: &str| {
+        nodes
+            .iter()
+            .find(|node| {
+                node["body"]["kind"] == kind && node["semantic_form"] == "step_identity_type"
+            })
+            .expect("identity type")["node_id"]
+            .clone()
+    };
+    let message = type_of("message");
+    let delivery = type_of("delivery");
+    let bytes = nodes
+        .iter()
+        .find(|node| node["node_tag"] == "scalar_type" && node["semantic_form"] == "bytes")
+        .expect("bytes type")["node_id"]
+        .clone();
+    let value_of = |ty: &Value| {
+        nodes
+            .iter()
+            .find(|node| {
+                &node["semantic_type"] == ty
+                    && node["body"]["operation"]["identity"] == "filament.op.option.value"
+            })
+            .expect("present option value")["node_id"]
+            .clone()
+    };
+    let message_value = value_of(&message);
+    let position = nodes
+        .iter()
+        .position(|node| {
+            node["body"]["operation"]["identity"] == "filament.op.step_identity.eq"
+                && node["body"]["arguments"][0]["target"] == message_value
+        })
+        .expect("message equality");
+    let graph = WireGraph::of_package_value(&original).expect("fixture graph");
+    for wrong_type in [bytes, delivery] {
+        let replacement = value_of(&wrong_type);
+        let mut edited = original.clone();
+        let node = &mut edited["semantic_graph"]["nodes"][position];
+        node["body"]["arguments"][1]["target"] = replacement;
+        let mut dependencies = vec![
+            node["body"]["arguments"][0]["target"].clone(),
+            node["body"]["arguments"][1]["target"].clone(),
+        ];
+        dependencies.sort_by_key(|id| graph.key_of_value(id).expect("known operand"));
+        dependencies.dedup();
+        node["dependencies"] = json!(dependencies);
+        let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) =
+            super::protocol_controls::read_protocol_over(&edited, &document)
+        else {
+            panic!("mixed identity operands must refuse");
+        };
+        assert_eq!(
+            refusal.code,
+            CheckedPackageRefusalCode::IllTyped,
+            "{refusal:?}"
+        );
+        assert_eq!(
+            refusal.cause,
+            Some(CheckedPackageRefusalCause::OperatorIneligible),
+            "{refusal:?}"
+        );
+    }
+}
+
 /// A read cannot acquire a position from a protocol declaration: only its
 /// control nodes can carry a step identity.
 #[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-322-AC-481")]
