@@ -77,6 +77,7 @@ mod related_by_support;
 mod relation_claims_support;
 mod require_certified;
 mod scheduler_fairness;
+mod step_identity_wire;
 mod timed_refinement;
 mod timed_world;
 mod units;
