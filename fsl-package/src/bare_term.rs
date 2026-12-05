@@ -224,7 +224,6 @@ type FormAtomSpan<'a, W, E> = dyn for<'p, 'entry> FnMut(
 
 struct FormResolution<'n, 'a, W: FormWork> {
     lookup: &'a dyn Fn(&CheckedNodeId) -> Option<&'n CheckedSemanticNodeV2>,
-    intervals: bool,
     malformed: &'a dyn Fn() -> BareClauseRefusal,
     atom_span: &'a mut FormAtomSpan<'a, W, W::Error>,
     work: &'a mut W,
@@ -1819,7 +1818,7 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim, true)
+        self.read_temporal_clause_form(claim)
     }
 
     /// Project several authentic naming rows of this owner through one paid
@@ -1836,7 +1835,7 @@ impl<'p> BarePackage<'p> {
         rows: &[&filament_contract_model::TemporalClauseName],
         budget: &mut NativeJoinBudget,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
-        self.temporal_clause_forms_for_use(rows, budget, true)
+        self.temporal_clause_forms_for_use(rows, budget)
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
@@ -1845,7 +1844,6 @@ impl<'p> BarePackage<'p> {
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
         budget: &mut NativeJoinBudget,
-        intervals: bool,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
         let locus = native_row::start(budget, "temporal_clause_forms")?;
         native_row::work(budget, locus, 1)?;
@@ -1891,7 +1889,6 @@ impl<'p> BarePackage<'p> {
                 },
                 FormResolution {
                     lookup: &|id: &CheckedNodeId| bodies.node(id),
-                    intervals,
                     malformed: &|| BareClauseRefusal::from(fault("clause-form-shape-is-admitted")),
                     atom_span:
                         &mut |position: usize,
@@ -2023,7 +2020,7 @@ impl<'p> BarePackage<'p> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget, true)
+        self.temporal_form_for_use(claim, budget)
     }
 
     /// Read intervals and exact atom spans of one actual claim.
@@ -2034,7 +2031,7 @@ impl<'p> BarePackage<'p> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget, true)
+        self.temporal_form_for_use(claim, budget)
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-69")]
@@ -2042,7 +2039,6 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
-        intervals: bool,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
         let root = self.temporal_use_root(
             claim,
@@ -2056,7 +2052,7 @@ impl<'p> BarePackage<'p> {
             .flatten()
             .find(|row| row.declaration == root.declaration && row.occurrence == root.occurrence)
             .ok_or(crate::checked_views::ViewRefusal::UnresolvedClause)?;
-        self.temporal_clause_forms_for_use(&[row], budget, intervals)?
+        self.temporal_clause_forms_for_use(&[row], budget)?
             .pop()
             .ok_or_else(|| crate::checked_views::ViewRefusal::UnresolvedClause.into())
     }
@@ -2072,7 +2068,7 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim, true)
+        self.read_temporal_clause_form(claim)
     }
 
     /// Select the same admitted whole-Formula use for a legacy caller whose
@@ -2169,7 +2165,6 @@ impl<'p> BarePackage<'p> {
     fn read_temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        intervals: bool,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         let package = self.package();
         self.witness()?;
@@ -2206,7 +2201,6 @@ impl<'p> BarePackage<'p> {
             },
             FormResolution {
                 lookup: &|id: &CheckedNodeId| nodes.get(id).copied(),
-                intervals,
                 malformed: &|| BareClauseRefusal::from(malformed()),
                 atom_span: &mut |position: usize,
                                  _entry: &crate::checked_views::FormulaNodeUse<'_>,
@@ -2238,7 +2232,6 @@ impl<'p> BarePackage<'p> {
     ) -> Result<fsl_semantics::check::PackageClauseForm, W::Error> {
         let FormResolution {
             lookup,
-            intervals,
             malformed,
             atom_span,
             work,
@@ -2329,21 +2322,17 @@ impl<'p> BarePackage<'p> {
                 fact,
                 node: entry.node.clone(),
             };
-            let interval = match (&entry.interval, intervals) {
-                (None, _) => None,
-                (Some(interval), true) => {
+            let interval = match &entry.interval {
+                None => None,
+                Some(interval) => {
                     work.interval(interval)?;
                     match checked_interval(interval) {
                         Some(interval) => Some(interval),
                         None => {
                             work.node(entry.node)?;
-                            return Err(pending("interval").into());
+                            return Err(malformed().into());
                         }
                     }
-                }
-                (Some(_), false) => {
-                    work.node(entry.node)?;
-                    return Err(pending("interval").into());
                 }
             };
             let operand =

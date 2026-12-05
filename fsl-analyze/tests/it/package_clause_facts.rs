@@ -923,6 +923,10 @@ fn duration_trace(through: u64, watermark: u64, missing: &[u64]) -> Value {
     "FR-194-AC-13",
     "FR-194-AC-16",
     "FR-194-AC-17",
+    "FR-531-AC-81",
+    "FR-531-AC-82",
+    "FR-531-AC-83",
+    "FR-940-AC-73",
     "FR-850-AC-2"
 )]
 #[test]
@@ -959,7 +963,7 @@ fn clause_fact_inventory_duration_window_aggregate() {
 /// four events at stamp 19, with no quantity-typed threshold. Isolates the
 /// window bounds from the quantity-literal projection that
 /// `clause_fact_inventory_duration_window_aggregate` also needs.
-#[trace("FR-194-AC-1", "FR-850-AC-2")]
+#[trace("FR-194-AC-1", "FR-531-AC-81", "FR-940-AC-73", "FR-850-AC-2")]
 #[test]
 fn clause_fact_inventory_duration_window_count() {
     duration_parity(&[
@@ -982,7 +986,7 @@ fn clause_fact_inventory_duration_window_count() {
 /// 19) settles equally on both routes, as `pending-window` with deadline
 /// 300000 and never `violated`, including the report's `input_identity` and
 /// `result_identity`.
-#[trace("FR-194-AC-16", "FR-850-AC-2")]
+#[trace("FR-194-AC-16", "FR-531-AC-82", "FR-940-AC-73", "FR-850-AC-2")]
 #[test]
 fn clause_fact_inventory_duration_window_incomplete() {
     duration_parity(&[(
