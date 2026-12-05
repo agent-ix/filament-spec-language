@@ -673,7 +673,7 @@ impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16")]
+    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -1649,7 +1649,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// The input this package lends.
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-940-AC-61", "FR-106-AC-72")]
     pub fn input(&self) -> ModelCheckInput<'_> {
         ModelCheckInput {
             types: self.world.types(),

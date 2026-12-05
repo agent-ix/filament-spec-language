@@ -124,7 +124,7 @@ fn place_naming(
         },
         indices: Vec::new(),
     }
-    .encode(quire_canonical::Limits::new(1 << 16))
+    .encode(filament_canonical::Limits::new(1 << 16))
     .expect("canonical identity")
 }
 
