@@ -1593,6 +1593,30 @@ impl Scope {
             .find(|operation| operation.name() == name)
     }
 
+    /// This temporal scope with the canonical opaque identity declarations.
+    /// Their reserved types do not add authored name lookup entries.
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
+    pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
+        use filament_contract_model::StepIdentityKind;
+        let declarations = [
+            StepIdentityKind::Message,
+            StepIdentityKind::Delivery,
+            StepIdentityKind::EffectOccurrence,
+        ]
+        .into_iter()
+        .map(|kind| crate::check::step_read::identity_declaration(kind, package))
+        .collect::<Option<Vec<_>>>()?;
+        let mut scope = self.clone();
+        // Reserved intrinsic types have no authored name lookup entries.
+        scope.types = TypeEnvironment::new(
+            self.types.composites().cloned().chain(declarations),
+            self.types.object_types().cloned(),
+        )
+        .ok()?
+        .with_units(self.types.units().clone());
+        Some(scope)
+    }
+
     /// This scope with a plan synthesis's plan value declared (FSpec
     /// FR-800): its `composites` and the `operations` enum, whose cases a
     /// qualified name `Alias::Op::case` reads. `None` when the type
