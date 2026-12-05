@@ -449,7 +449,7 @@ pub mod scc;
 pub mod simulation;
 pub mod smt;
 pub mod state_graph;
-pub(crate) mod step_position;
+mod step_position;
 pub mod subject;
 pub mod task_product;
 pub mod zone;

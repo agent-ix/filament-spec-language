@@ -100,7 +100,7 @@ fn effect_bytes(effect: &BusinessEffectOccurrence, limits: Limits) -> Option<Vec
 /// or a node or identity does not resolve: the read then refuses rather than
 /// reading `none`.
 #[implements("FSpec-FR-828-AC-3")]
-pub fn step_position(
+pub(crate) fn step_position(
     package: &SubjectPackage<'_>,
     protocol: &str,
     step: Option<&ProtocolTransition>,

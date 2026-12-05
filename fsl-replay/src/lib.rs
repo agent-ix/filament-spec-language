@@ -250,9 +250,6 @@ pub use certificate::smt::{
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
-/// The checker's own FSpec FR-828 position of a protocol step, for tests.
-#[doc(hidden)]
-pub use certificate::step_position::step_position as checker_step_position;
 pub use certificate::subject::{
     CheckedProductSubject, CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
     SubjectRunLimits,
