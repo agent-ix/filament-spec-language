@@ -211,7 +211,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if !source_clause.mu_universal().is_empty() && !matched {
+        if source_clause.has_universal_match() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -294,7 +294,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if !source_clause.mu_universal().is_empty() && !matched {
+        if source_clause.has_universal_match() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -349,7 +349,7 @@ impl Run<'_, '_> {
         position: usize,
         totals: &Totals,
     ) -> Result<ConstraintReading, ModelCheckRefusal> {
-        if position > 0 && !inputs.clause.mu_universal().is_empty() {
+        if position > 0 && fsl_eval::hyper::has_universal_match(inputs.clause) {
             match match_closed_step(inputs, tuple, position, MatchPart::Universal) {
                 Ok(MatchReading::Holds) => {}
                 Ok(MatchReading::Fails) => return Ok(ConstraintReading::Unmatched),

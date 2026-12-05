@@ -1507,4 +1507,3 @@ note = "behaviour module goes up by the rank rows (settle; spine protocol module
 item = "spine::RequestClocks"
 class = "remap-up"
 note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
-
