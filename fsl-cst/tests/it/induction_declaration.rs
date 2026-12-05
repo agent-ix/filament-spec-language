@@ -5,10 +5,14 @@ use fsl_cst::{CompleteCode, Limits, ParsedSource, Production};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
-fn parse(declarations: &str) -> ParsedSource {
-    let text = format!(
+fn source(declarations: &str) -> String {
+    format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile Complete = \"filament.value.complete/v1\";\n{declarations}"
-    );
+    )
+}
+
+fn parse(declarations: &str) -> ParsedSource {
+    let text = source(declarations);
     let context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
         &context,
@@ -48,17 +52,21 @@ fn an_induction_parses_as_one_declaration_with_its_members() {
 #[trace("FR-1064-AC-1", "TC-3304")]
 #[test]
 fn a_malformed_induction_is_refused_at_syntax() {
-    for source in [
+    for case in [
         ("induction I of P { base B step S; }", "step"),
         ("induction I of P { base ; }", ";"),
         ("induction I of P { unknown B; }", "unknown"),
         ("induction I of { base B; }", "{"),
         ("base B;", "base"),
     ] {
-        let parsed = parse(source.0);
-        assert!(!parsed.is_admissible(), "{}", source.0);
+        let text = source(case.0);
+        let parsed = parse(case.0);
+        assert!(!parsed.is_admissible(), "{}", case.0);
         let diagnostic = &parsed.diagnostics()[0];
-        assert_eq!(diagnostic.code, CompleteCode::InvalidSyntax, "{}", source.0);
-        assert_eq!(slice(source.0, diagnostic.byte_span().expect("located")), source.1);
+        assert_eq!(diagnostic.code, CompleteCode::InvalidSyntax, "{}", case.0);
+        assert_eq!(
+            slice(&text, diagnostic.byte_span().expect("located")),
+            case.1
+        );
     }
 }
