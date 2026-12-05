@@ -752,7 +752,8 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             cap.to_string()
         );
         let scalars = document["scalar_limits"].as_object().unwrap();
-        assert_eq!(scalars.len(), 10);
+        assert_eq!(scalars.len(), 11);
+        assert_eq!(scalars["projection_bytes"], cap.to_string());
         assert!(scalars.values().all(|value| value == &cap.to_string()));
         assert_eq!(
             serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),

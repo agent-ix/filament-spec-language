@@ -249,7 +249,7 @@ mod tests {
                 "integer_bits": "0", "decimal_digits": "1", "scale_expansion": "2",
                 "text_input_bytes": "3", "text_scalars": "4", "normalized_scalars": "5",
                 "unit_edges": "6", "value_occurrences": "7", "work_units": "8",
-                "result_units": "9007199254740993"
+                "result_units": "9007199254740993", "projection_bytes": "10"
             },
             "expansion_limits": {"max_candidates": "0"}
         })
@@ -263,6 +263,7 @@ mod tests {
         assert_eq!(grant.retained_bytes, u64::MAX);
         assert_eq!(grant.scalar_limits.integer_bits, 0);
         assert_eq!(grant.scalar_limits.result_units, 9_007_199_254_740_993);
+        assert_eq!(grant.scalar_limits.projection_bytes, 10);
         assert_eq!(grant.max_candidates, 0);
         assert_eq!(serde_json::to_value(grant).unwrap(), document);
         let request = Cancel::new();
