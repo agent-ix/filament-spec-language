@@ -1851,12 +1851,12 @@ mod tests {
     const ROOT: &str = "/ws";
     type MalformedFieldCase = (&'static str, fn(&mut serde_json::Value));
 
-    /// Sections copied verbatim from the retained QSL#670 gate log (an older
-    /// head than this one): a nonzero unit suite, a zero-test binary suite,
-    /// and a zero-test doc-test suite. The unit sections come from the log's
-    /// unit-test phase and
-    /// the doc-test sections from its doc-test phase, so the order here is
-    /// Cargo's own order for this subset, not a contiguous slice of the log.
+    /// Sections copied from a retained QSL#670 gate log, with an empty-suite
+    /// fixture standing in for the removed workspace crate: a nonzero unit
+    /// suite, a zero-test unit suite, a zero-test binary suite, and zero-test
+    /// doc-test suites. The unit sections come from Cargo's unit-test phase
+    /// and the doc-test sections from its doc-test phase, so their order here
+    /// follows Cargo's order for this subset, not one contiguous log slice.
     const PRODUCER_LOG: &str = r"     Running unittests src/lib.rs (target/debug/deps/fsl_analyze-ef5a3cd7850e747b)
 
 running 5 tests
@@ -1867,6 +1867,12 @@ test zone_check::scale::tests::tc_693_a_huge_constant_scales_and_computes_withou
 test zone_check::scale::tests::tc_693_constants_scale_by_the_lcm_of_their_denominators ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+
+     Running unittests src/lib.rs (target/debug/deps/empty_suite-5c690327f0f96fda)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running unittests src/bin/fsl-bench-probe.rs (target/debug/deps/fsl_bench_probe-6b51de41aa582e2f)
 
@@ -1880,13 +1886,22 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
+   Doc-tests empty_suite
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
 ";
 
+    const EMPTY_UNIT: &str = "tests/fixtures/empty-suite/src/lib.rs";
+    const EMPTY_DOC: &str = "tests/fixtures/empty-suite/src/lib.rs (doctests)";
+    const EMPTY_UNIT_SECTION: &str = "     Running unittests src/lib.rs (target/debug/deps/empty_suite-5c690327f0f96fda)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
     const ANALYZE_DOC_SECTION: &str = "   Doc-tests fsl_analyze\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
     const ANALYZE_UNIT: &str = "fsl-analyze/src/lib.rs";
     const ANALYZE_DOC: &str = "fsl-analyze/src/lib.rs (doctests)";
     const PROBE: &str = "fsl-bench/src/bin/fsl-bench-probe.rs";
-    const PROBE_SECTION: &str = "     Running unittests src/bin/fsl-bench-probe.rs (target/debug/deps/fsl_bench_probe-6b51de41aa582e2f)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
+    const EMPTY_PACKAGE: &str = "tests/fixtures/empty-suite";
 
     fn package_id_for_manifest(manifest_path: &str) -> String {
         let package_dir = Path::new(manifest_path)
@@ -1977,12 +1992,20 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 "fsl-analyze",
             ),
             workspace_artifact(
+                Some("target/debug/deps/empty_suite-5c690327f0f96fda"),
+                EMPTY_UNIT,
+                "empty_suite",
+                true,
+                EMPTY_PACKAGE,
+            ),
+            workspace_artifact(
                 Some("target/debug/deps/fsl_bench_probe-6b51de41aa582e2f"),
                 PROBE,
                 "fsl-bench-probe",
                 false,
                 "fsl-bench",
             ),
+            workspace_artifact(None, EMPTY_UNIT, "empty_suite", true, EMPTY_PACKAGE),
             workspace_artifact(None, "fsl-cst/src/lib.rs", "fsl_cst", true, "fsl-cst"),
             artifact_json(
                 None,
@@ -2006,6 +2029,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
     const DECLARES_EMPTY: &[EmptySuite] = &[
         EmptySuite {
+            source: EMPTY_UNIT,
+            kind: SuiteKind::Tests,
+            reason: "fixture has no unit tests",
+        },
+        EmptySuite {
             source: "fsl-bench/src/bin/fsl-bench-probe.rs",
             kind: SuiteKind::Tests,
             reason: "probe binary",
@@ -2015,20 +2043,28 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             kind: SuiteKind::Doctests,
             reason: "no doc example",
         },
+        EmptySuite {
+            source: EMPTY_UNIT,
+            kind: SuiteKind::Doctests,
+            reason: "fixture has no doc example",
+        },
     ];
 
     fn manifest_of(package: &str) -> PathBuf {
         PathBuf::from(format!("{ROOT}/{package}/Cargo.toml"))
     }
 
-    /// The packages the fixture build selects for doc-tests: the packages whose
-    /// sections [`PRODUCER_LOG`] holds.
+    /// The packages the fixture build selects for doc-tests, including the
+    /// synthetic empty-suite package represented in [`PRODUCER_LOG`].
     fn doc_packages() -> Option<BTreeSet<PathBuf>> {
         Some(
-            ["fsl-analyze", "fsl-bench"]
-                .into_iter()
-                .map(manifest_of)
-                .collect(),
+            [
+                manifest_of("fsl-analyze"),
+                manifest_of("fsl-bench"),
+                manifest_of(EMPTY_PACKAGE),
+            ]
+            .into_iter()
+            .collect(),
         )
     }
 
@@ -2078,7 +2114,12 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             |suite: &str| format!("{suite}: 0 tests passed and the lane does not declare it empty");
         assert_eq!(
             check(&lane(&[]), PRODUCER_LOG),
-            vec![undeclared(PROBE), undeclared(ANALYZE_DOC),]
+            vec![
+                undeclared(EMPTY_UNIT),
+                undeclared(PROBE),
+                undeclared(ANALYZE_DOC),
+                undeclared(EMPTY_DOC),
+            ]
         );
     }
 
@@ -2094,12 +2135,12 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[test]
     #[trace("TC-950", "NFR-014-AC-8")]
     fn a_built_test_target_that_never_ran_fails() {
-        let log = PRODUCER_LOG.replace(PROBE_SECTION, "");
+        let log = PRODUCER_LOG.replace(EMPTY_UNIT_SECTION, "");
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
             vec![
-                format!("{PROBE}: declared empty, but it did not run"),
-                never_ran(PROBE),
+                format!("{EMPTY_UNIT}: declared empty, but it did not run"),
+                never_ran(EMPTY_UNIT),
             ]
         );
     }
@@ -2114,7 +2155,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(PROBE, 1, [1, 0, 0, 0, 0])]
+            vec![not_empty(EMPTY_UNIT, 1, [1, 0, 0, 0, 0])]
         );
     }
 
@@ -2130,7 +2171,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(PROBE, 1, [0, 0, 1, 0, 0])]
+            vec![not_empty(EMPTY_UNIT, 1, [0, 0, 1, 0, 0])]
         );
     }
 
@@ -2144,7 +2185,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(PROBE, 1, [0, 0, 0, 1, 0])]
+            vec![not_empty(EMPTY_UNIT, 1, [0, 0, 0, 1, 0])]
         );
     }
 
@@ -2158,7 +2199,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(PROBE, 0, [0, 0, 0, 0, 4])]
+            vec![not_empty(EMPTY_UNIT, 0, [0, 0, 0, 0, 4])]
         );
     }
 
@@ -2192,11 +2233,23 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
     }
 
-    const DECLARES_NO_ANALYZE_DOC: &[EmptySuite] = &[EmptySuite {
-        source: "fsl-bench/src/bin/fsl-bench-probe.rs",
-        kind: SuiteKind::Tests,
-        reason: "probe binary",
-    }];
+    const DECLARES_NO_ANALYZE_DOC: &[EmptySuite] = &[
+        EmptySuite {
+            source: EMPTY_UNIT,
+            kind: SuiteKind::Tests,
+            reason: "fixture has no unit tests",
+        },
+        EmptySuite {
+            source: "fsl-bench/src/bin/fsl-bench-probe.rs",
+            kind: SuiteKind::Tests,
+            reason: "probe binary",
+        },
+        EmptySuite {
+            source: EMPTY_UNIT,
+            kind: SuiteKind::Doctests,
+            reason: "fixture has no doc example",
+        },
+    ];
 
     /// The doc-tests of a selected package's library are expected whether or
     /// not the lane declares them, so one cannot vanish unseen.
@@ -2225,14 +2278,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let (units, _) = PRODUCER_LOG
             .split_once("   Doc-tests")
             .expect("doc-test sections");
-        let declares_units = lane(&DECLARES_EMPTY[..1]);
+        let declares_units = lane(&DECLARES_EMPTY[..2]);
         assert_eq!(
             check_selecting(&declares_units, None, units),
             Vec::<String>::new()
         );
         assert_eq!(
             check_selecting(&declares_units, doc_packages(), units),
-            vec![never_ran(ANALYZE_DOC)]
+            vec![never_ran(ANALYZE_DOC), never_ran(EMPTY_DOC)]
         );
     }
 
@@ -2244,7 +2297,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let ids: Vec<String> = expected.iter().map(ToString::to_string).collect();
         assert_eq!(
             ids,
-            [ANALYZE_UNIT, ANALYZE_DOC, PROBE],
+            [ANALYZE_UNIT, ANALYZE_DOC, PROBE, EMPTY_UNIT, EMPTY_DOC],
             "neither fsl-cst nor the registry crate is a suite of this run"
         );
     }
@@ -2269,7 +2322,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[test]
     #[trace("TC-950", "NFR-014-AC-3")]
     fn a_doc_test_header_naming_no_library_fails() {
-        let log = PRODUCER_LOG.replace("   Doc-tests fsl_analyze", "   Doc-tests missing");
+        let log = PRODUCER_LOG.replace("Doc-tests empty_suite", "Doc-tests fsl_unknown");
         assert!(check(&lane(DECLARES_EMPTY), &log)
             .iter()
             .any(|finding| finding.starts_with("unrecognised suite header")));
@@ -2398,9 +2451,8 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[trace("TC-950", "NFR-014-AC-3")]
     fn the_same_suite_twice_fails() {
         let twice = format!("{PRODUCER_LOG}{PRODUCER_LOG}");
-        assert!(
-            check(&lane(DECLARES_EMPTY), &twice).contains(&format!("{PROBE}: ran more than once"))
-        );
+        assert!(check(&lane(DECLARES_EMPTY), &twice)
+            .contains(&format!("{EMPTY_UNIT}: ran more than once")));
     }
 
     /// One section with a relative executable path and one with an absolute
@@ -2450,7 +2502,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             }
         }
         for (name, section) in [
-            ("PROBE_SECTION", PROBE_SECTION),
+            ("EMPTY_UNIT_SECTION", EMPTY_UNIT_SECTION),
             ("ANALYZE_DOC_SECTION", ANALYZE_DOC_SECTION),
         ] {
             assert!(
@@ -2473,7 +2525,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let (suites, findings) = parser.finish();
         assert_eq!(findings, Vec::new());
         let ran: Vec<String> = suites.iter().map(|suite| suite.id.to_string()).collect();
-        assert_eq!(ran, [ANALYZE_UNIT, PROBE, ANALYZE_DOC]);
+        assert_eq!(
+            ran,
+            [ANALYZE_UNIT, EMPTY_UNIT, PROBE, ANALYZE_DOC, EMPTY_DOC]
+        );
     }
 
     #[test]
@@ -2659,8 +2714,8 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert!(outside_only.executables.is_empty() && outside_only.doc_libraries.is_empty());
         let artifacts = artifacts();
         let libraries: Vec<&str> = artifacts.doc_libraries.keys().map(String::as_str).collect();
-        assert_eq!(libraries, ["fsl_analyze", "fsl_cst"]);
-        assert_eq!(artifacts.executables.len(), 2);
+        assert_eq!(libraries, ["empty_suite", "fsl_analyze", "fsl_cst"]);
+        assert_eq!(artifacts.executables.len(), 3);
     }
 
     #[test]
