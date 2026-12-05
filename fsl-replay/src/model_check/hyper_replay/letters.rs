@@ -216,6 +216,7 @@ impl ReplayLetters<'_, '_, '_> {
     /// state that is no state of its component's system is
     /// [`AtomStop::Unobservable`].
     #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
+    #[implements("FR-487-AC-13")]
     pub(crate) fn atom(
         &self,
         atom: FormulaNodeId,
@@ -268,9 +269,7 @@ impl ReplayLetters<'_, '_, '_> {
             atom,
             slots,
             &environments,
-            // Package reference-literal support is admitted by the package
-            // route itself; only the source route reads these bindings.
-            matches!(self.package, SubjectPackage::Source { .. }).then_some(bindings.as_slice()),
+            Some(bindings.as_slice()),
             meter,
             self.cancel,
         )

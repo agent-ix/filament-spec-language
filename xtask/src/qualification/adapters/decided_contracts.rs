@@ -688,7 +688,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         &cancel,
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
-    let packages = fsl_semantics::model::intake::package_input(inputs.models())
+    let packages = fsl_model_intake::package_input(inputs.models())
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
     let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, &cancel)
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
@@ -1145,11 +1145,7 @@ mod tests {
             .contains("calculate"));
         let bounded_view: Value =
             serde_json::from_str(result.actual["rendered"].as_str().unwrap()).unwrap();
-        for member in [
-            "dependencies",
-            "model_selections",
-            "requirements",
-        ] {
+        for member in ["dependencies", "model_selections", "requirements"] {
             assert_eq!(
                 bounded_view["view"]["data"][member],
                 complete_view["view"]["data"][member]

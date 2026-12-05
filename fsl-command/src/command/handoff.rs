@@ -336,7 +336,7 @@ pub(super) fn admit(
     intake: &mut Intake<'_>,
     directory: &str,
     bytes: Vec<u8>,
-    supplied: &fsl_semantics::model::intake::PackageInput,
+    supplied: &fsl_semantics::model::intake::ModelPackageInput,
     definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_package::V2ReadLimits,
 ) -> std::result::Result<Admitted, AdmissionFailure> {
@@ -836,7 +836,7 @@ mod tests {
             &mut intake,
             "handoff",
             bytes,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             limits,
         )

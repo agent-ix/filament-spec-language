@@ -23,7 +23,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// One compiled and emitted unit, as `run` holds it after its package stage.
 struct Unit {
     source: String,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     dependencies: DependencyInput,
     models: AdmittedModels,
     checked: CheckedUnit,
@@ -34,13 +34,16 @@ fn identity() -> fsl_foundation::SourceIdentity {
     fsl_foundation::SourceIdentity::new("agent-ix", "bind-fixture")
 }
 
-fn compile_source(source: String, packages: fsl_semantics::model::intake::PackageInput) -> Unit {
+fn compile_source(
+    source: String,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
+) -> Unit {
     compile_with(source, packages, DependencyInput::default())
 }
 
 fn compile_with(
     source: String,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     dependencies: DependencyInput,
 ) -> Unit {
     let cancel = Cancel::new();
@@ -86,7 +89,7 @@ fn compile_with(
 fn compile(functions: &str) -> Unit {
     compile_source(
         format!("{HEADER}{functions}\n"),
-        fsl_semantics::model::intake::PackageInput::new(),
+        fsl_semantics::model::intake::ModelPackageInput::new(),
     )
 }
 
@@ -828,7 +831,7 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
         "fixture".to_owned(),
         "bind.native",
         unit.source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &unit.dependencies,
         SpineLimits::default(),
         &starved,
@@ -870,7 +873,7 @@ fn tc_1053_step_5_binder_operand_is_not_an_argument() {
 #[trace("TC-1053", "FR-367-AC-4")]
 #[test]
 fn tc_1053_step_3_foreign_model_selection_equals_runs() {
-    use fsl_semantics::model::intake::package_input;
+    use fsl_model_intake::package_input;
 
     let base = include_str!("../../../../tests/fixtures/spine-model.semantic-ir.json");
     let first = base.as_bytes().to_vec();
@@ -887,7 +890,7 @@ fn tc_1053_step_3_foreign_model_selection_equals_runs() {
     );
     let unit = compile_source(
         source,
-        package_input([first.as_slice(), second.as_slice()]).unwrap(),
+        fsl_model_intake::package_input([first.as_slice(), second.as_slice()]).unwrap(),
     );
     let occurrence = the_application(&unit, "mk", ScalarOperator::Add);
     let (other, key, identity) = unit
@@ -953,7 +956,7 @@ fn tc_1053_step_1_a_unit_importing_a_library_binds() {
             "{HEADER}import \"test/geometry\" as g;\n\
              function plus using v(a: Int[0, 9]): Int[1, 10] pure {{ a + 1 }}\n"
         ),
-        fsl_semantics::model::intake::PackageInput::new(),
+        fsl_semantics::model::intake::ModelPackageInput::new(),
         DependencyInput::new(vec![geometry]).expect("an admissible dependency input"),
     );
     assert_eq!(unit.checked.package().dependencies().len(), 1);
@@ -982,7 +985,7 @@ fn node_unit(
     items: &[i64],
 ) -> (Unit, ObjectEnvironment, filament_exact::ObjectReference) {
     use crate::execute::tests::object_environment::{domain_document, PACKAGE};
-    use fsl_semantics::model::intake::package_input;
+    use fsl_model_intake::package_input;
 
     use filament_semantic_value::object_closure::ObjectClosure;
 
@@ -993,7 +996,10 @@ fn node_unit(
          function shape using v(s: Sequence<Digit>[0, 3]): Boolean pure {{ true }}\n\
          {functions}\n"
     );
-    let unit = compile_source(source, package_input([document.as_slice()]).unwrap());
+    let unit = compile_source(
+        source,
+        fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+    );
     let graph = unit.checked.package().graph();
     let ValueType::Collection(declared) =
         &graph.callable("shape").expect("declared").parameters[0].1

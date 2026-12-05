@@ -9,7 +9,7 @@
 
 use filament_exact::ScalarLimits;
 use fsl_replay::{
-    call_site, replay, CallSite, CallSiteRefusal, Code, DeclineCode, DependencyInput, FunctionSite,
+    call_site, CallSite, CallSiteRefusal, Code, DeclineCode, DependencyInput, FunctionSite,
     Identifier, ImportedFunctionName, InputSettlement, LibraryName, ProofRefusalCause,
     QualifiedName, ReplayLimits, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
     SourceIdentity, StateEnvironment, SuppliedLibrary, TerminalValue, WitnessValue,
@@ -84,7 +84,7 @@ fn selected<S: fsl_replay::CallSiteSelection>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::new(libraries).expect("a dependency input"),
         &fsl_replay::RequestClocks::default(),
         selection,
@@ -102,7 +102,7 @@ fn standalone(body: &str, name: &str) -> CallSite<FunctionSite> {
             "units.native",
             units_source(body).as_bytes(),
         ),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &function(name),
@@ -243,7 +243,8 @@ fn library_replay(
         )],
         documents: vec![],
     };
-    let ReplayResult::Input(result) = replay(wire, ReplayLimits::default()).expect("replays")
+    let ReplayResult::Input(result) =
+        crate::replay_with_model_input(wire, ReplayLimits::default()).expect("replays")
     else {
         panic!("an input-sourced request settles on the input arm");
     };
@@ -493,8 +494,8 @@ fn a_package_name_that_is_no_library_name_is_a_fault() {
     )
     .expect("the unit parses")
     .into_value();
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no packages");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("the models select")
         .into_value();

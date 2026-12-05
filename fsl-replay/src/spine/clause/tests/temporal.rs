@@ -954,7 +954,8 @@ fn replay_observed(
         wire,
         temporal_selections,
     } = input;
-    crate::replay_with_temporal_selections(wire, &temporal_selections, replay_limits)
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_with_temporal_selections(wire, &packages, &temporal_selections, replay_limits)
 }
 
 #[trace("TC-841", "FR-331-AC-1")]
@@ -1555,7 +1556,7 @@ fn observed_replay_request(
     let mut wire = super::frame_replay::request_from_package(
         compiled.emitted.package().bytes(),
         &source_bytes,
-        domain_document,
+        &domain_document.to_json_bytes(),
         &documents,
         target.clone(),
     );
@@ -5230,7 +5231,7 @@ fn a_lasso_position_wraps_into_its_loop() {
 /// is ruled on (QSL-1662).
 struct MixedUnitClock {
     checked: crate::spine::CheckedUnit,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     selections: Vec<fsl_package::TemporalClockSelection>,
     millisecond: String,
 }
@@ -5276,7 +5277,7 @@ fn mixed_unit_clock_with_declarations(
          "scale": "1/1000", "offset": "0", "origin": origin},
     ]);
     let document = serde_json::to_vec(&document).expect("the fixture stays JSON");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -5611,7 +5612,7 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
 /// so the identity of the clause is resolved and nothing else is read.
 fn reemit_subject<'a>(
     package: &'a fsl_package::CheckedPackage,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
 ) -> fsl_eval::model_subject::ModelSubject<'a> {
     fsl_eval::model_subject::ModelSubject {

@@ -490,7 +490,7 @@ pub struct PackageBehaviours<'a> {
     /// The clause node's key.
     pub key: &'a filament_exact::NodeKey,
     /// The domain packages the package selects.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The limits admission re-normalizes the domain packages under.
     pub model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// The snapshot documents, holding `initial`.

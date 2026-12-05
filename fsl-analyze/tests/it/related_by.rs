@@ -16,12 +16,12 @@ use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::diagnostic::Code;
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_protocol_trace, ModelCheckItem, ModelCheckLimits, ModelTraceSubject,
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
 };
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -69,7 +69,7 @@ fn related_attempt_document() -> Vec<u8> {
 /// in which `c` owns `d`.
 fn related_documents(model: &[u8]) -> (Documents, DocumentRef) {
     let mut documents = Documents {
-        packages: package_input([model]).expect("the related model admits"),
+        packages: fsl_model_intake::package_input([model]).expect("the related model admits"),
         snapshots: BTreeMap::new(),
     };
     let cell = |key: &str| {
@@ -230,7 +230,7 @@ fn a_related_by_clause_enables_only_related_steps_and_refuses_an_unrelated_repla
 
     let unit = unit_text_with("", &related_body).into_bytes();
     let (node, occurrence) = protocol_anchor(&related, "P");
-    let replayed = replay_protocol_trace(
+    let replayed = crate::model_intake_support::replay_protocol_trace(
         request(&related, &[], &model, documents.snapshots.iter(), &unit),
         &ProtocolTraceSubject {
             model: ModelTraceSubject {
@@ -308,7 +308,7 @@ fn replay_does_not_call_a_false_node_constraint_a_related_by_failure() {
     let false_body = body("related by Owns (k, r.p)").replace("{ true }", "{ false }");
     let false_related = package_over(model.clone(), "package", "", &false_body);
     let (node, occurrence) = protocol_anchor(&false_related, "P");
-    let replayed = replay_protocol_trace(
+    let replayed = crate::model_intake_support::replay_protocol_trace(
         request(
             &false_related,
             &[],
@@ -406,7 +406,7 @@ fn replay_names_a_failed_relation_on_an_attempt_result_binder() {
     let related = package_over(model.clone(), "package", "", &related_body);
     let related_subject = subject(&related, &documents, &start);
     let (node, occurrence) = protocol_anchor(&related, "P");
-    let replayed = replay_protocol_trace(
+    let replayed = crate::model_intake_support::replay_protocol_trace(
         request(
             &related,
             &[],

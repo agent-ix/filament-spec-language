@@ -14,6 +14,7 @@ use filament_exact::NodeKey;
 use filament_exact::Origin;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::parity_identity::{
     parity_obligation, Domain, IdentityEncodeError, ParityArgument, ParityPreimage,
@@ -172,6 +173,7 @@ pub enum ScalarIdentityMismatch {
 /// as [`crate::replay`](fn@crate::replay) takes it.
 pub fn replay_operator_parity(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     claim: OperatorClaim,
     replay_limits: ReplayLimits,
 ) -> OperatorParityReport {
@@ -186,7 +188,7 @@ pub fn replay_operator_parity(
             );
         }
     };
-    let result = match settle(&request, &identity, replay_limits) {
+    let result = match settle(&request, packages, &identity, replay_limits) {
         Ok(result) => result,
         Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
     };
@@ -232,6 +234,7 @@ pub(super) fn preimage_of(claim: &OperatorIdentity) -> ParityPreimage {
 
 fn settle(
     request: &ReplayRequest,
+    packages: &ModelPackageInput,
     claim: &OperatorIdentity,
     replay_limits: ReplayLimits,
 ) -> Result<OperatorParityResult, ReplayRefusal> {
@@ -241,7 +244,7 @@ fn settle(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(request, &limits)?;
+    let compiled = recompile(request, packages, &limits)?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().graph();
     let graph = checked_graph.semantic_graph();

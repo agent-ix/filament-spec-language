@@ -58,7 +58,7 @@ pub struct MonitorRequest<'a> {
     pub clauses: Vec<MonitorClause>,
     pub trace: MonitorTrace<'a>,
     pub snapshots: &'a DocumentProvision,
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     pub sources: &'a [Source],
     pub temporal_selections: &'a [TemporalClockSelection],
 }

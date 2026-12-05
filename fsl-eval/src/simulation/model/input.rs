@@ -476,7 +476,7 @@ impl<'a> ModelCheckInput<'a> {
     #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models(
         &mut self,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<(), fsl_semantics::model::observation::AdmissionFailure> {
         if self.normalized_models.is_none() {
@@ -680,7 +680,7 @@ impl ProbabilisticParts {
     #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72")]
     fn read(
         package: &BarePackage<'_>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
@@ -986,7 +986,7 @@ impl<'p> PackageModelInput<'p> {
     /// rather than being left out.
     pub fn of(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
@@ -1011,7 +1011,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-940-AC-67")]
     pub fn of_cancellable(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         native_budget: Option<&mut fsl_package::NativeJoinBudget>,
@@ -1045,7 +1045,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-1044-AC-16")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
@@ -1069,7 +1069,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-940-AC-39")]
     pub fn of_source_objects(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
@@ -1088,7 +1088,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-1044-AC-16")]
     pub fn of_source_objects_with_native_budget(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
@@ -1111,7 +1111,7 @@ impl<'p> PackageModelInput<'p> {
     /// Refuses the same unsupported forms as [`Self::of`], except timed model roots.
     pub fn of_timed_trace(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
@@ -1129,7 +1129,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-1044-AC-16", "FR-106-AC-72")]
     fn of_trace_input(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         timed_trace: bool,
@@ -1275,7 +1275,7 @@ impl<'p> PackageModelInput<'p> {
     /// rebuild; otherwise as [`Self::of`].
     pub fn source_object_probabilistic_model(
         package: &BarePackage<'_>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<SourceProbabilisticModel, PendingPackageForm> {
         if let Some((form, node)) = package.first_unread_node_form() {
@@ -2397,7 +2397,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn package_protocol_observation(
         &self,
         _model: &DomainPackageRef,
-        _packages: &fsl_semantics::model::intake::PackageInput,
+        _packages: &fsl_semantics::model::intake::ModelPackageInput,
         _limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
         _state: &fsl_semantics::model::state::ModelState,
         _identity: fsl_semantics::model::observation::DocumentRef,
@@ -3482,6 +3482,58 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
     what: "source checked form on the package route",
 };
 
+#[implements("FR-487-AC-13", "FR-1000-AC-10")]
+fn package_hyper_literal_restrictions(
+    package: &BarePackage<'_>,
+    clause: &CheckedHyperClause,
+) -> Result<
+    (
+        Vec<(EffectiveId, Vec<u8>)>,
+        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+    ),
+    super::LettersRefusal,
+> {
+    let claim = clause
+        .occurrence()
+        .ok_or(super::LettersRefusal::HyperClauseOccurrenceMissing)?;
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
+    let mut literals = BTreeSet::new();
+    let mut barred = BTreeSet::new();
+    for (index, formula) in clause.formula().nodes().iter().enumerate() {
+        if !matches!(
+            formula,
+            filament_checked::model::temporal::FormulaNode::Holds
+        ) {
+            continue;
+        }
+        let term = package
+            .project_hyper_holds(&claim, index)
+            .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
+        let mut index = 0;
+        while let Some(kind) = term.projection().kind(index) {
+            if let filament_checked::node::NodeKind::ReferenceLiteral {
+                object_type,
+                identity,
+            } = kind
+            {
+                literals.insert((object_type.clone(), identity.clone()));
+                if !term
+                    .projection()
+                    .location(index)
+                    .is_some_and(|location| term.component_reads().contains_key(location))
+                {
+                    barred.insert(super::reference_bindings::ReferenceLiteralKey {
+                        object_type: object_type.clone(),
+                        identity: identity.clone(),
+                    });
+                }
+            }
+            index += 1;
+        }
+    }
+    Ok((literals.into_iter().collect(), barred))
+}
+
 impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
@@ -3536,7 +3588,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn package_protocol_observation(
         &self,
         model: &DomainPackageRef,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
         state: &fsl_semantics::model::state::ModelState,
         identity: fsl_semantics::model::observation::DocumentRef,
@@ -3879,9 +3931,13 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
+        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause)?;
+        literals.retain(|(object_type, _)| system.model.type_key(object_type.clone()).is_some());
+        barred.retain(|literal| system.model.type_key(literal.object_type.clone()).is_some());
         super::ReferenceBindings::with_literals(
             &system.reference_bindings,
-            self.hyper_reference_literals(clause)?,
+            literals,
+            barred,
             &system.model,
             system.types,
             &system.populations,
@@ -3896,34 +3952,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedHyperClause,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
-        let claim = clause
-            .occurrence()
-            .ok_or(super::LettersRefusal::HyperClauseOccurrenceMissing)?;
-        let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-        let mut literals = BTreeSet::new();
-        for (index, formula) in clause.formula().nodes().iter().enumerate() {
-            if !matches!(
-                formula,
-                filament_checked::model::temporal::FormulaNode::Holds
-            ) {
-                continue;
-            }
-            let term = self
-                .project_hyper_holds(&claim, index)
-                .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
-            let mut index = 0;
-            while let Some(kind) = term.projection().kind(index) {
-                if let filament_checked::node::NodeKind::ReferenceLiteral {
-                    object_type,
-                    identity,
-                } = kind
-                {
-                    literals.insert((object_type.clone(), identity.clone()));
-                }
-                index += 1;
-            }
-        }
-        Ok(literals.into_iter().collect())
+        package_hyper_literal_restrictions(self, clause).map(|(literals, _)| literals)
     }
 
     #[implements("FR-487-AC-13", "FR-940-AC-72")]
@@ -4746,12 +4775,12 @@ mod tests {
         extra: &str,
     ) -> (
         fsl_package::CheckedPackage,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
     ) {
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         let parser = fsl_cst::ParserContext::new();
-        let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+        let packages = fsl_model_intake::package_input([include_bytes!(
             "../../../../examples/config-version/model.semantic-ir.json"
         )
         .as_slice()])
@@ -4928,7 +4957,7 @@ mod tests {
 
     fn owner_request<'a>(
         input: super::ModelCheckInput<'a>,
-        packages: &'a fsl_semantics::model::intake::PackageInput,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
     ) -> super::super::ModelSimulationRequest<'a> {
         use fsl_semantics::model::observation::DocumentRef;

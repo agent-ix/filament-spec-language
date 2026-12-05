@@ -1273,7 +1273,7 @@ pub struct ClauseRequestParts {
     /// The package manifest's top-level name.
     pub package_name: String,
     /// Canonical domain package input.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// Supplied library dependencies.
     pub dependencies: DependencyInput,
     /// Named observation documents, each already read once.

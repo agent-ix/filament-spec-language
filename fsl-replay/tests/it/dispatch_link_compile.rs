@@ -28,11 +28,11 @@ use filament_exact::Cancel;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use fsl_model_intake::package_input;
 use fsl_replay::spine::{self, CheckedUnit, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
 use fsl_semantics::check::{CheckCause, CheckedNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -129,8 +129,8 @@ fn package(operations: Vec<Value>, subtypes: &[(&str, &str, Vec<Value>)]) -> Vec
 fn unit(
     document: &[u8],
     declarations: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let packages = package_input([document]).unwrap();
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -190,7 +190,7 @@ fn compile_with_execution_points(
 
 fn compile_text_with_execution_points(
     text: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     execution_points: &spine::StateClauseExecutionPoints,
     limits: SpineLimits,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
@@ -908,7 +908,8 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
                 path: "unit.native",
                 bytes: text.as_bytes(),
             },
-            [document.as_slice()],
+            &fsl_model_intake::package_input([document.as_slice()])
+                .expect("fixture model packages admit"),
             &DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),

@@ -16,10 +16,10 @@ use filament_semantic_value::location::ExpressionOwner as LocationOwner;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
@@ -152,7 +152,8 @@ fn checked_unit(functions: &str) -> (CheckedPackage, fsl_package::Emission) {
 fn evaluator_identity_rows_accept_maximum_and_report_zero_work_refusal() {
     let (package, emission) =
         checked_unit("function f using v(x: Integer): Boolean pure { x >= 0 }\n");
-    let no_models = package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+    let no_models =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -232,7 +233,8 @@ fn package_routes(
         .expect("the source call runs");
     let source = charged(&source, &meter);
 
-    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let read = fsl_package::read_evaluation_emission(
         package,
         emission,
@@ -531,7 +533,8 @@ fn a_function_body_without_its_location_rows_is_refused() {
     let forged = emission
         .clone()
         .with_package_bytes(serde_json::to_vec(&wire).expect("the package encodes"));
-    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let refused = fsl_package::read_evaluation_emission(
         &package,
         &forged,
@@ -800,7 +803,8 @@ const SOURCE_OBJECT_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[trace("FSpec-TC-196")]
 #[test]
 fn a_source_models_clause_function_is_named_alike_on_both_routes() {
-    let packages = package_input(std::iter::empty::<&[u8]>()).expect("source-only input");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("source-only input");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
@@ -976,7 +980,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     };
     let (source, source_meter) = evaluate_source(UNLIMITED);
 
-    let empty_models = package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+    let empty_models =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -1323,7 +1328,8 @@ fn probe_a_source_field_read_on_both_routes() {
         "the source field read returns true"
     );
 
-    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+    let no_domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -1429,7 +1435,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     );
     let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
         .expect("the checked source operation emits");
-    let no_models = package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+    let no_models =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,

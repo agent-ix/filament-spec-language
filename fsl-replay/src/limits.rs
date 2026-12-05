@@ -1107,7 +1107,7 @@ mod tests {
     #[trace("FR-506-AC-7", "FR-506-AC-8", "TC-1301")]
     #[test]
     fn the_sequence_maximum_reaches_intake_through_every_entry_point() {
-        use fsl_semantics::model::intake::PackageDocument;
+        use fsl_semantics::model::intake::ModelPackageDocument;
         let package = |maximum: u64| {
             serde_json::json!({
                 "types": [{"fields": [{"multiplicity": {
@@ -1134,19 +1134,20 @@ mod tests {
         .intake;
         for intake in [by_builder, by_operand, by_request] {
             assert_eq!(intake.sequence_maximum, 3);
-            let refusal = PackageDocument::parse(&package(4), intake).unwrap_err();
+            let refusal = fsl_model_intake::parse_document(&package(4), intake).unwrap_err();
             let fields = refusal.cause.catalog_fields().unwrap();
             assert_eq!(fields["bound"], "3");
             assert_eq!(fields["actual"], "4");
             assert_eq!(fields["setting"], "model.sequence_maximum");
-            assert!(PackageDocument::parse(&package(3), intake).is_ok());
+            assert!(fsl_model_intake::parse_document(&package(3), intake).is_ok());
         }
         let widest = CallerLimits::from_operands(["model.sequence_maximum=4294967295"]).unwrap();
         assert_eq!(widest.spine.model.intake.sequence_maximum, u32::MAX);
-        assert!(
-            PackageDocument::parse(&package(u64::from(u32::MAX)), widest.spine.model.intake)
-                .is_ok()
-        );
+        assert!(fsl_model_intake::parse_document(
+            &package(u64::from(u32::MAX)),
+            widest.spine.model.intake
+        )
+        .is_ok());
         let refusal =
             CallerLimits::from_operands(["model.sequence_maximum=4294967296"]).unwrap_err();
         assert_eq!(refusal.operand, "model.sequence_maximum=4294967296");

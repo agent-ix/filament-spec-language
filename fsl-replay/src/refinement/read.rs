@@ -510,7 +510,7 @@ mod tests {
                 path: "timed-other.native",
                 bytes: source.as_bytes(),
             },
-            [other.as_slice()],
+            &fsl_model_intake::package_input([other.as_slice()]).unwrap(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),

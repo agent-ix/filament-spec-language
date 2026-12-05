@@ -14,7 +14,7 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::native_allocation::NoQuotaReservation;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, AnchorKind, ClauseFacts, ClauseSelection,
     ClauseSelectionInput, DocumentProvision, ModelSelections, ObservationLimits, Provisions,
@@ -28,7 +28,7 @@ pub(super) fn observations(
     clause_name: &str,
     package: &CheckedPackage,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     snapshots: &DocumentProvision,
 ) -> AdmittedObservations {
     let declaration = package
@@ -58,7 +58,7 @@ pub(super) fn observations_from(
     models: ModelSelections<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     facts: &ClauseFacts,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     snapshots: &DocumentProvision,
 ) -> AdmittedObservations {
     let observations = admit_observations(
@@ -349,7 +349,7 @@ fn ordinary_source_clock_failure_preserves_detecting_point_and_usage() {
 
 fn assert_source_clock_route(
     package: &CheckedPackage,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     snapshots: &DocumentProvision,
     require_prefix: bool,
 ) {
@@ -411,7 +411,7 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
 
 fn assert_strict_clock_route(
     package: &CheckedPackage,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     snapshots: &DocumentProvision,
     require_prefix: bool,
 ) {

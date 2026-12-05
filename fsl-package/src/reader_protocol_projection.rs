@@ -6287,7 +6287,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             "origin": {"generated": {"generatorIdentity": "ix://acme/orders/widgets", "generatorVersion": "1.0.0", "inputIdentities": ["ix://acme/orders/widgets"]}},
         }]);
         let model = crate::emit::tests::wire_bytes(&model).unwrap();
-        let packages = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
         let text = "language \"ix:native\" edition \"1-draft\";\n\
                     profile v = \"filament.model.complete/v1\";\n\
                     profile t = \"filament.temporal.event-position.false-extension/v1\";\n\

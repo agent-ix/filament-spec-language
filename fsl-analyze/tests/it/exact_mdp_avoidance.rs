@@ -3,9 +3,10 @@
 
 use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
 use fsl_analyze::exact_probabilistic::{
-    build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability, decide_reachability_threshold,
-    ExactProbLimits, ExtRational, MonitorVerdict, ProbBuild, ProbEdge, ProbKey, ProbProduct,
-    ProductAction, ProductKind, UnboundedError, UnboundedObjective, UnboundedOutcome,
+    build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability,
+    decide_reachability_threshold, ExactProbLimits, ExtRational, MonitorVerdict, ProbBuild,
+    ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedError, UnboundedObjective,
+    UnboundedOutcome,
 };
 use ix_trace_rs::trace;
 
@@ -391,7 +392,11 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
         };
         let ids = product.ids().collect::<Vec<_>>();
         for state in 0..3_usize {
-            let next = if forward { (state + 1) % 3 } else { (state + 2) % 3 };
+            let next = if forward {
+                (state + 1) % 3
+            } else {
+                (state + 2) % 3
+            };
             for (to, n, d, action) in [
                 (next, 1, 1, 1_u8),
                 (next, 1, 2, 2),

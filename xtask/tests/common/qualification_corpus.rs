@@ -20,7 +20,7 @@ pub(super) fn retain_formatter_case(fixtures: &Path) {
         .iter()
         .find(|vector| vector["id"] == "V1-TOOL-004-positive-format")
         .expect("the pinned corpus has the positive formatter case")
-        .cloned();
+        .clone();
     let capability = corpus["coverage"]["primary"]
         .as_array()
         .expect("primary coverage rows")

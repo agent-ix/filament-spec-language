@@ -60,11 +60,8 @@ fn published(context: &Value, member: &str) -> &'static [u8] {
 
 fn bindings(context: &Value, model: &[u8], snapshot: &[u8]) -> SubjectBindings {
     let subject = &context["protocol_subject"];
-    let document = fsl_semantics::model::intake::PackageDocument::parse(
-        model,
-        fsl_foundation::IntakeLimits::default(),
-    )
-    .expect("the published model reads");
+    let document = fsl_model_intake::parse_document(model, fsl_foundation::IntakeLimits::default())
+        .expect("the published model reads");
     let domain = document.tree()["package"]["identity"]
         .as_str()
         .expect("the model identity");

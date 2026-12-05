@@ -23,9 +23,7 @@ use fsl_foundation::selection::ModelSelection;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{
-    admit_unit, meaning, package_input, PackageInput, SelectedModels,
-};
+use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput, SelectedModels};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -336,7 +334,7 @@ pub struct World {
     /// The linked checked package.
     pub package: CheckedPackage,
     /// The domain package input.
-    pub packages: PackageInput,
+    pub packages: ModelPackageInput,
     /// The provisioned snapshots.
     pub snapshots: DocumentProvision,
     /// The initial snapshots' references.
@@ -351,7 +349,7 @@ pub struct World {
 
 struct PreparedModel {
     selections: Vec<ModelSelection>,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     models: SelectedModels,
 }
 
@@ -420,8 +418,8 @@ impl World {
         let (packages, models) = if let Some(prepared) = prepared {
             (prepared.packages.clone(), prepared.models.clone())
         } else {
-            let packages =
-                package_input([document.as_slice()]).map_err(|e| refused("intake", e))?;
+            let packages = fsl_model_intake::package_input([document.as_slice()])
+                .map_err(|e| refused("intake", e))?;
             let models = admit_unit(
                 &built.selections().models,
                 &packages,

@@ -28,7 +28,7 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
         &fsl_cst::ParserContext::new(),
         source.clone(),
         CallSiteUnit::new("fixture".to_owned(), "unit.native", SOURCE.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &RequestClocks::default(),
         &name,
@@ -88,7 +88,12 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let stop = match replay_with_cancel(wire.clone(), ReplayLimits::default(), &cancel) {
+        let stop = match replay_with_cancel(
+            wire.clone(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            ReplayLimits::default(),
+            &cancel,
+        ) {
             Err(ReplayRefusal::Supplied(stop)) => stop,
             other => panic!("cancelled replay must stop at conversion, got {other:?}"),
         };

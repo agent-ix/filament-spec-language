@@ -1271,15 +1271,20 @@ fn native_plan_world_with_clauses(
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the authored native model source admits");
-    let packages =
-        fsl_semantics::model::intake::package_input_from_sources([("test/native-plan", &source)])
-            .expect("the authored model compiles without modifying emitted JSON");
+    let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
+        .expect("the authored model compiles without modifying emitted JSON");
     World::new(
         Domain {
             package: "test/native-plan",
             object: "Counter",
             population: "counters",
-            document: packages["test/native-plan"].as_ref().clone(),
+            document: serde_json::to_vec(
+                packages
+                    .get("test/native-plan")
+                    .expect("the compiled package is present")
+                    .tree(),
+            )
+            .expect("the neutral package value serializes"),
         },
         contracts,
         model_world::INFINITE,
@@ -1302,15 +1307,20 @@ fn finite_argument_world(
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the authored finite model source admits");
-    let packages =
-        fsl_semantics::model::intake::package_input_from_sources([("test/native-plan", &source)])
-            .expect("the authored finite model compiles");
+    let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
+        .expect("the authored finite model compiles");
     World::with_populations(
         Domain {
             package: "test/native-plan",
             object: grammar,
             population,
-            document: packages["test/native-plan"].as_ref().clone(),
+            document: serde_json::to_vec(
+                packages
+                    .get("test/native-plan")
+                    .expect("the compiled package is present")
+                    .tree(),
+            )
+            .expect("the neutral package value serializes"),
         },
         body,
         model_world::INFINITE,

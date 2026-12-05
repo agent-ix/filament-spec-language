@@ -118,7 +118,7 @@ impl ClauseIdentity {
     /// or `cancel` stopped the emission.
     pub fn resolve(
         package: &CheckedPackage,
-        domain_packages: &fsl_semantics::model::intake::PackageInput,
+        domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedTemporalClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
@@ -293,7 +293,7 @@ fn read_for_run<'a>(
 #[implements("FR-621-AC-31")]
 fn read_back<'a>(
     package: &CheckedPackage,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
@@ -388,7 +388,7 @@ impl StateGraphIdentity {
     /// triple; or `cancel` stopped the emission.
     pub fn resolve(
         package: &CheckedPackage,
-        domain_packages: &fsl_semantics::model::intake::PackageInput,
+        domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         claim: &CheckedStateGraphClaim,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
@@ -488,7 +488,7 @@ impl HyperIdentity {
     /// the clause's claim root, or when `cancel` stops emission.
     pub fn resolve(
         package: &CheckedPackage,
-        domain_packages: &fsl_semantics::model::intake::PackageInput,
+        domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedHyperClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,

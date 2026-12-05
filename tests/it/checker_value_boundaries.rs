@@ -3,7 +3,7 @@
 
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{CheckedUnit, CompileRefusal, DependencyInput, SuppliedLibrary};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 mod evaluation;
 mod guards;
@@ -19,7 +19,7 @@ fn check(body: &str, dependencies: &DependencyInput) -> Result<CheckedUnit, Box<
         SourceIdentity::new("boundary-tests", "original:checker-boundaries"),
         "boundaries.native",
         format!("{HEADER}{body}").as_bytes(),
-        &PackageInput::default(),
+        &ModelPackageInput::default(),
         dependencies,
     )
 }

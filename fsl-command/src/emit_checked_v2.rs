@@ -381,7 +381,7 @@ pub(crate) struct Compiled {
     pub(crate) libraries: Vec<SuppliedLibrary>,
     /// FR-056's package input: the domain package documents by the identity
     /// each declares.
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     /// The accepted state-clause execution points the unit was checked with.
     pub(crate) points: StateClauseExecutionPoints,
     /// The checked unit the package was emitted from.
@@ -559,8 +559,8 @@ pub(crate) fn compile_inputs(
     let path = source_path.display().to_string();
     let package = LibraryName::new(package_name)
         .map_err(|invalid| Error::Producer(Box::new(ReplayRefusal::InvalidPackageName(invalid))))?;
-    let packages = fsl_semantics::model::intake::package_input(models.iter().map(Vec::as_slice))
-        .map_err(|refused| {
+    let packages =
+        fsl_model_intake::package_input(models.iter().map(Vec::as_slice)).map_err(|refused| {
             Error::Producer(Box::new(ReplayRefusal::DomainPackages(Box::new(refused))))
         })?;
     let cancel = Cancel::new();

@@ -16,7 +16,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_package::{AnalysisView, CheckedPackage};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     document_reference, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -47,7 +47,7 @@ const METER: ScalarLimits = ScalarLimits {
 
 struct Fixture {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: DocumentRef,
 }
@@ -144,7 +144,8 @@ fn fixture_for_template_with_event(
             .expect("Count maximum")["operands"]["value"] = "1".into();
     }
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
-    let packages = package_input([domain.as_slice()]).expect("domain package admitted");
+    let packages =
+        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
     let mut source = tc1070::SOURCE.to_owned();
     source = source
         .replace("  capture order: M::Total = view.total;\n", "")

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-710: compile an FSL model unit to its FR-154 domain-package document.
 
-use agent_ix_extraction_frontend::identity::PackageIdentity;
 use fsl_forms::cst::{
     self, CompleteCause, CompleteCode, CompleteDiagnostic, FormsSource, ParserContext,
 };
@@ -10,7 +9,10 @@ use fsl_foundation::{Phase, Source, SourceIdentity, Span};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use crate::model::accounting::ModelNormalizationLimits;
+use agent_ix_extraction_frontend::identity::PackageIdentity;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 
 /// A model unit compiled to the Semantic IR document FR-154 admits.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,7 +61,7 @@ pub fn is_model_unit_source(bytes: &[u8]) -> bool {
 pub(super) fn compile_model_unit_bytes(
     context: &ParserContext,
     bytes: &[u8],
-) -> Result<CompiledModelUnit, super::ModelRefusal> {
+) -> Result<CompiledModelUnit, ModelRefusal> {
     let probe = context
         .parse(
             SourceIdentity::new("filament", "model-unit-probe"),
@@ -104,7 +106,7 @@ pub(super) fn compile_model_unit_bytes(
 #[implements("NFR-141-AC-10")]
 pub fn package_input_from_sources<'a>(
     sources: impl IntoIterator<Item = (&'a str, &'a Source)>,
-) -> Result<super::PackageInput, super::ModelRefusal> {
+) -> Result<ModelPackageInput, ModelRefusal> {
     let mut documents = Vec::new();
     let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
@@ -120,15 +122,23 @@ pub fn package_input_from_sources<'a>(
             })?;
         documents.push((selected_identity.to_owned(), compiled.bytes().to_vec()));
     }
-    let mut packages = super::PackageInput::new();
+    let mut packages = ModelPackageInput::new();
     for (identity, bytes) in documents {
+        let parsed = super::package_input([bytes.as_slice()])?;
+        let document = parsed
+            .get(&identity)
+            .ok_or_else(|| refusal("compiled package identity changed"))?;
         if packages
-            .insert(identity.clone(), std::sync::Arc::new(bytes))
-            .is_some()
+            .insert_shared(
+                identity.clone(),
+                std::sync::Arc::clone(document),
+                bytes.len() as u64,
+            )
+            .is_err()
         {
-            return Err(super::ModelRefusal {
+            return Err(ModelRefusal {
                 code: fsl_foundation::Code::InvalidPackage,
-                cause: super::ModelRefusalCause::ConflictingPackage {
+                cause: ModelRefusalCause::ConflictingPackage {
                     identity: identity.clone(),
                 },
                 detail: format!("two supplied model units declare identity {identity:?}"),
@@ -138,10 +148,10 @@ pub fn package_input_from_sources<'a>(
     Ok(packages)
 }
 
-fn refusal(detail: impl Into<String>) -> super::ModelRefusal {
-    super::ModelRefusal {
+fn refusal(detail: impl Into<String>) -> ModelRefusal {
+    ModelRefusal {
         code: fsl_foundation::Code::InvalidModelBinding,
-        cause: super::ModelRefusalCause::MalformedDeclaration,
+        cause: ModelRefusalCause::MalformedDeclaration,
         detail: detail.into(),
     }
 }
@@ -178,6 +188,7 @@ struct ConnectionDeclaration {
 
 /// Compile an admitted model unit. Source labels and declaration spans are
 /// retained in each document node's `origin`.
+#[implements("FR-710-AC-4")]
 pub fn compile_model_unit(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -947,7 +958,7 @@ pub fn compile_model_unit_with_causes(
                 format!("constrained field type {name} collides with another generated type"),
             )]);
         }
-        super::read_value_type(&identity, definition, &node, "$.types")
+        fsl_semantics::model::intake::read_value_type(&identity, definition, &node, "$.types")
             .map_err(|refusal| vec![project_link_refusal(parsed, span, &refusal)])?;
     }
     let mut meanings = Vec::new();
@@ -1104,7 +1115,7 @@ pub fn compile_model_unit_with_causes(
             format!("model-unit document serialization failed: {error}"),
         )]
     })?;
-    validate_nonobject_links(&document, &encoded, &object_links, parsed, limits)?;
+    validate_nonobject_links(&document, &encoded, &object_links, parsed)?;
     let tree = filament_canonical::read(&encoded, limits.intake.input_bytes).map_err(|error| {
         vec![diagnostic(
             parsed,
@@ -1295,7 +1306,6 @@ fn validate_nonobject_links(
     encoded: &[u8],
     objects: &[ObjectLinks],
     parsed: &FormsSource,
-    limits: ModelNormalizationLimits,
 ) -> Result<(), Vec<CompleteDiagnostic>> {
     let changed: Vec<_> = objects
         .iter()
@@ -1317,39 +1327,17 @@ fn validate_nonobject_links(
     if changed.is_empty() {
         return Ok(());
     }
-    let document = super::PackageDocument::parse(encoded, limits.intake)
-        .map_err(|refusal| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])?;
-    let refusals = super::validate_with_semantic_ir(&document)
-        .err()
-        .unwrap_or_default();
-    let diagnostics: Vec<_> = refusals
-        .iter()
-        .filter_map(|refusal| {
-            let node = super::refusal_node(refusal)?;
-            let (object, _) = changed.iter().find(|(_, identity)| {
-                identity.is_some_and(|identity| {
-                    node == identity
-                        || node
-                            .strip_prefix(identity)
-                            .is_some_and(|rest| rest.starts_with('/'))
-                })
-            })?;
-            Some(project_link_refusal(parsed, object.span, refusal))
-        })
-        .collect();
-    if diagnostics.is_empty() {
-        Ok(())
-    } else {
-        Err(diagnostics)
-    }
+    super::parse_and_validate(encoded)
+        .map(|_| ())
+        .map_err(|refusal| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])
 }
 
 fn project_link_refusal(
     parsed: &FormsSource,
     span: Span,
-    refusal: &super::ModelRefusal,
+    refusal: &ModelRefusal,
 ) -> CompleteDiagnostic {
-    if let super::ModelRefusalCause::IntakeLimitExceeded { bound, .. } = refusal.cause {
+    if let ModelRefusalCause::IntakeLimitExceeded { bound, .. } = refusal.cause {
         if let Ok(bound) = usize::try_from(bound) {
             let mut reported = *cst::diagnostic::resource_exhausted(
                 parsed.source(),
@@ -1784,7 +1772,9 @@ fn read_object(
                     // A bounded field uses FCD's constrained-field alias;
                     // its source remains the inline type, not a new name.
                     let identity = identities.alias_identity(&name, &field_name).ok()?;
-                    let alias = super::type_identity_segment(package, &identity)?.to_owned();
+                    let alias =
+                        fsl_semantics::model::intake::type_identity_segment(package, &identity)?
+                            .to_owned();
                     let constraints = bounds.into_iter().map(|(keyword, value)| {
                         Some(json!({
                             "identity": identities.type_constraint_identity(&alias, keyword).ok()?,

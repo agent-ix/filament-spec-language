@@ -75,7 +75,7 @@ pub(super) fn read_extracted(
 }
 
 pub(super) struct ObservationInputs {
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     pub dependencies: DependencyInput,
     pub observations: BTreeMap<String, SuppliedObservation>,
     pub observation_limits: fsl_semantics::model::observation::ObservationLimits,

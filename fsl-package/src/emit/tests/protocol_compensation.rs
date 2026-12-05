@@ -142,7 +142,7 @@ fn checked_prepared(
 ) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), Vec<SemanticCheckRefusal>> {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     check_prepared(
         assemble_with_models(unit.as_bytes(), &packages).expect("unit assembles"),
         CheckMode::Linked,

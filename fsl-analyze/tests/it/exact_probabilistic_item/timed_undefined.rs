@@ -501,6 +501,79 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
 )]
 #[test]
 fn timed_undefined_replays_first_undefined_hop_of_a_tied_race() {
+    let world = first_hop_undefined_world(1, "Tied", "0: 1, 1: 1");
+    assert_first_tied_undefined_hop(&world);
+}
+
+#[trace("FR-196-AC-13", "FR-202-AC-24", "FR-202-AC-26", "FR-203-AC-5")]
+#[test]
+fn timed_undefined_unique_winner_differs_from_the_race_representative() {
+    let world = first_hop_undefined_world(2, "every scheduler", "0: 1");
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("TiedUndefined")
+        .unwrap();
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    let request = fsl_analyze::exact_probabilistic::ProductRequest {
+        subject: fsl_eval::model_subject::ModelSubject {
+            simulation: world.request(),
+            proof_bounds: Vec::new(),
+        },
+        claim,
+        limits,
+    };
+    let record = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(&TerminalValue::Refuted),
+        "{record:#?}"
+    );
+    let witness = record.probabilistic_counterexample.as_ref().unwrap();
+    let undefined = witness
+        .undefined()
+        .expect("the unique winner's undefined read replays");
+    let step = &undefined.path.paths[0].steps[0];
+    let source: Value = serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
+    assert!(source[7].is_null(), "the source has no pending tie");
+    assert_eq!(step.action.as_ref().unwrap().operation, ZZ_DROP_OPERATION);
+    assert_eq!(step.elapsed, ratio(1, 1));
+    assert_eq!(undefined.evaluation.site.position, 1);
+    let post: Value = serde_json::from_slice(step.post_key.as_bytes()).unwrap();
+    assert!(post[7].is_null(), "the unique winner leaves no tied member");
+
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.request()).unwrap();
+    let initial = system.try_initial().unwrap().remove(0);
+    let actions = system.actions(&initial).unwrap().unwrap();
+    let keep = actions
+        .iter()
+        .find(|action| action.identity.operation == AA_KEEP_OPERATION)
+        .unwrap();
+    let mut forged = undefined.clone();
+    forged.path.paths[0].steps[0].choice = fsl_replay::ProductAction::Identity(
+        fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
+    );
+    assert!(
+        world
+            .checker()
+            .replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new())
+            .is_err(),
+        "a forged physical choice is refused"
+    );
+}
+
+fn first_hop_undefined_world(
+    keep_delay: u64,
+    scheduler: &str,
+    draws: &str,
+) -> crate::timed_world::World {
     let mut document: Value = serde_json::from_slice(&crate::timed_world::document(
         &["x"],
         &[("aa_keep", &[]), ("zz_drop", &[])],
@@ -529,20 +602,23 @@ fn timed_undefined_replays_first_undefined_hop_of_a_tied_race() {
     let body = format!(
         "{}\
          post Drop using v on M::Call::zz_drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 1) }}\n\
-         random Call::zz_drop(b) ~ {{ 0: 1, 1: 1 }};\n\
-         delay M::Call::aa_keep ~ discrete {{ 1 ms: 1 }};\n\
+         random Call::zz_drop(b) ~ {{ {draws} }};\n\
+         delay M::Call::aa_keep ~ discrete {{ {keep_delay} ms: 1 }};\n\
          delay M::Call::zz_drop ~ discrete {{ 1 ms: 1 }};\n\
          workload Tied on M {{ weight Call::aa_keep = 1; weight Call::zz_drop = 1; }}\n\
-         probabilistic TiedUndefined using timed on M over (c: M::Call) under Tied on origin\n\
+         probabilistic TiedUndefined using timed on M over (c: M::Call) under {scheduler} on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
              {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n",
         crate::timed_world::DENSE,
     );
-    let world = crate::timed_world::world(
+    crate::timed_world::world(
         &document.to_string().into_bytes(),
         "profile timed = \"filament.temporal.timed/v1\";\n",
         &body,
-    );
+    )
+}
+
+fn assert_first_tied_undefined_hop(world: &crate::timed_world::World) {
     let claim = world
         .package
         .graph()

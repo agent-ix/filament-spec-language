@@ -31,7 +31,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{admit_unit, package_input, read_domain_package};
+use fsl_semantics::model::intake::{admit_unit, read_domain_package};
 use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -142,9 +142,12 @@ pub(crate) fn lifecycle_document_with(
 
 pub(crate) fn read_k2(
     document: &serde_json::Value,
-) -> (DomainPackage, fsl_semantics::model::intake::PackageInput) {
+) -> (
+    DomainPackage,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     let bytes = serde_json::to_vec(document).expect("lifecycle fixture serializes");
-    let offered = package_input([bytes.as_slice()]).unwrap();
+    let offered = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: crate::tc235_k2::PACKAGE.to_owned(),
     };
@@ -163,7 +166,7 @@ pub(crate) fn read_k2(
 type LifecycleFixture = (
     CheckedPackage,
     EffectiveView,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 );
 
 /// A K2 lifecycle document with two contract clauses on `place`; each clause
@@ -352,7 +355,7 @@ pub(crate) fn lifecycle_invocation_with(
 
 pub(crate) fn lifecycle_observations(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &str,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     invocations: &fsl_semantics::model::observation::DocumentProvision,
@@ -371,7 +374,7 @@ pub(crate) fn lifecycle_observations(
 /// `clause` admitted from `input` over the lifecycle fixture's documents.
 pub(crate) fn lifecycle_selection(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &str,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     invocations: &fsl_semantics::model::observation::DocumentProvision,
@@ -391,7 +394,7 @@ pub(crate) fn lifecycle_selection(
 /// [`lifecycle_selection`] under `limits`.
 pub(crate) fn lifecycle_selection_with(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &str,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     invocations: &fsl_semantics::model::observation::DocumentProvision,
@@ -432,7 +435,7 @@ pub(crate) fn lifecycle_selection_with(
 /// `Context` selection.
 pub(crate) fn lifecycle_context(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     invocations: &fsl_semantics::model::observation::DocumentProvision,
     invocation: &DocumentRef,
@@ -1781,7 +1784,7 @@ fn ieee_negation_of_quiet_nan_completes_true_in_a_state_clause_set() {
 /// selected invocation of [`orders_fixture`].
 type OrdersFixture = (
     CheckedPackage,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
     fsl_semantics::model::observation::DocumentProvision,
     fsl_semantics::model::observation::DocumentProvision,
     DocumentRef,
@@ -1995,7 +1998,7 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
 /// `clause` admitted from a pre-call `input`.
 fn lifecycle_pre_call(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     clause: &str,
     input: ClauseSelectionInput,

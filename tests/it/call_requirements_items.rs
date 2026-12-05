@@ -50,7 +50,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: K.as_bytes(),
-        packages: &fsl_semantics::model::intake::PackageInput::new(),
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,
@@ -66,7 +66,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         .collect()
 }
 
-fn check(text: &str, packages: &fsl_semantics::model::intake::PackageInput) -> CheckedGraph {
+fn check(text: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> CheckedGraph {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:call-requirements"),
@@ -111,7 +111,7 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     .into_value();
     let models = fsl_replay::spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -136,7 +136,7 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
 #[trace("TC-1089", "FR-395-AC-2", "FR-075-AC-17")]
 #[test]
 fn members_pair_with_the_items_at_their_request_index() {
-    let graph = check(K, &fsl_semantics::model::intake::PackageInput::new());
+    let graph = check(K, &fsl_semantics::model::intake::ModelPackageInput::new());
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     assert_eq!(items.len(), 4);
     let inc = members("inc");
@@ -172,7 +172,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the unit emits");
-    let empty_domains = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let empty_domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the fixture has no domain packages");
     let read = fsl_package::read_evaluation_emission(
         checked.package(),
@@ -390,7 +390,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
 #[test]
 fn only_value_validity_records_have_an_owner() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -428,7 +428,7 @@ fn only_value_validity_records_have_an_owner() {
 #[trace("TC-1308", "FR-046-AC-1", "FR-513-AC-3")]
 #[test]
 fn predicate_calls_from_each_clause_family_share_one_checked_callee() {
-    let packages = fsl_semantics::model::intake::package_input([
+    let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("the ConfigVersion package is keyed by its identity");
@@ -606,7 +606,7 @@ fn recursive_predicate_cycles_without_measures_refuse_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-recursion"),
         "recursive-predicates.native",
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect_err("both recursive SCCs require measures");
@@ -654,7 +654,7 @@ fn recursive_predicate_cycles_with_decreasing_measures_admit_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-measured-recursion"),
         "measured-predicates.native",
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("measured self and mutual predicate recursion admits");
@@ -681,7 +681,7 @@ fn recursive_predicate_cycles_with_decreasing_measures_admit_on_the_spine() {
             SourceIdentity::new("agent-ix", identity),
             "undecreasing-predicate.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
         )
         .expect_err("a measure that does not decrease refuses");
@@ -717,7 +717,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-guarded-division"),
         "guarded-division.native",
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the guarded divisor carries its nonzero fact");
@@ -743,7 +743,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
             SourceIdentity::new("agent-ix", identity),
             "guarded-division.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
         )
         .expect_err("a guard that proves no nonzero fact refuses");
@@ -764,7 +764,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-equal-zero-else"),
         "guarded-division.native",
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the false outcome of `x = rational(0, 1)` is a nonzero fact");
@@ -781,7 +781,7 @@ fn guarded_predicate_division_admits_on_the_spine() {
         SourceIdentity::new("agent-ix", "test:tc-1308-guarded-integer-division"),
         "guarded-division.native",
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the guarded integer divisor carries its nonzero fact");
@@ -802,7 +802,7 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
             SourceIdentity::new("agent-ix", identity),
             "predicate-errors.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
         );
         (unit, result)
@@ -993,7 +993,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         "function querySum using v(s: Sequence<Int[0, 9]>[0, 3]): Integer pure { sum<Config::VersionNumber>(x in s: x) }\n",
         "function queryUnitMap using v(s: Sequence<Quantity<meter>>[0, 3]): Sequence<Quantity<meter>>[0, 3] pure { map(x in s: x) }\n",
     );
-    let packages = fsl_semantics::model::intake::package_input([
+    let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("ConfigVersion domain package");
@@ -1168,7 +1168,7 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-budgets");
     let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
     };
@@ -1321,7 +1321,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-inputs");
     let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
     };

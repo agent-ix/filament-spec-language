@@ -21,7 +21,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
@@ -219,7 +219,7 @@ pub(crate) fn declarations_with_model_profile(
 
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
@@ -425,14 +425,14 @@ pub(crate) fn package_with_clauses_mode(
 /// A subject's documents: the domain package and the snapshots.
 pub(crate) struct Documents {
     pub(crate) document: Vec<u8>,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
 }
 
 impl Documents {
     pub(crate) fn new(document: Vec<u8>) -> Self {
         Self {
-            packages: package_input([document.as_slice()]).unwrap(),
+            packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
             document,
             snapshots: BTreeMap::new(),
         }
@@ -622,7 +622,7 @@ pub(crate) fn package_from_text_with_mode(
     mode: CheckMode,
 ) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),

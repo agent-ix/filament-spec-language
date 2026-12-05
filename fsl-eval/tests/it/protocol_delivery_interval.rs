@@ -15,7 +15,7 @@ use fsl_eval::simulation::{Expansion, Limits, Outcome, SubjectSystem, Transition
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     document_reference, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -42,7 +42,7 @@ const METER: ScalarLimits = ScalarLimits {
 
 struct Fixture {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: DocumentRef,
     max_candidates: u64,
@@ -68,7 +68,8 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
             "generatorVersion": "1.0.0", "inputIdentities": [POPULATION]}}
     }]);
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
-    let packages = package_input([domain.as_slice()]).expect("domain package admitted");
+    let packages =
+        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

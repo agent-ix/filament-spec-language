@@ -567,7 +567,7 @@ fn handoff_of(
     let compiled = fsl_command::checked_handoff::compile(&directory)
         .expect("the handoff compiles back to its source package");
     let model = document(false);
-    let supplied = fsl_semantics::model::intake::package_input([model.as_slice()])
+    let supplied = fsl_model_intake::package_input([model.as_slice()])
         .expect("the Counter domain package admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &supplied, limits)
@@ -817,7 +817,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         crate::zone_search::TIMED,
         "temporal TimedWindow using tt over (c: M::Call) clock \"model-time\" on origin { eventually[1 ms,2 ms] holds(c.phase = 2) }\n",
     );
-    let domain = fsl_semantics::model::intake::package_input([world.document.as_slice()])
+    let domain = fsl_model_intake::package_input([world.document.as_slice()])
         .expect("the timed domain admits");
     let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
         .expect("the real timed program emits");
@@ -1215,7 +1215,7 @@ fn package_holds_equals_source_holds_where_undefined() {
          on origin {{ always holds(part(c.value) = 0) }}\n"
     );
     let source = package_with_mode(&model, &body, CheckMode::Kernel);
-    let domain = fsl_semantics::model::intake::package_input([model.as_slice()])
+    let domain = fsl_model_intake::package_input([model.as_slice()])
         .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &source,
@@ -1325,7 +1325,7 @@ fn package_holds_equals_source_holds_where_undefined() {
 /// [`objects`] over any checked graph and domain package input.
 fn admitted_objects(
     graph: &fsl_semantics::CheckedGraph,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     value: i64,
 ) -> ObjectEnvironment {
     let selected = document_ref("start");

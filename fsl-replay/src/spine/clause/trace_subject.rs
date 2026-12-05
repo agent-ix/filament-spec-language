@@ -56,7 +56,7 @@ pub struct TraceSubjectClauseRequest {
     /// The package manifest's top-level name.
     pub package_name: String,
     /// FR-056 package input.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// FR-099 dependency input.
     pub dependencies: super::DependencyInput,
     /// The selected temporal clause.
@@ -204,7 +204,7 @@ pub struct PackageTraceSubjectRequest<'a> {
     /// The unit's and each library's source the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// FR-056's package input.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The limits the domain packages are re-normalized under.
     pub model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// The selected temporal clause.
@@ -1526,7 +1526,7 @@ mod tests {
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_foundation::SourceIdentity;
-    use fsl_semantics::model::intake::PackageInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
 
     struct FieldCause;
 
@@ -1650,7 +1650,7 @@ mod tests {
         )
         .expect("source parses")
         .into_value();
-        let packages = PackageInput::default();
+        let packages = ModelPackageInput::default();
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("no models selected")
             .into_value();
@@ -1679,11 +1679,11 @@ mod tests {
         (composite("Counter"), composite("Other"))
     }
 
-    fn model_subject() -> (String, PackageInput, ValueType) {
+    fn model_subject() -> (String, ModelPackageInput, ValueType) {
         let parser_context = fsl_cst::ParserContext::new();
         let document = serde_json::to_vec(&model_fixture::document(&[], &[]))
             .expect("model fixture serializes");
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        let packages = fsl_model_intake::package_input([document.as_slice()])
             .expect("model fixture is admitted");
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -1746,7 +1746,7 @@ mod tests {
                 SOURCE
             }),
             package_name: "fixture".to_owned(),
-            packages: PackageInput::default(),
+            packages: ModelPackageInput::default(),
             dependencies: super::super::super::DependencyInput::default(),
             name: name.to_owned(),
             subject,

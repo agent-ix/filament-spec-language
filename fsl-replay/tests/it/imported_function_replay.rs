@@ -8,7 +8,7 @@
 
 use filament_exact::ScalarLimits;
 use fsl_replay::{
-    call_site, replay, CallSite, CanonicalAssignment, Code, DependencyEntryWire, DependencyInput,
+    call_site, CallSite, CanonicalAssignment, Code, DependencyEntryWire, DependencyInput,
     EnvironmentLabels, EvaluatedValue, FunctionSite, Identifier, ImportedFunctionName,
     ImportedFunctionSite, InputArmResult, InputSettlement, LibraryName, ObjectEnvironmentRef,
     QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
@@ -98,7 +98,7 @@ fn imported_under(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::new(libraries).expect("a dependency input"),
         clocks,
         &ImportedFunctionName {
@@ -115,7 +115,7 @@ fn own(unit: &str, libraries: Vec<SuppliedLibrary>, name: &str) -> CallSite<Func
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::new(libraries).expect("a dependency input"),
         &RequestClocks::default(),
         &function(name),
@@ -223,7 +223,7 @@ fn owned(site: &CallSite<ImportedFunctionSite>, name: &str) -> RequestTargetWire
 }
 
 fn refusal_of(wire: ReplayRequestWire) -> ReplayRefusal {
-    replay(wire, ReplayLimits::default()).expect_err("the request refuses")
+    crate::replay_with_model_input(wire, ReplayLimits::default()).expect_err("the request refuses")
 }
 
 /// FR-098-AC-32: an owner-carrying request executes the library's function
@@ -241,7 +241,7 @@ fn an_owner_carrying_request_executes_the_imported_function() {
         site: big.site.function.clone(),
     };
     for (x, holds) in [(3, false), (7, true)] {
-        let result = input_arm(replay(
+        let result = input_arm(crate::replay_with_model_input(
             request(&unit, &libraries, owned(&big, "big"), &big_located, &[x]),
             ReplayLimits::default(),
         ));
@@ -258,7 +258,7 @@ fn an_owner_carrying_request_executes_the_imported_function() {
         site: both.site.function.clone(),
     };
     for (a, b, holds) in [(1, 5, true), (5, 1, false)] {
-        let result = input_arm(replay(
+        let result = input_arm(crate::replay_with_model_input(
             request(
                 &unit,
                 &libraries,
@@ -306,7 +306,7 @@ fn a_same_named_unit_function_never_answers_the_owner() {
         site: mine.site.clone(),
     };
 
-    let imported_value = input_arm(replay(
+    let imported_value = input_arm(crate::replay_with_model_input(
         request(
             &unit,
             &libraries,
@@ -319,7 +319,7 @@ fn a_same_named_unit_function_never_answers_the_owner() {
     .value();
     assert_eq!(imported_value, Some(EvaluatedValue::Boolean(false)));
 
-    let own_value = input_arm(replay(
+    let own_value = input_arm(crate::replay_with_model_input(
         request(
             &unit,
             &libraries,
@@ -635,7 +635,7 @@ fn a_replay_recompiles_a_library_that_uses_its_own_clock() {
         site: big.site.function.clone(),
     };
     for (x, holds) in [(3, false), (7, true)] {
-        let result = input_arm(replay(
+        let result = input_arm(crate::replay_with_model_input(
             request(&unit, &libraries, owned(&big, "big"), &located, &[x]),
             ReplayLimits::default(),
         ));

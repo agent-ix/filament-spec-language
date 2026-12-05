@@ -570,11 +570,11 @@ fn public_compile_semantic_inputs_keep_missing_typing_and_definedness_codes() {
 #[trace("FR-056-AC-9")]
 fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     use fsl_foundation::IntakeLimits;
-    use fsl_semantics::model::intake::PackageDocument;
+    use fsl_semantics::model::intake::ModelPackageDocument;
     let original = crate::support::spine_model::DOCUMENT;
-    PackageDocument::parse(original, IntakeLimits::default())
+    fsl_model_intake::parse_document(original, IntakeLimits::default())
         .expect("authoritative same-repository model document is valid");
-    let malformed = PackageDocument::parse(b"{", IntakeLimits::default())
+    let malformed = fsl_model_intake::parse_document(b"{", IntakeLimits::default())
         .expect_err("actual malformed document");
     assert_eq!(malformed.code, CompleteCode::InvalidModelBinding);
     let mut document: serde_json::Value =
@@ -583,7 +583,7 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
         .pointer_mut("/types/0/fields/0/multiplicity/lower")
         .expect("existing numeric model member") = serde_json::json!(9_007_199_254_740_993_u64);
     let bytes = serde_json::to_vec(&document).expect("caller bytes encode the offered integer");
-    let inexact = PackageDocument::parse(&bytes, IntakeLimits::default())
+    let inexact = fsl_model_intake::parse_document(&bytes, IntakeLimits::default())
         .expect_err("integer lacks an exact RFC8785 spelling");
     assert_eq!(inexact.code, CompleteCode::NoncanonicalWire, "{inexact:?}");
     for code in [malformed.code, inexact.code] {
@@ -706,10 +706,10 @@ fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
 mod population_fixture;
 
 fn population_domain() -> fsl_semantics::model::domain_package::DomainPackage {
-    use fsl_semantics::model::intake::{admit, package_input, read_domain_package};
+    use fsl_semantics::model::intake::{admit, read_domain_package};
     let document = population_fixture::document(false);
-    let input =
-        package_input([document.as_slice()]).expect("authoritative same-repository package input");
+    let input = fsl_model_intake::package_input([document.as_slice()])
+        .expect("authoritative same-repository package input");
     let (selection, document) = admit(
         population_fixture::PACKAGE,
         &input,
@@ -933,9 +933,9 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
 // ADR-013 context: duplicate model selections are refused at producer intake.
 #[test]
 fn duplicate_real_model_selections_produce_duplicate_selection() {
-    use fsl_semantics::model::intake::{admit_selections, package_input};
+    use fsl_semantics::model::intake::admit_selections;
     let document = population_fixture::document(false);
-    let input = package_input([document.as_slice()]).expect("real package bytes");
+    let input = fsl_model_intake::package_input([document.as_slice()]).expect("real package bytes");
     let selected = vec![
         population_fixture::PACKAGE.to_owned(),
         population_fixture::PACKAGE.to_owned(),
@@ -1033,7 +1033,7 @@ fn real_snapshot_provisions_distinguish_absence_from_wrong_role() {
         identity: "original:parcel-snapshot".into(),
     };
     let types = TypeEnvironment::default();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let admit = |provision: &BTreeMap<DocumentRef, Vec<u8>>| {
         admit_current_snapshot(
             ModelSelections::new(&[], &[]),
@@ -1292,7 +1292,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
         "original:diagnostics".into(),
         "producer.native",
         text.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
@@ -1341,7 +1341,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     )
     .expect("original source parses")
     .into_value();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
@@ -1575,7 +1575,7 @@ fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
         "function postage_marker using v(): Integer pure { 23 }",
     );
     assert!(
-        !checked.packages.is_empty(),
+        checked.packages.iter().next().is_some(),
         "the source selected a real package"
     );
     let selected = DocumentRef {
@@ -1585,7 +1585,7 @@ fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     let result = admit_current_snapshot(
         checked.graph.model_inputs(),
         checked.graph.scope().types(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         ModelNormalizationLimits::default(),
         &BTreeMap::new(),
         &selected,
@@ -1691,8 +1691,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     use std::collections::BTreeMap;
     let text = source("profile m = \"filament.model.complete/v1\"; model Depot = \"test/counter\"; invariant First using m on Depot::Other at current { true } invariant Second using m on Depot::Other at current { false }");
     let document = population_fixture::document(false);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("real selected domain");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("real selected domain");
     let cancel = Cancel::new();
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
@@ -1820,9 +1820,14 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         fsl_replay::ReplayLimits::default(),
     )
     .expect("complete original input envelope");
-    let refusal =
-        fsl_replay::replay_state_clause(wire, &envelope, fsl_replay::ReplayLimits::default())
-            .expect_err("stale identity settles before reading the absent snapshot");
+    let packages = crate::support::replay_model_packages(&wire);
+    let refusal = fsl_replay::replay_state_clause(
+        wire,
+        &packages,
+        &envelope,
+        fsl_replay::ReplayLimits::default(),
+    )
+    .expect_err("stale identity settles before reading the absent snapshot");
     assert_eq!(refusal.code(), CompleteCode::StaleDependency, "{refusal:?}");
     assert_eq!(refusal.cause(), Some("content-mismatch"));
     let fsl_replay::ReplayRefusal::ClauseIdentity(mismatch) = refusal else {
@@ -1899,8 +1904,8 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     );
     let built = fsl_forms::build_unit(&parsed).expect("real source forms");
     let document = population_fixture::document(false);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("actual domain input");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("actual domain input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &packages,

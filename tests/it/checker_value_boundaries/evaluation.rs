@@ -191,7 +191,7 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
     use filament_exact::Cancel;
     use filament_semantic_value::supplied_stop::SuppliedLimits;
     use fsl_replay::spine::{self, Call, CallOutcome, CallValue, SpineLimits, WireArgument};
-    use fsl_semantics::model::intake::PackageInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
     use serde_json::json;
     let source = format!("{}dimension Time; unit s : Time = rational(1,1); unit ms : Time = rational(1,1000) * s; function offset using v(d: Quantity<s>): Quantity<s> pure {{ d + rational(1,4) s }}",super::HEADER);
     let invoke = |numerator: i64, denominator: i64, unit: &str| {
@@ -209,7 +209,7 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
             "duration-payload".into(),
             "duration.native",
             source.as_bytes(),
-            &PackageInput::default(),
+            &ModelPackageInput::default(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,

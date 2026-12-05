@@ -24,7 +24,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, AdmissionFailure, AnchorKind, DocumentRef, ObservationLimits,
     PathStep, SelectedAnchor,
@@ -253,7 +253,7 @@ struct World {
     extras: bool,
     enum_mode: bool,
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     header: Json,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
 }
@@ -396,7 +396,7 @@ fn build_world_document_checked(
     enum_mode: bool,
     mode: CheckMode,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{header}\
          model M = \"{PACKAGE}\";\nfunction Noop using v(): Boolean pure {{ true }}\n{clauses}\n",
@@ -1930,7 +1930,7 @@ fn ambient_reads_refuse_before_a_package_exists() {
 /// snapshot `t1` and its universe.
 struct OrdersWorld {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     reference: DocumentRef,
 }

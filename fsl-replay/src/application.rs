@@ -22,6 +22,7 @@ use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
 use fsl_semantics::check::{CheckedExpression, CheckedNode};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
@@ -791,9 +792,9 @@ pub enum NestedCallSiteRefusal {
 }
 
 /// Acquire and retain the checked closure from the one shared compilation path.
-pub fn acquire_checked_closure<'a>(
+pub fn acquire_checked_closure(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
@@ -805,9 +806,9 @@ pub fn acquire_checked_closure<'a>(
 /// Acquire a source-backed checked closure with its owner-admitted division law.
 /// The same selection reaches checking, emission, and the retained executable
 /// body; this does not create a bytes-only execution entry.
-pub fn acquire_checked_closure_with_integer_division<'a>(
+pub fn acquire_checked_closure_with_integer_division(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     integer_division: &filament_checked::integer_division::AdmittedIntegerDivision,
     limits: StageLimits,
@@ -1019,7 +1020,7 @@ mod tests {
                 path: "unit.native",
                 bytes: text.as_bytes(),
             },
-            [],
+            &Default::default(),
             dependencies,
             StageLimits::default(),
             ReplayLimits::default(),
@@ -1129,7 +1130,7 @@ mod tests {
                 path: "unit.native",
                 bytes: text.as_bytes(),
             },
-            [],
+            &Default::default(),
             &input,
             StageLimits::default(),
             ReplayLimits::default(),
@@ -1296,7 +1297,7 @@ mod tests {
                 path: &library.path,
                 bytes: &library.bytes,
             },
-            [],
+            &Default::default(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
@@ -1477,7 +1478,7 @@ mod tests {
                 path: "unit.native",
                 bytes: malformed.as_bytes(),
             },
-            [],
+            &Default::default(),
             &input,
             StageLimits::default(),
             ReplayLimits::default(),
@@ -1490,7 +1491,7 @@ mod tests {
                 path: "unit.native",
                 bytes: malformed.as_bytes(),
             },
-            [],
+            &Default::default(),
             &input,
             StageLimits::default(),
             ReplayLimits::default(),
@@ -1554,7 +1555,7 @@ mod tests {
             &parser_context,
             identity("unit"),
             crate::CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             &crate::RequestClocks::default(),
             &name,
@@ -1885,7 +1886,7 @@ mod tests {
                     path: "unit.native",
                     bytes: source.as_bytes(),
                 },
-                [],
+                &Default::default(),
                 dependencies,
                 stages.clone(),
                 ReplayLimits::default(),
@@ -1898,7 +1899,7 @@ mod tests {
                     path: "unit.native",
                     bytes: source.as_bytes(),
                 },
-                [],
+                &Default::default(),
                 dependencies,
                 stages,
                 ReplayLimits::default(),
@@ -1935,7 +1936,7 @@ mod tests {
                 path: "unit.native",
                 bytes: source.as_bytes(),
             },
-            [document.as_slice()],
+            &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),

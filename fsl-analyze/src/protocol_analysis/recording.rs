@@ -2815,7 +2815,7 @@ fn requirement_obligations(
             if samples.is_empty() {
                 return None;
             }
-            let packages = fsl_semantics::model::intake::PackageInput::new();
+            let packages = fsl_semantics::model::intake::ModelPackageInput::new();
             let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
             let sources = [];
             let request = crate::monitor::MonitorRequest {

@@ -11,16 +11,34 @@ use super::frame_replay::{
 };
 use super::*;
 use crate::{
-    replay_state_clause, ClauseIdentityMismatch, DisagreementCause, EvaluatedValue, FamilyPayload,
-    InputSettlement, ObservationForm, ReplayRefusal, ReplayRequestRefusal, ReplayRequestWire,
-    ReplayResult, ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample,
-    StateClauseKind, StateClauseReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
+    ClauseIdentityMismatch, DisagreementCause, EvaluatedValue, FamilyPayload, InputSettlement,
+    ObservationForm, ReplayRefusal, ReplayRequestRefusal, ReplayRequestWire, ReplayResult,
+    ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample, StateClauseKind,
+    StateClauseReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
 };
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::observation::AdmissionFailure;
+
+fn replay_state_clause(
+    wire: ReplayRequestWire,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    limits: crate::ReplayLimits,
+) -> Result<StateClauseReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_state_clause(wire, &packages, envelope, limits)
+}
+
+fn derive_state_clause_witness(
+    wire: ReplayRequestWire,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    limits: crate::ReplayLimits,
+) -> Result<Option<crate::SeparatingWitnessRecord>, crate::DerivationRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
+}
 
 fn name(text: &str) -> Identifier {
     Identifier::new(text).expect("an identifier")
@@ -1170,12 +1188,9 @@ fn public_witness_derivation_refuses_out_of_range_post_state_before_clause_truth
             "VersionUnchanged",
             invocation(&pre, &post),
         );
-        let refusal = crate::derive_state_clause_witness(
-            case.wire,
-            &case.envelope,
-            crate::ReplayLimits::default(),
-        )
-        .expect_err("an out-of-range post value takes precedence over clause truth");
+        let refusal =
+            derive_state_clause_witness(case.wire, &case.envelope, crate::ReplayLimits::default())
+                .expect_err("an out-of-range post value takes precedence over clause truth");
         assert_eq!(refusal.code(), crate::Code::InvalidRuntimeInput.as_str());
         assert_eq!(refusal.cause(), Some("invalid-value"));
         assert_eq!(

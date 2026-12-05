@@ -18,7 +18,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
-use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel, package_input};
+use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -43,7 +43,7 @@ fn declarations_of(
 ) -> (PackageDeclarations, Vec<DomainPackage>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -248,7 +248,7 @@ fn a_variant_case_with_a_resolving_payload_is_admitted() {
 fn intake_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -433,7 +433,7 @@ fn the_keys_of_a_variant_type_do_not_depend_on_the_alias() {
 fn a_second_alias_names_the_same_variant_record_and_object_types() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -528,7 +528,7 @@ fn assemble_fixture_units(
 ) -> Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let unit = |identity: &str, declarations: &str| {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -1227,8 +1227,8 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
     let source_error = |declarations: &str| {
         let document = fixture::document();
         let bytes = serde_json::to_vec(&document).unwrap();
-        let packages = package_input([bytes.as_slice()]).unwrap();
-        assert_eq!(packages.len(), 1, "one model package");
+        let packages = crate::package_input([bytes.as_slice()]).unwrap();
+        assert_eq!(packages.iter().count(), 1, "one model package");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
@@ -1293,7 +1293,7 @@ fn document_ref(label: &str) -> DocumentRef {
 struct Replay {
     declarations: PackageDeclarations,
     graph: CheckedGraph,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     model: serde_json::Value,
 }
 
@@ -1303,7 +1303,7 @@ fn replay() -> Replay {
 
 fn replay_over(document: serde_json::Value) -> Replay {
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let model = json!({"identity": fixture::PACKAGE});
     let declarations = declarations_of(&document, "Config", "").0;
     let graph = declarations_of(&document, "Config", "")

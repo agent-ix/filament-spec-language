@@ -23,7 +23,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::model::intake::{admit, meaning, package_input, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
 use fsl_semantics::model::normalize::{
     normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
@@ -290,7 +290,7 @@ fn positions_with_unbounded_field() -> Value {
 
 fn read_positions(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> {
     let bytes = serde_json::to_vec(document).expect("authored document serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let (selection, admitted) =
         admit(PACKAGE_IDENTITY, &packages, IntakeLimits::default()).expect("byte admission");
     read_domain_package(selection, &admitted)

@@ -50,8 +50,7 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
         .iter()
         .map(|document| serde_json::to_vec(document).expect("the fixture serializes"))
         .collect();
-    let packages =
-        fsl_semantics::model::intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:planner-chain"),

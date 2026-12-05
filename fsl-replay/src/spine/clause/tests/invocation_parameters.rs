@@ -68,13 +68,13 @@ fn bump_operation(presence: &str) -> serde_json::Value {
     })
 }
 
-fn bump_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn bump_unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = config_version_domain_document_with_operations(vec![bump_operation("required")]);
     let (unit, packages) = config_version_unit_and_packages_for(document);
     (format!("{unit}{BUMP_CLAUSES}"), packages)
 }
 
-fn optional_bump_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn optional_bump_unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = config_version_domain_document_with_operations(vec![bump_operation("optional")]);
     let (unit, packages) = config_version_unit_and_packages_for(document);
     (format!("{unit}{OPTIONAL_BUMP_CLAUSES}"), packages)

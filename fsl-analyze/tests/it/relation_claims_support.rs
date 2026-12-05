@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, CheckedModelRelation};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use serde_json::Value as Json;
 
@@ -56,7 +56,7 @@ pub(crate) fn package_and_relation_with_document(
 
 pub(crate) fn subjects<'a>(
     package: &'a CheckedPackage,
-    package_input: &'a PackageInput,
+    package_input: &'a ModelPackageInput,
     snapshots: &'a DocumentProvision,
     initial: &[DocumentRef],
 ) -> Vec<ModelSubject<'a>> {
@@ -87,11 +87,11 @@ pub(crate) fn subjects<'a>(
 pub(crate) fn initial_world(
     document: &[u8],
 ) -> (
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
     DocumentProvision,
     Vec<DocumentRef>,
 ) {
-    let packages = package_input([document]).expect("the package input admits");
+    let packages = fsl_model_intake::package_input([document]).expect("the package input admits");
     let mut snapshots = DocumentProvision::default();
     let initial = vec![
         hyper_world::snapshot(&mut snapshots, "zero", &[("v", (0, 0))], None, None),

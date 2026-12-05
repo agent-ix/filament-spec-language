@@ -302,7 +302,7 @@ fn qualify_compiles_a_language_vector_through_the_public_entry_point() {
             path: "inputs/native.native",
             bytes: &source_bytes,
         },
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),

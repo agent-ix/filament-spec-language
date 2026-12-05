@@ -64,8 +64,7 @@ fn clause_fact_inventory_step_interval() {
     let package = package_run(&ws, &path);
     assert_pair("interval", &source, &package);
     let model = std::fs::read(ws.path("model.json")).expect("model document");
-    let models =
-        fsl_semantics::model::intake::package_input([model.as_slice()]).expect("model intake");
+    let models = fsl_model_intake::package_input([model.as_slice()]).expect("model intake");
     let bytes = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("actual checked bytes");
     let admitted =
@@ -509,7 +508,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
 
     assert!(!ws.path("program.fsl").exists());
     assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());
-    let models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no imported model packages");
     let bytes = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("actual checked bytes");

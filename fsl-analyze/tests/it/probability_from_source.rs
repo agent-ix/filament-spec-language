@@ -3145,17 +3145,15 @@ fn probabilistic_on_each_state_limit_settles_incomplete_naming_the_limit() {
     assert!(item.to_string().contains("exact_prob.max_states"), "{item}");
 }
 
-/// FR-201-AC-80, FR-875 "Unbuilt on-each settlements (current)": an `on each`
-/// claim with authored fairness, and one under every scheduler, are outside
-/// the closed profile. Each settles `unsupported` with the
+/// An `on each` claim with authored fairness is outside the closed profile.
+/// It settles `unsupported` with the
 /// `not-yet-implemented` diagnostic and no `cause`, and writes no certificate.
-#[trace("TC-3209", "FR-201-AC-80")]
+#[trace("TC-3209", "FR-201-AC-80", "FR-875-AC-8")]
 #[test]
 fn probabilistic_on_each_out_of_profile_form_is_unsupported_with_no_cause() {
-    for (name, scheduler) in [
-        ("fairness", "every scheduler fair weak Msg::send_a"),
-        ("every-scheduler", "every scheduler"),
-    ] {
+    {
+        let name = "fairness";
+        let scheduler = "every scheduler fair weak Msg::send_a";
         let claim = format!(
             "probabilistic E using inf on M under {scheduler} \
              on each (k: M::Msg) when (not k.delivered) \
@@ -3372,16 +3370,275 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     }
 }
 
-/// FR-875-AC-4: every-scheduler and free-delay optima.
+/// The two-send Link model loses both sends with probability 1/25 under
+/// send_b and 1/100 under send_a, giving extrema 24/25 and 99/100.
+#[trace("TC-3211", "FR-875-AC-4")]
+#[test]
+fn on_each_every_scheduler_certifies_both_conditioned_extrema() {
+    for (comparison, numerator, denominator, optimization) in [
+        (">= rational(24, 25)", "24", "25", "minimum"),
+        ("<= rational(99, 100)", "99", "100", "maximum"),
+    ] {
+        let body = format!("probability {comparison} [ eventually holds(k.delivered) ]");
+        let (one, none) = on_each_both(
+            optimization,
+            &unit(&on_each_form("E", "inf", "every scheduler", &body)),
+            json!({"claim": "E", "probabilistic": {"evidence": "exact"}}),
+        );
+        assert_eq!(label(&one), "proved", "{optimization}: {one}");
+        assert_eq!(
+            one["record"]["basis"]["entries"][0]["value"],
+            json!({"type": "exact", "value": {"numerator": numerator, "denominator": denominator}}),
+            "{optimization}: {one}"
+        );
+        assert_eq!(one["certificate"]["kind"], "conditional", "{one}");
+        assert_eq!(
+            one["certificate"]["document"]["conditional"]["mode"], "optimum",
+            "{one}"
+        );
+        assert_eq!(
+            one["certificate"]["document"]["objective"]["optimization"], optimization,
+            "{one}"
+        );
+        settles_no_instance(optimization, &none);
+    }
+    for comparison in [">= rational(97, 100)", "<= rational(98, 100)"] {
+        let body = format!("probability {comparison} [ eventually holds(k.delivered) ]");
+        let (one, _) = on_each_both(
+            comparison,
+            &unit(&on_each_form("E", "inf", "every scheduler", &body)),
+            json!({"claim": "E", "probabilistic": {"evidence": "exact"}}),
+        );
+        assert_eq!(label(&one), "refuted", "{comparison}: {one}");
+        assert!(one["counterexample"].is_object(), "{one}");
+        assert!(one.get("certificate").is_none(), "{one}");
+    }
+}
+
+#[trace("FR-875-AC-4")]
+#[test]
+fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() {
+    let claim = on_each_form(
+        "E",
+        "inf",
+        "every scheduler",
+        "probability >= rational(97, 100) [ eventually holds(k.delivered) ]",
+    );
+    let equal = on_each_form(
+        "Equal",
+        "inf",
+        "every scheduler",
+        "probability >= rational(24, 25) [ eventually holds(k.delivered) ]",
+    );
+    let model = prob_world::link(&format!("{claim}\n{equal}"));
+    let world = World::new(&model);
+    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim("E")).expect("checked claim identity");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let checker = world.checker();
+    let outcome = checker
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .expect("the missed optimum produces refutation evidence");
+    let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
+        panic!("24/25 strictly misses 97/100");
+    };
+    let replay = |evidence: &fsl_replay::ProbabilisticCounterexample| {
+        checker.replay_on_each_witness(claims, &item, evidence, limits, 64, &Cancel::new())
+    };
+    assert!(matches!(
+        replay(&evidence),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    let original: Value = serde_json::from_slice(
+        evidence
+            .subsystem
+            .as_ref()
+            .expect("optimum subsystem")
+            .as_bytes(),
+    )
+    .expect("canonical optimum document");
+    for member in ["value", "identity", "optimization", "missing-post"] {
+        let mut document = original.clone();
+        if member == "value" {
+            assert_ne!(
+                document["conditional"]["post"]["values"][0]["value"],
+                json!({"numerator": "0", "denominator": "1"})
+            );
+            document["conditional"]["post"]["values"][0]["value"] =
+                json!({"numerator": "0", "denominator": "1"});
+        } else if member == "identity" {
+            document["identity"]["model"] = json!("foreign/model");
+            document["conditional"]["post"]["identity"]["model"] = json!("foreign/model");
+            document["conditional"]["reset"]["identity"]["model"] = json!("foreign/model");
+        } else if member == "missing-post" {
+            document["conditional"]["post"]["values"]
+                .as_array_mut()
+                .expect("post values")
+                .remove(0);
+        } else {
+            document["objective"]["optimization"] = json!("workload-minimum");
+            document["conditional"]["post"]["objective"]["optimization"] =
+                json!("workload-minimum");
+            document["conditional"]["reset"]["objective"]["optimization"] =
+                json!("workload-minimum");
+        }
+        let mut changed = (*evidence).clone();
+        changed.subsystem = Some(Box::new(
+            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                &serde_json::to_vec(&document).expect("changed evidence bytes"),
+                limits,
+                &Cancel::new(),
+            )
+            .expect("unchecked evidence remains structurally admitted"),
+        ));
+        assert!(
+            !matches!(
+                replay(&changed),
+                Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+            ),
+            "changed {member} must not reproduce"
+        );
+    }
+    for part in ["top", "post", "reset"] {
+        let mut document = original.clone();
+        let objective = if part == "top" {
+            &mut document["objective"]
+        } else {
+            &mut document["conditional"][part]["objective"]
+        };
+        objective["optimization"] = json!("workload-minimum");
+        assert!(
+            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                &serde_json::to_vec(&document).expect("mismatched objective"),
+                limits,
+                &Cancel::new(),
+            )
+            .is_err(),
+            "mismatched {part} objective must refuse at admission"
+        );
+    }
+    let mut wrong_instance = (*evidence).clone();
+    wrong_instance.instance = Some(world.reference(&model, "foreign"));
+    assert!(matches!(
+        replay(&wrong_instance),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+    ));
+    let mut wrong_initial = (*evidence).clone();
+    wrong_initial.initial_key = ProbabilityProductKey::from_canonical_bytes(b"[]".to_vec());
+    assert!(matches!(
+        replay(&wrong_initial),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+    ));
+
+    let equal_item = claim_identity(world.claim("Equal")).expect("equality claim identity");
+    let equal_outcome = checker
+        .on_each_outcome(claims, &equal_item, limits, 64, &Cancel::new())
+        .expect("equality has an optimum document");
+    let fsl_replay::OnEachOutcome::Holds { document } = equal_outcome else {
+        panic!("the exact minimum equals 24/25");
+    };
+    assert!(matches!(
+        checker.check_document(claims, &equal_item, &document, limits, &Cancel::new()),
+        Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+    let mut equal_evidence = (*evidence).clone();
+    equal_evidence.item = equal_item.clone();
+    equal_evidence.subsystem = Some(Box::new(
+        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(&document, limits, &Cancel::new())
+            .expect("admitted equality evidence"),
+    ));
+    assert!(
+        matches!(
+            checker.replay_on_each_witness(
+                claims,
+                &equal_item,
+                &equal_evidence,
+                limits,
+                64,
+                &Cancel::new()
+            ),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+        ),
+        "equality never refutes"
+    );
+}
+
+#[trace("FR-875-AC-3", "FR-875-AC-4")]
+#[test]
+fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
+    let claim = on_each_form(
+        "E",
+        "inf",
+        "every scheduler",
+        "probability >= rational(97, 100) [ eventually holds(k.delivered) ]",
+    );
+    let model = prob_world::link(&claim);
+    let open = json!({"delivered": {"boolean": false}, "attempts": {"integer": "0"}});
+    let done = json!({"delivered": {"boolean": true}, "attempts": {"integer": "1"}});
+    let earlier = json!({"objects": {
+        "a": {"delivered": {"boolean": true}, "attempts": {"integer": "0"}},
+        "m": done, "n": open,
+    }});
+    let later = json!({"objects": {"a": done, "m": open, "n": done}});
+    let key_for = |snapshot: &Value| {
+        let one = World::symmetric_with_initials(&model, &["a", "m", "n"], &[snapshot.clone()]);
+        let system = ModelSystem::new(one.subject().simulation).expect("fixture system");
+        let initials =
+            fsl_eval::simulation::TransitionSystem::try_initial(&system).expect("fixture initial");
+        system
+            .state_key(
+                &initials[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("independent model-state key")
+            .0
+    };
+    assert!(
+        key_for(&earlier) < key_for(&later),
+        "n's failing snapshot must be explored before m's"
+    );
+    let world = World::symmetric_with_initials(&model, &["a", "m", "n"], &[earlier, later]);
+    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim("E")).expect("claim identity");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let checker = world.checker();
+    let outcome = checker
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .expect("the optimum construction covers both initial snapshots");
+    let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
+        panic!("both messages miss the threshold in one initial snapshot");
+    };
+    assert_eq!(
+        evidence
+            .instance
+            .as_ref()
+            .expect("failed instance")
+            .object()
+            .as_str(),
+        "m"
+    );
+    let replayed =
+        checker.replay_on_each_witness(claims, &item, &evidence, limits, 64, &Cancel::new());
+    assert!(
+        matches!(
+            &replayed,
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "{replayed:?}"
+    );
+}
+
+/// FR-875-AC-4: free-delay optima remain outside the admitted profile.
 #[trace("TC-3211", "FR-875-AC-4")]
 #[test]
 fn on_each_optima_settle_at_the_profile_boundary() {
     let body = "probability >= rational(1, 2) [ eventually holds(k.delivered) ]";
-    assert_profile_boundary(
-        "every-scheduler",
-        &unit(&on_each_form("E", "inf", "every scheduler", body)),
-        json!({"claim": "E"}),
-    );
     assert_profile_boundary(
         "free-delay",
         &timed_unit(&on_each_form("E", "inf", "Even", body)),

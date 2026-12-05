@@ -77,8 +77,7 @@ fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failu
         .iter()
         .map(|document| serde_json::to_vec(document).expect("the fixture serializes"))
         .collect();
-    let packages =
-        fsl_semantics::model::intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:guarantee"),

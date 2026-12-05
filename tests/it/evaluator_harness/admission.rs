@@ -94,7 +94,7 @@ pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Co
             path: &source.path,
             bytes: source.text.as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &input,
         StageLimits::default(),
         ReplayLimits::default(),
@@ -140,7 +140,7 @@ fn check(source: &Source, dependencies: &[Dependency]) -> Result<CheckedUnit, St
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )

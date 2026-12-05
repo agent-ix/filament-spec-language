@@ -8,10 +8,10 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::SpineStage;
 use fsl_replay::{
-    call_site, replay, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause,
-    Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest,
-    ReplayRequestWire, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
-    StateEnvironment, Verdict, WitnessValue,
+    call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause, Identifier,
+    QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire,
+    ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, Verdict,
+    WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -77,7 +77,7 @@ fn request_with_value(source_text: &str, function: &str, value: WitnessValue) ->
         &fsl_cst::ParserContext::new(),
         source.clone(),
         CallSiteUnit::new("fixture".to_owned(), "unit.native", source_text.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &RequestClocks::default(),
         &name,
@@ -131,7 +131,8 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
     let mut wire = request(SOURCE, "p", 3);
     wire.stage_limits
         .insert("accounting.work_units".to_owned(), 1);
-    let result = replay(wire, ReplayLimits::default()).expect("the request is admitted");
+    let result = crate::replay_with_model_input(wire, ReplayLimits::default())
+        .expect("the request is admitted");
     assert!(result.pre_call_limit().is_none());
     assert_eq!(result.category(), Category::Incomplete);
     assert_eq!(
@@ -178,7 +179,8 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
     );
     let mut wire = request(S3_LIMIT_SOURCE, "small", 7);
     wire.stage_limits.insert("s3.work_units".to_owned(), 0);
-    let refused = replay(wire, ReplayLimits::default()).expect_err("zero S3 work refuses");
+    let refused = crate::replay_with_model_input(wire, ReplayLimits::default())
+        .expect_err("zero S3 work refuses");
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected an S3 refusal, got {refused:?}");
     };
@@ -294,7 +296,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     for (setting, source, function, bound, raised, stage, actual) in stage_cases {
         let mut tight = make_request(source, function);
         tight.stage_limits.insert(setting.to_owned(), bound);
-        let refused = replay(tight, ReplayLimits::default())
+        let refused = crate::replay_with_model_input(tight, ReplayLimits::default())
             .expect_err("the request must refuse at its configured stage bound");
         let ReplayRefusal::Recompile { refusal, .. } = &refused else {
             panic!("{setting} must be a recompile refusal, got {refused:?}");
@@ -311,7 +313,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
         let mut fits = make_request(source, function);
         fits.stage_limits.insert(setting.to_owned(), raised);
         assert!(
-            replay(fits, ReplayLimits::default()).is_ok(),
+            crate::replay_with_model_input(fits, ReplayLimits::default()).is_ok(),
             "raising {setting} to {raised} lets the same source recompile"
         );
     }
@@ -324,7 +326,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     diagnostic_limit
         .stage_limits
         .insert("s1.diagnostics".to_owned(), 0);
-    let refused = replay(diagnostic_limit.clone(), ReplayLimits::default())
+    let refused = crate::replay_with_model_input(diagnostic_limit.clone(), ReplayLimits::default())
         .expect_err("the diagnostic ceiling is reached");
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a parser refusal, got {refused:?}");
@@ -349,7 +351,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     diagnostic_limit
         .stage_limits
         .insert("s1.diagnostics".to_owned(), 100);
-    let raised = replay(diagnostic_limit, ReplayLimits::default())
+    let raised = crate::replay_with_model_input(diagnostic_limit, ReplayLimits::default())
         .expect_err("raising the diagnostic ceiling reveals the syntax error");
     let ReplayRefusal::Recompile { refusal, .. } = &raised else {
         panic!("expected the same source's syntax refusal, got {raised:?}");
@@ -359,7 +361,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     assert_eq!(refusal.cause(), Some("invalid-token"));
 
     assert!(
-        replay(request(SOURCE, "p", 3), ReplayLimits::default()).is_ok(),
+        crate::replay_with_model_input(request(SOURCE, "p", 3), ReplayLimits::default()).is_ok(),
         "a request with no stage entries recompiles at the published defaults"
     );
 }

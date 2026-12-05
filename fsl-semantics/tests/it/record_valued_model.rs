@@ -23,7 +23,7 @@ use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{admit, admit_unit, package_input, read_domain_package};
+use fsl_semantics::model::intake::{admit, admit_unit, read_domain_package};
 use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, population_universe_for, AdmissionFailure,
@@ -138,7 +138,7 @@ fn read(
     document: &Value,
 ) -> Result<DomainPackage, Vec<fsl_semantics::model::normalize::ModelRefusal>> {
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let offered = package_input([bytes.as_slice()]).unwrap();
+    let offered = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = DomainPackageRef {
         identity: variants::PACKAGE.to_owned(),
     };
@@ -186,7 +186,7 @@ fn assembled_with_record_reader(
     include_record_reader: bool,
 ) -> PackageDeclarations {
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -467,7 +467,7 @@ fn prohibited_record_forms_refuse_and_a_finite_recursive_record_is_retained() {
 struct World {
     declarations: PackageDeclarations,
     graph: CheckedGraph,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 fn world() -> World {
@@ -484,7 +484,7 @@ fn world() -> World {
     World {
         declarations,
         graph,
-        packages: package_input([bytes.as_slice()]).unwrap(),
+        packages: crate::package_input([bytes.as_slice()]).unwrap(),
     }
 }
 

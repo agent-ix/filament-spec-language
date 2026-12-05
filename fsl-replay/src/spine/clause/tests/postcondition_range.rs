@@ -294,7 +294,8 @@ fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<Call
         &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "bank.native", unit.as_bytes()),
-        [bank.document().as_slice()],
+        &fsl_model_intake::package_input([bank.document().as_slice()])
+            .expect("fixture model packages admit"),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         &withdraw(),
@@ -471,7 +472,7 @@ fn function_site(
         &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "function.native", unit.as_bytes()),
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         &QualifiedName::new(vec![identifier(name)]).expect("one segment"),
@@ -941,8 +942,7 @@ fn a_replay_outside_the_precondition_refuses_integer_out_of_domain_and_is_inconc
     // The evaluation refuses `IntegerOutOfDomain` at the difference.
     let unit_text = bank_unit();
     let (_, snapshots, invocations, invocation) = bank_invocation();
-    let packages =
-        fsl_semantics::model::intake::package_input([PLAIN.document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([PLAIN.document().as_slice()]).unwrap();
     let mut request = config_version_request_for(
         unit_text.clone(),
         packages,
@@ -1025,8 +1025,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
 
     let compiled = unit_for(bank_protocol_unit(), PLAIN.document()).compiled;
     let package = compiled.package;
-    let packages =
-        fsl_semantics::model::intake::package_input([PLAIN.document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([PLAIN.document().as_slice()]).unwrap();
     let accounts = filament_checked::key::DeclarationKey {
         package: BANK.to_owned(),
         node: id("accounts"),
@@ -1219,7 +1218,7 @@ fn the_node_meter_trips_at_a_later_declared_precondition_before_any_postconditio
     let text = unit(&[credit, &big]);
     let mut limits = SpineLimits::default();
     limits.checking = limits.checking.with_nodes(160);
-    let packages = fsl_semantics::model::intake::package_input([Bank {
+    let packages = fsl_model_intake::package_input([Bank {
         deposit: true,
         ..PLAIN
     }

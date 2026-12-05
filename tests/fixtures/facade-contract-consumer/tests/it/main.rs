@@ -103,7 +103,7 @@ mod code_generation {
                     path: "unit.native",
                     bytes: text.as_bytes(),
                 },
-                [],
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &fsl_replay::DependencyInput::default(),
                 fsl_replay::StageLimits::default(),
                 fsl_replay::ReplayLimits::default(),
@@ -166,7 +166,7 @@ mod code_generation {
             &parser_context,
             source,
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", UNIT.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             &fsl_replay::RequestClocks::default(),
             &selected,
@@ -198,7 +198,7 @@ mod code_generation {
             &parser_context,
             fsl_replay::SourceIdentity::new("consumer", "imported-call-site"),
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", unit.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &dependencies,
             &fsl_replay::RequestClocks::default(),
             &selected,
@@ -221,7 +221,7 @@ mod code_generation {
             &function_parser_context,
             fsl_replay::SourceIdentity::new("consumer", "function-obligation"),
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", UNIT.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             &fsl_replay::RequestClocks::default(),
             &function_selection,
@@ -241,7 +241,7 @@ mod code_generation {
             &operation_parser_context,
             fsl_replay::SourceIdentity::new("consumer", "operation-call-site"),
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", unit.as_bytes()),
-            [&model[..]],
+            &fsl_model_intake::package_input([&model[..]]).expect("fixture model packages admit"),
             &fsl_replay::DependencyInput::default(),
             &fsl_replay::RequestClocks::default(),
             &selected,
@@ -272,7 +272,7 @@ function f using v(x: Integer): Integer pure { x }\n";
             &parser_context,
             source,
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", unit.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             &fsl_replay::RequestClocks::default(),
             &function,
@@ -404,6 +404,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         assert!(matches!(
             fsl_replay::check_closed_form(
                 request.clone(),
+                &Default::default(),
                 &wrong_obligation,
                 &claim,
                 &result,
@@ -419,6 +420,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         assert!(matches!(
             fsl_replay::check_closed_form(
                 request.clone(),
+                &Default::default(),
                 &wrong_obligation,
                 &claim,
                 &wrong_result,
@@ -428,7 +430,14 @@ function f using v(x: Integer): Integer pure { x }\n";
         ));
 
         assert!(matches!(
-            fsl_replay::check_closed_form(request, &obligation, &claim, &result, &cancel),
+            fsl_replay::check_closed_form(
+                request,
+                &Default::default(),
+                &obligation,
+                &claim,
+                &result,
+                &cancel,
+            ),
             Ok(fsl_replay::ClosedFormCheck::Agrees),
         ));
     }
@@ -452,7 +461,7 @@ mod ir {
                 path: "unit.native",
                 bytes: UNIT.as_bytes(),
             },
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
@@ -486,7 +495,7 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
                 path: "unit.native",
                 bytes: unit.as_bytes(),
             },
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
@@ -525,7 +534,7 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
                 path: "unit.native",
                 bytes: unit.as_bytes(),
             },
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
@@ -576,7 +585,7 @@ function increment using v(x: Integer): Integer pure { x + 1 }\n";
         .expect("library parses");
         let raw_source = parsed.source().reference().clone();
         let built = fsl_forms::build_unit(&parsed).expect("library forms build");
-        let models = fsl_semantics::model::intake::PackageInput::new();
+        let models = fsl_semantics::model::intake::ModelPackageInput::new();
         let selected = fsl_semantics::model::intake::admit_unit(
             &built.selections().models,
             &models,
@@ -709,8 +718,7 @@ mod runtime {
             .expect("model types")
             .retain(|ty| ty["identity"] == "ix://acme/orders/Widget");
         let model = serde_json::to_vec(&model).expect("single-object model serializes");
-        let packages =
-            fsl_semantics::model::intake::package_input([model.as_slice()]).expect("model intake");
+        let packages = fsl_model_intake::package_input([model.as_slice()]).expect("model intake");
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n\
 profile t = \"filament.temporal.timed/v1\";\n\
@@ -773,8 +781,7 @@ temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventual
             .expect("model types")
             .retain(|ty| ty["identity"] == "ix://acme/orders/Widget");
         let model = serde_json::to_vec(&model).expect("single-object model serializes");
-        let packages =
-            fsl_semantics::model::intake::package_input([model.as_slice()]).expect("model intake");
+        let packages = fsl_model_intake::package_input([model.as_slice()]).expect("model intake");
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n\
 profile t = \"filament.temporal.timed/v1\";\n\

@@ -238,7 +238,7 @@ struct Converter<'a, 'r> {
 /// (FR-098: the universe of the declared `Reference<T>`'s object type).
 pub(crate) struct ReferenceModel<'a> {
     selections: fsl_semantics::model::observation::ModelSelections<'a>,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
 }
 
@@ -279,7 +279,7 @@ impl<'a> ReferenceModel<'a> {
     /// carries.
     pub(crate) fn new(
         package: &'a CheckedPackage,
-        packages: &'a fsl_semantics::model::intake::PackageInput,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Self {
         Self {
@@ -292,13 +292,13 @@ impl<'a> ReferenceModel<'a> {
     /// A call that selects no model: no reference type can be declared.
     #[cfg(test)]
     pub(super) fn unselected() -> Self {
-        static NONE: std::sync::OnceLock<fsl_semantics::model::intake::PackageInput> =
+        static NONE: std::sync::OnceLock<fsl_semantics::model::intake::ModelPackageInput> =
             std::sync::OnceLock::new();
         Self {
             selections: fsl_semantics::model::observation::ModelSelections::from(
                 &[] as &[filament_checked::model::domain_package::DomainPackageRef]
             ),
-            packages: NONE.get_or_init(fsl_semantics::model::intake::PackageInput::new),
+            packages: NONE.get_or_init(fsl_semantics::model::intake::ModelPackageInput::new),
             limits: crate::spine::SpineLimits::default().model,
         }
     }

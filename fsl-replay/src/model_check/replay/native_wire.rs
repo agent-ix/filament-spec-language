@@ -26,7 +26,7 @@ pub struct CheckedItemSource<'a> {
     /// The checked source package.
     pub package: &'a CheckedPackage,
     /// The domain package bytes by the identity each declares.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The snapshot provision the subject's initial states are documents of.
     pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
     /// The resolved limits the run and the replay both read.

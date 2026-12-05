@@ -470,7 +470,7 @@ pub struct ModelSimulationRequest<'a> {
     /// What the check reads of the S4 package (FR-531, FR-940).
     pub input: ModelCheckInput<'a>,
     /// FR-056's package input: domain package bytes by the identity each declares.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The normalization limits FR-106 admission takes.
     pub normalization: ModelNormalizationLimits,
     /// An FR-106 snapshot provision.

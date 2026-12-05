@@ -74,7 +74,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         &fsl_cst::ParserContext::new(),
         source_identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "uc.native", source.as_bytes()),
-        [document],
+        &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &inc(),
@@ -162,8 +162,10 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         "the request decodes: no unsupported-selection refusal"
     );
     for (generated, agrees) in [(4, true), (5, false)] {
+        let packages = crate::support::replay_model_packages(&wire);
         let report = replay_value_parity(
             wire.clone(),
+            &packages,
             ValueClaim {
                 generated: integer(generated),
             },

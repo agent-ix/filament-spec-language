@@ -495,9 +495,7 @@ fn reordered_random_support_vector_refuses_before_membership() {
         "quantile 0.4 of (steps from holds(true) until holds(m.delivered) within 2) >= 1",
     );
     let mut model = retry(&claim);
-    model.body = model
-        .body
-        .replace("self.delivered = (lost = 1)", "true");
+    model.body = model.body.replace("self.delivered = (lost = 1)", "true");
     model.integers.push(("Extra", 2, 3));
     model.operations[0]
         .parameters
@@ -845,6 +843,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
                 package: emitted.package().bytes(),
                 package_name: Some("package"),
                 provision: &provision,
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
                 item: &item,
                 initial: simulation.initial.clone(),
                 universes: simulation.universes.clone(),

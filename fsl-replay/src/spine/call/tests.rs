@@ -220,7 +220,7 @@ fn run_fixture(bytes: &str, call: &Call) -> Result<CallOutcome, Box<RunRefusal>>
         "fixture".to_owned(),
         "spine-run.native",
         bytes.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         call,
@@ -257,7 +257,7 @@ fn run_division_fixture(
         "fixture".to_owned(),
         "spine-run.native",
         bytes.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         call,
@@ -393,7 +393,7 @@ fn catalog_free_integer_division_preserves_header_agreement_and_conflict() {
 
 pub(crate) struct LookupDriverFixture {
     pub(crate) source: String,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     /// The model document `packages` was read from.
     pub(crate) document: Vec<u8>,
 }
@@ -434,7 +434,7 @@ pub(in crate::spine) fn lookup_driver_fixture(functions: &str) -> LookupDriverFi
          profile v = \"filament.model.complete/v1\";\n\
          model M = \"acme/orders\";\n{functions}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     LookupDriverFixture {
         source,
         packages,
@@ -639,7 +639,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
          model Config = {PACKAGE:?};\n\
          function accepted using v(p: Population<Config::ConfigVersion>[2]): Boolean pure {{ true }}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+    let packages = fsl_model_intake::package_input([MODEL.as_bytes()])
         .expect("the config-version model admits");
     let population = format!("ix://{PACKAGE}/config_history");
     let snapshot = |members: &[(&str, i64)]| {
@@ -938,8 +938,7 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
         "fixture".to_owned(),
         "spine-model.native",
         crate::spine::spine_model::unit().as_bytes(),
-        &fsl_semantics::model::intake::package_input([crate::spine::spine_model::DOCUMENT])
-            .unwrap(),
+        &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -990,8 +989,7 @@ fn typed_model_values_bind_without_integer_coercion() {
 fn tc_792_driver_returns_the_admitted_reference_identity() {
     let unit = crate::spine::spine_model::unit();
     let bytes = unit.as_bytes();
-    let packages =
-        fsl_semantics::model::intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap();
     let cancel = Cancel::new();
     let identity = source();
     let parsed = crate::spine::parse(
@@ -1596,7 +1594,7 @@ fn tc_452_seven_completes_and_agrees_with_compile() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call("seven", Vec::new()),
@@ -1626,7 +1624,7 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call("seven", Vec::new()),
@@ -1792,7 +1790,7 @@ fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunR
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
         call,
@@ -2039,7 +2037,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         source(),
         "tc-452-f.native",
         FIXTURE_F.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -3000,7 +2998,7 @@ fn run_cancellation_keeps_its_original_cause() {
             "fixture".to_owned(),
             "spine-run.native",
             SUPPLIED_UNIT.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call("lesser", vec![arg("x", 1), arg("y", 2)]),
@@ -3297,7 +3295,7 @@ pub(crate) fn bounded_record_fixture(functions: &str) -> LookupDriverFixture {
          dimension Time;\nunit s : Time = rational(1, 1);\n\
          unit ms : Time = rational(1, 1000) * s;\n{functions}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     LookupDriverFixture {
         source,
         packages,

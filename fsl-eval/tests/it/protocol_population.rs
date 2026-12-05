@@ -16,7 +16,7 @@ use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc, StepKin
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{document_reference, DocumentProvision, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -136,7 +136,12 @@ protocol SlotReads using P over (view: M::Node) on origin {
 "#;
 
 /// Build a checked package with an additional population of `Node` values.
-fn package(source: &str) -> (CheckedPackage, fsl_semantics::model::intake::PackageInput) {
+fn package(
+    source: &str,
+) -> (
+    CheckedPackage,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -162,7 +167,8 @@ fn package(source: &str) -> (CheckedPackage, fsl_semantics::model::intake::Packa
             "origin": tc1070::model::origin("otherNodes")
         }));
     let domain_bytes = serde_json::to_vec(&domain).expect("domain serializes");
-    let packages = package_input([domain_bytes.as_slice()]).expect("domain admits");
+    let packages =
+        fsl_model_intake::package_input([domain_bytes.as_slice()]).expect("domain admits");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
@@ -519,7 +525,8 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
         let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-        let packages = package_input([domain_bytes.as_slice()]).expect("domain admits");
+        let packages =
+            fsl_model_intake::package_input([domain_bytes.as_slice()]).expect("domain admits");
         let models = admit_unit(
             &unit.selections().models,
             &packages,

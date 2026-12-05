@@ -577,7 +577,7 @@ mod package_admission_test_api {
     use std::sync::Arc;
 
     use filament_contract_model::NativeJoinBudget;
-    use fsl_semantics::model::intake::PackageInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
 
     use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
 
@@ -593,10 +593,10 @@ mod package_admission_test_api {
         }
     }
 
-    impl PackageDocumentSource for PackageInput {
+    impl PackageDocumentSource for ModelPackageInput {
         fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
             self.iter()
-                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .map(|(identity, document)| (identity.clone(), document.to_json_bytes()))
                 .collect()
         }
     }

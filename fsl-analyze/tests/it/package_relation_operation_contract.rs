@@ -172,7 +172,12 @@ fn operation_contract_node_for_owner(wire: &Value, owner_claim: &Value) -> bool 
 /// claim; its operation-contract kind distinguishes the obligation. The
 /// package route obtains that item from the relation form and preserves the
 /// source result without an FR-825 requirement row or record node.
-#[trace("FR-940-AC-53", "FSpec-FR-397-AC-4", "FSpec-FR-485-AC-8")]
+#[trace(
+    "FR-940-AC-53",
+    "FSpec-FR-397-AC-4",
+    "FSpec-FR-485-AC-8",
+    "FR-621-AC-37"
+)]
 #[test]
 fn generated_relation_operation_contract_is_equal_from_package_forms() {
     let ws = Workspace::new("relation-operation-contract-package");

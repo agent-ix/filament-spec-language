@@ -547,7 +547,7 @@ impl CompiledHandoff {
 
     /// FR-056's package input: the directory's domain package documents by
     /// the identity each declares.
-    pub fn packages(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.compiled.packages
     }
 
@@ -809,11 +809,10 @@ fn read_evidence(compiled: &Compiled) -> Result<CheckedPackageEvidence, Error> {
 fn acquire_evidence(
     compiled: &Compiled,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
-    let documents =
-        fsl_semantics::model::intake::package_input(compiled.models.iter().map(Vec::as_slice))
-            .map_err(|refused| Error::Unnameable {
-                what: format!("domain package documents: {refused:?}"),
-            })?;
+    let documents = fsl_model_intake::package_input(compiled.models.iter().map(Vec::as_slice))
+        .map_err(|refused| Error::Unnameable {
+            what: format!("domain package documents: {refused:?}"),
+        })?;
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, "the unit")?;
     let root = compiled.checked.package();
@@ -866,12 +865,12 @@ fn insert_direct_dependencies(
 
 fn supply_documents(
     evidence: &mut CheckedPackageEvidence,
-    documents: &fsl_semantics::model::intake::PackageInput,
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
     owner: &str,
 ) -> Result<(), Error> {
     for (identity, document) in documents {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .map_err(|conflict| Error::Dependency {
                 identity: owner.to_owned(),
                 detail: format!("{conflict:?}"),

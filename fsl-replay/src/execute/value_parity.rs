@@ -18,6 +18,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun, SuppliedStop};
 use fsl_eval::value::{input_refusal_code, CheckedPackageEvaluation};
 use fsl_package::CheckedPackage;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
@@ -144,11 +145,12 @@ impl ValueParityResult {
 /// `replay_limits` is `replay.input_bytes`, as [`crate::replay`](fn@crate::replay) takes it.
 pub fn replay_value_parity(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     value_claim: ValueClaim,
     replay_limits: ReplayLimits,
 ) -> ValueParityReport {
     let claim = ValueIdentity::sent(&wire, &value_claim);
-    let result = match settle(wire, &claim, replay_limits) {
+    let result = match settle(wire, packages, &claim, replay_limits) {
         Ok(result) => result,
         Err(refusal) => match refusal.input_refusal() {
             Some(input) => ValueParityResult::RefusedInput(input.clone()),
@@ -215,6 +217,7 @@ fn check_identity(
 #[deny(clippy::wildcard_enum_match_arm)]
 fn settle(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     claim: &ValueIdentity,
     replay_limits: ReplayLimits,
 ) -> Result<ValueParityResult, ReplayRefusal> {
@@ -232,7 +235,7 @@ fn settle(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, &limits)?;
+    let compiled = recompile(&request, packages, &limits)?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity)?;
     check_identity(&request, package, &call, function)?;

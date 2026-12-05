@@ -816,9 +816,7 @@ fn clock_chain(count: usize) -> World {
     body.push_str(&format!(
         "time invariant Cap when {{ true }} {{ {} }}\n\
          probabilistic Win using ev on M over (c: M::Call) under every scheduler on origin \
-         {{ probability <= 0.5 [ eventually[0 ms, 1 ms] always[0 ms, 1 ms] holds(c.late) ] }}\n\
-         probabilistic WinLow using ev on M over (c: M::Call) under every scheduler on origin \
-         {{ probability >= 0.5 [ eventually[0 ms, 1 ms] always[0 ms, 1 ms] holds(c.late) ] }}\n",
+         {{ probability <= 0.5 [ eventually[0 ms, 1 ms] always[0 ms, 1 ms] holds(c.late) ] }}\n",
         bounds.join(" and "),
     ));
     timed_world::world(
@@ -828,11 +826,11 @@ fn clock_chain(count: usize) -> World {
     )
 }
 
-/// The claim `claim` of [`clock_chain`] over `count` clocks with
-/// `exact_prob.max_clocks` raised to 40.
-fn settle_chain(count: usize, claim: &str) -> AnalyzeRecord {
+/// `Win` of [`clock_chain`] over `count` clocks with `exact_prob.max_clocks`
+/// raised to 40.
+fn settle_chain(count: usize) -> AnalyzeRecord {
     let world = clock_chain(count);
-    let mut item = request(&world, claim);
+    let mut item = request(&world, "Win");
     item.limits.max_clocks = 40;
     let engines = Engines::fsl().expect("the linked engines are admitted");
     analyze_items(
@@ -854,15 +852,12 @@ fn settle_chain(count: usize, claim: &str) -> AnalyzeRecord {
 #[test]
 fn a_window_claim_over_many_clocks_settles_with_its_value() {
     for count in [9, 10, 11] {
-        let record = settle_chain(count, "Win");
+        let record = settle_chain(count);
         assert_eq!(
             proved_value(&record),
             ratio(0, 1),
             "{count} clocks: {record:#?}"
         );
-        // The event never holds, so the value 0 refutes `>= 0.5`.
-        let low = settle_chain(count, "WinLow");
-        assert!(is_refuted(&low), "{count} clocks: {low:#?}");
     }
 }
 

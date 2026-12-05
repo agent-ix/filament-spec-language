@@ -35,7 +35,7 @@ use fsl_route::request::ExtentClassification;
 use fsl_route::routing::Disposition;
 use fsl_route::{Candidate, EvidenceKind, Registry};
 use fsl_semantics::check::{Capability, NegotiationOutcome};
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 
@@ -296,7 +296,7 @@ struct Prepared {
     package_name: &'static str,
     parsed: ParsedUnitSource,
     models: AdmittedModels,
-    packages: PackageInput,
+    packages: ModelPackageInput,
 }
 
 impl Prepared {
@@ -319,8 +319,9 @@ impl Prepared {
         )
         .map_err(prerequisite(CaseStage::Read))?
         .into_value();
-        let packages = package_input(packages.iter().map(|package| package.bytes))
-            .map_err(prerequisite(CaseStage::Read))?;
+        let packages =
+            fsl_model_intake::package_input(packages.iter().map(|package| package.bytes))
+                .map_err(prerequisite(CaseStage::Read))?;
         let models = select(&parsed, &packages, defaults.model, &uncancelled)
             .map_err(prerequisite(CaseStage::Check))?
             .into_value();
@@ -348,7 +349,7 @@ impl Prepared {
     }
 
     /// The unit checked at default limits with an uncancelled handle.
-    fn checked(self) -> Result<(CheckedUnit, PackageInput), CaseError> {
+    fn checked(self) -> Result<(CheckedUnit, ModelPackageInput), CaseError> {
         let checked = self
             .check(SpineLimits::default(), &Cancel::new())
             .map_err(prerequisite(CaseStage::Check))?
@@ -417,7 +418,8 @@ fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
     let Ok(document) = filament_canonical::read(emitted.package().bytes(), u64::MAX) else {
         return PackageLimits::default();
     };
-    let Ok(encoded) = filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+    let Ok(encoded) =
+        filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
     else {
         return PackageLimits::default();
     };
@@ -513,7 +515,7 @@ fn run_execute(
         parameters.package_name.to_owned(),
         input.unit.file_name,
         input.unit.bytes,
-        &PackageInput::new(),
+        &ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -546,7 +548,7 @@ struct Subject {
     parameters: RequestParameters,
     unit: &'static [u8],
     checked: CheckedUnit,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     snapshots: DocumentProvision,
     initial: Vec<DocumentRef>,
     universes: Vec<PopulationUniverse>,

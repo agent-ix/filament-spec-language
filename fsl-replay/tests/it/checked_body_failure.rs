@@ -247,7 +247,7 @@ fn fixture() -> Fixture {
             path: "body-failure.native",
             bytes: UNIT.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

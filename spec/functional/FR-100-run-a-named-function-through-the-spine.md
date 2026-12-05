@@ -116,7 +116,7 @@ owned typed members:
 | --- | --- |
 | `source` | `fsl_foundation::Source`, with its offered labels, path and admitted bytes |
 | `package_name` | `String`, selected by the command from the authored identity as before |
-| `packages` | `fsl_semantics::model::intake::PackageInput` |
+| `packages` | `fsl_model_intake::ModelPackageInput` |
 | `dependencies` | `fsl_replay::spine::DependencyInput` |
 | `call` | `fsl_replay::spine::Call`, retaining function selection, arguments and accounting |
 

@@ -10,8 +10,8 @@ use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
+use fsl_model_intake::package_input;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 use super::*;
@@ -21,6 +21,57 @@ use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
 use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
 use crate::witness::{CanonicalAssignment, Witness, WitnessValue};
+
+fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay(wire, &packages, limits)
+}
+
+fn replay_with_temporal_selections(
+    wire: ReplayRequestWire,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: ReplayLimits,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_with_temporal_selections(wire, &packages, selections, limits)
+}
+
+fn replay_with_cancel(
+    wire: ReplayRequestWire,
+    limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_with_cancel(wire, &packages, limits, cancel)
+}
+
+fn replay_with_cancel_and_temporal_selections(
+    wire: ReplayRequestWire,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_with_cancel_and_temporal_selections(wire, &packages, selections, limits, cancel)
+}
+
+fn replay_operator_parity_with_input(
+    wire: ReplayRequestWire,
+    claim: crate::OperatorClaim,
+    limits: ReplayLimits,
+) -> crate::OperatorParityReport {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_operator_parity(wire, &packages, claim, limits)
+}
+
+fn replay_value_parity_with_input(
+    wire: ReplayRequestWire,
+    claim: crate::ValueClaim,
+    limits: ReplayLimits,
+) -> crate::ValueParityReport {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_value_parity(wire, &packages, claim, limits)
+}
 
 #[path = "../../../tests/support/admitted_charge.rs"]
 mod admitted_charge;
@@ -106,7 +157,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     projection_bytes: u64::MAX,
 };
 
-fn spine(source: &str, packages: &fsl_semantics::model::intake::PackageInput) -> ComposedUnit {
+fn spine(source: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> ComposedUnit {
     compose(
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
@@ -206,8 +257,13 @@ fn static_subject_after_recompile(wire: ReplayRequestWire) -> crate::spine::Stat
     let request = ReplayRequest::decode(wire, limits).expect("request decodes");
     let caller = request_limits(request.stage_limits(), request.accounting_limits(), limits)
         .expect("request limits are valid");
-    let recompiled =
-        recompile_with_temporal_selections(&request, &caller, &[]).expect("request recompiles");
+    let recompiled = recompile_with_temporal_selections(
+        &request,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &caller,
+        &[],
+    )
+    .expect("request recompiles");
     let checked = recompiled
         .checked
         .static_subject()
@@ -425,7 +481,10 @@ fn static_subject_is_stable_across_replay_runtime_variants() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure {{ false }}\n"
     );
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let sequence = parameter(&compiled, "seq", 0);
     let make_wire = |length: usize, population_maximum: u64, window_maximum: u64, backend: &str| {
         let trace_value = WitnessValue::Sequence(vec![WitnessValue::Boolean(true); length]);
@@ -486,7 +545,10 @@ fn typed_input(parameter: NodeKey, value: WitnessValue) -> ReplaySource {
 /// A request replaying `small(x)` against the proved unit.
 fn small(x: i64) -> ReplayRequestWire {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     request(
         source.as_bytes(),
         &compiled,
@@ -566,7 +628,10 @@ fn a_claim_free_nullary_entry_reproduces_its_value() {
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
     );
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -595,7 +660,10 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
     );
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -623,7 +691,10 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
 /// `f`, a distinct declared function.
 fn p(x: i64) -> ReplayRequestWire {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     request(
         source.as_bytes(),
         &compiled,
@@ -704,7 +775,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
             broken,
             &spine(
                 &proved(),
-                &fsl_semantics::model::intake::PackageInput::new(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
             ),
             name(&["small"]),
             ReplaySource::Input(Vec::new()),
@@ -747,7 +818,7 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
     let limits = SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
     let identity = SourceIdentity::new(AUTHORITY, IDENTITY);
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let parsed = crate::spine::parse(
         &crate::spine::ParseRequest {
             source: &identity,
@@ -821,7 +892,10 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
 #[test]
 fn tc_444_a_witness_decodes_by_parameter_node_id() {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let x = parameter(&compiled, "small", 0);
     let witness = |values: String| {
         request(
@@ -983,7 +1057,10 @@ fn tc_444_a_domain_package_comes_from_the_byte_provision() {
          model M = \"acme/orders\";\n\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     );
-    let compiled = spine(&source, &package_input([document.as_slice()]).unwrap());
+    let compiled = spine(
+        &source,
+        &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+    );
     let wire = || {
         request(
             source.as_bytes(),
@@ -1055,7 +1132,10 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n\
          function Small using v(x: Int[0, 9]): Boolean pure {{ x > 5 }}\n"
     );
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     for (function, holds) in [("small", false), ("Small", true)] {
         let wire = request(
             source.as_bytes(),
@@ -1083,7 +1163,10 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
 #[test]
 fn tc_444_an_arity_mismatch_refuses() {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let x = parameter(&compiled, "small", 0);
     let b = parameter(&compiled, "flag", 0);
     let with = |assignments: Vec<CanonicalAssignment>| {
@@ -1143,7 +1226,10 @@ fn tc_444_an_arity_mismatch_refuses() {
 #[test]
 fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let with = |function: &str, value: WitnessValue| {
         replay(
             request(
@@ -1178,7 +1264,10 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
 #[test]
 fn tc_444_a_boolean_parameter_replays() {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let b = parameter(&compiled, "flag", 0);
     let flag = |source_of: ReplaySource| {
         replay(
@@ -1224,7 +1313,10 @@ fn tc_444_a_boolean_parameter_replays() {
 #[test]
 fn tc_444_arguments_follow_declared_parameter_order() {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let ReplayResult::Input(result) = replay(
         request(
             source.as_bytes(),
@@ -1368,7 +1460,10 @@ fn tc_444_the_package_reference_replays_multiple_sources() {
 #[test]
 fn tc_444_a_non_predicate_refuses() {
     let source = proved();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let mut starved = request(
         source.as_bytes(),
         &compiled,
@@ -1445,7 +1540,7 @@ impl Importing {
             SourceIdentity::new(AUTHORITY, IDENTITY),
             IDENTITY,
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &dependencies,
             SpineLimits::default(),
         )
@@ -1544,7 +1639,7 @@ fn transitive_only_library_source_reaches_replay() {
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         a.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &supplied,
         SpineLimits::default(),
     )
@@ -1605,7 +1700,7 @@ fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, IDENTITY),
             crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             dependencies,
             &crate::RequestClocks::default(),
             &name(&["q"]),
@@ -1663,7 +1758,7 @@ fn locate_q_with_units(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         &crate::RequestClocks::default(),
         &name(&["q"]),
@@ -1732,13 +1827,13 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     let proved_source = proved();
     let compiled = spine(
         &proved_source,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     let refusal = crate::call_site(
         &fsl_cst::ParserContext::new(),
         unit_source.clone(),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, proved_source.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::DependencyInput::default(),
         &crate::RequestClocks::default(),
         &name(&["large"]),
@@ -1761,7 +1856,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
         &fsl_cst::ParserContext::new(),
         unit_source.clone(),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, broken.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::DependencyInput::default(),
         &crate::RequestClocks::default(),
         &name(&["small"]),
@@ -1798,7 +1893,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
         &fsl_cst::ParserContext::new(),
         unit_source,
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::DependencyInput::default(),
         &crate::RequestClocks::default(),
         &name(&["q"]),
@@ -2492,7 +2587,10 @@ fn parity_unit() -> String {
 /// from its parameter 0's node id.
 fn parity_request(function: &str, bind: impl FnOnce(NodeKey) -> ReplaySource) -> ReplayRequestWire {
     let source = parity_unit();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let mut wire = request(
         source.as_bytes(),
         &compiled,
@@ -2511,7 +2609,7 @@ fn minted_identity(source: &str, function: &str) -> crate::ObligationIdentity {
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::DependencyInput::default(),
         &crate::RequestClocks::default(),
         &name(&[function]),
@@ -2535,7 +2633,7 @@ fn replay_generated(
     generated: ScalarOutcome,
     limits: ReplayLimits,
 ) -> ValueParityReport {
-    replay_value_parity(wire, value_claim(generated), limits)
+    replay_value_parity_with_input(wire, value_claim(generated), limits)
 }
 
 fn parity(function: &str, x: i64) -> ReplayRequestWire {
@@ -2793,7 +2891,10 @@ fn tc_904_bindings_that_fail_admission_are_refused_input() {
 #[test]
 fn tc_904_only_the_declared_parameters_are_bound() {
     let source = parity_unit();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let other = parameter(&compiled, "inv", 0);
     let stray = replay_generated(
         parity_request("inc", |_| input(other.clone(), 3)),
@@ -2971,7 +3072,7 @@ mod operator_arm {
     fn node_of(identity: &str) -> NodeKey {
         let compiled = spine(
             &parity_unit(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
         );
         let node = compiled
             .package
@@ -3002,7 +3103,7 @@ mod operator_arm {
     fn children_of(node: NodeKey) -> Vec<Option<NodeKey>> {
         let compiled = spine(
             &parity_unit(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
         );
         let graph = compiled.package.graph().semantic_graph();
         graph
@@ -3113,7 +3214,7 @@ mod operator_arm {
                 .expect("the fixture replay target is external");
             wire.invocation = None;
             wire.source_invocation = None;
-            let report = crate::replay_operator_parity(wire, claim, ReplayLimits::default());
+            let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 panic!("expected a refusal: {:?}", report.result());
             };
@@ -3125,7 +3226,7 @@ mod operator_arm {
     fn replayed(claim: OperatorClaim) -> crate::OperatorParityReport {
         let (_, function) = site(&claim.operation);
         let expected = minted(&claim);
-        let report = crate::replay_operator_parity(
+        let report = replay_operator_parity_with_input(
             wire_for(function, &claim),
             claim,
             ReplayLimits::default(),
@@ -3341,7 +3442,10 @@ mod operator_arm {
             "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
              function two using v(x: Int[0, 9], y: Int[0, 9]): Integer pure {{ x + y }}\n"
         );
-        let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+        let compiled = spine(
+            &source,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+        );
         let graph = compiled.package.graph().semantic_graph();
         let application = graph
             .nodes()
@@ -3379,7 +3483,7 @@ mod operator_arm {
             ]),
         );
         wire.obligation_identity = minted(&claim);
-        let report = crate::replay_operator_parity(wire, claim, ReplayLimits::default());
+        let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
         assert!(
             matches!(
                 report.result(),
@@ -3440,14 +3544,14 @@ mod operator_arm {
         let above = crate::DEFAULT_REPLAY_INPUT_BYTES * 2;
         wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
         let report =
-            crate::replay_operator_parity(wire.clone(), claim.clone(), ReplayLimits::default());
+            replay_operator_parity_with_input(wire.clone(), claim.clone(), ReplayLimits::default());
         assert!(matches!(
             report.result(),
             OperatorParityResult::Refused(refusal)
                 if matches!(**refusal, ReplayRefusal::LimitAboveReader(_))
         ));
         let raised = ReplayLimits::default().with_input_bytes(above);
-        let report = crate::replay_operator_parity(wire, claim, raised);
+        let report = replay_operator_parity_with_input(wire, claim, raised);
         assert!(matches!(
             report.result(),
             OperatorParityResult::Refused(refusal)
@@ -3472,7 +3576,7 @@ mod operator_arm {
         let add_claim = || claim(add(2, 1), completed(3));
         let refusal_of = |wire: ReplayRequestWire, claim: OperatorClaim| {
             let sent_id = wire.obligation_identity.clone();
-            let report = crate::replay_operator_parity(wire, claim, ReplayLimits::default());
+            let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
             assert_eq!(report.obligation(), sent_id);
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 panic!("{:?}", report.result());
@@ -3591,7 +3695,7 @@ mod operator_arm {
         for (mut wire, claim, expected_kind) in cases {
             wire.obligation_identity = minted(&claim);
             let expected = sent(&claim);
-            let report = crate::replay_operator_parity(wire, claim, ReplayLimits::default());
+            let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
             assert_eq!(
                 kind(report.result()),
                 expected_kind,
@@ -3639,7 +3743,8 @@ mod operator_arm {
             let (label, minted_over) = ("occurrence key", other_key);
             let wire = wire_for("inc", &minted_over);
             let sent_id = wire.obligation_identity.clone();
-            let report = crate::replay_operator_parity(wire, base.clone(), ReplayLimits::default());
+            let report =
+                replay_operator_parity_with_input(wire, base.clone(), ReplayLimits::default());
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 panic!("{label}: {:?}", report.result());
             };
@@ -3677,7 +3782,7 @@ mod operator_arm {
     /// identity.
     fn refused_claim(claim: OperatorClaim) -> crate::OperatorParityReport {
         let wire = wire_for("inc", &claim);
-        crate::replay_operator_parity(wire, claim, ReplayLimits::default())
+        replay_operator_parity_with_input(wire, claim, ReplayLimits::default())
     }
 
     /// FR-357-AC-17: the application node and its operator must be the
@@ -3799,7 +3904,7 @@ mod operator_arm {
         let application = crate::fixture_node(0xaa);
         let compiled = spine(
             &parity_unit(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
         );
         let graph = compiled.package.graph().semantic_graph();
         let mut term = graph
@@ -3890,7 +3995,7 @@ mod operator_arm {
             filament_exact::Origin::new(filament_exact::Role::new("expression"), 1_u64 << 60);
         let mut wire = parity("inc", 3);
         wire.obligation_identity = crate::ObligationIdentity::new(crate::fixture_node(0), None, 0);
-        let report = crate::replay_operator_parity(wire, claim, ReplayLimits::default());
+        let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
         assert_eq!(kind(report.result()), "refused");
     }
 }
@@ -3934,7 +4039,10 @@ fn tc_913_a_wide_integer_input_replays_to_its_package() {
     ];
     for (declared, body, value) in cases {
         let source = wide_source(declared, body);
-        let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+        let compiled = spine(
+            &source,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+        );
         let wire = request(
             source.as_bytes(),
             &compiled,
@@ -3975,7 +4083,10 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
          record Meter {{ reading: Int[0, 18446744073709551615]; }}\n\
          function meter_over using v(m: Meter): Boolean pure {{ m.reading <= 18446744073709551614 }}\n"
     );
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -3990,7 +4101,9 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
         ReplayLimits::default(),
     )
     .expect("the request's limits");
-    let recompiled = recompile(&request, &limits).expect("the byte provision recompiles");
+    let packages = crate::package_input_for_request(&request);
+    let recompiled =
+        recompile(&request, &packages, &limits).expect("the byte provision recompiles");
     assert_eq!(recompiled.package.as_str(), "fixture");
 }
 

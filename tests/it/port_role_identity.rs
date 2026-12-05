@@ -12,8 +12,8 @@ use std::sync::OnceLock;
 use crate::support::lift_document::lift_document;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_replay::DependencyInput;
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "agent-ix/architecture";
@@ -91,7 +91,8 @@ fn lifted_bundle() -> Vec<u8> {
 #[test]
 fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     let bytes = lifted_bundle();
-    let packages = package_input([bytes.as_slice()]).expect("the lifted package enters I2");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("the lifted package enters I2");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile S = \"filament.value.complete/v1\";\n\

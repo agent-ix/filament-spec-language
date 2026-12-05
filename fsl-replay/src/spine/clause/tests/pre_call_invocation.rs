@@ -17,7 +17,7 @@ const PARENT_PRESENT: &str = "ParentPresent";
 
 /// The base ConfigVersion unit plus the precondition `ParentPresent` on
 /// `attemptUpdate`.
-fn pre_call_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn pre_call_unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (base_unit, packages) = config_version_unit_and_packages();
     let unit = format!(
         "{base_unit}\

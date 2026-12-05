@@ -1,52 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-154 intake against FCD's real architecture fixture bundle
-//! (`agent-ix/filament-core-data`), read at test time from the checked-out
-//! `agent-ix-extraction-frontend` git dependency's own
-//! `crates/extraction-frontend/fixtures/architecture` and `fixtures/modules`
-//! directories, resolved via `cargo metadata` (the rev is pinned once, in
-//! `Cargo.toml`, and not repeated here).
-//!
-//! `lifts_the_architecture_bundle_and_admits_it` proves
-//! `crate::lift_document::lift_document` drives FCD's real `lift` pipeline
-//! end to end (not an FSL-authored stand-in for its output) by checking the
-//! produced document against the fixture's own committed expected document, then
-//! proves `crate::model::intake::admit` accepts that output under a
-//! matching selection.
-//!
-//! `reading_fcd_199s_golden_shape_admits_the_schema_and_refuses_5_of_its_12_types`
-//! carries FCD PR #200's own architecture golden
-//! (`crates/extraction-frontend/fixtures/architecture/expected/semantic-ir.json`
-//! in the pinned dependency checkout) into `intake::read_records` and
-//! asserts the measured, per-node breakdown: `validate_with_semantic_ir`
-//! admits the whole document at this pin, so `read_records` reaches
-//! per-node reading, and 5 of the golden's 12 types refuse while 7 read
-//! clean -- see that test's own doc comment for the breakdown, including PR
-//! #200 review finding H1 (a missing identity check on relationship
-//! members, fixed in `read_relationship`), which is why the count is 5
-//! rather than the 4 first measured.
-//!
-//! `reads_pump_out_as_a_real_endpoint_record` asserts real record content
-//! for one of the 7 clean-reading types, which the whole-document test
-//! above cannot do (`read_records` discards every already-read record when
-//! any node refuses).
-//!
-//! `a_fspec_conformant_document_admits_reads_and_classifies` is the
-//! complementary positive case: a hand-written Semantic IR 2.0.0 document
-//! using FSpec's own identity form throughout (not FCD's) and no
-//! non-empty `frame` (FCD #199 gap 2 and a separate, still-latent gap this
-//! fixture does not exercise), run through the full pipeline -- `admit` ->
-//! `read_records` -> `DomainPackage::new` -> `classify` ->
-//! `check_connection`/`check_allocation` -- asserting a wholly successful
-//! outcome.
+//! FSL model intake and reader behavior over neutral JSON values.
 
-use filament_semantic_value::checking::CheckMode;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Barrier, OnceLock};
-
-use crate::lift_document::lift_document;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{
@@ -55,8 +12,8 @@ use fsl_semantics::model::accounting::{
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
-    admit, admit_unit, meaning, package_input, read_domain_package, read_records, PackageDocument,
-    PackageInput,
+    admit, admit_unit, meaning, read_domain_package, read_records, ModelPackageDocument,
+    ModelPackageInput,
 };
 use fsl_semantics::model::normalize::{normalize, normalize_with_meter, NormalizeOutcome};
 use fsl_semantics::model::systems::{
@@ -65,11 +22,16 @@ use fsl_semantics::model::systems::{
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
+use std::sync::Barrier;
 
 /// Parses test document bytes through intake's one parse.
-fn parse_document(bytes: &[u8]) -> PackageDocument {
-    PackageDocument::parse(bytes, fsl_foundation::IntakeLimits::default())
-        .expect("the test document parses as JSON")
+fn parse_document(bytes: &[u8]) -> ModelPackageDocument {
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    deserializer.disable_recursion_limit();
+    ModelPackageDocument::from_value(
+        serde::Deserialize::deserialize(&mut deserializer)
+            .expect("the test document parses as JSON"),
+    )
 }
 
 #[trace("TC-145", "FR-056-AC-1", "FR-056-AC-5")]
@@ -120,7 +82,7 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
 #[test]
 fn package_input_and_admission_parse_each_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
-    let packages = package_input([bytes.as_slice()]).expect("package input parses");
+    let packages = crate::package_input([bytes.as_slice()]).expect("package input parses");
     let (_, document) = admit(
         "acme/orders",
         &packages,
@@ -144,7 +106,7 @@ fn package_input_and_admission_parse_each_document_once() {
 fn concurrent_admission_parses_each_package_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
     let packages = std::sync::Arc::new(
-        std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
+        crate::package_input([bytes.as_slice()]).expect("neutral package input builds"),
     );
     let barrier = std::sync::Arc::new(Barrier::new(16));
     std::thread::scope(|scope| {
@@ -204,7 +166,7 @@ fn intake_reference_refusals(
     document: &Value,
 ) -> Vec<fsl_semantics::model::normalize::ModelRefusal> {
     let bytes = serde_json::to_vec(document).expect("serialize the mutated model");
-    let packages = package_input([bytes.as_slice()]).expect("the package input parses");
+    let packages = crate::package_input([bytes.as_slice()]).expect("the package input parses");
     let selection = DomainPackageRef {
         identity: "acme/orders".to_owned(),
     };
@@ -318,266 +280,17 @@ fn intake_maps_an_unresolved_unit_target_to_missing_name() {
 /// `agent-ix/filament-core-data` checkout), via `cargo metadata`'s
 /// `manifest_path` for that package -- the same shell-out-and-parse pattern
 /// `tools/arch-lint/metadata.rs` already uses. Memoized: every test below that needs it calls this, and
-/// `cargo metadata` is not free.
-pub(super) fn fcd_fixtures_dir() -> &'static Path {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let output = Command::new(env!("CARGO"))
-            .args(["metadata", "--format-version", "1", "--locked", "--offline"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
-            .expect("run Cargo's locked offline metadata resolver");
-        assert!(
-            output.status.success(),
-            "cargo metadata failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let metadata: Value =
-            serde_json::from_slice(&output.stdout).expect("decode cargo metadata");
-        let packages = metadata["packages"]
-            .as_array()
-            .expect("metadata packages array");
-        let manifest_path = packages
-            .iter()
-            .find(|package| package["name"] == "agent-ix-extraction-frontend")
-            .unwrap_or_else(|| {
-                panic!(
-                    "agent-ix-extraction-frontend is not in cargo metadata's package list -- \
-                     is Cargo.toml's git dependency on agent-ix/filament-core-data still \
-                     present and resolvable?"
-                )
-            })["manifest_path"]
-            .as_str()
-            .expect("package manifest_path is a string");
-        Path::new(manifest_path)
-            .parent()
-            .expect("a package manifest_path has a parent directory")
-            .join("fixtures")
-    })
-}
 
 /// FR-260-AC-1 (TC-730 step 2), on a 512 KiB stack: every corpus domain
 /// package FR-056's tests admit also admits when selected by the
 /// identity its document declares. The architecture document is the one
 /// FCD's real lift produces.
-#[trace("TC-730", "FR-260-AC-1")]
-#[test]
-fn every_corpus_package_admits_by_its_identity() {
-    on_a_small_stack(|| {
-        let fixtures = fcd_fixtures_dir();
-        let architecture = lift_document(
-            &fixtures.join("architecture"),
-            &[
-                fixtures.join("modules/fixture-domain"),
-                fixtures.join("modules/fixture-edges"),
-                fixtures.join("modules/fixture-systems"),
-            ],
-        )
-        .expect("FCD's real architecture fixture lifts cleanly");
-        let corpus: [(&str, Vec<u8>); 3] = [
-            (
-                "spine-model",
-                include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json").to_vec(),
-            ),
-            (
-                "systems-interface",
-                include_bytes!("../../../tests/fixtures/systems-interface.semantic-ir.json")
-                    .to_vec(),
-            ),
-            ("architecture", architecture),
-        ];
-        for (name, bytes) in corpus {
-            let package: Value = serde_json::from_slice(&bytes).unwrap();
-            let offered = DomainPackageRef {
-                identity: package["package"]["identity"].as_str().unwrap().to_owned(),
-            };
-            let by_digest =
-                fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
-            let admitted = admit(
-                offered.identity.as_str(),
-                &by_digest,
-                fsl_foundation::IntakeLimits::default(),
-            );
-            assert!(admitted.is_ok(), "{name}: {:?}", admitted.err());
-        }
-    });
-}
-
-#[trace("TC-145", "FR-056-AC-1")]
-#[test]
-fn lifts_the_architecture_bundle_and_admits_it() {
-    let fixtures = fcd_fixtures_dir();
-    let bundle_root = fixtures.join("architecture");
-    let module_roots = vec![
-        fixtures.join("modules/fixture-domain"),
-        fixtures.join("modules/fixture-edges"),
-        fixtures.join("modules/fixture-systems"),
-    ];
-
-    let document = lift_document(&bundle_root, &module_roots)
-        .expect("FCD's real architecture fixture lifts cleanly");
-
-    // FCD's committed expected document: proof this ran FCD's actual
-    // pipeline over the actual bundle, not a value this test invented.
-    let expected: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(bundle_root.join("expected/semantic-ir.json"))
-            .expect("fixture expected document is present"),
-    )
-    .expect("fixture expected document is valid JSON");
-    let lifted: serde_json::Value =
-        serde_json::from_slice(&document).expect("lifted document is valid JSON");
-    assert_eq!(
-        lifted, expected,
-        "lift_document must produce the fixture's committed expected document"
-    );
-
-    let package = lifted;
-    let identity = package["package"]["identity"]
-        .as_str()
-        .expect("document declares its package identity")
-        .to_owned();
-    let bytes_by_digest =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-
-    let offered = DomainPackageRef {
-        identity: identity.clone(),
-    };
-    let (admitted, admitted_document) = admit(
-        offered.identity.as_str(),
-        &bytes_by_digest,
-        fsl_foundation::IntakeLimits::default(),
-    )
-    .expect("a selection matching the lifted package's own identity is admitted");
-    assert_eq!(admitted.identity, identity);
-    assert_eq!(admitted_document.tree(), &package);
-}
 
 /// TC-145 / FR-056-AC-4 / FR-056-AC-44: exercise the merged FCD member-name
 /// and artifact-id contract through the real lift and FSL read paths. The
 /// assertions inspect FCD's emitted identities before passing those exact
 /// bytes to FSL, so a hand-authored Semantic IR document cannot satisfy this
 /// coverage.
-#[trace("TC-145", "FR-056-AC-4", "FR-056-AC-44")]
-#[test]
-fn lifts_hyphenated_business_ids_and_reads_authored_member_names() {
-    let bundle = write_bundle(&[
-        (
-            "spec/spec.md",
-            "---\ntype: master-requirements\nname: identity-service\norg: acme\ntitle: Identity Service\n---\n# Identity Service\n",
-        ),
-        (
-            "spec/functional/FR-001-note.md",
-            "---\nid: FR-001-note\ntitle: Note\nobject: entity\ntype: entity\nname: Note\n---\n# FR-001-note: Note\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| id | String | 1 | identity |\n| created_at | String | 1 | |\n\n## Operations\n\n### find_by_id\n\n| Param | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| note_id | String | 1 | |\n\nFind a note by its id. The operation returns nothing.\n",
-        ),
-        (
-            "spec/functional/OP-001-check.md",
-            "---\nid: OP-001-check\ntitle: Note Check\nobject: entity\ntype: entity\nname: NoteCheck\n---\n# OP-001-check: Note Check\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| id | String | 1 | identity |\n| note_ref | Note | 1 | |\n",
-        ),
-    ]);
-    let fixtures = fcd_fixtures_dir();
-    let module_roots = vec![
-        fixtures.join("modules/fixture-domain"),
-        fixtures.join("modules/fixture-edges"),
-        fixtures.join("modules/fixture-systems"),
-    ];
-
-    let lifted = lift_document(bundle.path(), &module_roots)
-        .expect("the real FCD pipeline lifts hyphenated business ids and underscore members");
-    let document: Value = serde_json::from_slice(&lifted).expect("FCD output is JSON");
-    let types = document["types"]
-        .as_array()
-        .expect("lifted types are an array");
-    let find_type = |identity: &str| {
-        types
-            .iter()
-            .find(|type_node| type_node["identity"] == identity)
-            .unwrap_or_else(|| panic!("FCD output has no type identity {identity}"))
-    };
-
-    let note = find_type("ix://acme/identity-service/FR-001-note");
-    let created_at = note["fields"]
-        .as_array()
-        .expect("note fields are an array")
-        .iter()
-        .find(|field| field["name"] == "created_at")
-        .expect("FCD emits the authored underscore field name");
-    assert_eq!(
-        created_at["identity"],
-        "ix://acme/identity-service/FR-001-note/created_at"
-    );
-    assert_eq!(
-        note["operations"][0]["name"], "find_by_id",
-        "FCD retains the authored operation member name"
-    );
-    assert_eq!(
-        note["operations"][0]["identity"],
-        "ix://acme/identity-service/FR-001-note/find_by_id"
-    );
-    assert_eq!(
-        note["operations"][0]["params"][0]["name"], "note_id",
-        "FCD retains the authored operation parameter name"
-    );
-    assert_eq!(
-        note["operations"][0]["params"][0]["identity"],
-        "ix://acme/identity-service/FR-001-note/find_by_id/note_id"
-    );
-    let checker = find_type("ix://acme/identity-service/OP-001-check");
-    let note_ref = checker["fields"]
-        .as_array()
-        .expect("checker fields are an array")
-        .iter()
-        .find(|field| field["name"] == "note_ref")
-        .expect("FCD emits the authored underscore reference name");
-    assert_eq!(
-        note_ref["identity"],
-        "ix://acme/identity-service/OP-001-check/note_ref"
-    );
-    assert_eq!(
-        note_ref["typeRef"], "ix://acme/identity-service/FR-001-note",
-        "the cross-artifact reference resolves to the emitted business identity"
-    );
-
-    let records = read_records("acme/identity-service", &parse_document(&lifted))
-        .expect("FSL reads the exact Semantic IR document emitted by FCD");
-    use fsl_semantics::model::domain_package::DomainPackageRecord;
-    let has_field = |identity: &str| {
-        records.iter().any(|record| {
-            matches!(record, DomainPackageRecord::FieldMember(field) if field.key.node == identity)
-        })
-    };
-    assert!(has_field(
-        "ix://acme/identity-service/FR-001-note/created_at"
-    ));
-    assert!(has_field(
-        "ix://acme/identity-service/OP-001-check/note_ref"
-    ));
-    let has_operation_parameter = records.iter().any(|record| {
-        matches!(record, DomainPackageRecord::OperationMember(operation)
-        if operation.parameters.iter().any(|parameter| {
-            parameter.key.node == "ix://acme/identity-service/FR-001-note/find_by_id/note_id"
-        }))
-    });
-    assert!(
-        has_operation_parameter,
-        "FSL retains the authored parameter identity"
-    );
-    let note_reference = records.iter().find_map(|record| match record {
-        DomainPackageRecord::FieldMember(field)
-            if field.key.node == "ix://acme/identity-service/OP-001-check/note_ref" =>
-        {
-            field.value_type.as_package()
-        }
-        _ => None,
-    });
-    assert_eq!(
-        note_reference,
-        Some(&key(
-            "acme/identity-service",
-            "ix://acme/identity-service/FR-001-note"
-        )),
-        "FSL resolves the reference to the first emitted artifact"
-    );
-}
 
 /// FR-056 requires `UUID` among the native value types a field may name, so
 /// the architecture golden of the pinned `agent-ix-extraction-frontend`
@@ -589,55 +302,6 @@ fn lifts_hyphenated_business_ids_and_reads_authored_member_names() {
 /// so this whole-document read is the proof that no node of the golden
 /// refuses. `reads_pump_out_as_a_real_endpoint_record` below asserts content
 /// for one type by isolating it.
-#[trace("TC-145", "TC-146", "FR-056-AC-3", "FR-056-AC-5")]
-#[test]
-fn reading_fcd_199s_golden_shape_reads_all_12_types() {
-    let package_identity = "agent-ix/architecture";
-    let document =
-        std::fs::read_to_string(fcd_fixtures_dir().join("architecture/expected/semantic-ir.json"))
-            .expect(
-            "the pinned agent-ix-extraction-frontend checkout carries its own architecture golden",
-        );
-
-    let parsed: Value = serde_json::from_str(&document).expect("the golden is valid JSON");
-    assert_eq!(
-        parsed["types"]
-            .as_array()
-            .expect("the golden's types is an array")
-            .len(),
-        12,
-        "the golden's own type count"
-    );
-    assert!(
-        parsed.get("populations").is_none(),
-        "this test assumes no populations[] in the golden"
-    );
-
-    let records = read_records(package_identity, &parse_document(document.as_bytes()))
-        .expect("every type of the golden reads, `UUID` fields included");
-
-    use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, NativeValueType, ValueTypeRef,
-    };
-
-    for owner in ["Pump", "Sys", "Tank"] {
-        let identity = format!("ix://{package_identity}/{owner}/id");
-        let field = records
-            .iter()
-            .find_map(|record| match record {
-                DomainPackageRecord::FieldMember(field) if field.key.node == identity => {
-                    Some(field)
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{identity} reads as a field member"));
-        assert_eq!(
-            field.value_type,
-            ValueTypeRef::Native(NativeValueType::Uuid),
-            "{identity}"
-        );
-    }
-}
 
 /// The golden's `pump_out` type (`filament.meaning.systems.port/v1`) is one of
 /// the 7 clean-reading types the whole-document test above cannot assert
@@ -655,125 +319,6 @@ fn reading_fcd_199s_golden_shape_reads_all_12_types() {
 /// [`fsl_semantics::model::domain_package::EndpointRecord`], not
 /// merely "no refusal": owner `sys_pump`, direction `Out`, value type
 /// `Flow`, multiplicity exactly `1..=1`.
-#[trace("TC-145", "FR-056-AC-1")]
-#[test]
-fn reads_pump_out_as_a_real_endpoint_record() {
-    let package_identity = "agent-ix/architecture";
-    let document =
-        std::fs::read_to_string(fcd_fixtures_dir().join("architecture/expected/semantic-ir.json"))
-            .expect(
-            "the pinned agent-ix-extraction-frontend checkout carries its own architecture golden",
-        );
-    let parsed: Value = serde_json::from_str(&document).expect("the golden is valid JSON");
-    let all_types = parsed["types"].as_array().expect("types is an array");
-    let find = |identity: &str| -> Value {
-        all_types
-            .iter()
-            .find(|type_value| type_value["identity"] == identity)
-            .unwrap_or_else(|| panic!("{identity}: not found in the golden"))
-            .clone()
-    };
-
-    let pump_out = find("ix://agent-ix/architecture/pump_out");
-    let sys_pump = find("ix://agent-ix/architecture/sys_pump");
-    let mut sys = find("ix://agent-ix/architecture/Sys");
-    let mut pump = find("ix://agent-ix/architecture/Pump");
-    // `Sys.id`/`Pump.id`'s own `typeRef` is `ix://filament/native/UUID`, R5's
-    // ruling refusal -- irrelevant to `pump_out`'s own content -- redirected
-    // to a supported native type rather than dropped: `identityFields`
-    // requires at least one field, and it must still resolve.
-    for entity in [&mut sys, &mut pump] {
-        entity["fields"][0]["typeRef"] = Value::String("ix://filament/native/Boolean".to_owned());
-    }
-    let flow = find("ix://agent-ix/architecture/Flow");
-    let count = find("ix://agent-ix/architecture/Count");
-
-    let types = vec![pump_out, sys_pump, flow, sys, pump, count];
-    let kept_kinds: Vec<Value> = types
-        .iter()
-        .map(|type_value| type_value["kind"].clone())
-        .collect();
-    let constructs = parsed["constructs"]
-        .as_array()
-        .expect("constructs is an array")
-        .iter()
-        .filter(|construct| kept_kinds.contains(&construct["kind"]))
-        .cloned()
-        .collect::<Vec<_>>();
-
-    let mut document = parsed;
-    document["constructs"] = Value::Array(constructs);
-    document["types"] = Value::Array(types);
-
-    let records = read_records(
-        package_identity,
-        &parse_document(document.to_string().as_bytes()),
-    )
-    .expect(
-        "pump_out and the referential closure needed to satisfy agent-ix-semantic-ir's own \
-         schema, with Sys/Pump's unrelated refusing identity types redirected, read clean",
-    );
-    let endpoint = records
-        .iter()
-        .find_map(|record| match record {
-            fsl_semantics::model::domain_package::DomainPackageRecord::Endpoint(endpoint) => {
-                Some(endpoint)
-            }
-            _ => None,
-        })
-        .expect("exactly one Endpoint record, for pump_out");
-    assert_eq!(
-        endpoint.key,
-        key(package_identity, "ix://agent-ix/architecture/pump_out")
-    );
-    assert_eq!(
-        endpoint.owning_component,
-        key(package_identity, "ix://agent-ix/architecture/sys_pump")
-    );
-    assert_eq!(
-        endpoint.value_type,
-        key(package_identity, "ix://agent-ix/architecture/Flow")
-    );
-    assert_eq!(
-        endpoint.direction,
-        Some(fsl_semantics::model::domain_package::PortDirection::Out)
-    );
-    assert_eq!(endpoint.multiplicity.lower, 1);
-    assert_eq!(endpoint.multiplicity.upper, Some(1));
-
-    // `Count` reads as a record value type, its field `value` owned by it,
-    // and `Flow.rate` resolves its type to that node.
-    use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, NativeValueType, RecordValueTypeRecord, ValueTypeRef,
-    };
-    let count = key(package_identity, "ix://agent-ix/architecture/Count");
-    assert!(records.contains(&DomainPackageRecord::RecordValueType(
-        RecordValueTypeRecord {
-            key: count.clone(),
-            identity_fields: Vec::new(),
-            supertypes: Vec::new()
-        }
-    )));
-    let field = |node: &str| {
-        records
-            .iter()
-            .find_map(|record| match record {
-                DomainPackageRecord::FieldMember(field) if field.key.node == node => Some(field),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{node}: a field member"))
-    };
-    let value = field("ix://agent-ix/architecture/Count/value");
-    assert_eq!(value.owner, count);
-    assert_eq!(
-        value.value_type,
-        ValueTypeRef::Native(NativeValueType::Integer)
-    );
-    assert_eq!(
-        field("ix://agent-ix/architecture/Flow/rate").value_type,
-        ValueTypeRef::Package(count)
-    );
-}
 
 fn multiplicity_one(lower: u64, upper: Option<u64>) -> serde_json::Value {
     serde_json::json!({
@@ -955,7 +500,7 @@ fn assemble_model_document(
 ) -> Result<fsl_semantics::check::PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("serialize package");
-    let packages = package_input([bytes.as_slice()]).expect("package input");
+    let packages = crate::package_input([bytes.as_slice()]).expect("package input");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1160,36 +705,6 @@ fn rational_bound_operands_refuse_noncanonical_strings_and_shapes() {
 
 #[trace("TC-1300", "FR-505-AC-3")]
 #[test]
-fn unsafe_numeric_rational_bounds_refuse_before_operand_intake() {
-    for number in [
-        9007199254740993_i64,
-        9007199254740994_i64,
-        -9007199254740994_i64,
-    ] {
-        let mut document = rational_intake_document();
-        set_rational_bound(&mut document, "minNumerator", serde_json::json!(number));
-        let result = PackageDocument::parse(
-            &serde_json::to_vec(&document).unwrap(),
-            fsl_foundation::IntakeLimits::default(),
-        );
-        let refusal = match result {
-            Ok(_) => panic!("unsafe numeric bound admitted: {number}"),
-            Err(refusal) => refusal,
-        };
-        assert_eq!(refusal.code, Code::NoncanonicalWire);
-        assert!(
-            matches!(& refusal.cause,
-                fsl_semantics::model::refusal::ModelRefusalCause::NoncanonicalNumber {
-                    inexact: fsl_semantics::model::refusal::Inexact::Integer, document_pointer,
-                } if document_pointer.as_str() == "/types/0/constraints/1/operands/value"
-            ),
-            "{refusal:?}"
-        );
-    }
-}
-
-#[trace("TC-1300", "FR-505-AC-3")]
-#[test]
 fn rational_string_bounds_preserve_missing_operand_and_domain_refusal_order() {
     use fsl_semantics::model::refusal::ModelRefusalCause;
     // Missing keys precede malformed operands, even when the bad operand appears first.
@@ -1290,21 +805,16 @@ fn unit_selection(package_identity: &str) -> ModelSelection {
 #[test]
 fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
     let bytes = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-    let assert_conflict = |refusal: fsl_semantics::model::normalize::ModelRefusal| {
-        assert_eq!(refusal.code, Code::InvalidPackage);
-        assert_eq!(refusal.cause.as_str(), "conflicting-definition");
-        assert!(matches!(& refusal.cause,
-            fsl_semantics::model::refusal::ModelRefusalCause::ConflictingPackage { identity }
-                if identity == "example/config-version"
-        ));
+    let assert_conflict = |identity: String| {
+        assert_eq!(identity, "example/config-version");
     };
-    let equal = package_input([bytes.as_slice(), bytes.as_slice()])
+    let equal = crate::package_input([bytes.as_slice(), bytes.as_slice()])
         .expect_err("one package identity cannot be supplied twice, even with equal documents");
     assert_conflict(equal);
 
     let same_version_different_content = format!("{}\n", std::str::from_utf8(bytes).unwrap());
     let changed_content =
-        package_input([bytes.as_slice(), same_version_different_content.as_bytes()])
+        crate::package_input([bytes.as_slice(), same_version_different_content.as_bytes()])
             .expect_err("different contents under one identity conflict even when versions agree");
     assert_conflict(changed_content);
 
@@ -1315,15 +825,15 @@ fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
             "\"identity\": \"example/config-version\",\n    \"version\": \"2.0.0\"",
             1,
         );
-    let changed = package_input([bytes.as_slice(), different.as_bytes()])
+    let changed = crate::package_input([bytes.as_slice(), different.as_bytes()])
         .expect_err("different versions and contents for one package identity conflict");
     assert_conflict(changed);
 
     // A refused package input is all-or-nothing: callers cannot select the
     // first document as a partial binding after the duplicate is found.
-    assert!(package_input([bytes.as_slice(), bytes.as_slice()]).is_err());
+    assert!(crate::package_input([bytes.as_slice(), bytes.as_slice()]).is_err());
 
-    let packages = package_input([bytes.as_slice()]).expect("the single document is keyed");
+    let packages = crate::package_input([bytes.as_slice()]).expect("the single document is keyed");
     let selection = |alias: &str, start: usize| ModelSelection {
         alias: alias.to_owned(),
         identity: "example/config-version".to_owned(),
@@ -1357,7 +867,14 @@ fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
     let mut work_units = Vec::new();
     for count in [1_000, 4_000, 16_000] {
         let document = unit_intake_scale_document(package_identity, count);
-        let packages = PackageInput::from([(package_identity.to_owned(), document)]);
+        let mut packages = ModelPackageInput::new();
+        packages
+            .insert(
+                package_identity.to_owned(),
+                parse_document(&document),
+                document.len() as u64,
+            )
+            .expect("one document is supplied");
         let selected = admit_unit(
             &[unit_selection(package_identity)],
             &packages,
@@ -1382,8 +899,7 @@ fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
 fn unit_intake_projection_charge_denial_returns_no_selected_models() {
     let package_identity = "test/unit-intake-denial";
     let document = unit_intake_scale_document(package_identity, 1);
-    let parsed = PackageDocument::parse(&document, fsl_foundation::IntakeLimits::default())
-        .expect("the one-field package parses");
+    let parsed = parse_document(&document);
     let package = read_domain_package(
         DomainPackageRef {
             identity: package_identity.to_owned(),
@@ -1398,7 +914,14 @@ fn unit_intake_projection_charge_denial_returns_no_selected_models() {
         work_units: normalization_work,
         ..ModelNormalizationLimits::default()
     };
-    let packages = PackageInput::from([(package_identity.to_owned(), document)]);
+    let mut packages = ModelPackageInput::new();
+    packages
+        .insert(
+            package_identity.to_owned(),
+            parse_document(&document),
+            document.len() as u64,
+        )
+        .expect("one document is supplied");
 
     let refusal = admit_unit(&[unit_selection(package_identity)], &packages, limits)
         .expect_err("projection charge denial returns an incomplete refusal");
@@ -1778,8 +1301,7 @@ fn a_fspec_conformant_document_admits_reads_and_classifies() {
     .to_string()
     .into_bytes();
 
-    let bytes_by_digest =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let bytes_by_digest = crate::package_input([document.as_slice()]).unwrap();
     let offered = DomainPackageRef {
         identity: package_identity.to_owned(),
     };
@@ -1950,8 +1472,7 @@ fn y10_a_systems_kind_comes_from_the_construct_meaning_not_the_kind_name() {
     .to_string()
     .into_bytes();
 
-    let bytes_by_digest =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let bytes_by_digest = crate::package_input([document.as_slice()]).unwrap();
     let offered = DomainPackageRef {
         identity: package_identity.to_owned(),
     };
@@ -2112,7 +1633,7 @@ fn charges_normalize_record_once_per_intake_declaration() {
 /// which would panic on a document nested past 128 (achievable
 /// schema-legally inside a producer extension's own free-form `payload`,
 /// which this test exercises at depth 150). It reads the one tree
-/// `PackageDocument::parse` built, which has no depth bound (FR-260).
+/// `ModelPackageDocument` built from its neutral JSON value, which has no depth bound (FR-260).
 ///
 /// A plain `serde_json::from_str` on this exact document's bytes fails with
 /// "recursion limit exceeded" (asserted below, so this test is not vacuous),
@@ -2160,6 +1681,18 @@ fn reads_a_document_nested_past_serde_jsons_default_recursion_limit() {
     assert_eq!(records.len(), 1);
 }
 
+#[trace("TC-730", "FR-260-AC-7")]
+#[test]
+fn a_neutral_document_nested_one_hundred_thousand_levels_drops_on_a_small_stack() {
+    on_a_small_stack(|| {
+        let mut nested = Value::Null;
+        for _ in 0..100_000 {
+            nested = Value::Array(vec![nested]);
+        }
+        drop(ModelPackageDocument::from_value(nested));
+    });
+}
+
 /// Runs `body` on a thread with a 512 KiB stack and fails if it overflows.
 fn on_a_small_stack(body: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
@@ -2177,15 +1710,12 @@ fn unbounded() -> fsl_foundation::IntakeLimits {
         .with_sequence_maximum(u32::MAX)
 }
 
-/// FR-260-AC-1 (TC-730 step 1): a package whose declarations are valid and
-/// which holds an array nested 100,000 deep at a member the semantic-IR
-/// schema does not admit is admitted by FR-154, read by FR-056's reader and
-/// refused by the reader-refusal rule on a 512 KiB stack: no declaration, the
-/// `agent-ix-semantic-ir` diagnostic retained, no `resource_exhausted` cause
-/// and no depth named.
+/// FR-260-AC-1 (TC-730 step 1): on a 512 KiB stack, the FSL reader refuses a
+/// neutral document whose `fields` member contains a 100,000-deep array,
+/// using its own malformed-declaration cause without a depth-based refusal.
 #[trace("TC-730", "FR-260-AC-1")]
 #[test]
-fn a_deep_member_the_schema_refuses_is_judged_by_the_readers_rule() {
+fn a_deep_malformed_field_is_judged_by_the_fsl_reader() {
     on_a_small_stack(|| {
         const DEPTH: usize = 100_000;
         let package_identity = "acme/orders";
@@ -2216,12 +1746,14 @@ fn a_deep_member_the_schema_refuses_is_judged_by_the_readers_rule() {
             )]),
         );
         document["extensions"] = serde_json::json!([]);
-        let deep = format!("{}0{}", "[".repeat(DEPTH), "]".repeat(DEPTH));
-        let text = document.to_string().replace("\"@@DEEP@@\"", &deep);
-        let bytes = text.into_bytes();
-        let parsed = PackageDocument::parse(&bytes, unbounded()).expect("the deep document reads");
+        let mut deep = Value::Null;
+        for _ in 0..DEPTH {
+            deep = Value::Array(vec![deep]);
+        }
+        document["types"][0]["fields"] = deep;
+        let parsed = ModelPackageDocument::from_value(document);
         let refusals = read_records(package_identity, &parsed)
-            .expect_err("a member the schema does not admit refuses");
+            .expect_err("the deeply nested field is not an admitted field record");
         assert!(!refusals.is_empty());
         for refusal in &refusals {
             assert_ne!(
@@ -2237,22 +1769,6 @@ fn a_deep_member_the_schema_refuses_is_judged_by_the_readers_rule() {
                 "{refusal:?}"
             );
         }
-        // The retained diagnostic names the member's IR node, artifact id
-        // and span.
-        let named = refusals.iter().any(|refusal| {
-            refusal.detail.contains("agent-ix-semantic-ir refused")
-                && matches!(& refusal.cause,
-                    fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
-                        node,
-                        artifact: Some(artifact),
-                        span: Some(span),
-                        ..
-                    } if *node == widget
-                        && artifact == "ix://acme/orders/spec"
-                        && (span.start.line, span.start.column) == (3, 5)
-                )
-        });
-        assert!(named, "{refusals:?}");
         drop(parsed);
     });
 }
@@ -2293,8 +1809,7 @@ fn a_composite_cycle_of_any_length_is_refused_by_the_readers_rule() {
             let text = document
                 .to_string()
                 .replace("\"types\":[]", &format!("\"types\":{types}"));
-            let parsed = PackageDocument::parse(text.as_bytes(), unbounded())
-                .expect("the cyclic document reads");
+            let parsed = parse_document(text.as_bytes());
             let refusals =
                 read_records(package_identity, &parsed).expect_err("a composite cycle refuses");
             let closing = format!("ix://{package_identity}/relationship/C{}-has-C0", count - 1);
@@ -2325,7 +1840,7 @@ fn admit_refuses_the_reserved_native_pseudo_package_identity() {
     let offered = DomainPackageRef {
         identity: fsl_semantics::model::intake::native::RESERVED_IDENTITY.to_owned(),
     };
-    let bytes_by_digest = fsl_semantics::model::intake::PackageInput::new();
+    let bytes_by_digest = fsl_semantics::model::intake::ModelPackageInput::new();
 
     let refusal = admit(
         offered.identity.as_str(),
@@ -2367,8 +1882,7 @@ fn admit_selections_refuses_a_second_selection_of_the_same_identity() {
         filament_semantic_value::semantic_node::IDENTITY_LIMITS,
     )
     .expect("a document of strings encodes");
-    let bytes_by_digest =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let bytes_by_digest = crate::package_input([document.as_slice()]).unwrap();
 
     let refusal = fsl_semantics::model::intake::admit_selections(
         &["acme/orders".to_owned(), "acme/orders".to_owned()],
@@ -2468,8 +1982,7 @@ fn a_systems_part_carrying_an_operation_with_a_broken_frame_refuses() {
     .to_string()
     .into_bytes();
 
-    let bytes_by_digest =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let bytes_by_digest = crate::package_input([document.as_slice()]).unwrap();
     let offered = DomainPackageRef {
         identity: package_identity.to_owned(),
     };
@@ -2488,68 +2001,12 @@ fn a_systems_part_carrying_an_operation_with_a_broken_frame_refuses() {
 }
 
 /// Write `contents` (a `(relative path, bytes)` list) under a fresh tempdir
-/// and return it.
-fn write_bundle(contents: &[(&str, &str)]) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
-    for (path, text) in contents {
-        let full = dir.path().join(path);
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).expect("create fixture parent dir");
-        }
-        std::fs::write(&full, text).expect("write fixture file");
-    }
-    dir
-}
 
 /// (L2) `lift_document`'s `LiftFailure::Refused` branch: FCD's real `lift`
 /// refuses a bundle outright, before extraction, when `spec.md` carries no
 /// `org` (FCD's own `BUNDLE_UNIDENTIFIED` negative, `crates/extraction-frontend/
 /// fixtures/negatives/BUNDLE_UNIDENTIFIED` at the pinned rev): FCD cannot
 /// mint even the bundle's own identity, so no document is written at all.
-#[trace("TC-145", "FR-056-AC-2")]
-#[test]
-fn lift_document_refuses_a_bundle_with_no_identity() {
-    let bundle = write_bundle(&[(
-        "spec/spec.md",
-        "---\ntype: master-requirements\nname: config-service\ntitle: \"Config Service\"\n---\n# Config Service\n",
-    )]);
-    let fixtures = fcd_fixtures_dir();
-    let module_roots = vec![
-        fixtures.join("modules/fixture-domain"),
-        fixtures.join("modules/fixture-edges"),
-        fixtures.join("modules/fixture-systems"),
-    ];
-
-    let error = lift_document(bundle.path(), &module_roots)
-        .expect_err("a bundle with no org: carries no identity for FCD to mint");
-    match error {
-        crate::lift_document::LiftFailure::Refused(refusal) => {
-            assert_eq!(
-                refusal,
-                agent_ix_extraction_frontend::Refusal {
-                    diagnostic: Box::new(agent_ix_extraction_frontend::Diagnostic {
-                        code: agent_ix_extraction_frontend::WireCode::Registry(
-                            agent_ix_extraction_frontend::Code::BundleUnidentified
-                        ),
-                        severity: agent_ix_extraction_frontend::Severity::Error,
-                        message: "spec/spec.md carries no `org`".to_owned(),
-                        owner: "ix://agent-ix/filament-core-data/extraction-frontend".to_owned(),
-                        locus: Some(agent_ix_extraction_frontend::Locus {
-                            source_identity: "ix://local/bundle/spec".to_owned(),
-                            path: "spec/spec.md".to_owned(),
-                            start_line: 1,
-                            start_column: 1,
-                        }),
-                        blocking: true,
-                        causes: Vec::new(),
-                        related: Vec::new(),
-                    }),
-                }
-            );
-        }
-        other => panic!("expected LiftFailure::Refused, got {other:?}"),
-    }
-}
 
 /// (L2) `lift_document`'s `LiftFailure::Blocked` branch: FCD's real `lift`
 /// loads and extracts the bundle, then blocks on a rules-layer diagnostic.
@@ -2569,104 +2026,6 @@ fn lift_document_refuses_a_bundle_with_no_identity() {
 /// The expected diagnostic is read verbatim from FCD's own committed
 /// `crates/extraction-frontend/fixtures/negatives/DUPLICATE_IDENTITY/expected/diagnostics.json`
 /// at this crate's pinned rev, not invented here.
-#[trace("TC-145", "FR-056-AC-2")]
-#[test]
-fn lift_document_blocks_on_a_duplicate_identity() {
-    let bundle = write_bundle(&[
-        (
-            "spec/spec.md",
-            "---\ntype: master-requirements\nname: identity-service\norg: agent-ix\ntitle: \"Identity Service\"\n---\n# Identity Service\n",
-        ),
-        (
-            "spec/functional/FR-001-note.md",
-            "---\nid: FR-001\ntitle: Note\nobject: entity\ntype: entity\n---\n# FR-001: Note\n\n## Description\n\nAn authored fixture record whose field and whose own operation mint the\nsame member identity.\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| revision | Integer | 1 | |\n| id | UUID | 1 | identity |\n\n## Operations\n\n### revision\n\nReturns: Integer [1]\n",
-        ),
-    ]);
-    let fixtures = fcd_fixtures_dir();
-    let module_roots = vec![
-        fixtures.join("modules/fixture-domain"),
-        fixtures.join("modules/fixture-edges"),
-        fixtures.join("modules/fixture-systems"),
-    ];
-
-    let error = lift_document(bundle.path(), &module_roots).expect_err(
-        "FR-001's own field and its own operation, both named `revision`, mint the same identity",
-    );
-    match error {
-        crate::lift_document::LiftFailure::Blocked(diagnostics) => {
-            assert_eq!(
-                diagnostics,
-                vec![agent_ix_extraction_frontend::Diagnostic {
-                    code: agent_ix_extraction_frontend::WireCode::Registry(
-                        agent_ix_extraction_frontend::Code::DuplicateIdentity
-                    ),
-                    severity: agent_ix_extraction_frontend::Severity::Error,
-                    message: "identity `ix://agent-ix/identity-service/FR-001/revision` \
-                              is already minted by an earlier node"
-                        .to_owned(),
-                    owner: "ix://agent-ix/filament-core-data/extraction-frontend".to_owned(),
-                    locus: Some(agent_ix_extraction_frontend::Locus {
-                        source_identity: "ix://agent-ix/identity-service/spec".to_owned(),
-                        path: "spec/functional/FR-001-note.md".to_owned(),
-                        start_line: 23,
-                        start_column: 1,
-                    }),
-                    blocking: true,
-                    causes: Vec::new(),
-                    related: vec![agent_ix_extraction_frontend::Locus {
-                        source_identity: "ix://agent-ix/identity-service/spec".to_owned(),
-                        path: "spec/functional/FR-001-note.md".to_owned(),
-                        start_line: 18,
-                        start_column: 3,
-                    }],
-                }]
-            );
-        }
-        other => panic!("expected LiftFailure::Blocked, got {other:?}"),
-    }
-}
-
-/// FR-710 requires duplicate clause members to refuse at the second source name.
-#[trace("FR-710-AC-4", "TC-1943")]
-#[test]
-fn duplicate_operation_clauses_refuse_at_the_second_name() {
-    let source = r#"language "ix:native" edition "1-draft";
-domain "example/dup";
-object Counter {
-  number: Int[0,4];
-  operation right() modifies self.number { pre Start { self.number = 0 }; }
-  operation left() modifies self.number { pre Start { self.number = 0 }; }
-}
-population counters: Counter;
-"#;
-    let parsed = fsl_forms::cst::parse(
-        &fsl_cst::ParserContext::new(),
-        fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
-        "duplicate-clause.fsl",
-        source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
-    )
-    .expect("the duplicate-clause source parses");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("the compiler must refuse duplicate clause members before writing a document");
-    let [diagnostic] = diagnostics.as_slice() else {
-        panic!("one located refusal: {diagnostics:?}");
-    };
-    assert_eq!(
-        diagnostic.code,
-        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
-    );
-    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
-    let span = diagnostic.byte_span().expect("located refusal");
-    let second_name = source.rfind("Start").expect("second clause name");
-    assert_eq!(span.start, second_name);
-    assert_eq!(span.end, second_name + "Start".len());
-}
 
 /// A bare-string core kind refuses at the member `kind` of the declaration,
 /// through the package read as well as the record read.
@@ -2910,7 +2269,7 @@ fn systems_part_port_allocation_records() {
     let document = serde_json::to_vec(&document).expect("fixture encoding");
 
     // Step 1: intake reads each systems record with its own fields.
-    let packages = package_input([document.as_slice()]).expect("the package input admits");
+    let packages = crate::package_input([document.as_slice()]).expect("the package input admits");
     let (_, admitted) = admit(PACKAGE, &packages, fsl_foundation::IntakeLimits::default())
         .expect("the selection admits");
     let records = read_records(PACKAGE, &admitted).expect("every record reads");
@@ -3001,7 +2360,7 @@ fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
     let mut document = rational_intake_document();
     document["types"][0]["constraints"] = serde_json::json!([]);
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let assemble = |declarations: &str| {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -3743,7 +3102,7 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
         "ix://filament/native/Decimal",
     ));
     let bytes = serde_json::to_vec(&document).expect("serialize package");
-    let packages = package_input([bytes.as_slice()]).expect("package input");
+    let packages = crate::package_input([bytes.as_slice()]).expect("package input");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

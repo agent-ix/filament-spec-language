@@ -29,7 +29,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedRefinement, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use fsl_semantics::CheckedGraph;
@@ -626,12 +626,17 @@ impl Unit {
         ring_queue::key(self.concrete_package, path)
     }
 
-    fn packages(&self) -> fsl_semantics::model::intake::PackageInput {
-        package_input([self.documents.0.as_slice(), self.documents.1.as_slice()]).unwrap()
+    fn packages(&self) -> fsl_semantics::model::intake::ModelPackageInput {
+        fsl_model_intake::package_input([self.documents.0.as_slice(), self.documents.1.as_slice()])
+            .unwrap()
     }
 
     /// The unit's text: both models, the contracts and `body`.
-    fn text(&self, packages: &fsl_semantics::model::intake::PackageInput, body: &str) -> String {
+    fn text(
+        &self,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        body: &str,
+    ) -> String {
         let _ = packages;
         let protocol = if body.contains("protocol ") {
             "profile p = \"filament.protocol.finite-global/v1\";\n"
@@ -826,7 +831,7 @@ fn snapshot(
 pub struct World<'u> {
     unit: &'u Unit,
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     abstract_initial: DocumentRef,
     abstract_extra: Vec<DocumentRef>,

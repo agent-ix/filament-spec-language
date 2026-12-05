@@ -52,8 +52,7 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
     ];
     for (name, extra) in variants {
         let text = format!("{HEADER}{S}{extra}");
-        let packages =
-            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let mut declarations =
             assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
         let pending = declarations
@@ -341,7 +340,7 @@ fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPac
         )],
     ))
     .expect("the TC-195 domain package encodes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the TC-195 model package admits");
     let text = format!("{HEADER}{declarations}");
     let mut declarations = assemble_with_models(text.as_bytes(), &packages)
@@ -367,8 +366,8 @@ fn unit_over_types(types: Vec<Value>, construct: Value, source: &str) -> (Emissi
         vec![construct],
     ))
     .expect("the domain package encodes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the model package admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the model package admits");
     let text = format!("{HEADER}{source}");
     let mut declarations = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles against the model package");
@@ -906,8 +905,7 @@ fn two_aliases_of_one_package_read_back_each_row_once() {
 #[test]
 fn a_selected_view_without_a_model_root_refuses() {
     let emit = |rootless: bool| {
-        let packages =
-            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let text = format!("{HEADER}function keep(): Boolean pure {{ true }}\n");
         let mut declarations =
             assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
@@ -1044,11 +1042,11 @@ fn tc195_reader_refuses_an_inherit_parent_with_the_wrong_original() {
 use super::protocol_controls::tc1070 as tc1070_source;
 
 /// TC-1407 fixture E-S and its domain package's input.
-fn fixture_e_s() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn fixture_e_s() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (text, document) = tc1070_source::source_node();
     let bytes = crate::emit::tests::wire_bytes(&document).expect("the document encodes");
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
-        .expect("E-S's domain package admits");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("E-S's domain package admits");
     (text, packages)
 }
 
@@ -1079,8 +1077,7 @@ fn fixture_e_s_checks_and_emits_object_node() {
 /// Fixture S checked and linked, ready for S4.
 pub(in crate::emit) fn fixture_s_package() -> CheckedPackage {
     let text = format!("{HEADER}{S}");
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let pending = declarations
@@ -1221,8 +1218,7 @@ fn fixture_s_emits_source_object_and_operation_rows_and_bodies() {
 fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     let source =
         format!("{HEADER}record Point {{ x: Integer; }}\nobject Order {{ point: Point; }}\n");
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations = assemble_with_models(source.as_bytes(), &packages).unwrap();
     let graph = declarations
         .check(
@@ -1390,8 +1386,7 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
     let source = format!(
         "{HEADER}record Point {{ x: Integer; }}\nobject Order {{ point: Point; operation size(): Integer; operation bump(): Boolean modifies self.point; }}\nobject Sub extends Order {{ operation size(): Integer redefines Order::size; }}\n"
     );
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations = assemble_with_models(source.as_bytes(), &packages).unwrap();
     let graph = declarations
         .check(
@@ -1464,8 +1459,7 @@ fn source_object_rows_carry_their_own_operations_and_query_flag() {
     let source = format!(
         "{HEADER}object Order identity (total) {{\n  total: Int[0, 9];\n  note: Text[0, 8; nfc]?;\n  population orders;\n  operation size(): Integer;\n  operation count(): Integer;\n  operation scaled(n: Integer): Integer;\n  operation bump(): Boolean modifies self.total;\n}}\nobject Sub extends Order {{\n  operation size(): Integer redefines Order::size;\n  operation scaled(m: Integer): Integer redefines Order::scaled;\n}}\nabstract object Shape {{ population shapes; }}\n"
     );
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations = assemble_with_models(source.as_bytes(), &packages).unwrap();
     let graph = declarations
         .check(
@@ -1585,7 +1579,7 @@ fn source_spelling_registry_changes_do_not_change_emitted_package_bytes() {
             "{HEADER}model {spelling} = \"example/config-version\";\nfunction f(x: {spelling}::ConfigVersion): Boolean pure {{ true }}\n"
         );
         let model = super::admission_corpus::config_version_unit::DOMAIN_PACKAGE;
-        let packages = fsl_semantics::model::intake::package_input([model.as_bytes()]).unwrap();
+        let packages = fsl_model_intake::package_input([model.as_bytes()]).unwrap();
         let declarations = assemble_with_models(text.as_bytes(), &packages)
             .expect("the spelling variant assembles");
         let graph = declarations
@@ -1612,8 +1606,7 @@ fn source_spelling_registry_changes_do_not_change_emitted_package_bytes() {
 fn source_object_node_identity_tracks_only_the_object_declaration_identity() {
     let node_id = |body: &str, name: &str| {
         let text = format!("{HEADER}{body}");
-        let packages =
-            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let declarations = assemble_with_models(text.as_bytes(), &packages)
             .unwrap_or_else(|error| panic!("source assembles: {error:?}"));
         let graph = declarations
@@ -1776,8 +1769,7 @@ fn fixture_s_protocol_package() -> CheckedPackage {
            finish Done as (d: Boolean) {{ true }};\n\
          }}\n"
     );
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let pending = declarations
@@ -1927,7 +1919,7 @@ fn source_clock_place_keys_use_the_source_owner_identity() {
         dimension Time; unit ms : Time = rational(1, 1); time Order dense unit ms;\n\
         record W { c: Clock; }\n\
         object Order { w: W; }\n";
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("source-only package input");
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("actual source declarations")
@@ -2076,8 +2068,7 @@ time O dense unit ms;
 
 fn timed_source_package() -> CheckedPackage {
     let text = format!("{HEADER}{TIMED}");
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2371,8 +2362,7 @@ fn a_forged_source_operation_body_row_refuses() {
 /// S4 writes for `unit`.
 fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
     let text = format!("{HEADER}{unit}");
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2659,8 +2649,7 @@ fn a_source_clock_parameter_emits_its_constraint_and_reset() {
          pre G using T on O::arm {{ x <= 3 ms }}\n\
          post R using T on O::arm {{ x = 0 ms }}\n"
     );
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2690,8 +2679,7 @@ fn a_source_clock_parameter_emits_its_constraint_and_reset() {
 #[test]
 fn a_source_tuple_and_union_clock_place_keep_the_source_spelling() {
     let text = format!("{HEADER}{CLOCK_ENTRIES}");
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let graph = declarations
@@ -2768,8 +2756,7 @@ fn a_source_clause_function_is_located_at_the_declaration_it_is_declared_by() {
         "{HEADER}{S}pre Qs2 using P on Sub::measure {{ self.total >= 1 }}\n\
          body T using P on Order::tally() {{ 3 }}\n"
     );
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let pending = declarations
@@ -3066,8 +3053,7 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
         if reversed {
             sources.reverse();
         }
-        let inputs =
-            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let inputs = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let mut declarations = assemble_units_with_models(&sources, "population.native", &inputs);
         let pending = declarations.link_dispatch(Default::default()).unwrap();
         let graph = declarations

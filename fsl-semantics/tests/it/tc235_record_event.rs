@@ -860,7 +860,7 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
     let view = record_charges(&package, 27);
 
     let bytes = serde_json::to_vec(&document).expect("M22 package serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let unit = format!(
         concat!(
             "language \"ix:native\" edition \"1-draft\";\n",

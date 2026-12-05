@@ -19,7 +19,7 @@ use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::{BarePackage, BareSelectionFailure};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{composite_bounds, AdmissionFailure};
 use fsl_semantics::model::state::CompositeBounds;
@@ -36,7 +36,7 @@ use super::run_value::{Forms, WriteStop};
 #[derive(Clone, Copy)]
 pub struct DomainPackages<'a> {
     /// The domain packages the package's model selections are read from.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The limits those packages normalize under.
     pub limits: ModelNormalizationLimits,
 }
@@ -523,7 +523,7 @@ mod tests {
     use filament_exact::Cancel;
     use filament_semantic_value::supplied_stop::SuppliedLimits;
     use fsl_foundation::SourceIdentity;
-    use fsl_semantics::model::intake::package_input;
+    use fsl_model_intake::package_input;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use std::collections::BTreeMap;
 
@@ -533,9 +533,10 @@ mod tests {
     #[ix_trace_rs::trace("FR-945-AC-1")]
     fn admitted_config_version_package_returns_typed_call_refusals() {
         let source = crate::reference_codec::reference_fixture::unit_text();
-        let models =
-            package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-                .expect("the ConfigVersion model is valid");
+        let models = fsl_model_intake::package_input([
+            crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
+        ])
+        .expect("the ConfigVersion model is valid");
         let identity = SourceIdentity::new("fsl-bench", "config_version");
         let path = "config_version";
         let limits = super::super::SpineLimits::default();
