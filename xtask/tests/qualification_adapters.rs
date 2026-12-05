@@ -156,10 +156,29 @@ impl Fixture {
             assert!(filament_specification::published_file(path).is_some());
         }
         fs::write(corpus.join("inputs/unit.native"), source).unwrap();
+        let published = fspec.join("proposals/conformance-corpus-v1/fixtures");
+        let published_corpus: Value =
+            serde_json::from_slice(&fs::read(published.join("complete-v1.json")).unwrap()).unwrap();
+        let refusal = published_corpus["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
+            .expect("the pinned corpus has a real formatter refusal vector")
+            .clone();
+        fs::copy(
+            published.join("inputs/tool-invalid.native"),
+            corpus.join("inputs/tool-invalid.native"),
+        )
+        .unwrap();
+        let mut consumer_types = vec![subject];
+        if subject != "tool" {
+            consumer_types.push("tool");
+        }
         let value = json!({
             "contract_version":"filament.conformance-corpus/v1",
-            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}],
-            "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":[subject],"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
+            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}, refusal],
+            "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":consumer_types,"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
         });
         Self {
             _temp: temp,
@@ -251,6 +270,8 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
             .collect::<Vec<_>>(),
     );
     let mut vectors = Vec::new();
+    let refusal = fixture.value["vectors"][1].clone();
+    let mut refusal_capabilities = std::collections::BTreeSet::new();
     for (id, capability, value) in [
         ("z-failed", "CAP-B", "99"),
         ("c-passed", "CAP-C", "12"),
@@ -263,6 +284,12 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
         row["capability_id"] = json!(capability);
         row["expected"]["value"]["value"]["value"] = json!(value);
         vectors.push(row);
+        if refusal_capabilities.insert(capability) {
+            let mut refusal = refusal.clone();
+            refusal["id"] = json!(format!("{capability}-refusal"));
+            refusal["capability_id"] = json!(capability);
+            vectors.push(refusal);
+        }
     }
     fixture.value["vectors"] = json!(vectors);
     let first = fixture.execute(&[]);

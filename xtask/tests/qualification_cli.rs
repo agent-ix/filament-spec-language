@@ -49,6 +49,11 @@ fn copy_fixture(temp: &TempDir) -> PathBuf {
         root.join("inputs/native.native"),
     )
     .unwrap();
+    fs::copy(
+        fixtures.join("inputs/tool-invalid.native"),
+        root.join("inputs/tool-invalid.native"),
+    )
+    .unwrap();
     qualification_corpus::retain_formatter_case(root);
     root.to_path_buf()
 }
