@@ -35,6 +35,7 @@ struct ProjectedProbabilityForm {
     profile: DefinitionRef,
     time_unit: Option<NodeKey>,
     declaration_index: usize,
+    activation: Option<fsl_semantics::check::PackageEachActivation>,
 }
 
 impl BarePackage<'_> {
@@ -272,7 +273,9 @@ impl BarePackage<'_> {
         if self.reads_a_clock_predicate(claim, &predicates)? {
             return Err(pending("probabilistic-clock-predicate"));
         }
-        if !matches!(read.activation, ProbabilisticActivation::Origin)
+        // `on each` is read only for the eventuality form the exact consumers settle.
+        let each_admitted = elapsed_quantile.is_none() && !mean_time && bounded_formula.is_none();
+        if (!matches!(read.activation, ProbabilisticActivation::Origin) && !each_admitted)
             || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
             || (!mean_time && !read.rewards.is_empty())
             || (!mean_time && !read.delays.is_empty())
@@ -374,6 +377,7 @@ impl BarePackage<'_> {
                 }
             }
         };
+        let activation = self.package_each_activation(claim, read, declaration_index)?;
         self.complete_probability_form(
             claim,
             read,
@@ -383,6 +387,7 @@ impl BarePackage<'_> {
                 profile,
                 time_unit,
                 declaration_index,
+                activation,
             },
         )
     }
@@ -403,6 +408,7 @@ impl BarePackage<'_> {
             profile,
             time_unit,
             declaration_index,
+            activation,
         } = projected;
         let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
             ProbabilisticScheduler::Workload(workload) => {
@@ -507,6 +513,7 @@ impl BarePackage<'_> {
                 .map(|over| self.node_key(over).ok_or_else(malformed))
                 .transpose()?,
             time_unit,
+            activation,
             form,
             declaration_index,
         })
@@ -656,6 +663,46 @@ impl BarePackage<'_> {
         )
     }
 
+    /// The admitted `on each` binder, its object type and guard node of
+    /// `read`, with the guard projected over the claim's binders.
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    fn package_each_activation(
+        &self,
+        claim: &OccurrenceKey,
+        read: &filament_contract_model::CheckedProbabilisticClaimNode,
+        declaration_index: usize,
+    ) -> Result<Option<fsl_semantics::check::PackageEachActivation>, BareSelectionFailure> {
+        let malformed = || {
+            BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
+        };
+        let ProbabilisticActivation::Each { trigger, guard } = &read.activation else {
+            return Ok(None);
+        };
+        let trigger = self.node_key(trigger).ok_or_else(malformed)?;
+        let parameter = self.node_by_key(&trigger)?.ok_or_else(malformed)?;
+        let binder = group_member(&parameter.body, "name")
+            .and_then(text)
+            .ok_or_else(malformed)?
+            .to_owned();
+        let value_type = self
+            .exact_type_projections()
+            .get(&parameter.node_id)
+            .and_then(|projection| projection.as_ref().ok())
+            .map(|projection| projection.value_type().clone())
+            .ok_or_else(malformed)?;
+        let guard = self.node_key(guard).ok_or_else(malformed)?;
+        let slots = self
+            .project_probability_predicate_at(claim, &guard, declaration_index)?
+            .projection()
+            .frame_slots();
+        Ok(Some(fsl_semantics::check::PackageEachActivation {
+            binder,
+            value_type,
+            trigger,
+            guard: Some((guard, slots)),
+        }))
+    }
+
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
     fn project_probability_predicate_at(
         &self,
@@ -669,7 +716,11 @@ impl BarePackage<'_> {
         let (_, read, _) = self.probability_claim_read(claim)?;
         let mut keys = Vec::new();
         let mut names = Vec::new();
-        if let Some(over) = read.over.as_ref() {
+        let binders = read.over.iter().chain(match &read.activation {
+            ProbabilisticActivation::Each { trigger, .. } => Some(trigger),
+            ProbabilisticActivation::Origin => None,
+        });
+        for over in binders {
             let key = self.node_key(over).ok_or_else(malformed)?;
             let parameter = self.node_by_key(&key)?.ok_or_else(malformed)?;
             names.push(

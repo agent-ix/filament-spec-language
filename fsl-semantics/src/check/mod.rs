@@ -142,7 +142,9 @@ pub mod imports;
 pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
+mod temporal_source;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
+pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
@@ -227,10 +229,11 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
     ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
     Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
+    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
+    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
+    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,

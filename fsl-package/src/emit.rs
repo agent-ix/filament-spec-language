@@ -235,6 +235,15 @@ pub enum EmitRefusal {
     /// API may expose the successful protocol nodes.
     #[error("per-protocol refusals require emit_checked_with_protocol_results")]
     ProtocolResultsRequired,
+    /// Interval-bearing source emission requires its original prepared owner.
+    #[error("source emission requires its original prepared source-use owner")]
+    SourceUseOwnerRequired,
+    /// A later call changed the original native allowance or cancel identity.
+    #[error("source emission changed its original work/storage allowance or cancellation owner")]
+    SourceUseContextChanged,
+    /// A failed writer poisoned the retained original operation owner.
+    #[error("the original source-use operation owner is poisoned")]
+    SourceUseOwnerPoisoned,
     /// The caller's region conversion places no region, or an empty one,
     /// for one occurrence.
     #[error("occurrence {role:?}/{ordinal} of node {node} has no source region")]
@@ -857,7 +866,10 @@ impl EmitRefusal {
             | Self::UseLocationEntryAllocation { .. }
             | Self::UseLocationKeyAllocation { .. }
             | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
-            Self::UseLocationInvariant { .. } => Code::RuntimeInvariant,
+            Self::UseLocationInvariant { .. }
+            | Self::SourceUseOwnerRequired
+            | Self::SourceUseContextChanged
+            | Self::SourceUseOwnerPoisoned => Code::RuntimeInvariant,
             Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
@@ -946,7 +958,10 @@ impl EmitRefusal {
             | Self::UseLocationEntryAllocation { .. }
             | Self::UseLocationKeyAllocation { .. } => Some("allocation-failed"),
             Self::UseLocationSizeOverflow { .. } => Some("size-overflow"),
-            Self::UseLocationInvariant { .. } => None,
+            Self::UseLocationInvariant { .. }
+            | Self::SourceUseOwnerRequired
+            | Self::SourceUseContextChanged
+            | Self::SourceUseOwnerPoisoned => None,
         }
     }
 }
@@ -4163,7 +4178,12 @@ fn equality_producer_emission_rows_excluding(
             .or_default()
             .push(entry);
     }
-    let package_sources: BTreeSet<_> = graph.sources().into_iter().map(source_artifact).collect();
+    let package_sources: BTreeSet<_> = graph
+        .sources()
+        .into_iter()
+        .chain(graph.mapped_original_source())
+        .map(source_artifact)
+        .collect();
     graph
         .equality_producer_identities()
         .iter()
@@ -5195,7 +5215,7 @@ fn project_clock_union_resets(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     order: &[&Candidate<'_>],
-    budget: &mut UseEmissionBudget<'_>,
+    budget: &mut UseEmissionBudget,
 ) -> Result<ClockUnionResetProjection, EmitRefusal> {
     let mut reset_regions = BTreeSet::new();
     for source in graph.time_sources() {
@@ -5695,7 +5715,7 @@ fn checked_dispatch_tables(
 fn original_omitted_use_keys<'a>(
     candidates: &'a Candidates<'_>,
     dropped: &HashSet<usize>,
-    budget: &mut UseEmissionBudget<'_>,
+    budget: &mut UseEmissionBudget,
 ) -> Result<Vec<&'a NodeKey>, EmitRefusal> {
     use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
     let locus = SourceUseLocus::Root(0);
@@ -6223,7 +6243,7 @@ fn inspection_source_map(
     entries: &[CheckedSourceMapEntry],
     mut use_source_keys: Option<&mut Vec<NodeKey>>,
     original_roots: Option<&original_roots::OriginalRoots<'_>>,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let mut mapped = Vec::with_capacity(entries.len());
     // Known candidate roots retain their original native allocations. One
@@ -6357,11 +6377,11 @@ fn refinement_node(
     let source_entries = occurrences
         .iter()
         .map(|(occurrence, region)| CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![region.clone()],
-            temporal_intervals: None,
         })
         .collect();
     Ok((
@@ -6515,6 +6535,16 @@ fn require_protocol_results_for_refusals(package: &CheckedPackage) -> Result<(),
     }
 }
 
+fn source_emission_cancel(
+    package: &CheckedPackage,
+    _limits: EmitLimits,
+) -> Result<Cancel, EmitRefusal> {
+    if package.source_use_owner().is_some() {
+        return Err(EmitRefusal::SourceUseOwnerRequired);
+    }
+    Ok(Cancel::new())
+}
+
 /// Emit `package` as `filament.checked-package/v2` bytes (FR-322), placing each
 /// occurrence at the region of the checked unit its location names
 /// (`CheckedGraph::region`, FR-096).
@@ -6533,7 +6563,8 @@ pub fn emit_checked(package: &CheckedPackage, limits: EmitLimits) -> Result<Emis
     if let Some(emission) = package.remembered_emission() {
         return remembered_within(&emission, limits, package.graph());
     }
-    emit_checked_with_cancel(package, &Cancel::new(), limits)
+    let cancel = source_emission_cancel(package, limits)?;
+    emit_checked_with_cancel(package, &cancel, limits)
 }
 
 /// The emission of the library `identity` that `package` linked
@@ -6597,7 +6628,7 @@ pub fn emit_checked_with_protocol_results(
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
         package,
         &[],
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         limits,
     )
 }
@@ -6611,7 +6642,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
     limits: EmitLimits,
 ) -> Result<ProtocolEmission, EmitRefusal> {
     let mut probe = NoopEmitProbe;
-    emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe)
+    emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe, None)
 }
 
 /// Test-support form of [`emit_checked_with_protocol_results_and_temporal_selections_and_cancel`]
@@ -6625,7 +6656,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_wit
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
 ) -> Result<ProtocolEmission, EmitRefusal> {
-    emit_checked_protocol_results_impl(package, selections, cancel, limits, probe)
+    emit_checked_protocol_results_impl(package, selections, cancel, limits, probe, None)
 }
 
 #[implements("FR-869-AC-10")]
@@ -6635,6 +6666,7 @@ fn emit_checked_protocol_results_impl(
     cancel: &Cancel,
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<ProtocolEmission, EmitRefusal> {
     let graph = package.graph();
     let (emission, structural_nodes) = match emit_package_nodes(
@@ -6648,6 +6680,7 @@ fn emit_checked_protocol_results_impl(
         !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
         None,
         probe,
+        source_owner,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
     {
@@ -6757,6 +6790,37 @@ fn emit_checked_protocol_results_impl(
     })
 }
 
+/// Fixture emission of `package`: through its original source operation when
+/// it carries a source-use owner, else as a plain link emits. A package that
+/// carries an owner refuses raw [`emit_checked`] (FSpec FR-322-AC-666).
+#[cfg(feature = "test-support")]
+pub fn emit_checked_for_fixture(
+    package: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<Emission, EmitRefusal> {
+    if package.has_original_source_operation() {
+        package.original_source_operation()?.emit_checked(limits)
+    } else {
+        emit_checked(package, limits)
+    }
+}
+
+/// As [`emit_checked_for_fixture`], with explicit temporal clock selections.
+#[cfg(feature = "test-support")]
+pub fn emit_checked_with_temporal_selections_for_fixture(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+) -> Result<Emission, EmitRefusal> {
+    if package.has_original_source_operation() {
+        package
+            .original_source_operation()?
+            .emit_with_temporal_selections(selections, limits)
+    } else {
+        emit_checked_with_temporal_selections(package, selections, limits)
+    }
+}
+
 /// Emit a checked package with explicit clock configurations for every
 /// temporal declaration whose selected profile requires one (FR-050,
 /// FR-322-AC-294). Each selection is joined to the checked graph by its exact
@@ -6770,7 +6834,12 @@ pub fn emit_checked_with_temporal_selections(
     selections: &[TemporalClockSelection],
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    emit_checked_with_temporal_selections_and_cancel(package, selections, &Cancel::new(), limits)
+    emit_checked_with_temporal_selections_and_cancel(
+        package,
+        selections,
+        &source_emission_cancel(package, limits)?,
+        limits,
+    )
 }
 
 /// Emit with exact temporal selections while polling the caller's cancellation
@@ -6804,7 +6873,10 @@ pub fn emit_checked_for_analysis(
     selections: &[TemporalClockSelection],
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
-    emit_checked_for_analysis_with_cancel(package, selections, &Cancel::new(), limits)
+    match source_emission_cancel(package, limits) {
+        Ok(cancel) => emit_checked_for_analysis_with_cancel(package, selections, &cancel, limits),
+        Err(refusal) => crate::AnalysisEmission::Refused(refusal),
+    }
 }
 
 /// The analysis emission under the caller's cancellation handle.
@@ -6814,6 +6886,16 @@ pub fn emit_checked_for_analysis_with_cancel(
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     limits: EmitLimits,
+) -> crate::AnalysisEmission {
+    emit_checked_for_analysis_impl(package, selections, cancel, limits, None)
+}
+
+fn emit_checked_for_analysis_impl(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+    limits: EmitLimits,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> crate::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return crate::AnalysisEmission::Refused(refusal);
@@ -6831,6 +6913,7 @@ pub fn emit_checked_for_analysis_with_cancel(
         false,
         Some(&mut retained),
         &mut NoopEmitProbe,
+        source_owner,
     )
     .map(|(emission, _)| emission)
     .map_err(|refusal| locate_output_limit(refusal, graph));
@@ -7086,6 +7169,7 @@ fn append_schedulability_claims(
             ordinal: 0,
         };
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
@@ -7094,7 +7178,6 @@ fn append_schedulability_claims(
                 start: region.start(),
                 end: region.end(),
             }],
-            temporal_intervals: None,
         });
         let body = nominal
             .nominal_payload()
@@ -7189,6 +7272,7 @@ fn append_schedulability_claims(
             )
             .map_err(encoding)?;
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: id.clone(),
                 role: CheckedOccurrenceRole::Claim,
                 ordinal: *ordinal,
@@ -7197,7 +7281,6 @@ fn append_schedulability_claims(
                     start: region.start(),
                     end: region.end(),
                 }],
-                temporal_intervals: None,
             });
             rows.push(filament_contract_model::CheckedSchedulabilityClaimRow {
                 declaration: id.clone(),
@@ -7649,11 +7732,11 @@ fn push_scalar_type_unchecked(
         ordinal: 0,
     };
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
         regions: vec![region.clone()],
-        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,
@@ -7681,7 +7764,7 @@ fn push_scalar_type_unchecked(
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget>,
 ) -> Result<(), EmitRefusal> {
     if let Some(budget) = use_budget {
         use fsl_semantics::check::SourceUseBudget;
@@ -7819,7 +7902,7 @@ fn rekey_timed_model_nodes(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut substitutions = Vec::new();
     let mut keys = ids.key_reader();
@@ -7871,7 +7954,7 @@ fn apply_renames(
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     substitutions: &mut Vec<(NodeKey, NodeKey)>,
-    use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget>,
 ) -> Result<(), EmitRefusal> {
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
@@ -8233,6 +8316,7 @@ fn append_model_roots<'a>(
         let root = model_root_node(ids, selection, key);
         let region = region.ok_or(EmitRefusal::SourceMapInvariant)?;
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: root.node_id.clone(),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
@@ -8241,7 +8325,6 @@ fn append_model_roots<'a>(
                 start: region.start(),
                 end: region.end(),
             }],
-            temporal_intervals: None,
         });
         nodes.push(root);
     }
@@ -8289,6 +8372,77 @@ fn move_model_roots_to_end(
     }
     other_entries.extend(root_entries);
     *source_map = other_entries;
+}
+
+/// The owner spelling a row names for a source-declared node: the original
+/// document when the primary body is embedded in one, else the owner itself
+/// (FR-096-AC-1; the node `owner` and the rows must agree).
+fn owner_spelling<'a>(
+    graph: &'a CheckedGraph,
+    authority: &'a str,
+    identity: &'a str,
+) -> (&'a str, &'a str) {
+    match graph.mapped_original_source() {
+        Some(original)
+            if authority == graph.source().authority() && identity == graph.source().identity() =>
+        {
+            (original.authority(), original.identity())
+        }
+        _ => (authority, identity),
+    }
+}
+
+/// FSpec FR-096-AC-1 and Contract IR FR-038-AC-155: for a body embedded in a
+/// document, every location resolves under the document, and a source-owned
+/// declaration's region names its owner's source. The writer therefore maps a
+/// body-source region through the native embedding to the original document
+/// and names that document as the owner of each body-source node. A region
+/// the embedding splits has no original region and refuses.
+#[implements("FR-096-AC-1", "FSpec-FR-322-AC-665")]
+fn map_embedded_body_to_original(
+    graph: &CheckedGraph,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+    sources: &mut BTreeSet<CheckedSourceRef>,
+) -> Result<(), EmitRefusal> {
+    let Some(original) = graph.mapped_original_source() else {
+        return Ok(());
+    };
+    let body = source_artifact(graph.source());
+    let original = source_artifact(original);
+    for entry in source_map.iter_mut() {
+        for region in &mut entry.regions {
+            if region.source != body {
+                continue;
+            }
+            let span = fsl_foundation::Span {
+                start: usize::try_from(region.start).map_err(encoding)?,
+                end: usize::try_from(region.end).map_err(encoding)?,
+            };
+            let mapped = graph
+                .mapped_body_region(span)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            *region = CheckedSourceRegion {
+                source: source_artifact(mapped.source()),
+                start: mapped.start(),
+                end: mapped.end(),
+            };
+        }
+    }
+    for node in nodes {
+        if let Some(CheckedNodeOwner::Source {
+            authority,
+            identity,
+        }) = node.owner.as_mut()
+        {
+            if *authority == body.authority && *identity == body.identity {
+                authority.clone_from(&original.authority);
+                identity.clone_from(&original.identity);
+            }
+        }
+    }
+    sources.insert(original);
+    Ok(())
 }
 
 /// FR-322 / contract-ir model occurrence rule: each model-owned declaration
@@ -8360,11 +8514,11 @@ fn normalize_model_declaration_occurrences(
         });
         if !inserted {
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: node.node_id.clone(),
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
                 regions,
-                temporal_intervals: None,
             });
         }
     }
@@ -8695,13 +8849,14 @@ pub fn emit_checked_with_probe(
         package,
         |location| graph.region(location),
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         EmitPackagePlan {
             decodes: &ir_decodes,
             temporal_selections: &[],
             limits,
         },
         probe,
+        None,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
 }
@@ -8721,7 +8876,7 @@ pub fn emit_package(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         &[],
         limits,
@@ -8744,7 +8899,7 @@ pub fn emit_package_with_temporal_selections(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         selections,
         limits,
@@ -8774,7 +8929,7 @@ fn emit_package_with_fault(
         package,
         regions,
         fault,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         &[],
         limits,
@@ -8797,7 +8952,7 @@ fn emit_package_decoding(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         decodes,
         &[],
         limits,
@@ -9180,6 +9335,7 @@ fn emit_package_inner(
             limits,
         },
         &mut probe,
+        None,
     )
 }
 
@@ -9198,6 +9354,7 @@ fn emit_package_inner_with_probe(
     cancel: &Cancel,
     plan: EmitPackagePlan<'_>,
     probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<Emission, EmitRefusal> {
     emit_package_nodes(
         package,
@@ -9210,6 +9367,7 @@ fn emit_package_inner_with_probe(
         false,
         None,
         probe,
+        source_owner,
     )
     .map(|(emission, _)| emission)
 }
@@ -9223,18 +9381,24 @@ pub(crate) fn emitted_document_nodes(
     regions: impl Fn(&Location) -> Option<SourceRegion>,
     limits: EmitLimits,
 ) -> Result<Vec<CheckedSemanticNodeV2>, EmitRefusal> {
+    if package.has_original_source_operation() {
+        return package
+            .original_source_operation()?
+            .document_nodes(regions, limits);
+    }
     let mut probe = NoopEmitProbe;
     emit_package_nodes(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         &[],
         limits,
         true,
         None,
         &mut probe,
+        None,
     )
     .map(|(_, nodes)| nodes)
 }
@@ -9270,8 +9434,24 @@ fn emit_package_nodes(
     keep_nodes: bool,
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
-    let mut use_budget = UseEmissionBudget::new(limits, cancel);
+    let mut local_budget;
+    let mut use_budget = if let Some(owner) = source_owner {
+        if !owner.prepared_for(package.graph()) {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
+        if !owner.matches_context(limits, cancel) {
+            return Err(EmitRefusal::SourceUseContextChanged);
+        }
+        owner
+    } else {
+        if package.source_use_owner().is_some() {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
+        local_budget = UseEmissionBudget::new(limits, cancel);
+        &mut local_budget
+    };
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
@@ -9387,6 +9567,316 @@ fn emit_package_nodes(
     )?;
     let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     if !graph.time_sources().is_empty() {
+        let mut existing_node_ids: BTreeSet<CheckedNodeId> =
+            nodes.iter().map(|node| node.node_id.clone()).collect();
+        let mut clock_place_nodes: BTreeMap<
+            CheckedNodeId,
+            Result<CheckedClockPlace, &'static str>,
+        > = BTreeMap::new();
+        for node in &nodes {
+            clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+        }
+        let text_type = match literal_type(&nodes, "text") {
+            Some(id) => id,
+            None => node_id(
+                ids,
+                fsl_semantics::check::builtin_text_type_key(graph.package_name())
+                    .map_err(encoding)?,
+            ),
+        };
+        let rational_type = node_id(
+            ids,
+            fsl_semantics::check::builtin_rational_type_key(graph.package_name())
+                .map_err(encoding)?,
+        );
+        for (index, source) in graph.time_sources().iter().enumerate() {
+            let source_timed_models = timed_models_by_source
+                .get(&(source.model.clone(), source.model_node.clone()))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let placeholder = |kind: &str| {
+                fsl_semantics::check::structural_node_key(
+                    graph.package_name(),
+                    vec![PathSegment::Text(format!("timed-pending-{kind}-{index}"))],
+                    0,
+                )
+                .map(|key| node_id(ids, key))
+                .map_err(encoding)
+            };
+            // Two units may bind one alias to two packages, each timing its own
+            // model: the roots share one declared name, so the ordinal among
+            // the sources of that alias tells them apart. The first (and, with
+            // one package, the only) root keeps ordinal 0.
+            let root_ordinal = graph.time_sources()[..index]
+                .iter()
+                .filter(|earlier| earlier.model == source.model)
+                .count() as u64;
+            let root_id = fsl_semantics::check::structural_node_key(
+                graph.package_name(),
+                vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
+                root_ordinal,
+            )
+            .map(|key| node_id(ids, key))
+            .map_err(encoding)?;
+            let unit_source = source
+                .declared_in
+                .clone()
+                .unwrap_or_else(|| graph.source().clone());
+            let mut model = CheckedTimedModel::from_checked_time_source(
+                source,
+                placeholder("source")?,
+                root_id,
+                CheckedNodeOwner::Source {
+                    authority: unit_source.authority().into(),
+                    identity: unit_source.identity().into(),
+                },
+                text_type.clone(),
+                rational_type.clone(),
+                &source.model,
+            )
+            .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                "checked tick source has no operation anchor",
+            ))?;
+            let source_region = SourceRegion::new(
+                unit_source.clone(),
+                source.span.start as u64,
+                source.span.end as u64,
+            )
+            .map_err(encoding)?;
+            let generated = CheckedSourceRegion {
+                source: source_artifact(&unit_source),
+                start: source_region.start(),
+                end: source_region.end(),
+            };
+            push_scalar_type_indexed(
+                &mut nodes,
+                &mut source_map,
+                &mut existing_node_ids,
+                &text_type,
+                "text",
+                &generated,
+            );
+            if matches!(
+                &source.source,
+                fsl_semantics::check::TimeSourceKind::Tick { .. }
+            ) {
+                push_scalar_type_indexed(
+                    &mut nodes,
+                    &mut source_map,
+                    &mut existing_node_ids,
+                    &rational_type,
+                    "rational",
+                    &generated,
+                );
+            }
+            // FSpec FR-322 "Timed-model nodes": the template `clock_place`
+            // of each clock path, which S3 wrote so that a `presence_read`
+            // names it, read back from its emitted node.
+            let integer_type = node_id(
+                ids,
+                fsl_semantics::check::builtin_integer_type_key(graph.package_name())
+                    .map_err(encoding)?,
+            );
+            model.clock_places = source_timed_models
+                .iter()
+                .flat_map(|timed| timed.place_nodes())
+                .map(|key| {
+                    let id = node_id(ids, key);
+                    let written = clock_place_nodes.get(&id).ok_or(
+                        EmitRefusal::TimedModelWriterInvariant("a clock place S3 wrote is emitted"),
+                    )?;
+                    written
+                        .clone()
+                        .map_err(EmitRefusal::TimedModelWriterInvariant)
+                })
+                .collect::<Result<_, _>>()?;
+            // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
+            // `urgent` declaration, in declared order (FR-322 "Aggregate
+            // order"), each located at its declaration so that its order key
+            // is its own region. S3 refuses a model whose `urgent when`
+            // predicate it has not lowered (FR-230-AC-50), so each `when`
+            // here names its predicate's expression node. Declarations of
+            // equal content are one node (its key is its content) with one
+            // `expression` occurrence at each declaration (FR-322: every node
+            // has one or more source occurrences); the root lists it once.
+            let mut regions_of: BTreeMap<CheckedNodeId, Vec<(u64, u64)>> = BTreeMap::new();
+            let mut declared = Vec::new();
+            for timed in source_timed_models {
+                for (at, urgency) in timed.urgency().iter().enumerate() {
+                    let id = placeholder(&format!("urgency-{at}"))?;
+                    let metadata = TimedNodeMetadata {
+                        node_id: id.clone(),
+                        schema_version: GRAPH_V2.into(),
+                        semantic_type: id.clone(),
+                        dependencies: Vec::new(),
+                        occurrences: vec![CheckedOccurrence {
+                            role: CheckedOccurrenceRole::Expression,
+                            ordinal: 0,
+                        }],
+                        recursion_group: None,
+                        declaration: None,
+                        owner: None,
+                    };
+                    let node = match urgency {
+                        fsl_semantics::check::Urgency::When { .. } => CheckedUrgency::When {
+                            metadata,
+                            predicate: timed
+                                .urgency_predicate_node(at)
+                                .map(|key| node_id(ids, key))
+                                .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                                    "an emitted `urgent when` has a lowered predicate",
+                                ))?,
+                        },
+                        fsl_semantics::check::Urgency::Operation { operation_name, .. } => {
+                            CheckedUrgency::Operation {
+                                metadata,
+                                model: model.model.clone(),
+                                operation_name: operation_name.clone(),
+                            }
+                        }
+                    };
+                    let span = urgency.span();
+                    declared.push(((span.start as u64, span.end as u64), node));
+                }
+            }
+            declared.sort_by_key(|(region, _)| *region);
+            let mut urgencies: Vec<CheckedUrgency> = Vec::new();
+            for (region, node) in declared {
+                let same = urgencies
+                    .iter_mut()
+                    .find(|written| match (&**written, &node) {
+                        (
+                            CheckedUrgency::When { predicate, .. },
+                            CheckedUrgency::When {
+                                predicate: other, ..
+                            },
+                        ) => predicate == other,
+                        (
+                            CheckedUrgency::Operation {
+                                model,
+                                operation_name,
+                                ..
+                            },
+                            CheckedUrgency::Operation {
+                                model: other_model,
+                                operation_name: other_name,
+                                ..
+                            },
+                        ) => model == other_model && operation_name == other_name,
+                        _ => false,
+                    });
+                let (written, metadata) = match same {
+                    Some(written) => {
+                        let metadata = match written {
+                            CheckedUrgency::When { metadata, .. }
+                            | CheckedUrgency::Operation { metadata, .. } => metadata,
+                        };
+                        let ordinal = metadata.occurrences.len() as u64;
+                        metadata.occurrences.push(CheckedOccurrence {
+                            role: CheckedOccurrenceRole::Expression,
+                            ordinal,
+                        });
+                        (true, metadata.node_id.clone())
+                    }
+                    None => {
+                        let id = match &node {
+                            CheckedUrgency::When { metadata, .. }
+                            | CheckedUrgency::Operation { metadata, .. } => {
+                                metadata.node_id.clone()
+                            }
+                        };
+                        (false, id)
+                    }
+                };
+                regions_of.entry(metadata).or_default().push(region);
+                if !written {
+                    urgencies.push(node);
+                }
+            }
+            model.urgencies = urgencies;
+            let unit_node = model.source.unit.clone();
+            // FSpec FR-322 "Clause nodes": the guards, resets, invariants
+            // and constraints S3 lowered, each located at its own source.
+            if let Some(clauses) = source_timed_models
+                .first()
+                .copied()
+                .and_then(fsl_semantics::check::TimedModel::clause_nodes)
+            {
+                let places: Vec<CheckedNodeId> = model
+                    .clock_places
+                    .iter()
+                    .map(|place| place.metadata.node_id.clone())
+                    .collect();
+                let unit = model.source.unit.clone();
+                write_clauses(
+                    ids,
+                    &mut model,
+                    clauses,
+                    &places,
+                    &unit,
+                    &placeholder,
+                    &mut regions_of,
+                )?;
+            }
+            if let Some(timed) = timed_models_of(graph, source).next() {
+                list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
+            }
+            if !model.clock_places.is_empty() {
+                push_scalar_type_indexed(
+                    &mut nodes,
+                    &mut source_map,
+                    &mut existing_node_ids,
+                    &integer_type,
+                    "integer",
+                    &generated,
+                );
+                model.literal_types.integer = Some(integer_type);
+            }
+            for nominal in &source.nominal_nodes {
+                write_time_nominal(
+                    ids,
+                    graph,
+                    nominal,
+                    &source_region,
+                    &mut nodes,
+                    &mut source_map,
+                )?;
+            }
+            for node in model
+                .write_nodes()
+                .map_err(EmitRefusal::TimedModelWriterInvariant)?
+            {
+                // A clock place is S3's node, emitted with the graph.
+                if existing_node_ids.contains(&node.node_id) {
+                    continue;
+                }
+                if node.occurrences.is_empty() {
+                    return Err(EmitRefusal::TimedModelWriterInvariant(
+                        "timed nodes must retain their source occurrence",
+                    ));
+                }
+                let regions = regions_of.get(&node.node_id);
+                for (at, occurrence) in node.occurrences.iter().enumerate() {
+                    let (start, end) = regions
+                        .and_then(|regions| regions.get(at))
+                        .copied()
+                        .unwrap_or((source_region.start(), source_region.end()));
+                    source_map.push(CheckedSourceMapEntry {
+                        temporal_intervals: None,
+                        node_id: node.node_id.clone(),
+                        role: occurrence.role.clone(),
+                        ordinal: occurrence.ordinal,
+                        regions: vec![CheckedSourceRegion {
+                            source: source_artifact(&unit_source),
+                            start,
+                            end,
+                        }],
+                    });
+                }
+                existing_node_ids.insert(node.node_id.clone());
+                nodes.push(node);
+            }
+        }
         timed_substitutions.extend(emit_time_source_models(
             ids,
             graph,
@@ -9474,6 +9964,7 @@ fn emit_package_nodes(
     // FSpec FR-322-AC-137: selected-model roots and their source-map entries
     // follow every other emitted node and source-map entry.
     move_model_roots_to_end(&mut nodes, &mut source_map);
+    map_embedded_body_to_original(graph, &mut nodes, &mut source_map, &mut sources)?;
     let (profile_selections, laws) =
         lock_profile_selections(graph, &order, &emitted_refinements, &nodes);
 
@@ -9535,7 +10026,7 @@ fn emit_package_nodes(
         probe,
         original_roots
             .as_ref()
-            .map(|roots| (roots, &mut use_budget)),
+            .map(|roots| (roots, &mut *use_budget)),
     )?;
     drop(original_roots);
     let correspondence_views_by_id = correspondence_nodes
@@ -9668,8 +10159,8 @@ fn emit_package_nodes(
             };
             Some(filament_contract_model::SelectedSourceUnitRow::new(
                 structural_node,
-                owner.authority.as_str(),
-                owner.identity.as_str(),
+                owner_spelling(graph, owner.authority.as_str(), owner.identity.as_str()).0,
+                owner_spelling(graph, owner.authority.as_str(), owner.identity.as_str()).1,
                 unit.declaration()?
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -9992,7 +10483,7 @@ fn retain_refused_graph(
     operand_rows: &[Vec<CheckedOperandEntry>],
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     cancel: &Cancel,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
     probe: &mut dyn EmitProbe,
 ) -> Result<(), EmitRefusal> {
     let node_ids = nodes
@@ -10138,7 +10629,7 @@ fn emit_time_source_models(
     timed_models_by_source: &BTreeMap<(String, NodeKey), Vec<&fsl_semantics::check::TimedModel>>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut timed_substitutions = Vec::new();
     let mut existing_node_ids: BTreeSet<CheckedNodeId> =
@@ -10839,8 +11330,18 @@ pub(crate) fn source_enum_rows(
                 member_key.clone(),
                 filament_contract_model::SelectedEnumMemberRow::new(
                     node.clone(),
-                    declaration.owner.authority(),
-                    declaration.owner.identity(),
+                    owner_spelling(
+                        graph,
+                        declaration.owner.authority(),
+                        declaration.owner.identity(),
+                    )
+                    .0,
+                    owner_spelling(
+                        graph,
+                        declaration.owner.authority(),
+                        declaration.owner.identity(),
+                    )
+                    .1,
                     structural_node.clone(),
                     declaration.qualified_declaration.clone(),
                     member.case(),
@@ -10853,8 +11354,18 @@ pub(crate) fn source_enum_rows(
             key.clone(),
             filament_contract_model::SelectedEnumDeclarationRow::new(
                 structural_node.clone(),
-                declaration.owner.authority(),
-                declaration.owner.identity(),
+                owner_spelling(
+                    graph,
+                    declaration.owner.authority(),
+                    declaration.owner.identity(),
+                )
+                .0,
+                owner_spelling(
+                    graph,
+                    declaration.owner.authority(),
+                    declaration.owner.identity(),
+                )
+                .1,
                 declaration.qualified_declaration.clone(),
                 key,
                 shape,
@@ -10914,8 +11425,8 @@ fn source_union_rows(
         )?;
         rows.push(filament_contract_model::SelectedSourceUnionRow::new(
             structural_node.clone(),
-            owner.authority(),
-            owner.identity(),
+            owner_spelling(graph, owner.authority(), owner.identity()).0,
+            owner_spelling(graph, owner.authority(), owner.identity()).1,
             qualified
                 .iter()
                 .map(|segment| segment.as_str().into())
@@ -11070,8 +11581,12 @@ fn source_record_rows_over<'d>(
             node_key.clone(),
             SelectedSourceRecordRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner.authority().into(),
-                source_identity: owner.identity().into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                    .0
+                    .into(),
+                source_identity: owner_spelling(graph, owner.authority(), owner.identity())
+                    .1
+                    .into(),
                 qualified_declaration: qualified
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -11451,7 +11966,9 @@ fn source_object_rows(
         rows.push((
             filament_contract_model::SelectedSourceObjectRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner.authority().into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                    .0
+                    .into(),
                 source_identity: source_identity.as_str().into(),
                 is_abstract: object.abstract_type,
                 supertypes,
@@ -11496,7 +12013,9 @@ fn source_operation_rows(
             .owner(graph)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         rows.push(filament_contract_model::SelectedSourceOperationRow {
-            source_authority: owner.authority().into(),
+            source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                .0
+                .into(),
             source_identity: format!("{}::{}", operation.type_name, operation.operation_name)
                 .into(),
             anchor_id: structural_node.clone(),
@@ -11565,8 +12084,12 @@ fn source_tuple_rows_over<'d>(
             node_key.clone(),
             filament_contract_model::SelectedSourceTupleRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner.authority().into(),
-                source_identity: owner.identity().into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity())
+                    .0
+                    .into(),
+                source_identity: owner_spelling(graph, owner.authority(), owner.identity())
+                    .1
+                    .into(),
                 qualified_declaration: qualified
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -12213,6 +12736,7 @@ fn write_time_nominal(
         None => generated.clone(),
     };
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
@@ -12221,7 +12745,6 @@ fn write_time_nominal(
             start: region.start(),
             end: region.end(),
         }],
-        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,
@@ -12405,10 +12928,19 @@ fn claim_name_rows(
                 ))
                 .and_then(|entries| entries.first().copied())
                 .and_then(|entry| entry.regions.first())
-                .map(|region| CheckedSourceRegion {
-                    source: region.source.clone(),
-                    start,
-                    end,
+                .map(|region| {
+                    graph.mapped_body_region(span).map_or_else(
+                        || CheckedSourceRegion {
+                            source: region.source.clone(),
+                            start,
+                            end,
+                        },
+                        |mapped| CheckedSourceRegion {
+                            source: source_artifact(mapped.source()),
+                            start: mapped.start(),
+                            end: mapped.end(),
+                        },
+                    )
                 })
                 .ok_or(EmitRefusal::SourceMapInvariant)?
         };
@@ -12524,11 +13056,21 @@ fn claim_name_rows(
 /// regions"): the whole declaration's span, under the source of the
 /// occurrence's own `source_map` region.
 fn declaration_region(
+    graph: &CheckedGraph,
     source_map: &[CheckedSourceMapEntry],
     declaration: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     span: fsl_foundation::Span,
 ) -> Result<CheckedSourceRegion, EmitRefusal> {
+    // An embedded body's span resolves under the original document, shifted by
+    // the embedding (FR-096-AC-1).
+    if let Some(mapped) = graph.mapped_body_region(span) {
+        return Ok(CheckedSourceRegion {
+            source: source_artifact(mapped.source()),
+            start: mapped.start(),
+            end: mapped.end(),
+        });
+    }
     let source = source_map
         .iter()
         .find(|entry| {
@@ -12624,6 +13166,7 @@ fn temporal_binding_rows(
             declaration_key,
             filament_contract_model::TemporalClauseName {
                 declaration_region: declaration_region(
+                    graph,
                     source_map,
                     &declaration,
                     &claim_occurrence(temporal.claim().ordinal()),
@@ -13043,6 +13586,7 @@ fn temporal_binding_rows(
             site.identity.clone(),
             filament_contract_model::TemporalClauseName {
                 declaration_region: declaration_region(
+                    graph,
                     source_map,
                     &declaration,
                     &claim_occurrence(site.claim.ordinal()),
@@ -14014,10 +14558,7 @@ fn component_target_packages(
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
-    mut original_roots: Option<(
-        &original_roots::OriginalRoots<'_>,
-        &mut UseEmissionBudget<'_>,
-    )>,
+    mut original_roots: Option<(&original_roots::OriginalRoots<'_>, &mut UseEmissionBudget)>,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     let IndexSegmentInput {
         ids,
@@ -14449,9 +14990,12 @@ mod id_map;
 mod identity_rows;
 mod location_paths;
 mod original_roots;
+mod source_operation;
 mod use_budget;
+pub use source_operation::SourceEmissionOperation;
 mod use_locations;
-use use_budget::{source_use_refusal, UseEmissionBudget};
+use use_budget::source_use_refusal;
+pub use use_budget::UseEmissionBudget;
 pub(crate) use use_locations::{
     heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
 };

@@ -232,8 +232,8 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         capacities,
         memory: crate::fill::source_memory(compiled.checked(), "Flow"),
     };
-    let emission =
-        fsl_package::emit_checked(compiled.checked(), EmitLimits::fixture()).expect("emission");
+    let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
+        .expect("emission");
     let admitted = compiled.admitted();
     let identities = emission
         .identity_rows(admitted, &mut V2ReadLimits::fixture().native_join_budget())
@@ -2402,8 +2402,8 @@ fn with_capacity_subjects(
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
-    let emission =
-        fsl_package::emit_checked(compiled.checked(), EmitLimits::fixture()).expect("emission");
+    let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
+        .expect("emission");
     let identities = emission
         .identity_rows(
             compiled.admitted(),
@@ -3026,8 +3026,11 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     &ws.path(crate::analyze_cli_support::HANDOFF),
                 )
                 .expect("the original mixed fixture compiles");
-                let emission = fsl_package::emit_checked(compiled.checked(), EmitLimits::fixture())
-                    .expect("genuine mixed emission");
+                let emission = fsl_package::emit_checked_for_fixture(
+                    compiled.checked(),
+                    EmitLimits::fixture(),
+                )
+                .expect("genuine mixed emission");
                 let identities = emission
                     .identity_rows(
                         compiled.admitted(),
@@ -4161,7 +4164,7 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
         model: MemoryModelName::Tso,
     }];
     let source = documents.subject(compiled.checked(), "SB", &selection);
-    let emission = fsl_package::emit_checked(compiled.checked(), EmitLimits::fixture())
+    let emission = fsl_package::emit_checked_for_fixture(compiled.checked(), EmitLimits::fixture())
         .expect("the helper-call package emits");
     let admitted = compiled.admitted();
     let identities = emission

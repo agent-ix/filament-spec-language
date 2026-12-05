@@ -374,15 +374,14 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         config = config_version_unit::PACKAGE_IDENTITY,
         records = child_composite::fixture::PACKAGE,
     );
-    let graph = assemble_with_models(source.as_bytes(), &packages)
-        .expect("author unit")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("checked unit");
-    let checked = CheckedPackage::link(graph);
+    let (graph, owner) = check_prepared(
+        assemble_with_models(source.as_bytes(), &packages).expect("author unit"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .expect("checked unit");
+    let checked =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&checked).expect("original emission");
     let clause = &checked.graph().temporal_clauses()[0];
     let key = clause.identity();

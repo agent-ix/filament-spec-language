@@ -35,15 +35,10 @@ pub(super) fn reward_package(declarations: &str) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let unit = format!("{}{declarations}\n", config_version_unit::unit_text());
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    CheckedPackage::link(graph)
+    check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
 
 /// The ConfigVersion unit with `weights` written in a workload `Steady`.
@@ -54,20 +49,32 @@ pub(super) fn workload_package(weights: &str) -> CheckedPackage {
         "{}workload Steady on Config {{ {weights} }}\n",
         config_version_unit::unit_text()
     );
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    CheckedPackage::link(graph)
+    check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
 
 /// The ConfigVersion unit under the event-position profile `ev`, with
 /// `declarations` appended in order.
 pub(super) fn claims_package(declarations: &[&str]) -> CheckedPackage {
+    let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let unit = config_version_unit::unit_text().replace(
+        "profile v = \"filament.model.complete/v1\";\n",
+        "profile v = \"filament.model.complete/v1\";\n\
+         profile ev = \"filament.temporal.event-position.false-extension/v1\";\n",
+    );
+    let unit = format!("{unit}{}\n", declarations.join("\n"));
+    check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
+}
+
+/// [`claims_package`] for intervalless claims, linked without an original
+/// source operation so the uncached raw emission route measures it.
+pub(super) fn claims_package_plain(declarations: &[&str]) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
@@ -135,15 +142,11 @@ fn repeated_operand_claims_package(declarations: &[&str]) -> (CheckedPackage, Ve
          profile ev = \"filament.temporal.event-position.false-extension/v1\";\n",
     );
     let unit = format!("{unit}{}\n", declarations.join("\n"));
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the repeated-operand claims check: {refusals:?}"));
-    (CheckedPackage::link(graph), document)
+    let package = check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the repeated-operand claims check: {refusals:?}"));
+    (package, document)
 }
 
 /// `probabilistic name ... { probability >= threshold [ holds(true) ] }`.
@@ -533,15 +536,11 @@ pub(super) fn random_parameter_package() -> (Vec<u8>, CheckedPackage) {
          random ConfigVersion::attemptUpdate(n) ~ {{ 3: 1, 1: 3 }};\n",
         package = fixture::PACKAGE,
     );
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    (document, CheckedPackage::link(graph))
+    let package = check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+    (document, package)
 }
 
 /// The admitted package and source map of a verified read.
@@ -1037,15 +1036,11 @@ fn lineage_package_with_profiles(profiles: &str, declarations: &str) -> (Vec<u8>
          {declarations}\n",
         package = fixture::PACKAGE,
     );
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    (document, CheckedPackage::link(graph))
+    let package = check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+    (document, package)
 }
 
 /// FSpec FR-640 (FSL FR-740): a workload over two object types that share a
@@ -3152,14 +3147,8 @@ fn timed_claims_check_in(
 ) {
     let (document, unit) = timed_claims_source_in(time_clause, declarations);
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-    let checked = assemble_with_models(&unit, &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .map(CheckedPackage::link);
+    let checked =
+        check_linked_prepared(assemble_with_models(&unit, &packages).expect("the unit assembles"));
     (document, checked)
 }
 

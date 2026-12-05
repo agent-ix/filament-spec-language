@@ -117,11 +117,11 @@ pub(super) fn append<'a>(
             ordinal: 0,
         };
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![region],
-            temporal_intervals: None,
         });
         nodes.push(CheckedSemanticNodeV2 {
             owner_model: None,
