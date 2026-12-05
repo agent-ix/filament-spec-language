@@ -1477,6 +1477,7 @@ fn distribution_error(
 }
 
 #[implements("FR-196-AC-9")]
+#[implements("FR-204-AC-56")]
 fn decode_state(
     text: &str,
     objective: &MeasureObjective,
