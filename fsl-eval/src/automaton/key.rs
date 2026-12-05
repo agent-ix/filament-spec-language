@@ -1051,9 +1051,20 @@ impl SafetyStates {
         }) {
             return Err(KeyRefusal::Unresolved);
         }
+        let lanes: Vec<_> = lanes
+            .iter()
+            .map(|lane| super::CapturedLane {
+                branches: lane
+                    .branches
+                    .iter()
+                    .map(|branch| self.shape.capture_configuration(branch))
+                    .collect(),
+                captures: lane.captures.clone(),
+            })
+            .collect();
         canonical_state_key(
             &self.context,
-            super::capture_vector::safety_lanes_enc(lanes, self.max_bytes)?,
+            super::capture_vector::safety_lanes_enc(&lanes, self.max_bytes)?,
             self.max_bytes,
         )
         .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))

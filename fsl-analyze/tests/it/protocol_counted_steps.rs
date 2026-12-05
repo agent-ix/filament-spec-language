@@ -2785,6 +2785,25 @@ fn a_clause_that_reads_the_effect_is_never_proved_by_the_production_check() {
     );
 }
 
+/// FR-205-AC-17's literal captured effect claim over the unbounded Charge
+/// loop keeps successive effect occurrences distinct and reaches exactly
+/// the requested depth bound instead of proving or refuting the claim.
+#[trace("FR-205-AC-17")]
+#[test]
+fn a_captured_paid_effect_occurrence_reaches_exactly_depth_eight() {
+    let outcome = production_check(
+        "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" \
+         on each (t: M::Cell) when (present(filament::protocol::effect(Charge::Paid))) { \
+         capture e: filament::protocol::EffectOccurrence = \
+         value(filament::protocol::effect(Charge::Paid)); \
+         not eventually[1, *] holds(filament::protocol::effect(Charge::Paid) = some(e)) }\n",
+    );
+    assert!(
+        matches!(outcome, ModelCheckOutcome::BoundReached { depth: 8, .. }),
+        "the captured effect keeps each Charge iteration distinct: {outcome:?}"
+    );
+}
+
 /// FSpec FR-828 "Values at a position": the read is `some` exactly at the
 /// `event` step of the node, so `never present(effect(Paid))` is violated
 /// there and by no earlier step, and the `Paid` node's own `attempt` step

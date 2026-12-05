@@ -398,7 +398,7 @@ impl SafetyKeys {
             let carried = lane
                 .branches
                 .iter()
-                .map(capture_configuration)
+                .map(|branch| capture_configuration(branch, &self.shape))
                 .collect::<Result<Vec<_>, _>>()?;
             let alternatives = normal(&carried, self.max_bytes)?;
             let mut next = Vec::new();
@@ -667,15 +667,27 @@ impl SafetyKeys {
 /// stores their delay before the next letter, while the certificate's
 /// interval is measured from the last observed position.
 #[implements("FR-338-AC-27")]
-fn capture_configuration(branch: &Configuration) -> Result<Configuration, KeyRefusal> {
+fn capture_configuration(
+    branch: &Configuration,
+    shape: &FormulaShape,
+) -> Result<Configuration, KeyRefusal> {
     let mut carried = branch.clone();
+    carried.obligations.retain(|obligation| match obligation {
+        Obligation::Current(occurrence) | Obligation::Interval { occurrence, .. } => {
+            shape.capture_future(occurrence)
+        }
+    });
     for window in std::mem::take(&mut carried.windows) {
         match window {
-            Window::Shift(occurrence, delay) => carried.obligations.push(Obligation::Interval {
-                occurrence,
-                lower: delay.checked_add(1).ok_or(KeyRefusal::Unresolved)?,
-                upper: None,
-            }),
+            Window::Shift(occurrence, delay) => {
+                if shape.capture_shift(&occurrence) {
+                    carried.obligations.push(Obligation::Interval {
+                        occurrence,
+                        lower: delay.checked_add(1).ok_or(KeyRefusal::Unresolved)?,
+                        upper: None,
+                    });
+                }
+            }
             _ => return Err(KeyRefusal::Unresolved),
         }
     }

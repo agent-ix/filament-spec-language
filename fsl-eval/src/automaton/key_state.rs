@@ -512,6 +512,31 @@ enum PastClass {
 }
 
 impl FormulaShape {
+    /// Remove NNF aliases that name Boolean connectives rather than the
+    /// source temporal operator carried by a capture-reading activation.
+    /// The generic translation keeps its historical projection unchanged.
+    #[implements("FR-338-AC-27")]
+    pub(super) fn capture_configuration(&self, branch: &Configuration) -> Configuration {
+        let future = |occurrence: &Occurrence| {
+            self.get(&occurrence.path)
+                .is_some_and(|node| node.is_future() && node.reached(occurrence.polarity))
+        };
+        let mut projected = branch.clone();
+        projected
+            .obligations
+            .retain(|obligation| future(obligation.occurrence()));
+        projected.windows.retain(|window| match window {
+            Window::Shift(occurrence, _) => {
+                future(occurrence)
+                    && self.get(&occurrence.path).is_some_and(|node| {
+                        node.interval.is_some_and(|bounds| bounds.upper.is_none())
+                    })
+            }
+            _ => true,
+        });
+        projected
+    }
+
     /// The shape of `formula`, or `None` when it holds a timed interval or
     /// more occurrences than the path bound.
     pub(super) fn of(formula: &CheckedFormula, root: Polarity) -> Option<Self> {
