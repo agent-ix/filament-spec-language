@@ -2267,6 +2267,14 @@ impl<'a> ClauseState<'a> {
         Arc::clone(&self.report)
     }
 
+    /// The position of the first snapshot whose FR-106 admission failed, as
+    /// distinct from the clause's own admit refusals (an `over` that names no
+    /// object). `None` for a state that holds no failed snapshot admission.
+    #[implements("FR-350-AC-35")]
+    pub fn failed_admission_position(&self) -> Option<u64> {
+        self.objects.failed.keys().next().copied()
+    }
+
     /// The newest exact stamp and completeness boundary of a timed state.
     /// Non-timed states carry neither and return `None`.
     #[implements("FR-643-AC-4")]
