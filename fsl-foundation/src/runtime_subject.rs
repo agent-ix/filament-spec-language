@@ -10,6 +10,7 @@
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 
+use ix_trace_rs::implements;
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
@@ -239,6 +240,7 @@ impl WorkflowInstanceKey {
     ///
     /// # Errors
     /// An empty authority or opaque identity, in that order.
+    #[implements("FSpec-FR-287-AC-2", "FSpec-FR-287-AC-6")]
     pub fn try_new(authority: String, identity: Vec<u8>) -> Result<Self, WorkflowKeyReadError> {
         check_authority(&authority)?;
         check_identity(&identity)?;
@@ -257,6 +259,7 @@ impl WorkflowInstanceKey {
     ///
     /// # Errors
     /// The first shape failure with a key-relative member pointer.
+    #[implements("FSpec-FR-287-AC-2", "FSpec-FR-287-AC-6")]
     pub fn read(value: &Value) -> Result<Self, WorkflowKeyReadError> {
         let object = value
             .as_object()
@@ -288,6 +291,7 @@ impl WorkflowInstanceKey {
 }
 
 impl<'de> Deserialize<'de> for WorkflowInstanceKey {
+    #[implements("FSpec-FR-287-AC-2", "FSpec-FR-287-AC-6")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         struct Key;
 
