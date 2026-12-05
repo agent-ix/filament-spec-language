@@ -269,7 +269,9 @@ fn referenced_protocols(
             ExprNode::ProtocolReference { target } => {
                 declarations.protocols.get(target.as_str()).copied()
             }
-            ExprNode::Call { name, arguments } if super::step_read::field_named(&name.name).is_some() => {
+            ExprNode::Call { name, arguments }
+                if super::step_read::field_named(&name.name).is_some() =>
+            {
                 let [argument] = arguments.as_slice() else {
                     return None;
                 };

@@ -118,22 +118,19 @@ unsound, and the checker rejects a certificate that states it.
   race advances once by its least drawn delay and orders minimum ties by the
   scheduler or workload; delay passage is no predicate position. On the walk
   every bounded-window formula other
-  than a plain deadline event is read by FR-196's window monitor: a delay of
-  one grid tick advances each obligation clock and reads no predicate. The
-  walk represents a window state's region only while its live clocks, model
-  and obligation clocks together, hold fewer distinct fractional parts than
-  the grid's subdivisions less one, so that a later position can still take
-  a fraction of its own; the checker refuses a document whose product
-  reaches an undecided window state at that bound rather than certify an
-  inexact walk. The time-lock rows read a locked run as FSpec FR-416 "How
+  than a plain deadline event is read by FR-196's window monitor: a delay
+  moves the model clocks and each obligation clock, together, to the time
+  successor of their joint region and reads no predicate. An obligation
+  clock is a region clock like a model clock: it takes a place and a fraction
+  class among the distinct fractional parts of the live clocks, with no grid
+  and no bound on how many live clocks a state holds beyond the document's own
+  limits. The time-lock rows read a locked run as FSpec FR-416 "How
   claims read a time-lock" states (ADR-038 RL-7):
   `row_3468_time_lock_closed_early_routes` and
   `row_3468_time_lock_closed_later_routes` are live.
-- The remaining gap against ADR-038 RL-3 (a walk over a finer grid settles no
-  exact probabilistic timed claim) is the window monitor's obligation-clock
-  walk (QSL-4210). No wrong verdict is known on it; a wrong verdict there is a
-  defect closed by that ticket, and the walk is not checked against the dense
-  oracle for a claim outside the oracle rows.
+- The window walk is no gap against ADR-038 RL-3: it takes region time
+  successors. The remaining gaps are the plain-deadline and idle walks
+  (QSL-4211).
 - EN-5 SHALL build a region product only within three limits, each a setting
   of FR-255: `exact_prob.max_clocks` (the clock count, default 10 clocks),
   `exact_prob.max_clock_scale` (the plain LCD scale of the
@@ -209,7 +206,7 @@ a qualified old-coordinate source or reset cannot be invented as zero.
 | FR-922-AC-7 | The checker recomputes the value of a refuting chain from the replayed chain alone; a chain whose stated value differs from the recomputed one, whose branch probabilities do not sum to 1, or whose stated state differs from the replayed state is refused. | Test (TC-2491) |
 | FR-922-AC-8 | `Retx` with the guard `self.x > 1 ms` and `exact_prob.max_clocks` below its clock count settles `incomplete`, `LimitReached` naming `exact_prob.max_clocks` and its bound; with the bound equal to its clock count the claim builds and settles as in AC-1. The same holds for `exact_prob.max_clock_scale` against the plain LCD scale and `exact_prob.max_clock_cap` against the largest constraint constant. | Test (TC-2491) |
 | FR-922-AC-9 | Over a subject whose one `step` sets `late` and runs after 2 ms and no later than 3 ms (guard `self.x > 2 ms` with the invariant `self.x <= 3 ms`, so it can run anywhere in (2, 3] ms) or at exactly 3 ms (guard `self.x >= 3 ms`), the public product builder builds the nested window `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` with FR-196's window monitor, and the product's minimum at the initial state is `0`: position 0 is the only position at 0 ms and no position is at 2 ms (FSpec FR-416). It never gives the value `1` that reading a position at the 2 ms instant inside the delay would give. | Test (TC-2491) |
-| FR-922-AC-10 | The checker walks a window claim only while its live clocks, model and obligation clocks together, hold fewer distinct fractional parts than `WINDOW_CLOCKS` (10) plus one: a state with 10 is walked and a state with 11 (ten model clocks with distinct fractions and the claim's obligation clock) is refused (`Unsupported`), never certified inexactly. `WINDOW_CLOCKS` is the checker's own limit, never read from the document or from `exact_prob.max_clocks`. With `exact_prob.max_clocks` raised above 10, a window claim whose product reaches such a state is built by the producer but settles without a verdict (neither `proved` nor `refuted`), while the same claim over nine clocks settles with its value. | Test (TC-2491) |
+| FR-922-AC-10 | The checker walks a window claim over the regions of its model and obligation clocks together and has no clock bound of its own: a window claim whose product holds more live clocks than ten (ten model clocks reset at times of their own and the claim's obligation clock) settles with its value, as over nine, and a product that outgrows a document limit (states, work, storage) is reported as that limit, never `Unsupported` and never a certified inexact walk. `exact_prob.max_clocks` stays the producer's limit (limit 3 of the three below), never read by the checker. | Test (TC-2491) |
 | FR-922-AC-11 | A singleton endpoint with a different post/draw law is not substituted for an interval's one-sided closure action. A fixed witness outside a strict guard is rejected; an honest rational interior policy whose recomputed ratio crosses the threshold is accepted. | Test |
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 | FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |

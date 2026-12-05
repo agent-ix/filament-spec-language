@@ -589,7 +589,7 @@ fn example_inputs() -> Vec<(&'static str, Option<ExportSelection>, Entry)> {
 /// FR-1047-AC-7: every example is read back by its entry, and each member of
 /// it is required.
 #[test]
-#[trace("TC-3170", "FR-1047-AC-7")]
+#[trace("TC-3170", "FR-1047-AC-7", "FR-071-AC-33")]
 fn every_request_example_is_read_back_and_each_member_is_required() {
     for (format, selection, entry) in example_inputs() {
         let text = command::request_example(format, selection).unwrap();
@@ -716,8 +716,32 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         for (name, _) in document["request"].as_object().unwrap() {
             let mut reduced = document.clone();
             reduced["request"].as_object_mut().unwrap().remove(name);
-            let (value, exit) = refusal(entry, &reduced);
+            let (value, exit) = if format == "native-replay/1" && name == "invocation" {
+                // The request reads its byte provision before it checks the
+                // invocation, so the provided file exists.
+                let directory = tempfile::tempdir().unwrap();
+                std::fs::write(directory.path().join("entry.fsl"), "").unwrap();
+                let path = directory.path().join("request.json");
+                std::fs::write(&path, reduced.to_string()).unwrap();
+                call(entry, &path).expect("the request is refused")
+            } else {
+                refusal(entry, &reduced)
+            };
             assert_eq!(exit, 20, "{format} without {name}: {value}");
+            if format == "native-replay/1" && name == "invocation" {
+                // Required only of a function-target replay, so the request
+                // reader (FR-071-AC-33) names it, not the shape check.
+                assert_eq!(value["code"], "invalid_runtime_input", "{value}");
+                assert_eq!(value["cause"], "missing-member", "{value}");
+                assert!(
+                    value["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("/replay/invocation"),
+                    "{value}"
+                );
+                continue;
+            }
             assert_eq!(value["code"], "invalid-request", "{value}");
             let pointer = format!("/request/{name}");
             let expected = match one_of_group(format, selection, name) {
@@ -765,6 +789,8 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
                 "native-run/1",
                 "native-compile/1",
                 "native-analyze/1",
+                "native-prove/1",
+                "native-generate/1",
                 "native-monitor/1",
                 "native-replay/1"
             ],
@@ -772,7 +798,7 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
     );
     assert_eq!(
         unknown.to_string(),
-        "unknown request format native-export/1; request formats are native-run/1, native-compile/1, native-analyze/1, native-monitor/1, native-replay/1"
+        "unknown request format native-export/1; request formats are native-run/1, native-compile/1, native-analyze/1, native-prove/1, native-generate/1, native-monitor/1, native-replay/1"
     );
     let misplaced =
         command::request_example("native-compile/1", Some(ExportSelection::Ordinary)).unwrap_err();

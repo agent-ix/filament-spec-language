@@ -229,7 +229,10 @@ impl StepReadTargets {
         };
         let admitted = match field {
             StepIdentityField::Message => {
-                matches!(control.kind, ProtocolNodeKind::Send | ProtocolNodeKind::Receive)
+                matches!(
+                    control.kind,
+                    ProtocolNodeKind::Send | ProtocolNodeKind::Receive
+                )
             }
             StepIdentityField::Delivery => matches!(control.kind, ProtocolNodeKind::Receive),
             StepIdentityField::Effect => matches!(control.kind, ProtocolNodeKind::Effect),

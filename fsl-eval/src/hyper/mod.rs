@@ -33,7 +33,7 @@ mod step_value;
 mod witness;
 
 pub use crate::simulation::model::CheckedHyperLetters;
-pub use checked::CheckedStepMatch;
+pub use checked::{has_existential_match, has_universal_match, CheckedStepMatch};
 #[cfg(feature = "test-support")]
 pub use closed::shortest_undefined;
 pub use closed::{

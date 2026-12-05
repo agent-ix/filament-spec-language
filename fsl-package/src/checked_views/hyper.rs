@@ -15,8 +15,9 @@ use filament_contract_model::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    AtomSlot, BinaryTemporal, HyperForm, PackageFormulaNode, PackageHyperForm,
-    PackageHyperParameter, PackageHyperQuantifier, TemporalProfile, UnaryTemporal,
+    AtomSlot, BinaryTemporal, HyperForm, PackageAlignSkip, PackageFormulaNode, PackageHyperForm,
+    PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct, StepRead,
+    TemporalProfile, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 
@@ -247,7 +248,7 @@ impl BarePackage<'_> {
     /// # Errors
     /// A missing occurrence or inconsistent slot is `MalformedNode`; a
     /// source-checked feature this form does not read is `Pending`.
-    #[implements("FR-173-AC-3")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16")]
     #[ix_trace_rs::string_edge]
     pub fn hyper_clause_form(
         &self,
@@ -361,15 +362,6 @@ impl BarePackage<'_> {
                 alias: alias.to_owned(),
                 fairness: Vec::new(),
             });
-        }
-        for (member, fact) in [("match", "hyper-match"), ("align_skip", "hyper-alignment")] {
-            if !group_member(&node.body, member)
-                .and_then(members)
-                .ok_or_else(|| malformed(claim))?
-                .is_empty()
-            {
-                return Err(pending(&node.node_id, fact));
-            }
         }
         let parameter_terms = group_member(&node.body, "parameters")
             .and_then(members)
@@ -554,16 +546,86 @@ impl BarePackage<'_> {
                 populations: Vec::new(),
             });
         }
+        // FR-488 "Inputs": the `match` conjuncts in written order, each a
+        // reference to its condition node, and the `align skip` operations,
+        // each a reference to an operation anchor.
+        let mut match_conjuncts = Vec::new();
+        let mut conjunct_inputs = Vec::new();
+        for term in group_member(&node.body, "match")
+            .and_then(members)
+            .ok_or_else(|| malformed(claim))?
+        {
+            let root = reference(term).ok_or_else(|| malformed(claim))?;
+            let (slot_nodes, reads) = self.conjunct_slots(&nodes, root, &quantifiers, claim)?;
+            let binders = slot_nodes
+                .iter()
+                .map(|id| graph.key(id).map_err(|_| malformed(claim)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let slots = slot_nodes
+                .iter()
+                .zip(&reads)
+                .map(|(id, read)| {
+                    let trace = read_trace(read)
+                        .and_then(|trace| quantifiers.iter().position(|q| q.variable == trace))
+                        .ok_or_else(|| malformed(claim))?;
+                    Ok(((*id).clone(), (read_code(read), trace)))
+                })
+                .collect::<Result<BTreeMap<_, _>, BareClauseRefusal>>()?;
+            conjunct_inputs.push(normal::Conjunct {
+                root,
+                slots,
+                universal: !reads.iter().any(|read| {
+                    read_trace(read).is_some_and(|trace| {
+                        quantifiers
+                            .iter()
+                            .any(|q| q.variable == trace && q.kind == fsl_semantics::check::QuantifierKind::Exists)
+                    })
+                }),
+            });
+            match_conjuncts.push(PackageMatchConjunct {
+                condition: graph.key(root).map_err(|_| malformed(claim))?,
+                binders,
+                slots: reads,
+                normal: Vec::new(),
+            });
+        }
+        let mut align_skip = Vec::new();
+        for term in group_member(&node.body, "align_skip")
+            .and_then(members)
+            .ok_or_else(|| malformed(claim))?
+        {
+            let anchor = reference(term).ok_or_else(|| malformed(claim))?;
+            let (context, operation) = self
+                .operation_anchor(anchor)
+                .ok_or_else(|| malformed(claim))?;
+            let declaring = self
+                .object_declaration_key(context)
+                .ok_or_else(|| pending(&node.node_id, "hyper-alignment-operation"))?;
+            align_skip.push(PackageAlignSkip {
+                operation: fsl_semantics::check::OperationKey {
+                    declaring,
+                    operation: filament_exact::Identifier::new(operation)
+                        .map_err(|_| malformed(claim))?,
+                },
+                anchor: graph.key(anchor).map_err(|_| malformed(claim))?,
+            });
+        }
+        let inputs = normal::Inputs {
+            nodes: &nodes,
+            graph: &graph,
+            root: &node.node_id,
+        };
+        let conjunct_normals = normal::conjunct_normals(&inputs, &conjunct_inputs, claim)?;
+        for (conjunct, normal) in match_conjuncts.iter_mut().zip(conjunct_normals) {
+            conjunct.normal = normal;
+        }
         let (normal_body, copy_group) = normal::copy_group(
-            normal::Inputs {
-                nodes: &nodes,
-                graph: &graph,
-                root: &node.node_id,
-            },
+            inputs,
             &formula,
             &atoms,
             &slots_by_node,
             &quantifiers,
+            &conjunct_inputs,
             claim,
         )?;
         Ok(PackageHyperForm {
@@ -584,6 +646,134 @@ impl BarePackage<'_> {
             atoms,
             copy_group,
             normal_body,
+            match_conjuncts,
+            align_skip,
         })
+    }
+}
+
+/// The trace variable a step read names; `stutter` names none.
+fn read_trace(read: &StepRead) -> Option<&str> {
+    match read {
+        StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => Some(trace),
+        StepRead::Argument(argument) => Some(&argument.trace),
+        StepRead::Stutter => None,
+    }
+}
+
+/// The identity of a read's form inside a conjunct's normal form: reads of
+/// one form on different traces differ only by their trace, so a swap of two
+/// traces permutes them (FR-174).
+fn read_code(read: &StepRead) -> usize {
+    match read {
+        StepRead::Operation { .. } => 0,
+        StepRead::Receiver { .. } => 1,
+        StepRead::Argument(_) | StepRead::Stutter => 2,
+    }
+}
+
+/// The kind of step-label read a conjunct slot parameter's name spells (FR-488
+/// "Slot node names"): `op_s<trace>`, `rcv_s<trace>`, or
+/// `arg_s<trace>_s<object>_s<name>_s<parameter>`.
+enum ReadName {
+    Operation(String),
+    Receiver(String),
+    Argument,
+}
+
+#[ix_trace_rs::string_edge]
+fn read_name(name: &str) -> Option<ReadName> {
+    let whole = |rest: &str| {
+        let bytes = rest.as_bytes();
+        let mut at = 0;
+        let trace = field(bytes, &mut at)?;
+        (at == bytes.len()).then_some(trace)
+    };
+    if let Some(rest) = name.strip_prefix("op_s") {
+        return whole(rest).map(ReadName::Operation);
+    }
+    if let Some(rest) = name.strip_prefix("rcv_s") {
+        return whole(rest).map(ReadName::Receiver);
+    }
+    name.strip_prefix("arg_s").map(|_| ReadName::Argument)
+}
+
+impl BarePackage<'_> {
+    /// The slot parameter nodes a `match` conjunct's condition reaches, in
+    /// level order, with the step-label read each is named for. A read of an
+    /// operation's argument names an operation the package carries no
+    /// identity for, so it is `Pending`.
+    #[implements("FR-940-AC-16")]
+    fn conjunct_slots<'n>(
+        &self,
+        nodes: &Nodes<'n>,
+        root: &'n CheckedNodeId,
+        quantifiers: &[PackageHyperQuantifier],
+        claim: &OccurrenceKey,
+    ) -> Result<(Vec<&'n CheckedNodeId>, Vec<StepRead>), BareClauseRefusal> {
+        let mut found: BTreeMap<usize, (&'n CheckedNodeId, StepRead)> = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let mut work = vec![root];
+        while let Some(id) = work.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if u64::try_from(seen.len()).map_or(true, |visits| visits > FORMULA_VISITS) {
+                return Err(pending(root, "hyper-formula-work"));
+            }
+            let node = nodes.get(id).ok_or_else(|| malformed(claim))?;
+            if node.semantic_form.as_ref() == "parameter" {
+                let name = group_member(&node.body, "name")
+                    .and_then(text)
+                    .ok_or_else(|| malformed(claim))?;
+                let read = match read_name(name) {
+                    Some(ReadName::Operation(trace)) => Some(StepRead::Operation { trace }),
+                    Some(ReadName::Receiver(trace)) => {
+                        let value_type = self
+                            .exact_type_projections()
+                            .get(&node.node_id)
+                            .and_then(|projection| projection.as_ref().ok())
+                            .map(|projection| projection.value_type())
+                            .ok_or_else(|| malformed(claim))?;
+                        let filament_exact::ValueType::Option(payload) = value_type else {
+                            return Err(malformed(claim));
+                        };
+                        let filament_exact::ValueType::Reference(object) = payload.as_ref() else {
+                            return Err(malformed(claim));
+                        };
+                        Some(StepRead::Receiver {
+                            trace,
+                            object: object.clone(),
+                        })
+                    }
+                    Some(ReadName::Argument) => {
+                        return Err(pending(&node.node_id, "hyper-match-argument"));
+                    }
+                    None => None,
+                };
+                if let Some(read) = read {
+                    let known = read_trace(&read)
+                        .is_some_and(|trace| quantifiers.iter().any(|q| q.variable == trace));
+                    let level = group_member(&node.body, "level")
+                        .and_then(integer)
+                        .ok_or_else(|| malformed(claim))?;
+                    if !known || found.insert(level, (&node.node_id, read)).is_some() {
+                        return Err(malformed(claim));
+                    }
+                    continue;
+                }
+            }
+            work.extend(node.body.reference_targets());
+        }
+        let mut ids = Vec::with_capacity(found.len());
+        let mut reads = Vec::with_capacity(found.len());
+        for (expected, (level, (id, read))) in found.into_iter().enumerate() {
+            if expected != level {
+                return Err(malformed(claim));
+            }
+            ids.push(id);
+            reads.push(read);
+        }
+        Ok((ids, reads))
     }
 }

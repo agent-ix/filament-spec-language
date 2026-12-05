@@ -280,6 +280,7 @@ fn settle(
         engines,
         &ProviderOptions {
             provider_limits: limits,
+            ..Default::default()
         },
         cancel,
     ) {

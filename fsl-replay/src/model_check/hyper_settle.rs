@@ -708,7 +708,7 @@ fn inductive_row(
     }
     let checked_witness =
         witness.map(|witness| check_item_match_witness(item, witness, replay_limits));
-    if !item.clause.mu_universal().is_empty()
+    if item.clause.has_universal_match()
         && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted))
     {
         return Ok(Row::inconclusive(InconclusiveCause::VacuousMatch));

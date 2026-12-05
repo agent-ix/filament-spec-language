@@ -341,6 +341,94 @@ fn evaluate_hyper_holds(
     evaluate_hyper_holds_inner(package, clause, atom, slots, components, None, meter)
 }
 
+/// FR-487 "Evaluating a match conjunct" over the admitted package: the
+/// conjunct's condition node is projected as it stands in the package and
+/// run with the conjunct's step-label slots bound. A step label is a
+/// transition identity, so the conjunct reads no state and runs over an
+/// empty object environment.
+fn evaluate_package_step_predicate(
+    package: &BarePackage<'_>,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    part: crate::hyper::MatchPart,
+    conjunct: usize,
+    labels: &[crate::hyper::StepLabel<'_>],
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    use crate::hyper::MatchPart;
+    use filament_checked::model::hyper::StepRead;
+    let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
+    let steps = clause.package_steps();
+    let (conjuncts, expected) = match part {
+        MatchPart::Universal => (
+            steps.mu_universal(),
+            clause
+                .quantifiers()
+                .iter()
+                .filter(|quantifier| {
+                    quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+                })
+                .count(),
+        ),
+        MatchPart::Existential => (steps.mu_existential(), clause.quantifiers().len()),
+    };
+    let predicate = conjuncts
+        .get(conjunct)
+        .ok_or_else(|| fault("step-predicate-conjunct-in-range"))?;
+    if labels.len() != expected {
+        return Err(fault("step-predicate-reads-one-label-per-trace"));
+    }
+    let mut values = Vec::with_capacity(predicate.slots().len());
+    for read in predicate.slots() {
+        let trace = match read {
+            StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
+            StepRead::Argument(argument) => argument.trace(),
+            StepRead::Stutter => return Err(fault("step-predicate-slot-is-a-read")),
+        };
+        let label = clause
+            .quantifiers()
+            .iter()
+            .position(|quantifier| quantifier.variable() == trace)
+            .and_then(|index| labels.get(index))
+            .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
+        values.push(
+            crate::hyper::slot_value(read, label)
+                .map_err(|_| fault("step-label-decodes-at-its-type"))?,
+        );
+    }
+    let (condition, count) = predicate.condition();
+    if count != values.len() {
+        return Err(fault("step-predicate-binds-one-value-per-slot"));
+    }
+    let claim = clause
+        .occurrence()
+        .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
+    let projection = package
+        .project_hyper_match(&claim, condition)
+        .map_err(|failure| match failure {
+            fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+            fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+        })?;
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let no_objects: Vec<(
+        filament_exact::ObjectReference,
+        Vec<(&str, filament_exact::FieldValue)>,
+    )> = Vec::new();
+    let objects = ObjectEnvironment::new(
+        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[])
+            .map_err(|_| fault("empty-object-closure-admits"))?,
+    );
+    Machine::from_bare_package(&world, &objects, meter)
+        .run(
+            ReaderNode::root(&projection),
+            projection.frame_slots(),
+            values,
+        )
+        .map_err(CallFailure::Fault)
+}
+
 pub(crate) fn evaluate_hyper_holds_with_component_bindings(
     package: &BarePackage<'_>,
     clause: &filament_checked::model::hyper::CheckedHyperClause,
@@ -2001,15 +2089,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         evaluate_hyper_holds(self, clause, atom, slots, components, meter)
     }
 
+    #[implements("FR-940-AC-16")]
     fn evaluate_step_predicate(
         &self,
-        _clause: &filament_checked::model::hyper::CheckedHyperClause,
-        _part: crate::hyper::MatchPart,
-        _conjunct: usize,
-        _labels: &[crate::hyper::StepLabel<'_>],
-        _meter: &mut Meter,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        part: crate::hyper::MatchPart,
+        conjunct: usize,
+        labels: &[crate::hyper::StepLabel<'_>],
+        meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        Err(unmet(self, SOURCE_CHECKED_FORM))
+        evaluate_package_step_predicate(self, clause, part, conjunct, labels, meter)
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]

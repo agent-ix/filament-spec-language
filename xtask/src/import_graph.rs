@@ -409,6 +409,10 @@ const LAYER_PERMITTED_MODULES: &[&str] = &[
     // Layer 3, `check` core itself.
     "check",
     "family",
+    // The crate-private fault mapping (QSL-4187): it only translates `check`
+    // error types into `InternalFault` values and imports from `check`, `model`
+    // and the K, SV crates, so it sits in the `check` core layer.
+    "fault",
 ];
 
 /// Whether `module` is exactly `entry` or a `::`-segment descendant of it
@@ -916,11 +920,18 @@ fn file_edges(workspace_root: &Path, file: &str) -> Result<FileEdges> {
 /// `fsl-semantics/src/check/`, classified against the module-level layer
 /// rule: each resolves into a permitted module of this crate, names its
 /// `value` submodule, or is a violation. Inline paths resolve as
-/// `file_edges` describes.
+/// `file_edges` describes. The crate-private `fault` module (`fault.rs`, a
+/// permitted core-layer leaf that `check` imports) is scanned with `check/`,
+/// so its own imports are held to the same rule.
 pub fn check_layer_edges(workspace_root: &Path) -> Result<Vec<LayerEdge>> {
     let submodule_reexports = value_submodule_reexports(workspace_root)?;
     let mut edges = Vec::new();
-    for file in files_in_recursive(workspace_root, &format!("{LAYER3_SRC}/check"))? {
+    let mut files = files_in_recursive(workspace_root, &format!("{LAYER3_SRC}/check"))?;
+    let fault = format!("{LAYER3_SRC}/fault.rs");
+    if workspace_root.join(&fault).is_file() {
+        files.push(fault);
+    }
+    for file in files {
         let file_edges = file_edges(workspace_root, &file)?;
         for edge in &file_edges.uses {
             edges.extend(classify_use_edge(

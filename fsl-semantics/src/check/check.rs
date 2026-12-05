@@ -59,9 +59,9 @@ use std::sync::Arc;
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
+mod identity_read;
 mod integer_division_range;
 mod modulo_interval;
-mod identity_read;
 mod native_literal;
 mod typing;
 use typing::{is_option_some_constructor, TypedOperand};

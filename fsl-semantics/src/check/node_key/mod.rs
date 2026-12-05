@@ -581,7 +581,10 @@ impl DebugWith for StepReadTerm {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         f.debug_struct("StepReadTerm")
             .field("field", &self.field)
-            .field("target", &self.target.as_ref().map(|target| With(target, table)))
+            .field(
+                "target",
+                &self.target.as_ref().map(|target| With(target, table)),
+            )
             .finish()
     }
 }
@@ -758,10 +761,7 @@ impl DebugWith for BodyTerm {
                 .debug_tuple("Extension")
                 .field(&With(term, table))
                 .finish(),
-            Self::StepRead(term) => f
-                .debug_tuple("StepRead")
-                .field(&With(term, table))
-                .finish(),
+            Self::StepRead(term) => f.debug_tuple("StepRead").field(&With(term, table)).finish(),
         }
     }
 }
@@ -1594,6 +1594,7 @@ impl BodyTerm {
     /// pending (a reference, a literal or result type, a dependency
     /// reference, a frame entry, an abstraction target, an operation
     /// member's declaration or population), without copying the body.
+    #[implements("FR-212-AC-3")]
     pub(crate) fn for_each_ref(&self, visit: &mut impl FnMut(&NodeRef)) {
         match self {
             Self::Application(ApplicationTerm {
@@ -1611,6 +1612,13 @@ impl BodyTerm {
                     .flatten()
                     {
                         visit(&NodeRef::Admitted(key));
+                    }
+                    if let Member::Fairness {
+                        target: crate::value::member::FairnessTarget::ProtocolRoot { node },
+                        ..
+                    } = member
+                    {
+                        visit(node);
                     }
                 }
                 visit(result_type);
@@ -1762,6 +1770,7 @@ fn map_key(
     }
 }
 
+#[implements("FR-212-AC-3")]
 fn map_member(
     member: Member,
     map: &mut impl FnMut(&NodeRef) -> NodeRef,
@@ -1837,9 +1846,7 @@ fn map_member(
                     }
                 }
                 crate::value::member::FairnessTarget::ProtocolRoot { node } => {
-                    crate::value::member::FairnessTarget::ProtocolRoot {
-                        node: map_key(map, pending_member, node),
-                    }
+                    crate::value::member::FairnessTarget::ProtocolRoot { node: map(&node) }
                 }
                 crate::value::member::FairnessTarget::AttemptNode { node } => {
                     crate::value::member::FairnessTarget::AttemptNode {
@@ -2338,6 +2345,59 @@ mod stack_safe_tests {
 
     fn leaf(index: usize) -> LeafTerm {
         LeafTerm::reference(key(index))
+    }
+
+    /// FR-212-AC-3: a protocol root carried as a pending fairness target is
+    /// visited by the checked graph and replaced when its group settles.
+    #[trace("FR-212-AC-3")]
+    #[test]
+    fn pending_protocol_root_fairness_reference_survives_body_settlement() {
+        let pending = NodeRef::Pending(PlaceholderId(42));
+        let body = BodyTerm::application(
+            Operator::TemporalFairness,
+            Operation {
+                member: Some(Member::Fairness {
+                    kind: filament_semantic_value::fairness::FairnessKind::Weak,
+                    granularity: filament_semantic_value::fairness::FairnessGranularity::Whole,
+                    target: crate::value::member::FairnessTarget::ProtocolRoot {
+                        node: pending.clone(),
+                    },
+                }),
+                ..Operation::plain("filament.op.temporal.fair")
+            },
+            key(0),
+            Vec::new(),
+        );
+
+        let mut references = Vec::new();
+        body.for_each_ref(&mut |reference| references.push(reference.clone()));
+        assert!(
+            references.contains(&pending),
+            "the SCC graph sees the root edge"
+        );
+
+        let root = NodeRef::Admitted(key(1));
+        let settled = body
+            .map_refs(&mut |reference| {
+                if reference == &pending {
+                    root.clone()
+                } else {
+                    reference.clone()
+                }
+            })
+            .expect("root fairness references can be substituted");
+        let member = match &settled {
+            BodyTerm::Application(application) => application.operation.member.as_ref(),
+            _ => None,
+        };
+        let Some(Member::Fairness {
+            target: crate::value::member::FairnessTarget::ProtocolRoot { node },
+            ..
+        }) = member
+        else {
+            panic!("settled temporal fairness member");
+        };
+        assert_eq!(node, &root);
     }
 
     /// The old recursive bodies of the three walks, on both terms of the

@@ -2323,7 +2323,8 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
 #[trace("FR-350-AC-25")]
 fn listed_keys_are_among_the_filed_set() {
     const FILED: &[&str] = &[
-        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054", "QSL-4235", "STD-654",
+        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053",
+        "QSL-3054", "QSL-4235", "STD-654",
     ];
     let outside: Vec<_> = UNPRODUCED
         .iter()
@@ -2347,7 +2348,10 @@ fn a_step_read_is_one_node_per_field_and_node_and_one_type_per_kind() {
         "step-read",
         Supplies::NOTHING,
         &[],
-        &[("protocol", "step_read"), ("protocol", "step_identity_type")]
+        &[
+            ("protocol", "step_read"),
+            ("protocol", "step_identity_type")
+        ]
     );
     let package = compile_and_read(&case);
     let count = |form: &str| {
@@ -2361,4 +2365,64 @@ fn a_step_read_is_one_node_per_field_and_node_and_one_type_per_kind() {
     // `delivery(Rcv)` is read twice in the source: four distinct reads.
     assert_eq!(count("step_read"), 4);
     assert_eq!(count("step_identity_type"), 3);
+
+    let nodes = graph_nodes(&package);
+    for read in nodes
+        .iter()
+        .filter(|node| node["semantic_form"] == "step_read")
+    {
+        // The carrier's id path is `protocol/step_read/<field>/<target>`, the
+        // read depends on exactly its target, its type is the option type
+        // node, and it holds one expression occurrence per source read.
+        let field = read["body"]["field"].as_str().expect("field");
+        let target = &read["body"]["target"];
+        assert_eq!(read["body"]["term"], "step-read");
+        let head = |id: &Value, n: usize| id["path"].as_array().expect("path")[..n].to_vec();
+        assert_eq!(
+            head(&read["node_id"], 3),
+            vec![
+                serde_json::json!("protocol"),
+                serde_json::json!("step_read"),
+                serde_json::json!(field)
+            ]
+        );
+        assert_eq!(read["dependencies"], serde_json::json!([target]));
+        assert_eq!(
+            head(&read["semantic_type"], 2),
+            vec![
+                serde_json::json!("composite_type"),
+                serde_json::json!("option")
+            ]
+        );
+        let expected = match field {
+            "delivery" => "Rcv",
+            "effect" => "Paid",
+            _ => read["body"]["target"]["path"][3].as_str().expect("name"),
+        };
+        assert_eq!(target["path"][3], expected);
+        assert!(read["occurrences"]
+            .as_array()
+            .expect("occurrences")
+            .iter()
+            .all(|occurrence| occurrence["role"] == "expression"));
+    }
+
+    // The twice-read `delivery(Rcv)` is one node with both occurrences.
+    let delivery: Vec<&Value> = nodes
+        .iter()
+        .filter(|node| node["semantic_form"] == "step_read" && node["body"]["field"] == "delivery")
+        .collect();
+    assert_eq!(delivery.len(), 1);
+    assert_eq!(delivery[0]["occurrences"].as_array().map(Vec::len), Some(2));
+
+    // Compiling again gives the same node ids.
+    let again = compile_and_read(&case);
+    let ids = |package: &Value| -> BTreeSet<String> {
+        graph_nodes(package)
+            .iter()
+            .filter(|node| node["node_tag"] == "protocol")
+            .map(|node| node["node_id"].to_string())
+            .collect()
+    };
+    assert_eq!(ids(&package), ids(&again));
 }

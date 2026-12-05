@@ -16,7 +16,7 @@ use fsl_analyze::analyze::document::{
     SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
-use fsl_analyze::provider::ProviderOptions;
+use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
@@ -1597,10 +1597,12 @@ pub fn analyze_with_limits(
 /// [`analyze`] with the caller's started process providers (FR-635 "One rule
 /// for every provider-routing entry"): each an [`Engine::external`] engine
 /// over its `Process` descriptor and the handle its items are sent over.
-/// They register beside `Engines::fsl()` before any item is negotiated, so
-/// an item reaches one only by negotiation. An empty `providers` is
-/// [`analyze`]. `options` carries the run's FSpec FR-462 limits, which every
-/// provider request carries (FR-964).
+/// Before negotiation, the providers register in the starting registry
+/// selected by `options.engine_set` (FR-964). The default [`EngineSet::Linked`]
+/// starts with `Engines::fsl()`, so default options and no providers give
+/// the same registry as [`analyze`]. [`EngineSet::Empty`] starts with no
+/// preloaded engine. Every provider request carries the run's FSpec FR-462
+/// limits from `options`.
 ///
 /// # Errors
 ///
@@ -1881,12 +1883,17 @@ pub(super) fn apply_certification_override(
     caller.or(request)
 }
 
-/// FSL's engines with the caller's process providers registered beside them,
-/// under the run's provider `options`.
+/// The run's registry: the engines `options.engine_set` selects with the
+/// caller's providers registered beside them, under the run's provider
+/// `options`.
+#[implements("FR-964-AC-3")]
+#[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
-    let mut engines = Engines::fsl()
-        .map_err(|_| RunCause::AnalyzeFault)?
-        .under(*options);
+    let linked = match options.engine_set {
+        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Empty => Engines::default(),
+    };
+    let mut engines = linked.under(*options);
     for provider in providers {
         engines.with(provider).map_err(|duplicate| {
             invalid(
@@ -2180,11 +2187,15 @@ fn admitted_exact_probability(
 }
 
 /// Whether `hyper` is the universal infinite-trace form the admitted package
-/// route settles: its other forms and profiles settle `unsupported` there where
-/// the source settlement runs them.
+/// route settles, aligned on a projection (`align skip`) or not and with or
+/// without a `match` block: its other forms and profiles settle `unsupported`
+/// there where the source settlement runs them.
 fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
     use fsl_semantics::check::{HyperForm, TemporalProfile};
-    matches!(hyper.form(), Some(HyperForm::Universal))
+    matches!(
+        hyper.form(),
+        Some(HyperForm::Universal | HyperForm::ProjectionAligned)
+    )
         && matches!(
             hyper.profile(),
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension

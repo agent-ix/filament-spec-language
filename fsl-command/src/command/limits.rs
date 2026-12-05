@@ -787,7 +787,7 @@ mod tests {
     /// FR-255-AC-24: the `replay` command takes exactly the stage settings a
     /// replay request's `stage_limits` takes, and `replay.input_bytes`, which
     /// reaches the reader and is no request member.
-    #[trace("TC-721", "FR-255-AC-24")]
+    #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-60")]
     #[test]
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();

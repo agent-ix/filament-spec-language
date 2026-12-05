@@ -15,6 +15,7 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "analyze"),
     (ConsumerType::Tool, "prove"),
     (ConsumerType::Language, "export"),
+    (ConsumerType::Tool, "read-result"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -41,6 +42,7 @@ pub(super) fn execute(
         (ConsumerType::Tool, "analyze") => analyze(inputs, overrides, analysis),
         (ConsumerType::Tool, "prove") => prove(inputs, overrides),
         (ConsumerType::Language, "export") => super::export::execute(inputs, overrides),
+        (ConsumerType::Tool, "read-result") => super::read_result::execute(inputs),
         _ => return None,
     })
 }

@@ -28,7 +28,6 @@ impl Typer<'_> {
     /// argument for a node of a kind the field does not read; and
     /// `missing_declaration`/`missing-name` at the argument for a protocol or
     /// node the unit does not hold.
-    #[implements("FSpec-FR-828-AC-1")]
     #[implements("FSpec-FR-828-AC-2")]
     pub(super) fn identity_read(
         &self,
@@ -37,9 +36,8 @@ impl Typer<'_> {
         arguments: &[fsl_forms::ExprId],
         location: &Location,
     ) -> Result<Node, SemanticCheckRefusal> {
-        let ineligible = |at: &Location| {
-            SemanticCheckRefusal::ill_typed(at, IllTypedCause::OperatorIneligible)
-        };
+        let ineligible =
+            |at: &Location| SemanticCheckRefusal::ill_typed(at, IllTypedCause::OperatorIneligible);
         if !self.step_reads {
             return Err(ineligible(location));
         }
