@@ -22,10 +22,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    FairnessOrigin, MemorySelection, ProtocolClass, ProtocolFairness, ProtocolTarget,
-    ProtocolTransition, ResolvedMemory, StepKind, ThreadPath,
+    FairnessOrigin, MemorySelection, ProtocolClass, ProtocolFairness, ProtocolSystem,
+    ProtocolTarget, ProtocolTransition, ResolvedMemory, Sc, StepKind, ThreadPath,
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
@@ -1129,7 +1129,13 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
                 let source_fairness = sc_system(source)
                     .fairness_set_with_targets(evaluator.fairness(), evaluator.protocol_fairness())
                     .expect("source compensation targets resolve");
-                let package_fairness = sc_system(package)
+                let package_system = ProtocolSystem::new_package(
+                    ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+                    package,
+                    Sc,
+                )
+                .expect("package protocol");
+                let package_fairness = package_system
                     .fairness_set_with_targets(evaluator.fairness(), evaluator.protocol_fairness())
                     .expect("package compensation targets resolve");
                 assert_eq!(
