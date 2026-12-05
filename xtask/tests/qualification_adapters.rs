@@ -143,6 +143,11 @@ fn fspec_repository() -> TempDir {
     xtask::published_fspec::directory("proposals/")
 }
 
+/// A refusal whose applicability excludes the synthetic capability subject.
+fn authored_refusal(subject: &str, operation: &str) -> Value {
+    json!({"id":"V1-TOOL-004-authored-refusal", "capability_id":"V1-TOOL-004", "class":"refusal", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":["monitor"]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":{"disposition":"refusal","code":"invalid_syntax","cause":"unexpected-token"}})
+}
+
 impl Fixture {
     fn new(subject: &str, operation: &str, source: &str, expected: Value) -> Self {
         let temp = tempfile::tempdir().unwrap();
