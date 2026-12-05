@@ -4804,11 +4804,8 @@ impl<'a> Typer<'a> {
             }
         }
         // FSpec FR-828 "Identities and types": a step identity (bare or `Option`) is
-        // compared only with an identity of the same kind. The identity type is
-        // checker-local with no declaration, so the checked and stored operands
-        // are compared as `Bytes` (the evaluator's identity encoding, injective
-        // and length-framed), keeping the `Option`. The source types and
-        // operand facts stay the identity types.
+        // compared only with an identity of the same kind. Both routes retain
+        // the declared identity type in their checked equality operands.
         let identity_of = |operand: &TypedOperand| {
             let value_type = match &operand.node.value_type {
                 ValueType::Option(payload) => payload.as_ref(),
@@ -4821,14 +4818,7 @@ impl<'a> Typer<'a> {
             (Some(left_kind), Some(right_kind))
                 if left_kind == right_kind
                     && left.conversion_target.is_none()
-                    && right.conversion_target.is_none() =>
-            {
-                for operand in [&mut left, &mut right] {
-                    let bytes = EqualityOperand::typed(identity_as_bytes(&operand.node.value_type));
-                    operand.checked = bytes.clone();
-                    operand.stored = bytes;
-                }
-            }
+                    && right.conversion_target.is_none() => {}
             _ => return Err(mismatch(location)),
         }
         let conversion_location = if left.conversion_target.is_some() {
@@ -7753,16 +7743,5 @@ mod source_scope_tests {
         assert_eq!(scope.alias_declaration("M::Total"), Some(model_alias));
         assert_eq!(scope.alias_declaration("M::Count"), None, "a model scalar");
         assert_eq!(scope.alias_declaration("Absent"), None);
-    }
-}
-
-/// `value_type` with its step identity leaf replaced by `Bytes`, the `Option`
-/// kept (FSpec FR-828 "Identities and types").
-fn identity_as_bytes(value_type: &ValueType) -> ValueType {
-    match value_type {
-        ValueType::Option(payload) => {
-            ValueType::Option(std::sync::Arc::new(identity_as_bytes(payload)))
-        }
-        _ => ValueType::Bytes,
     }
 }

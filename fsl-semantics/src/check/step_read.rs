@@ -7,10 +7,9 @@
 //! read checks to the existing `NodeKind::StepRead` and is typed an `Option`
 //! of a step identity. The identity types
 //! `filament::protocol::Message`, `Delivery` and `EffectOccurrence` are
-//! checker-local: a [`ValueType::Composite`] whose key is the identity type
-//! node the package emits for the kind, so no `ValueType` variant exists for
-//! them and a type that reaches any other composite lookup finds no
-//! declaration.
+//! represented by a [`ValueType::Composite`] whose key is the identity type
+//! node the package emits for the kind. Both evaluator routes use its one
+//! opaque bytes slot, declared by [`identity_declaration`].
 
 use std::collections::BTreeMap;
 
@@ -107,39 +106,23 @@ pub(crate) fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
     StepIdentityKind::from_wire(c)
 }
 
-/// The operand a same-kind identity equality compares (FSpec FR-828
-/// "Comparisons"): an identity value, bare or `Option`, as its `Bytes`
-/// encoding with the `Option` kept. The checker types the comparison over
-/// `Bytes` because the identity type has no declaration; every other value is
-/// borrowed unchanged: only an identity value, a few bytes, is rebuilt.
-#[must_use]
-#[implements("FSpec-FR-322-AC-481")]
-pub fn identity_equality_operand(
-    value: &filament_exact::Value,
-) -> std::borrow::Cow<'_, filament_exact::Value> {
-    use filament_exact::{OptionValue, Value};
-    use std::borrow::Cow;
-    let bytes_of = |composite: &filament_exact::CompositeValue| match composite.slots() {
-        [filament_exact::FieldValue::Present(Value::Bytes(bytes))]
-            if identity_of_key(&composite.declaration()).is_some() =>
-        {
-            Some(Value::Bytes(bytes.clone()))
-        }
-        _ => None,
+/// The shared runtime declaration for an opaque identity: one slot holding
+/// its injective, length-framed occurrence encoding. The declaration key
+/// retains the identity kind, including inside options and equality plans.
+pub fn identity_declaration(
+    kind: StepIdentityKind,
+    package: &str,
+) -> Option<filament_semantic_value::declaration::CompositeDeclaration> {
+    use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape};
+    let value_type = identity_value_type(kind, package)?;
+    let ValueType::Composite(key) = &value_type else {
+        return None;
     };
-    match value {
-        Value::Composite(composite) => bytes_of(composite).map_or(Cow::Borrowed(value), Cow::Owned),
-        Value::Option(option) if matches!(option.payload_type(), ValueType::Composite(key) if identity_of_key(key).is_some()) => {
-            match option.payload() {
-                None => Cow::Owned(OptionValue::none(ValueType::Bytes)),
-                Some(Value::Composite(composite)) => bytes_of(composite)
-                    .and_then(|bytes| OptionValue::present(ValueType::Bytes, bytes).ok())
-                    .map_or(Cow::Borrowed(value), Cow::Owned),
-                Some(_) => Cow::Borrowed(value),
-            }
-        }
-        _ => Cow::Borrowed(value),
-    }
+    Some(CompositeDeclaration::new(
+        key.clone(),
+        kind.as_wire(),
+        CompositeShape::Tuple(vec![ValueType::Bytes]),
+    ))
 }
 
 /// The step an identity read reaches, once resolved.

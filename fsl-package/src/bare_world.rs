@@ -593,6 +593,15 @@ impl BarePackage<'_> {
             .into_iter()
             .map(|declaration| (declaration.key(), declaration))
             .collect();
+        for node in &package.resolved_graph().nodes {
+            let filament_contract_model::CheckedTerm::StepIdentityType { kind } = node.body else {
+                continue;
+            };
+            let declaration =
+                fsl_semantics::source::step_identity_declaration(kind, package.name())
+                    .ok_or_else(|| fault("canonical-step-identity-declaration-is-available"))?;
+            composites.insert(declaration.key(), declaration);
+        }
         let mut objects: BTreeMap<_, _> = objects
             .into_iter()
             .map(|declaration| (declaration.key(), declaration))
