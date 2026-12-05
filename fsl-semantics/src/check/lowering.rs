@@ -3223,9 +3223,9 @@ impl<'a> Lowering<'a> {
         // A step identity type (FSpec FR-322) is a node of its own, with no
         // declaration.
         if let ValueType::Composite(declaration) = value_type {
-            if let Some(kind) = crate::check::step_read::IdentityKind::of_key(declaration) {
+            if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
                 return self
-                    .step_identity_type(kind.field(), location)
+                    .step_identity_type(crate::check::step_read::identity_field(kind), location)
                     .map(TypeStep::Built);
             }
         }
@@ -8687,8 +8687,8 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             ],
             Some(NodeRef::Pending(_)) => Vec::new(),
             None => vec![PathSegment::Text(
-                crate::check::step_read::IdentityKind::of_field(term.field())
-                    .wire()
+                crate::check::step_read::identity_of_field(term.field())
+                    .as_wire()
                     .to_owned(),
             )],
         };

@@ -4325,7 +4325,7 @@ impl<'a> Typer<'a> {
                 // A step identity type (FSpec FR-828) is checker-local: it names
                 // no declaration to admit.
                 ValueType::Composite(key)
-                    if crate::check::step_read::IdentityKind::of_key(key).is_some() => {}
+                    if crate::check::step_read::identity_of_key(key).is_some() => {}
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
                     self.scope
                         .types

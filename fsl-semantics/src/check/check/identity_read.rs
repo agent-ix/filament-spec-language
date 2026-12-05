@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 use super::{node, Typer};
 use crate::check::ir::Node;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::check::step_read::{IdentityKind, TargetRefusal};
+use crate::check::step_read::{identity_of_field, identity_value_type, TargetRefusal};
 
 impl Typer<'_> {
     /// The read of `field` that `call` writes, over `arguments`.
@@ -66,8 +66,7 @@ impl Typer<'_> {
                 },
                 TargetRefusal::Kind(_) => ineligible(&argument_location),
             })?;
-        let identity = IdentityKind::of_field(field)
-            .value_type(targets.package())
+        let identity = identity_value_type(identity_of_field(field), targets.package())
             .ok_or_else(|| ineligible(location))?;
         Ok(node(
             NodeKind::StepRead {
