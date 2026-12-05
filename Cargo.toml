@@ -112,6 +112,9 @@ filament-observation = { workspace = true }
 # FR-660: acceptance reads the pinned standard only through its published
 # file API; production code has no need for this dependency.
 filament-specification = { workspace = true }
+# FR-1037-AC-3: the synthesis refusal acceptance test consumes the shared
+# independently authored V1-RUN-019 packet without copying its files.
+fsl-conformance = { path = "fsl-conformance", features = ["test-support"] }
 # Non-core request-file intake exercised by the root acceptance tests. The
 # plan certificate and replay cases inject faults through test-only support.
 fsl-command = { path = "fsl-command", features = ["test-support"] }

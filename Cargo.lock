@@ -1050,6 +1050,7 @@ dependencies = [
  "fsl-analyze",
  "fsl-bench",
  "fsl-command",
+ "fsl-conformance",
  "fsl-cst",
  "fsl-eval",
  "fsl-forms",
