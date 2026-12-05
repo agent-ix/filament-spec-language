@@ -3143,8 +3143,9 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         let mut state: Json = serde_json::from_slice(&engine.decode(key).expect("base64url"))
             .expect("a canonical key");
         state["queues"]["entries"] = Json::from(vec![Json::from(0)]);
-        post["prefix"][last]["post_state"]["key"] =
-            Json::from(engine.encode(serde_json::to_vec(&state).expect("the key writes")));
+        post["prefix"][last]["post_state"]["key"] = Json::from(
+            engine.encode(serde_json::to_vec(&state).expect("the key writes")),
+        );
     }
     refused(post, &format!("/prefix/{last}/post_state"));
     let mut step = written.clone();

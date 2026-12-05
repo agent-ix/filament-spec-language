@@ -1876,9 +1876,9 @@ impl<'a> Run<'_, 'a> {
                 body: evaluator_clause.formula(),
                 profile: evaluator_clause.profile(),
                 letters: self.request.letters,
-                universal_match: clause.has_universal_match().then_some(self.request.matcher),
-                existential_match: clause
-                    .has_existential_match()
+                universal_match: clause.has_universal_match()
+                    .then_some(self.request.matcher),
+                existential_match: clause.has_existential_match()
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,

@@ -1733,6 +1733,9 @@ mod charge_tests {
             }
         };
         work_limit(16, &pass(vec![vec![vec![1]], vec![vec![0]]]));
-        work_limit(48, &pass(vec![vec![vec![1]], vec![vec![0]], vec![vec![2]]]));
+        work_limit(
+            48,
+            &pass(vec![vec![vec![1]], vec![vec![0]], vec![vec![2]]]),
+        );
     }
 }

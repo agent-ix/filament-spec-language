@@ -190,9 +190,11 @@ impl<'a> PackageHyperSubject<'a> {
                 systems.clone(),
             ) {
                 Ok(letters) => letters,
-                Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(
-                    failure,
-                )) => return EngineReport::Refused(admission(&failure)),
+                Err(
+                    fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(
+                        failure,
+                    ),
+                ) => return EngineReport::Refused(admission(&failure)),
                 Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
             };
             let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, &evaluator_clause);

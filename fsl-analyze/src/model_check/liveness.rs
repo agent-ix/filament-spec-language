@@ -2765,8 +2765,12 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 ProductTransition::Model(step) => LiveSubject::counts_step(self.system, step),
                 ProductTransition::TerminalStutter | ProductTransition::StutterClosure => true,
             };
-            let (model_key, reading) =
-                self.reading_at_with_key(&model, false, counted, known_key.as_ref())?;
+            let (model_key, reading) = self.reading_at_with_key(
+                &model,
+                false,
+                counted,
+                known_key.as_ref(),
+            )?;
             if matches!(transition, ProductTransition::Model(_)) {
                 observed_keys.push(model_key.clone());
             }

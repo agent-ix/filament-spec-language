@@ -107,10 +107,7 @@ fn policy_iteration_stop(world: &World, name: &str, record: &AnalyzeRecord) {
         ),
         "{record:#?}"
     );
-    assert!(
-        record.exact_probabilistic.is_none(),
-        "a limit stop has no exact value"
-    );
+    assert!(record.exact_probabilistic.is_none(), "a limit stop has no exact value");
 }
 
 #[trace("FR-204-AC-41", "FR-920-AC-6", "FR-922-AC-12")]

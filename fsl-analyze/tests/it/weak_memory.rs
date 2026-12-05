@@ -39,8 +39,8 @@ use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReductionCause,
-    ReplayLimits, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReplayLimits,
+    ReductionCause, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
     TemporalCounterexample, TerminalValue, UndecidedCause,
 };
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};

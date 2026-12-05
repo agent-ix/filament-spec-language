@@ -29,6 +29,7 @@ use fsl_replay::ModelCheckLimit;
 use fsl_semantics::check::CheckedPredicate;
 use ix_trace_rs::implements;
 
+use crate::model_check::{ProductStateId, RetainedGraph};
 use super::plan::{Plan, PlanFault, Reads};
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
@@ -36,7 +37,6 @@ use super::{
     ProductStop, UndefinedPath, UndefinedRead,
 };
 use super::{FormulaState, MonitorState};
-use crate::model_check::{ProductStateId, RetainedGraph};
 
 /// Build the product of `request`'s claim over its subject. A product whose
 /// successor `max_states` denied is [`ProbBuild::Partial`], the explored

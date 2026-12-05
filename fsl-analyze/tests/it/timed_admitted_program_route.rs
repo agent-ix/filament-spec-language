@@ -6,7 +6,9 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
+use crate::analyze_cli_support::{
+    analyze, label, package_selection, request_over, Workspace,
+};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
 
 /// The program's own timed unit in milliseconds, which the package intake
