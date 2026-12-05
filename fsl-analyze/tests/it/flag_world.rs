@@ -318,22 +318,10 @@ impl World {
     /// `over`.
     pub(crate) fn over(subject: Subject, over: &str, fairness: &str, formula: &str) -> Self {
         let domain = subject.domain();
-        let formula = formula.replace(
-            "w = w",
-            &format!(
-                "forall(x in M::{}: x.{})",
-                subject.population_name(),
-                subject.goal()
-            ),
-        );
         let text = unit(
             &domain,
             "M",
-            &format!(
-                "{}{}",
-                subject.contracts(),
-                clause(over, fairness, &formula)
-            ),
+            &format!("{}{}", subject.contracts(), clause(over, fairness, formula)),
         );
         let (package, clauses) = checked(&domain, &text);
         let packages = package_input([domain.document.as_slice()]).unwrap();
