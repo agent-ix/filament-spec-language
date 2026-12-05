@@ -7,7 +7,7 @@ use fsl_replay::{
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PathSegment, ProofBound, RequestIndex,
     ScalarLimits, SourceIdentity, SuppliedLimits, TerminalValue, Value, WitnessValue,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -50,7 +50,7 @@ fn public_root_consumer_runs_builds_and_settles() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &PackageInput::new(),
+        &ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
         invocation_ref("source"),

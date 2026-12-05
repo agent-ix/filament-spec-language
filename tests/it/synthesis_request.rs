@@ -32,7 +32,7 @@ fn pick(block: &str, objective: &str) -> String {
 }
 
 /// The emitted package of `unit` as JSON.
-fn package(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) -> Value {
+fn package(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> Value {
     let emission = emitted(
         SourceIdentity::new("test", "synthesis-request"),
         "unit.native",
@@ -45,7 +45,10 @@ fn package(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) ->
 }
 
 /// The emitted package bytes of `unit`.
-fn package_bytes(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) -> Vec<u8> {
+fn package_bytes(
+    unit: &str,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+) -> Vec<u8> {
     emitted(
         SourceIdentity::new("test", "synthesis-request"),
         "unit.native",
@@ -171,8 +174,8 @@ fn a_plan_synthesis_node_names_the_object_type_and_the_lengths() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the spine model admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the spine model admits");
     let unit = format!(
         "{}type Lengths = Int[0, 3];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
@@ -242,8 +245,8 @@ fn the_candidate_reference_names_its_typed_parameter_key() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the spine model admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the spine model admits");
     let plan = format!(
         "{MODEL_HEADER}type Lengths = Int[0, 3];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
@@ -713,8 +716,8 @@ fn a_source_plan_candidate_emits_its_record_types_and_source_regions() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the spine model admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the spine model admits");
     let unit = format!(
         "{}type Lengths = Int[0, 3];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
@@ -824,7 +827,7 @@ fn a_grammar_retyped_plan_candidate_refuses_at_its_binding() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the actual spine model admits");
     let unit = format!(
         "{}type Lengths = Int[0, 1];\n\

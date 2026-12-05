@@ -165,7 +165,7 @@ The layer-4 construction entry SHALL be the following inherent method on
 pub fn admit_protocol_observation<'view>(
     &'view self,
     model: &DomainPackageRef,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,

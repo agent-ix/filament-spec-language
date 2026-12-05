@@ -35,7 +35,7 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
             path: "unit.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         limits,
         ReplayLimits::default(),

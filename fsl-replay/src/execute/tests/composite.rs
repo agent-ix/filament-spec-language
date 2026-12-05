@@ -23,7 +23,10 @@ struct Fixture {
 
 fn fixture(body: &str) -> Fixture {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     Fixture {
         source,
         compiled,
@@ -55,7 +58,7 @@ fn fixture_with_raised_limits(body: &str) -> Fixture {
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::spine::DependencyInput::default(),
         raised,
     )
@@ -79,7 +82,7 @@ fn model_fixture(body: &str) -> Fixture {
         "language \"ix:native\" edition \"1-draft\";\n{MODEL_PROFILE}\
          model M = \"acme/orders\";\n{body}"
     );
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let compiled = spine(&source, &packages);
     Fixture {
         source,
@@ -1003,7 +1006,7 @@ fn tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value()
     // foreign when its universe is not that one (FR-098).
     let universe = fsl_semantics::model::observation::population_universe_for(
         fixture.compiled.package.graph().model_selections(),
-        &package_input([std::fs::read(concat!(
+        &fsl_model_intake::package_input([std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
         ))
@@ -1296,7 +1299,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
             path: IDENTITY,
             bytes: fixture.source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &crate::spine::DependencyInput::default(),
         crate::request::StageLimits::default(),
         ReplayLimits::default(),
@@ -1351,7 +1354,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
             path: IDENTITY,
             bytes: fixture.source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &crate::spine::DependencyInput::default(),
         crate::request::StageLimits::default(),
         ReplayLimits::default(),
@@ -1399,7 +1402,7 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
             path: IDENTITY,
             bytes: fixture.source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &crate::spine::DependencyInput::default(),
         crate::request::StageLimits::default(),
         ReplayLimits::default(),

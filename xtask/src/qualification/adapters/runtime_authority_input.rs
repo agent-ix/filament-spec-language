@@ -10,7 +10,7 @@ use fsl_package::number::ExactRational;
 use fsl_replay::{
     spine::SpineLimits, Cancel, MonitorSubject, MonitorTarget, TimingObligationSettings,
 };
-use fsl_semantics::{library::LibraryName, model::intake::PackageInput};
+use fsl_semantics::{library::LibraryName, model::intake::ModelPackageInput};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 
@@ -106,7 +106,7 @@ impl PlanInput {
     pub(super) fn emit(
         &self,
         program: &[u8],
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         package: &LibraryName,
         limits: SpineLimits,
         cancel: &Cancel,

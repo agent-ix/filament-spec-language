@@ -8,7 +8,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 
 /// The stack every route test runs on.
 pub(crate) const STACK: usize = 512 * 1024;
@@ -37,7 +37,7 @@ pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> Check
 /// The package of the whole `unit` text over the domain `document`, parsed
 /// and checked under limits raised to fit a `levels`-deep input.
 pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
-    let packages = package_input([document]).expect("the domain admits");
+    let packages = fsl_model_intake::package_input([document]).expect("the domain admits");
     let limits = fsl_cst::Limits {
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),

@@ -23,7 +23,7 @@ pub(super) fn emit_unit(unit_body: &str) -> (Emission, Value, Read) {
 /// [`emit_unit`] over `document`.
 pub(super) fn emit_document(document: &Value, unit_body: &str) -> (Emission, Value, Read) {
     let document = crate::emit::tests::wire_bytes(document).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -120,7 +120,7 @@ fn records_are_model_owned_nodes_and_the_call_takes_its_argument_by_ref() {
 fn selected_record_and_inherited_field_rows_join_ir_projection() {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -348,7 +348,7 @@ fn resealing_a_package_carries_its_invariant_rows() {
 #[trace("FR-940-AC-65")]
 #[test]
 fn a_package_without_a_model_carries_no_invariant_table() {
-    let packages = fsl_semantics::model::intake::package_input([]).unwrap();
+    let packages = fsl_model_intake::package_input([]).unwrap();
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
                 profile v = \"filament.value.complete/v1\";\n\
                 function same using v(a: Boolean): Boolean pure { a }\n";

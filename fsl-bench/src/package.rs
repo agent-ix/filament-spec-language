@@ -17,7 +17,7 @@ pub struct Fixture {
     /// The selected, checked source unit.
     pub checked: fsl_replay::spine::CheckedUnit,
     /// The admitted model documents used by package read.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// The checked package's current wire emission.
     pub emission: fsl_package::Emission,
     /// Raw domain-package documents provisioned to replay requests.
@@ -28,7 +28,7 @@ pub struct Fixture {
 pub fn fixture(count: usize) -> Result<Fixture, String> {
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();
-    let input = fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice))
+    let input = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
         .map_err(|error| format!("model package admission: {error:?}"))?;
     let unit = source(count);
     let identity = fsl_foundation::SourceIdentity::new("bench", "package");
@@ -82,6 +82,14 @@ pub const MODEL_COUNTS: [usize; 3] = [1, 10, 100];
 
 /// The emission scaling points used to measure timed-model package emission.
 pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
+
+/// Adapt the replay request's domain-package documents into FSL's neutral input.
+pub fn packages_for_request(
+    request: &fsl_replay::ReplayRequestWire,
+) -> Result<fsl_semantics::model::intake::ModelPackageInput, String> {
+    fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
+        .map_err(|error| format!("model package intake: {error:?}"))
+}
 
 // Fixed benchmark phase policy: strict admission measures completed reads.
 // I2 work is independent of the scalar evaluation work in world::AMPLE.
@@ -191,11 +199,13 @@ pub fn replay_request(
         fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::new("replay_probe")
             .map_err(|error| format!("function name: {error:?}"))?])
         .map_err(|error| format!("qualified function name: {error:?}"))?;
+    let packages = fsl_model_intake::package_input(fixture.documents.iter().map(Vec::as_slice))
+        .map_err(|error| format!("model package intake: {error:?}"))?;
     let site = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("bench", "package"),
         fsl_replay::CallSiteUnit::new("package", "package.native", unit.as_bytes()),
-        fixture.documents.iter().map(Vec::as_slice),
+        &packages,
         &fsl_replay::spine::DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &name,
@@ -646,7 +656,7 @@ mod tests {
             let request =
                 super::replay_request(&fixture, &unit, &invocation).expect("replay request builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
-            let result = fsl_replay::replay(request, limits);
+            let result = fsl_replay::replay(request, &fixture.packages, limits);
             assert!(result.is_ok(), "M={count} replay succeeds: {result:?}");
         }
     }
@@ -690,7 +700,11 @@ mod tests {
         request
             .stage_limits
             .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
-        let result = fsl_replay::replay(request, fsl_replay::ReplayLimits::default());
+        let result = fsl_replay::replay(
+            request,
+            &fixture.packages,
+            fsl_replay::ReplayLimits::default(),
+        );
         let Err(fsl_replay::ReplayRefusal::PackageWithIdentity { refusal, .. }) = result else {
             panic!("zero I2 work must refuse replay package admission: {result:?}");
         };
@@ -711,7 +725,11 @@ mod tests {
         let unit = source(1);
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
-        let result = fsl_replay::replay(request, fsl_replay::ReplayLimits::default());
+        let result = fsl_replay::replay(
+            request,
+            &fixture.packages,
+            fsl_replay::ReplayLimits::default(),
+        );
         assert!(result.is_ok(), "replay request succeeds: {result:?}");
     }
 
@@ -751,8 +769,11 @@ mod tests {
         let unit = source(1);
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
-        let (result, calls) =
-            crate::counters::replay_with_parse_calls(request, fsl_replay::ReplayLimits::default());
+        let (result, calls) = crate::counters::replay_with_parse_calls(
+            request,
+            &fixture.packages,
+            fsl_replay::ReplayLimits::default(),
+        );
         assert!(result.is_ok(), "replay request succeeds: {result:?}");
         assert_eq!(calls, 1, "one parser invocation for one source document");
     }
@@ -768,6 +789,7 @@ mod tests {
             u64::try_from(request.documents.len()).expect("fixture count fits");
         let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
             request,
+            &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
         assert!(result.is_ok(), "replay request succeeds: {result:?}");

@@ -4,7 +4,6 @@
 //! the CLI calls, with and without a supplied library. As an integration
 //! test it reaches only the crate's public API.
 
-
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::SourceIdentity;
@@ -71,7 +70,7 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &Cancel::new(),
     )
@@ -108,7 +107,7 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
         "fixture".to_owned(),
         "program.native",
         text.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         SpineLimits::default(),
         &call,
@@ -127,7 +126,7 @@ fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
             path: "program.native",
             bytes: text.as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies,
         StageLimits::default(),
         ReplayLimits::default(),

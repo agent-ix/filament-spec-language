@@ -11,7 +11,7 @@ use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmittedObservations, ClauseFacts, ClauseSelection,
     ClauseSelectionInput, DocumentRef, ObservationLimits, OperationFacts, Provisions,
@@ -45,7 +45,8 @@ pre NoteSame using v on R::Order::note { secondApprover = secondApprover }\n";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = package_input([fixture_bytes.as_slice()]).expect("fixture package is read");
+    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()])
+        .expect("fixture package is read");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -112,7 +113,8 @@ fn admit_invocation(
     parameters: JsonValue,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = package_input([fixture_bytes.as_slice()]).expect("fixture package is read");
+    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()])
+        .expect("fixture package is read");
     let model = json!({"identity": fixture::PACKAGE});
     let snapshot = |name: &str, observation: &str| {
         let identity = document_ref(name);

@@ -137,11 +137,9 @@ impl Fixture {
             source,
             filament_semantic_value::checking::CheckMode::Linked,
         );
-        let model_document = fsl_semantics::model::intake::PackageDocument::parse(
-            model,
-            fsl_foundation::IntakeLimits::default(),
-        )
-        .expect("the published domain package reads");
+        let model_document =
+            fsl_model_intake::parse_document(model, fsl_foundation::IntakeLimits::default())
+                .expect("the published domain package reads");
         let domain = model_document.tree()["package"]["identity"]
             .as_str()
             .expect("the domain package names itself");
@@ -149,7 +147,7 @@ impl Fixture {
         let initial = fsl_semantics::model::observation::document_reference(snapshot)
             .expect("the authored snapshot names itself");
         let documents = Documents {
-            packages: fsl_semantics::model::intake::package_input([model])
+            packages: fsl_model_intake::package_input([model])
                 .expect("the authored model provisions"),
             snapshots: [(initial.clone(), snapshot.to_vec())].into_iter().collect(),
         };

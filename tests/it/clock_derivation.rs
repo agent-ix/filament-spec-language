@@ -646,13 +646,14 @@ fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        for (identity, document) in
-            fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap()
+        for (identity, document) in fsl_model_intake::package_input([model.as_slice()])
+            .unwrap()
+            .iter()
         {
             evidence
                 .insert_domain_package_document(
                     identity.as_str(),
-                    document.as_ref().clone().into_boxed_slice(),
+                    document.to_json_bytes().into_boxed_slice(),
                 )
                 .expect("a fresh evidence key");
         }

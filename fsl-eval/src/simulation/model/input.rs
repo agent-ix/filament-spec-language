@@ -476,7 +476,7 @@ impl<'a> ModelCheckInput<'a> {
     #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models(
         &mut self,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<(), fsl_semantics::model::observation::AdmissionFailure> {
         if self.normalized_models.is_none() {
@@ -680,7 +680,7 @@ impl ProbabilisticParts {
     #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72")]
     fn read(
         package: &BarePackage<'_>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
@@ -986,7 +986,7 @@ impl<'p> PackageModelInput<'p> {
     /// rather than being left out.
     pub fn of(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
@@ -1011,7 +1011,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-940-AC-67")]
     pub fn of_cancellable(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         native_budget: Option<&mut fsl_package::NativeJoinBudget>,
@@ -1045,7 +1045,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-1044-AC-16")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
@@ -1069,7 +1069,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-940-AC-39")]
     pub fn of_source_objects(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
@@ -1088,7 +1088,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-1044-AC-16")]
     pub fn of_source_objects_with_native_budget(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
@@ -1111,7 +1111,7 @@ impl<'p> PackageModelInput<'p> {
     /// Refuses the same unsupported forms as [`Self::of`], except timed model roots.
     pub fn of_timed_trace(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
@@ -1129,7 +1129,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-1044-AC-16", "FR-106-AC-72")]
     fn of_trace_input(
         package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         timed_trace: bool,
@@ -1275,7 +1275,7 @@ impl<'p> PackageModelInput<'p> {
     /// rebuild; otherwise as [`Self::of`].
     pub fn source_object_probabilistic_model(
         package: &BarePackage<'_>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<SourceProbabilisticModel, PendingPackageForm> {
         if let Some((form, node)) = package.first_unread_node_form() {
@@ -2397,7 +2397,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn package_protocol_observation(
         &self,
         _model: &DomainPackageRef,
-        _packages: &fsl_semantics::model::intake::PackageInput,
+        _packages: &fsl_semantics::model::intake::ModelPackageInput,
         _limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
         _state: &fsl_semantics::model::state::ModelState,
         _identity: fsl_semantics::model::observation::DocumentRef,
@@ -3536,7 +3536,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn package_protocol_observation(
         &self,
         model: &DomainPackageRef,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
         state: &fsl_semantics::model::state::ModelState,
         identity: fsl_semantics::model::observation::DocumentRef,
@@ -4746,12 +4746,12 @@ mod tests {
         extra: &str,
     ) -> (
         fsl_package::CheckedPackage,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
     ) {
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         let parser = fsl_cst::ParserContext::new();
-        let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+        let packages = fsl_model_intake::package_input([include_bytes!(
             "../../../../examples/config-version/model.semantic-ir.json"
         )
         .as_slice()])
@@ -4927,7 +4927,7 @@ mod tests {
 
     fn owner_request<'a>(
         input: super::ModelCheckInput<'a>,
-        packages: &'a fsl_semantics::model::intake::PackageInput,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
     ) -> super::super::ModelSimulationRequest<'a> {
         use fsl_semantics::model::observation::DocumentRef;

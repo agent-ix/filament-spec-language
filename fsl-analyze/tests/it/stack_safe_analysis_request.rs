@@ -35,7 +35,7 @@ use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
 use fsl_semantics::check::{Capability, PackageDeclarations};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
 
@@ -94,7 +94,7 @@ fn checked(name: &str, text: &str) -> fsl_semantics::CheckedGraph {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = admit_unit(
         &unit.selections().models,
-        &package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
+        &fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
         ModelNormalizationLimits::default(),
     )
     .expect("the unit selects no model");
@@ -190,7 +190,8 @@ fn stack_safe_analysis_request_deep() {
         };
         let mut engines = Engines::fsl().expect("the layer-A manifests register");
         engines.with(engine).expect("the engine id is new");
-        let packages = package_input(Vec::<&[u8]>::new()).expect("no model documents");
+        let packages =
+            fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model documents");
         let snapshots = DocumentProvision::new();
         provision.insert(package.graph().source(), UNIT.as_bytes().to_vec());
         let _ = analyze(

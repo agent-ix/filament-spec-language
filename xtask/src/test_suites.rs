@@ -216,11 +216,6 @@ const WORKSPACE_EMPTY: &[EmptySuite] = &[
         reason: "the command entry point; its tests are the tests/it target that runs the binary",
     },
     EmptySuite {
-        source: "fsl-walk-grow/src/lib.rs",
-        kind: SuiteKind::Tests,
-        reason: "no unit tests in src/; the crate's tests are in its tests/ directory",
-    },
-    EmptySuite {
         source: "xtask/src/main.rs",
         kind: SuiteKind::Tests,
         reason: "the xtask binary entry point; no #[test] item in it",
@@ -287,11 +282,6 @@ const WORKSPACE_EMPTY: &[EmptySuite] = &[
     },
     EmptySuite {
         source: "fsl-string-edge/src/lib.rs",
-        kind: SuiteKind::Doctests,
-        reason: NO_DOC_EXAMPLE,
-    },
-    EmptySuite {
-        source: "fsl-walk-grow/src/lib.rs",
         kind: SuiteKind::Doctests,
         reason: NO_DOC_EXAMPLE,
     },
@@ -1878,12 +1868,6 @@ test zone_check::scale::tests::tc_693_constants_scale_by_the_lcm_of_their_denomi
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
 
-     Running unittests src/lib.rs (target/debug/deps/fsl_walk_grow-5c690327f0f96fda)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
      Running unittests src/bin/fsl-bench-probe.rs (target/debug/deps/fsl_bench_probe-6b51de41aa582e2f)
 
 running 0 tests
@@ -1896,19 +1880,11 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-   Doc-tests fsl_walk_grow
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ";
 
-    const EMPTY_UNIT_SECTION: &str = "     Running unittests src/lib.rs (target/debug/deps/fsl_walk_grow-5c690327f0f96fda)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
     const ANALYZE_DOC_SECTION: &str = "   Doc-tests fsl_analyze\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
     const ANALYZE_UNIT: &str = "fsl-analyze/src/lib.rs";
     const ANALYZE_DOC: &str = "fsl-analyze/src/lib.rs (doctests)";
-    const EMPTY_UNIT: &str = "fsl-walk-grow/src/lib.rs";
-    const EMPTY_DOC: &str = "fsl-walk-grow/src/lib.rs (doctests)";
     const PROBE: &str = "fsl-bench/src/bin/fsl-bench-probe.rs";
 
     fn package_id_for_manifest(manifest_path: &str) -> String {
@@ -2000,13 +1976,6 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 "fsl-analyze",
             ),
             workspace_artifact(
-                Some("target/debug/deps/fsl_walk_grow-5c690327f0f96fda"),
-                EMPTY_UNIT,
-                "fsl_walk_grow",
-                true,
-                "fsl-walk-grow",
-            ),
-            workspace_artifact(
                 Some("target/debug/deps/fsl_bench_probe-6b51de41aa582e2f"),
                 PROBE,
                 "fsl-bench-probe",
@@ -2036,22 +2005,12 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
     const DECLARES_EMPTY: &[EmptySuite] = &[
         EmptySuite {
-            source: "fsl-walk-grow/src/lib.rs",
-            kind: SuiteKind::Tests,
-            reason: "no unit tests",
-        },
-        EmptySuite {
             source: "fsl-bench/src/bin/fsl-bench-probe.rs",
             kind: SuiteKind::Tests,
             reason: "probe binary",
         },
         EmptySuite {
             source: "fsl-analyze/src/lib.rs",
-            kind: SuiteKind::Doctests,
-            reason: "no doc example",
-        },
-        EmptySuite {
-            source: "fsl-walk-grow/src/lib.rs",
             kind: SuiteKind::Doctests,
             reason: "no doc example",
         },
@@ -2065,7 +2024,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     /// sections [`PRODUCER_LOG`] holds.
     fn doc_packages() -> Option<BTreeSet<PathBuf>> {
         Some(
-            ["fsl-analyze", "fsl-walk-grow", "fsl-bench"]
+            ["fsl-analyze", "fsl-bench"]
                 .into_iter()
                 .map(manifest_of)
                 .collect(),
@@ -2237,23 +2196,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
     }
 
-    const DECLARES_NO_ANALYZE_DOC: &[EmptySuite] = &[
-        EmptySuite {
-            source: "fsl-walk-grow/src/lib.rs",
-            kind: SuiteKind::Tests,
-            reason: "no unit tests",
-        },
-        EmptySuite {
-            source: "fsl-bench/src/bin/fsl-bench-probe.rs",
-            kind: SuiteKind::Tests,
-            reason: "probe binary",
-        },
-        EmptySuite {
-            source: "fsl-walk-grow/src/lib.rs",
-            kind: SuiteKind::Doctests,
-            reason: "no doc example",
-        },
-    ];
+    const DECLARES_NO_ANALYZE_DOC: &[EmptySuite] = &[EmptySuite {
+        source: "fsl-bench/src/bin/fsl-bench-probe.rs",
+        kind: SuiteKind::Tests,
+        reason: "probe binary",
+    }];
 
     /// The doc-tests of a selected package's library are expected whether or
     /// not the lane declares them, so one cannot vanish unseen.
@@ -2326,7 +2273,6 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[test]
     #[trace("TC-950", "NFR-014-AC-3")]
     fn a_doc_test_header_naming_no_library_fails() {
-        let log = PRODUCER_LOG.replace("Doc-tests fsl_walk_grow", "Doc-tests fsl_unknown");
         assert!(check(&lane(DECLARES_EMPTY), &log)
             .iter()
             .any(|finding| finding.starts_with("unrecognised suite header")));
@@ -2718,8 +2664,8 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert!(outside_only.executables.is_empty() && outside_only.doc_libraries.is_empty());
         let artifacts = artifacts();
         let libraries: Vec<&str> = artifacts.doc_libraries.keys().map(String::as_str).collect();
-        assert_eq!(libraries, ["fsl_analyze", "fsl_cst", "fsl_walk_grow"]);
-        assert_eq!(artifacts.executables.len(), 3);
+        assert_eq!(libraries, ["fsl_analyze", "fsl_cst"]);
+        assert_eq!(artifacts.executables.len(), 2);
     }
 
     #[test]

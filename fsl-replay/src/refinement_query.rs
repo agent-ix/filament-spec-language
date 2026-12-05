@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::smt::{self, RefinementCertificateRequest};
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 
 use fsl_package::CheckedPackage;
@@ -72,7 +72,7 @@ pub struct RefinementUniverse {
 #[non_exhaustive]
 pub struct RefinementQuerySubject<'a> {
     /// FR-056's domain package input.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The FR-106 snapshot provision.
     pub snapshots: &'a DocumentProvision,
     /// The initial states: documents of `snapshots`.
@@ -121,7 +121,7 @@ impl<'a> RefinementQuerySubject<'a> {
     /// observation limits are their defaults and there are no proof bounds;
     /// set the public fields to change them.
     pub fn new(
-        packages: &'a PackageInput,
+        packages: &'a ModelPackageInput,
         snapshots: &'a DocumentProvision,
         initial: Vec<DocumentRef>,
         universes: Vec<RefinementUniverse>,

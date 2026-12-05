@@ -21,7 +21,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -144,13 +144,14 @@ fn deep_sum(levels: usize) -> String {
 struct World {
     package: CheckedPackage,
     clause: CheckedTemporalClause,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     snapshots: DocumentProvision,
 }
 
 fn world(formula: &str) -> World {
     let document = document();
-    let packages = package_input([document.as_slice()]).expect("the domain admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the domain admits");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

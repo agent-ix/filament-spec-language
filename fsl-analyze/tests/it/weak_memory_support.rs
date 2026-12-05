@@ -117,7 +117,6 @@ impl Case {
         }
     }
 
-
     /// [`Self::with_letters`] with the protocol profile alias retained as a
     /// declaration but removed from the selected profiles, for FR-368's
     /// no-protocol-profile route case.
@@ -509,14 +508,15 @@ impl Case {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let unit = unit_text_with(self.profiles, &self.body).into_bytes();
         let (node, occurrence) = crate::model_settle_support::protocol_anchor(&self.checked, "SB");
-        replay_protocol_trace(
-            request(
-                &self.checked,
-                &[],
-                &document(),
-                self.documents.snapshots.iter(),
-                &unit,
-            ),
+        let wire = request(
+            &self.checked,
+            &[],
+            &document(),
+            self.documents.snapshots.iter(),
+            &unit,
+        );
+        crate::model_intake_support::replay_protocol_trace(
+            wire,
             &self.trace_subject(selection),
             &envelope_at(payload, node, occurrence),
             None,
@@ -558,14 +558,15 @@ impl Case {
         let node = &self.checked.graph().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-        replay_protocol_trace(
-            request(
-                &self.checked,
-                &[],
-                &document(),
-                self.documents.snapshots.iter(),
-                &unit,
-            ),
+        let wire = request(
+            &self.checked,
+            &[],
+            &document(),
+            self.documents.snapshots.iter(),
+            &unit,
+        );
+        crate::model_intake_support::replay_protocol_trace(
+            wire,
             &self.trace_subject(selection),
             &envelope_at(payload, clause_node, occurrence),
             None,

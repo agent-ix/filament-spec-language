@@ -15,7 +15,7 @@ use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::{CheckedPackage, SlotSelectionFailure, SourceOperationClause};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmittedObservations, ClauseFacts, ClauseSelection,
     ClauseSelectionInput, DocumentProvision, DocumentRef, ObservationLimits, OperationFacts,
@@ -282,7 +282,7 @@ enum Twin {
 struct Unit {
     twin: Twin,
     package: CheckedPackage,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     snapshots: DocumentProvision,
     invocations: DocumentProvision,
 }
@@ -299,15 +299,15 @@ impl Unit {
     fn new(twin: Twin, extra: &str) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
-            Twin::Source => (PackageInput::new(), "", OBJECTS, ""),
+            Twin::Source => (ModelPackageInput::new(), "", OBJECTS, ""),
             Twin::Mixed => (
-                package_input([document().as_slice()]).expect("fixture D admits"),
+                fsl_model_intake::package_input([document().as_slice()]).expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 OBJECTS,
                 "",
             ),
             Twin::Model => (
-                package_input([document().as_slice()]).expect("fixture D admits"),
+                fsl_model_intake::package_input([document().as_slice()]).expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 "",
                 "M::",

@@ -57,7 +57,7 @@ fn compile_with_limits(
             path: "producer-unit-identity.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &fsl_replay::spine::DependencyInput::default(),
         limits,
         ReplayLimits::default(),

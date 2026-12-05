@@ -21,7 +21,7 @@ use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
 use fsl_semantics::check::{
     AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
 };
@@ -145,7 +145,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
 struct Transfer<'a> {
     member: &'a wire::RefinementTransfer,
     checked: &'a CheckedUnit,
-    packages: &'a PackageInput,
+    packages: &'a ModelPackageInput,
     settle: &'a Settle<'a>,
     certification_override: Option<CertificationPolicy>,
     limits: CallerLimits,

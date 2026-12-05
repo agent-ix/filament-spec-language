@@ -30,7 +30,7 @@ use fsl_semantics::check::{
     RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner, Weighting,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -328,7 +328,7 @@ fn service_document_with_parameter_type(
 /// The unit selecting `Service`, with `dimension Time` and `unit ms`, and
 /// `body` after them; a `model` line of `body` is a second selection and
 /// goes in the header.
-fn service_unit(body: &str) -> (String, fsl_semantics::model::intake::PackageInput) {
+fn service_unit(body: &str) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     service_unit_over(&service_document(), body)
 }
 
@@ -336,14 +336,14 @@ fn service_unit(body: &str) -> (String, fsl_semantics::model::intake::PackageInp
 fn service_unit_over(
     document: &[u8],
     body: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let packages = package_input([document]).unwrap();
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let packages = crate::package_input([document]).unwrap();
     let (selections, body): (Vec<&str>, Vec<&str>) =
         body.lines().partition(|line| line.starts_with("model "));
     let packages = if selections.is_empty() {
         packages
     } else {
-        package_input([document, other_document().as_slice()]).unwrap()
+        crate::package_input([document, other_document().as_slice()]).unwrap()
     };
     let (selections, body) = (selections.join("\n"), body.join("\n"));
     let unit = format!(
@@ -4725,7 +4725,8 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
         delays: Vec::new(),
         rewards: Vec::new(),
     };
-    let packages = package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
+    let packages =
+        crate::package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
     let model = StateModel::new(
         graph.model_selections(),
         graph.scope().types(),

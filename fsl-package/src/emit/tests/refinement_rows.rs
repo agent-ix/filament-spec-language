@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckMode;
 #[test]
 fn a_package_without_a_refinement_writes_no_step_row_member() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

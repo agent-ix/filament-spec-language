@@ -33,7 +33,7 @@ use fsl_replay::spine::{
     TimestampedWindow, TraceBinding, TraceInput,
 };
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode, TemporalProfile};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, document_reference, AdmissionFailure,
 };
@@ -113,7 +113,7 @@ pub struct MonitorOpen<'a> {
     /// The progress ledger the session starts from (FR-502).
     pub ledger: Option<ProgressLedger>,
     /// FR-056's package input.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The sources the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// The FR-050 clock configurations a clock-bearing kind needs.

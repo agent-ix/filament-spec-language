@@ -3,13 +3,16 @@
 //! a domain package document, and intake admits it as it admits the compiled
 //! document.
 
+use crate::{neutral_package_input, reward_evaluator, TEST_PACKAGE_NAME};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_model_intake::{
+    compile_model_unit, compile_model_unit_with_causes, package_input, package_input_from_sources,
+};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{
-    admit, admit_unit, compile_model_unit, package_input, package_input_from_sources,
-    read_domain_package, read_records, PackageInput,
+    admit, admit_unit, read_domain_package, read_records, ModelPackageInput,
 };
 use ix_trace_rs::trace;
 
@@ -63,7 +66,7 @@ fn assert_origin_sources(value: &serde_json::Value, source_identity: &str) {
 /// The unit's selections admitted against an input holding the model unit.
 fn selected_unit_declarations(
     identity: &str,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
 ) -> Result<PackageDeclarations, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = unit(identity);
@@ -85,7 +88,7 @@ fn selected_unit_declarations(
     .map_err(|refusal| format!("{refusal:?}"))?;
     PackageDeclarations::assemble(
         parsed.source().reference().clone(),
-        crate::TEST_PACKAGE_NAME.to_owned(),
+        TEST_PACKAGE_NAME.to_owned(),
         built,
         models,
         Vec::new(),
@@ -105,7 +108,8 @@ fn a_supplied_model_unit_is_admitted_as_its_compiled_document() {
     .expect("the model source metadata is admitted");
     let source_packages = package_input_from_sources([("example/shop", &source)])
         .expect("the model unit compiles to a source-derived package");
-    let compiled_document = source_packages["example/shop"].clone();
+    let compiled_document =
+        serde_json::to_vec(source_packages.get("example/shop").unwrap().tree()).unwrap();
     let document_packages = package_input([compiled_document.as_slice()])
         .expect("the compiled document becomes package input");
     let checked_source = checked_domain_package("example/shop", &source_packages);
@@ -120,12 +124,12 @@ fn a_supplied_model_unit_is_admitted_as_its_compiled_document() {
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
+            &reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("the invariant over M::Order checks");
 }
 
-fn checked_domain_package(identity: &str, packages: &PackageInput) -> DomainPackage {
+fn checked_domain_package(identity: &str, packages: &ModelPackageInput) -> DomainPackage {
     let (selection, document) = admit(identity, packages, fsl_foundation::IntakeLimits::default())
         .expect("package document is admitted under its declared identity");
     read_domain_package(selection, &document).expect("admitted document reads as checked records")
@@ -134,15 +138,7 @@ fn checked_domain_package(identity: &str, packages: &PackageInput) -> DomainPack
 #[trace("FR-710-AC-5", "TC-1943")]
 #[test]
 fn a_model_unit_for_another_identity_is_refused_wrong_model_selection() {
-    let source = fsl_cst::diagnostic::read_source(
-        fsl_foundation::SourceIdentity::new("agent-ix", "test:shop-model"),
-        "shop.fsl",
-        SHOP.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
-    )
-    .expect("source metadata admitted");
-    let packages = package_input_from_sources([("example/other", &source)])
-        .expect("the selected identity is retained for FR-154 admission");
+    let packages = neutral_package_input("example/other", SHOP.as_bytes());
     let refusal =
         selected_unit_declarations("example/other", &packages).expect_err("the identities differ");
     assert!(refusal.contains("WrongModelSelection"), "{refusal}");
@@ -292,11 +288,12 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
+            &reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("the invariant over the source-supplied model checks");
     let admitted_document: serde_json::Value =
-        serde_json::from_slice(&admitted["example/shop"]).expect("admitted document is JSON");
+        serde_json::from_value(admitted.get("example/shop").unwrap().tree().clone())
+            .expect("admitted document is JSON");
     assert_eq!(
         admitted_document["types"]
             .as_array()
@@ -323,7 +320,8 @@ fn package_input_from_sources_keeps_source_labels_and_compiled_document_conflict
     let packages =
         package_input_from_sources([("example/shop", &source)]).expect("source compiles to input");
     let document: serde_json::Value =
-        serde_json::from_slice(&packages["example/shop"]).expect("compiled document is JSON");
+        serde_json::from_value(packages.get("example/shop").unwrap().tree().clone())
+            .expect("compiled document is JSON");
     assert_origin_sources(&document, "ix://agent-ix/test:shop-model");
     let selected = unit("example/shop");
     let parsed = fsl_cst::parse(
@@ -342,7 +340,8 @@ fn package_input_from_sources_keeps_source_labels_and_compiled_document_conflict
     )
     .expect("source-compiled package input is admitted under its selected identity");
     let compiled = package_input([SHOP.as_bytes()]).expect("anonymous model unit compiles");
-    let conflict = package_input([SHOP.as_bytes(), compiled["example/shop"].as_slice()])
+    let compiled_bytes = serde_json::to_vec(compiled.get("example/shop").unwrap().tree()).unwrap();
+    let conflict = package_input([SHOP.as_bytes(), compiled_bytes.as_slice()])
         .expect_err("a model unit and its compiled document share one identity");
     assert!(
         format!("{conflict:?}").contains("ConflictingPackage"),
@@ -413,7 +412,8 @@ population nodes: Node;
 "#;
     let packages = package_input([source.as_bytes()]).expect("model unit becomes package input");
     let document: serde_json::Value =
-        serde_json::from_slice(&packages["example/graph"]).expect("compiled document is JSON");
+        serde_json::from_value(packages.get("example/graph").unwrap().tree().clone())
+            .expect("compiled document is JSON");
     let relationship = &document["types"][0]["relationships"][0];
     assert_eq!(relationship["sourceEnd"]["role"], "next");
     assert_eq!(relationship["targetEnd"]["role"], "prev");
@@ -450,9 +450,10 @@ fn a_model_unit_names_every_native_type() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\ndomain \"example/natives\";\nobject Holder {{\n{fields}}}\n"
     );
-    let packages = package_input([source.as_bytes()]).expect("native type names resolve");
+    let packages = neutral_package_input("example/natives", source.as_bytes());
     let document: serde_json::Value =
-        serde_json::from_slice(&packages["example/natives"]).expect("compiled document is JSON");
+        serde_json::from_value(packages.get("example/natives").unwrap().tree().clone())
+            .expect("compiled document is JSON");
     for (position, native) in natives.iter().enumerate() {
         let name = native.split('[').next().unwrap();
         assert_eq!(
@@ -484,11 +485,8 @@ object Node { relationship next: Ghost [0, 1]; }
         fsl_forms::cst::Limits::default(),
     )
     .expect("source metadata admitted");
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("an undeclared relationship target is refused");
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("an undeclared relationship target is refused");
     let [diagnostic] = diagnostics.as_slice() else {
         panic!("one located refusal: {diagnostics:?}");
     };
@@ -519,11 +517,8 @@ object Node { }
         fsl_forms::cst::Limits::default(),
     )
     .expect("source metadata admitted");
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("duplicate object identities are refused");
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("duplicate object identities are refused");
     let [diagnostic] = diagnostics.as_slice() else {
         panic!("one located refusal: {diagnostics:?}");
     };
@@ -558,13 +553,10 @@ process Flow {
     .expect("the duplicate-step source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
 
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err(
-        "the compiler must refuse duplicate process step members before writing a document",
-    );
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err(
+            "the compiler must refuse duplicate process step members before writing a document",
+        );
     let [diagnostic] = diagnostics.as_slice() else {
         panic!("one located refusal: {diagnostics:?}");
     };
@@ -595,11 +587,8 @@ record Row { amount: Integer; operation update(); }
         fsl_forms::cst::Limits::default(),
     )
     .expect("source metadata admitted");
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("FSpec does not admit operations on record value types");
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("FSpec does not admit operations on record value types");
     let [diagnostic] = diagnostics.as_slice() else {
         panic!("one located refusal: {diagnostics:?}");
     };
@@ -629,11 +618,8 @@ domain "filament/native/x";
         fsl_forms::cst::Limits::default(),
     )
     .expect("source metadata admitted");
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("the native domain namespace is reserved");
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("the native domain namespace is reserved");
     let [diagnostic] = diagnostics.as_slice() else {
         panic!("one located refusal: {diagnostics:?}");
     };
@@ -775,9 +761,10 @@ domain "example/units";
 dimension Length;
 unit m: Length = rational(1, 1);
 "#;
-    let packages = package_input([source.as_bytes()]).expect("unit model compiles");
+    let packages = neutral_package_input("example/units", source.as_bytes());
     let compiled: serde_json::Value =
-        serde_json::from_slice(&packages["example/units"]).expect("compiled model unit is JSON");
+        serde_json::from_value(packages.get("example/units").unwrap().tree().clone())
+            .expect("compiled model unit is JSON");
     assert_eq!(compiled["dimensions"][0]["name"], "Length");
     assert_eq!(compiled["units"][0]["name"], "m");
     admit(
@@ -1069,9 +1056,10 @@ port in_port: Pump [1, 1] in on pump;
 connection Pipe pump.out_port -> pump.in_port;
 allocate Alloc from pump to pump;
 "#;
-    let packages = package_input([source.as_bytes()]).expect("all-form model unit compiles");
+    let packages = neutral_package_input("example/all", source.as_bytes());
     let document: serde_json::Value =
-        serde_json::from_slice(&packages["example/all"]).expect("compiled model unit is JSON");
+        serde_json::from_value(packages.get("example/all").unwrap().tree().clone())
+            .expect("compiled model unit is JSON");
     let meanings = document["constructs"]
         .as_array()
         .expect("constructs is an array")
@@ -1179,7 +1167,7 @@ population orders: Order;
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
+            &reward_evaluator::ZeroRewardEvaluator,
         )
         .expect("the invariant over the named bounded field checks");
     let types = graph.scope().types();
@@ -1271,7 +1259,7 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
-                &crate::reward_evaluator::ZeroRewardEvaluator,
+                &reward_evaluator::ZeroRewardEvaluator,
             )
             .unwrap();
         let types = graph.scope().types();
@@ -1324,11 +1312,9 @@ fn inline_integer_fields_refuse_invalid_intervals_at_the_authored_type() {
             fsl_forms::cst::Limits::default(),
         )
         .unwrap();
-        let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-            &parsed,
-            ModelNormalizationLimits::default(),
-        )
-        .expect_err("the same scalar bounds owner refuses the invalid interval");
+        let diagnostics =
+            compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+                .expect_err("the same scalar bounds owner refuses the invalid interval");
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("one located bound refusal: {diagnostics:?}");
         };
@@ -1366,11 +1352,9 @@ fn inline_integer_fields_refuse_constrained_alias_identity_collisions() {
             fsl_forms::cst::Limits::default(),
         )
         .unwrap();
-        let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-            &parsed,
-            ModelNormalizationLimits::default(),
-        )
-        .expect_err("the constrained alias cannot shadow an authored declaration");
+        let diagnostics =
+            compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+                .expect_err("the constrained alias cannot shadow an authored declaration");
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("one collision refusal: {diagnostics:?}");
         };
@@ -1415,7 +1399,7 @@ fn inline_integer_machine_and_process_fields_preserve_admitted_intervals() {
             .expect("bounded model compiles");
         let packages = package_input([compiled.bytes()]).unwrap();
         let document: serde_json::Value =
-            serde_json::from_slice(&packages["example/bounded"]).unwrap();
+            serde_json::from_value(packages.get("example/bounded").unwrap().tree().clone()).unwrap();
         // States, transitions and steps are nested members; only the owner
         // and its generated scalar use custom kinds in these documents.
         let constructs = document["constructs"]
@@ -1567,11 +1551,8 @@ fn assert_inline_integer_refusal(
         fsl_forms::cst::Limits::default(),
     )
     .unwrap();
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("the invalid inline type must write no document");
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("the invalid inline type must write no document");
     let [diagnostic] = diagnostics.as_slice() else {
         panic!("one located inline refusal: {diagnostics:?}");
     };
@@ -1579,4 +1560,43 @@ fn assert_inline_integer_refusal(
     assert_eq!(diagnostic.cause().as_str(), cause);
     let span = diagnostic.byte_span().expect("located refusal");
     assert_eq!(&source[span.start..span.end], inline_type);
+}
+
+/// FR-710 requires duplicate clause members to refuse at the second source name.
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
+fn duplicate_operation_clauses_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/dup";
+object Counter {
+  number: Int[0,4];
+  operation right() modifies self.number { pre Start { self.number = 0 }; }
+  operation left() modifies self.number { pre Start { self.number = 0 }; }
+}
+population counters: Counter;
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
+        "duplicate-clause.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-clause source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("the compiler must refuse duplicate clause members before writing a document");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second clause name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
 }

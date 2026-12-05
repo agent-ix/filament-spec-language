@@ -28,6 +28,16 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze_with_providers, Run, Workspace};
 
+fn replay(
+    wire: fsl_replay::ReplayRequestWire,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages =
+        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+            .expect("the replay fixture's model documents admit");
+    fsl_replay::replay(wire, &packages, limits)
+}
+
 /// FR-447's `Braking` without `t`; `claims` follow the declaration.
 pub(crate) fn braking(claims: &str) -> String {
     format!(
@@ -441,7 +451,7 @@ fn hybrid_replay_request_for(
             path: "hybrid.native",
             bytes: unit.as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
@@ -1088,7 +1098,7 @@ fn grow_replay(certificate: Option<Value>) -> fsl_replay::ReplayRequestWire {
 #[trace("FSpec-TC-2049", "FSpec-FR-323-AC-48")]
 fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
     let row = |certificate: Option<Value>| -> Value {
-        let result = fsl_replay::replay(
+        let result = replay(
             grow_replay(certificate),
             fsl_replay::ReplayLimits::default(),
         )
@@ -1121,12 +1131,12 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
     }
     let mut foreign = grow_replay(Some(grow_witness(9)));
     foreign.source = fsl_replay::ReplaySource::Input(Vec::new());
-    let error = fsl_replay::replay(foreign, fsl_replay::ReplayLimits::default())
+    let error = replay(foreign, fsl_replay::ReplayLimits::default())
         .expect_err("a certificate on a non-hybrid source is refused");
     assert_eq!(error.code(), fsl_foundation::Code::InvalidRuntimeInput);
     assert_eq!(error.cause(), Some("unknown-member"));
     assert_eq!(error.pointer().as_deref(), Some("/replay/certificate"));
-    let wrong_form = fsl_replay::replay(
+    let wrong_form = replay(
         grow_replay(Some(json!({"type": "flowpipe", "steps": []}))),
         fsl_replay::ReplayLimits::default(),
     )
@@ -1138,7 +1148,7 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
     );
     let mut malformed = grow_witness(9);
     malformed["dwells"][0][0]["from"] = json!({"dwell": 0, "transition": 0});
-    let error = fsl_replay::replay(
+    let error = replay(
         grow_replay(Some(malformed)),
         fsl_replay::ReplayLimits::default(),
     )
@@ -1158,7 +1168,7 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
 #[trace("TC-3035", "FR-750-AC-10")]
 fn a_refuted_hybrid_item_replays_through_fr_098() {
     let request = hybrid_replay_request(&braking_pair(), point_counterexample());
-    let result = fsl_replay::replay(request, fsl_replay::ReplayLimits::default())
+    let result = replay(request, fsl_replay::ReplayLimits::default())
         .expect("the hybrid counterexample replays");
     let fsl_replay::ReplayResult::Hybrid(row) = &result else {
         panic!("FR-323 dispatches the hybrid source to the hybrid arm: {result:?}");
@@ -1186,7 +1196,7 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
     // With acceleration 1, the same path reaches Stopped only at t=20.
     // `TooSlow` holds throughout [0, 10], so exact replay must report that
     // the provider's refuted trace does not reproduce the claim violation.
-    let non_reproducing = fsl_replay::replay(
+    let non_reproducing = replay(
         hybrid_replay_request(
             &braking_pair(),
             point_counterexample_with_acceleration(1, 20),
@@ -1902,7 +1912,7 @@ fn exact_replay_decides_activation_state_claims() {
         kind: fsl_replay::HybridCounterexampleKind::Formula,
         trace: shuttle_lasso_trace(),
     };
-    let result = fsl_replay::replay(
+    let result = replay(
         hybrid_replay_request_for(&shuttle("v >= 0"), "Capture", counterexample),
         fsl_replay::ReplayLimits::default(),
     )
@@ -2062,7 +2072,7 @@ fn a_replay_request_settles_each_hybrid_refusal_by_its_row() {
     let unit = braking_pair();
     let mut invalid = point_counterexample();
     invalid.trace.loop_to = Some(1);
-    let error = fsl_replay::replay(
+    let error = replay(
         hybrid_replay_request(&unit, invalid),
         fsl_replay::ReplayLimits::default(),
     )
@@ -2098,7 +2108,7 @@ fn braking_witness_missing_start() -> Value {
 #[trace("TC-3035", "FR-750-AC-16")]
 fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
     let row = |wire: fsl_replay::ReplayRequestWire| -> Value {
-        let result = fsl_replay::replay(wire, fsl_replay::ReplayLimits::default())
+        let result = replay(wire, fsl_replay::ReplayLimits::default())
             .expect("the request settles as a row");
         serde_json::from_str(&result.to_function_json().expect("the row serializes"))
             .expect("the row is JSON")
@@ -2123,7 +2133,7 @@ fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
     );
 
     let refuse = |certificate: Value| {
-        fsl_replay::replay(
+        replay(
             grow_replay(Some(certificate)),
             fsl_replay::ReplayLimits::default(),
         )

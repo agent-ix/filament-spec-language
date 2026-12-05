@@ -31,7 +31,7 @@ fn a_declared_domain_is_built_through_the_facade_alone() {
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", UNIT.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &name,

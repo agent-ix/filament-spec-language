@@ -48,6 +48,7 @@ use fsl_analyze::plan_source::SourcePlan;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PopulationUniverse};
 use fsl_foundation::diagnostic::Code;
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
@@ -58,7 +59,6 @@ use fsl_replay::{
     StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{document_reference, AdmissionFailure, DocumentRef};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -824,7 +824,8 @@ impl Case {
             identity: "s0".to_owned(),
         });
         let world = World {
-            packages: package_input([document.as_slice()]).expect("a package input"),
+            packages: fsl_model_intake::package_input([document.as_slice()])
+                .expect("a package input"),
             snapshots: BTreeMap::from([(
                 document_reference(&bytes).expect("a document names itself"),
                 bytes,

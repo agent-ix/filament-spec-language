@@ -18,7 +18,7 @@ use fsl_eval::smt::{
 };
 use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{meaning, package_input};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -232,7 +232,7 @@ fn world_with_edited_graph(
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
-    let packages = package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let clauses: String = formulas
         .iter()
         .enumerate()

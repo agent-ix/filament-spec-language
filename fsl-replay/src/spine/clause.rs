@@ -371,7 +371,7 @@ pub struct ClauseRunRequest {
     /// The package manifest's top-level name; never derived from source.
     pub package_name: String,
     /// FR-056's package input.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// FR-099's dependency input.
     pub dependencies: DependencyInput,
     /// FR-106's snapshot provision.
@@ -2050,7 +2050,7 @@ fn admitted_documents(
 pub(crate) fn admit_clause_observations(
     graph: &CheckedGraph,
     clause: &CheckedStateClause,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provisions: &Provisions<'_>,
     selection: &ClauseSelection,
@@ -2602,7 +2602,7 @@ pub struct ProgramCompilationRequest {
     /// The package identity the compiler assigns to the program.
     pub package_name: String,
     /// Domain package documents selected by the program's model declarations.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// Supplied library closure.
     pub dependencies: DependencyInput,
     /// Front-end stage limits.
@@ -2722,7 +2722,7 @@ pub enum ProgramBatchRefusal {
 
 struct CompiledProgramContext {
     program: CompiledClauseProgram,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     /// The strict reader's ceilings, which the value-invariant read-back runs under.
     read: fsl_package::V2ReadLimits,
@@ -2997,7 +2997,7 @@ fn run_compiled_value_invariants(
 #[implements("FR-940-AC-68")]
 pub fn run_bare_value_invariants(
     bare: &fsl_package::BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     request: ValueInvariantsBatchRequest,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -3058,7 +3058,7 @@ pub fn run_value_invariants<'m>(
     model_selections: impl Into<fsl_semantics::model::observation::ModelSelections<'m>>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     operations: &fsl_semantics::model::operation::OperationTable,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     request: ValueInvariantsBatchRequest,
     evaluate: impl FnOnce(
@@ -3100,7 +3100,7 @@ pub fn run_value_invariants<'m>(
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     clocks: &RequestClocks,
@@ -3419,7 +3419,7 @@ fn evaluate_compiled_selection(
 pub(crate) struct CompiledRun<'a> {
     pub(crate) consequent_limits: Option<ConsequentObservationLimits>,
     /// FR-056's package input.
-    pub(crate) packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The limits admission re-reads (`intake.input_bytes`) and
     /// re-normalizes the domain packages under.
     pub(crate) model_limits: ModelNormalizationLimits,

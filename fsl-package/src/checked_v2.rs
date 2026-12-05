@@ -30,7 +30,7 @@ use fsl_foundation::source::provenance::{
 use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 use crate::checked::{CheckedPackage, EmitLimits};
 use crate::emit::{emit_checked, Emission, EmitRefusal, TemporalClockSelection};
@@ -1141,7 +1141,7 @@ pub fn read_import_view(
     package: &CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
     emit: EmitLimits,
@@ -1167,7 +1167,7 @@ pub fn read_import_view(
 pub fn read_evaluation_package<'package>(
     package: &'package CheckedPackage,
     identity: LibraryName,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
@@ -1302,7 +1302,7 @@ pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
     emit: EmitLimits,
     witnesses: impl EvaluationWitnessSupplier + 'package,
@@ -1348,7 +1348,7 @@ pub struct SourceRead<'a> {
     source: &'a CheckedPackage,
     admitted: &'a CheckedPackageV2,
     emitted_bytes: usize,
-    domain_packages: &'a PackageInput,
+    domain_packages: &'a ModelPackageInput,
     selections: &'a [TemporalClockSelection],
     limits: V2ReadLimits,
 }
@@ -1358,7 +1358,7 @@ impl<'a> SourceRead<'a> {
     /// whose bytes were emitted under `selections`.
     pub fn new(
         read: &'a AdmittedPackageRead<'_>,
-        domain_packages: &'a PackageInput,
+        domain_packages: &'a ModelPackageInput,
         selections: &'a [TemporalClockSelection],
     ) -> Self {
         Self {
@@ -1386,7 +1386,7 @@ impl<'a> SourceRead<'a> {
     pub fn admitted_for(
         &self,
         package: &CheckedPackage,
-        domain_packages: &PackageInput,
+        domain_packages: &ModelPackageInput,
         selections: &[TemporalClockSelection],
         emit: EmitLimits,
     ) -> Option<&'a CheckedPackageV2> {
@@ -1684,7 +1684,7 @@ impl AdmittedPackages {
 /// that reads `package`'s own bytes itself.
 pub fn supply_closure(
     package: &CheckedPackage,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
     emit: EmitLimits,
     evidence: &mut CheckedPackageEvidence,
@@ -1724,7 +1724,7 @@ fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, H
 /// admitted at most once.
 struct ClosureReader<'p> {
     held: BTreeMap<LibraryName, HeldLibrary<'p>>,
-    domain_packages: &'p fsl_semantics::model::intake::PackageInput,
+    domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
     emit: EmitLimits,
@@ -1771,9 +1771,9 @@ impl ClosureReader<'_> {
             });
         }
         let mut evidence = emission.evidence.clone();
-        for (selected, document) in self.domain_packages {
+        for (selected, document) in self.domain_packages.iter() {
             evidence
-                .insert_domain_package_document(selected.as_str(), document.as_slice())
+                .insert_domain_package_document(selected.as_str(), document.to_json_bytes())
                 .map_err(|conflict| ImportViewRefusal::Evidence {
                     package: identity.clone(),
                     conflict,

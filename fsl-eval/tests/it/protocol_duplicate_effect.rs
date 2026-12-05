@@ -14,7 +14,7 @@ use fsl_eval::simulation::protocol::{DeliveryIdentity, ProtocolSystem, Sc, StepK
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     document_reference, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -91,7 +91,7 @@ fn fixture(
     related: bool,
 ) -> (
     CheckedPackage,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
     DocumentProvision,
     DocumentRef,
 ) {
@@ -121,7 +121,8 @@ fn fixture(
             }),
         ));
     let domain_bytes = serde_json::to_vec(&domain).expect("domain serializes");
-    let packages = package_input([domain_bytes.as_slice()]).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
+        .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,

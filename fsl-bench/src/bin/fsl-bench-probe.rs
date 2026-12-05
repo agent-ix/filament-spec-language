@@ -416,11 +416,19 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         }
     };
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
+    let packages = match package::packages_for_request(&request) {
+        Ok(packages) => packages,
+        Err(error) => {
+            eprintln!("replay model-package intake failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let started = Instant::now();
     #[cfg(feature = "counters")]
-    let (result, parse_calls) = fsl_bench::counters::replay_with_parse_calls(request, limits);
+    let (result, parse_calls) =
+        fsl_bench::counters::replay_with_parse_calls(request, &packages, limits);
     #[cfg(not(feature = "counters"))]
-    let (result, parse_calls) = (fsl_replay::replay(request, limits), 0_u64);
+    let (result, parse_calls) = (fsl_replay::replay(request, &packages, limits), 0_u64);
     let row = package::ReplayProbeRow {
         count,
         wall_ms: started.elapsed().as_secs_f64() * 1e3,

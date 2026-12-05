@@ -29,7 +29,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedRefinement, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use fsl_semantics::CheckedGraph;
@@ -571,7 +571,7 @@ pub fn mutated(body: &str, from: &str, to: &str) -> String {
 
 /// The unit text: both models, their contracts and `refinement`.
 pub fn unit_text(
-    documents: &fsl_semantics::model::intake::PackageInput,
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
     refinement: &str,
     variant: Variant,
 ) -> String {
@@ -665,9 +665,9 @@ pub fn documents(variant: Variant) -> Vec<Vec<u8>> {
 }
 
 /// The selected model documents admitted as one package input.
-pub fn packages(variant: Variant) -> fsl_semantics::model::intake::PackageInput {
+pub fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
     let documents = documents(variant);
-    package_input(documents.iter().map(Vec::as_slice)).unwrap()
+    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap()
 }
 
 /// The checked graph of the unit with `refinement`, or its refusals.
@@ -779,7 +779,7 @@ fn snapshot(
 pub struct World {
     keys: Vec<String>,
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     spec_initial: DocumentRef,
     spec_one: DocumentRef,
@@ -914,7 +914,7 @@ impl World {
     }
 
     /// The domain package provision.
-    pub fn package_provision(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub fn package_provision(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.packages
     }
 

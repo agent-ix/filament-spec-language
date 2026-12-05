@@ -4852,10 +4852,11 @@ fn admitted_config_version_aliases(
     fsl_forms::ParsedUnit,
     crate::model::intake::SelectedModels,
 ) {
-    use crate::model::intake::{admit_unit, package_input};
+    use crate::model::intake::admit_unit;
 
     let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-    let packages = package_input([document.as_slice()]).expect("one package document admits");
+    let packages =
+        crate::test_package_input([document.as_slice()]).expect("one package document admits");
     let (source, unit) = parsed_unit_as("repo", "two-model-aliases", text);
     let selected = admit_unit(
         &unit.selections().models,
@@ -5173,13 +5174,13 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
 
 /// `example/config-version` and a copy of it under
 /// `example/alternate-config-version` that declares the same type names.
-fn config_version_and_alternate() -> crate::model::intake::PackageInput {
+fn config_version_and_alternate() -> crate::model::intake::ModelPackageInput {
     let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
     let alternate = String::from_utf8(document.to_vec())
         .expect("the model document is UTF-8")
         .replace("example/config-version", "example/alternate-config-version")
         .into_bytes();
-    crate::model::intake::package_input([document.as_slice(), alternate.as_slice()])
+    crate::test_package_input([document.as_slice(), alternate.as_slice()])
         .expect("both package documents admit")
 }
 

@@ -79,8 +79,7 @@ pub(crate) fn checked_clause_on(
     activation: &str,
 ) -> (CheckedPackage, usize) {
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let unit = unit_source(formula, extra, real_time, activation);
     let parsed = fsl_cst::parse(
@@ -869,7 +868,7 @@ fn spine_plan(
     dependencies: &fsl_replay::DependencyInput,
 ) -> Result<fsl_replay::TimedMonitorPlan, MonitorPlanRefusal> {
     use fsl_replay::spine::{self, ParseRequest, SpineLimits};
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let cancel = filament_exact::Cancel::new();
     let limits = SpineLimits::default();
@@ -969,8 +968,7 @@ fn a_swapped_imported_callee_body_changes_the_plan_id() {
 /// under `profile` and `clock "model-steps"`, activated at every position.
 fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan-positions");
     let unit = unit_source(formula, "", false, EACH)
         .replace("filament.temporal.timed/v1", profile)

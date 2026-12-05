@@ -21,7 +21,7 @@ const ROWS: &str = "/checked_term_data/protocol_locations";
 
 /// `source` checked over fixture E's domain package, with its emitted wire.
 fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
-    let packages = fsl_semantics::model::intake::package_input([domain().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain().as_slice()]).unwrap();
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("fixture assembles")
         .check(
@@ -643,7 +643,7 @@ fn reader_view_over_with_limits(
     })
     .unwrap();
     let document = domain();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -1053,8 +1053,7 @@ fn deep_projection(
         .name("deep-projection".to_owned())
         .stack_size(stack)
         .spawn(move || {
-            let packages =
-                fsl_semantics::model::intake::package_input([domain().as_slice()]).unwrap();
+            let packages = fsl_model_intake::package_input([domain().as_slice()]).unwrap();
             let graph = assemble_with_models(source.as_bytes(), &packages)
                 .expect("the deep unit assembles")
                 .check(
@@ -1275,7 +1274,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
     let emission = emit_checked(&package).expect("fixture emits");
     let document = domain();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let second = crate::read_evaluation_emission(
         &package,
         &emission,

@@ -37,7 +37,7 @@ struct Fixture {
     written: Vec<Vec<(u64, fsl_foundation::Span, fsl_foundation::Span)>>,
     clauses: Vec<fsl_semantics::check::CheckedTemporalClause>,
     types: TypeEnvironment,
-    documents: fsl_semantics::model::intake::PackageInput,
+    documents: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 /// The explicit original prepared operation of `fixture`'s package.
@@ -69,7 +69,7 @@ fn fixture(
             .expect("the fixed original source-arena fixture");
     }
     let document = document();
-    let documents = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let documents = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &documents,

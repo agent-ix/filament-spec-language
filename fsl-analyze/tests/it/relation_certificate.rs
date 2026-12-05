@@ -15,7 +15,7 @@ use fsl_replay::{
     ProofBasis, RunStats, TerminalValue,
 };
 use fsl_semantics::check::CheckedModelRelation;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::trace;
 
@@ -33,7 +33,7 @@ mod false_claim;
 struct Fixture {
     package: CheckedPackage,
     relation: CheckedModelRelation,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     snapshots: DocumentProvision,
     initial: Vec<DocumentRef>,
 }

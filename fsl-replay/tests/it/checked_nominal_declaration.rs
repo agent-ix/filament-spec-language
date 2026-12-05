@@ -45,7 +45,7 @@ fn public_consumer_reads_complete_ordered_nominal_members_from_one_selection() {
             path: "unit.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

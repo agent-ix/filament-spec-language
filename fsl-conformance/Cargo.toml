@@ -37,6 +37,7 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 filament-canonical = { workspace = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 
+fsl-model-intake = { path = "../fsl-model-intake" }
 [dev-dependencies]
 filament-observation = { workspace = true, features = ["test-support"] }
 fsl-conformance = { path = ".", features = ["test-support"] }

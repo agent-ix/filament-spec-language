@@ -86,8 +86,7 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
 fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -> Dependency {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models =
-        fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -184,7 +183,7 @@ fn compile_with(source: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let no_models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("an empty model package input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
@@ -653,8 +652,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
         owner != Some("test/producer") && owner != Some("test/consumer")
     }));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models =
-        fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
     crate::checked_v2::read_import_view(
         &package,
         &emission,
@@ -711,8 +709,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
         "definition": {"authority": "agent-ix", "identity": PROFILE}
     })));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models =
-        fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
     crate::checked_v2::read_import_view(
         &package,
         &emission,
@@ -804,8 +801,8 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let emission = emit_checked(&package).expect("the composition emits");
     assert!(emission.omitted().is_empty());
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the actual model package");
+    let models =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
     let read = crate::checked_v2::read_evaluation_emission(
         &package,
         &emission,
@@ -1104,7 +1101,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let mut evidence = emission.evidence.clone();
     for (identity, document) in &models {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .expect("the same authentic model evidence");
     }
     for dependency in admitted.direct_dependencies() {
@@ -1167,8 +1164,8 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let package = world.compile(&declaration).expect("the source checks");
     let emission = emit_checked(&package).expect("the source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the actual model package");
+    let models =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
     let read = crate::checked_v2::read_evaluation_emission(
         &package,
         &emission,
@@ -1218,7 +1215,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let mut evidence = emission.evidence.clone();
     for (identity, document) in &models {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .expect("the same authentic model evidence");
     }
     for dependency in admitted.direct_dependencies() {
@@ -1500,8 +1497,8 @@ fn a_transitive_component_operand_uses_a_local_index() {
         .as_array()
         .expect("the emitted nodes");
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
-        .expect("the model package");
+    let models =
+        fsl_model_intake::package_input([model_bytes.as_slice()]).expect("the model package");
     crate::checked_v2::read_import_view(
         &package,
         &emission,

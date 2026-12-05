@@ -228,6 +228,7 @@ fn replay_derived(
     )?;
     fsl_replay::replay_model_subject(
         wire,
+        inputs.binding.packages,
         target,
         &ModelTraceSubject {
             timed: inputs.timed.clone(),
@@ -430,6 +431,7 @@ impl<'a> PackageDeadlockSubject<'a> {
         )?;
         fsl_replay::replay_model_subject_from_package(
             wire,
+            self.binding.packages,
             target,
             self.supply,
             &fsl_replay::ModelTraceSubject {

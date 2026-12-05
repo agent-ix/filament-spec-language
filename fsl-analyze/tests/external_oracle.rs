@@ -38,6 +38,8 @@ mod litmus;
 mod long_run_certificate;
 #[path = "it/long_run_support.rs"]
 mod long_run_support;
+#[path = "it/model_intake_support.rs"]
+mod model_intake_support;
 #[path = "it/model_settle_support.rs"]
 mod model_settle_support;
 #[path = "it/prob_world.rs"]

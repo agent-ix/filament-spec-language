@@ -245,7 +245,7 @@ fn from_source(
     timing: Option<TimedReplay>,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let (wire, subject) = request(world, evidence, timing);
-    fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+    crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
 }
 
 /// The bytes of `identities.json` and `equality.json` for the world's package.
@@ -288,7 +288,7 @@ fn from_package(
     }
     let (identities, equality) = handoff(world);
     wire.byte_provision.clear();
-    fsl_replay::replay_model_graph_from_package(
+    crate::model_intake_support::replay_model_graph_from_package(
         wire,
         fsl_replay::HandoffSupply {
             dependencies: &[],
@@ -440,7 +440,7 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
         let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
         wire.stage_limits
             .insert(Setting::I2InputBytes.name().to_owned(), bound as u64);
-        fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+        crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
     };
     assert!(run(size).is_ok(), "a bound at the size replays");
     assert!(
@@ -496,7 +496,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     let replay = |over: &[PopulationUniverse], kind| {
         let (wire, mut subject) = proved(&forward, kind);
         subject.universes = over.to_vec();
-        fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+        crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
     };
     let Ok(ReplayResult::ModelGraph(replayed)) =
         replay(&forward, ObligationKind::StateGraphAuthored)
@@ -516,7 +516,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     subject.universes = forward.clone();
     subject.initial = Vec::new();
     assert_eq!(
-        mismatch(fsl_replay::replay_model_graph(
+        mismatch(crate::model_intake_support::replay_model_graph(
             wire,
             &subject,
             ReplayLimits::default()
@@ -540,17 +540,20 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
             subject.initial = Vec::new();
         }
         wire.byte_provision.clear();
-        mismatch(fsl_replay::replay_model_graph_from_package(
-            wire,
-            fsl_replay::HandoffSupply {
-                dependencies: &[],
-                identities: &identities,
-                equality: Some(&equality),
-                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            },
-            &subject,
-            ReplayLimits::default(),
-        ))
+        mismatch(
+            crate::model_intake_support::replay_model_graph_from_package(
+                wire,
+                fsl_replay::HandoffSupply {
+                    dependencies: &[],
+                    identities: &identities,
+                    equality: Some(&equality),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
+                    ),
+                },
+                &subject,
+                ReplayLimits::default(),
+            ),
+        )
     };
     assert_eq!(package(&forward, false), "timing");
     assert_eq!(package(&reversed, false), "obligation_identity");

@@ -28,7 +28,7 @@ fn compile(source: &str) -> Result<ComposedUnit, Box<CompileRefusal>> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )

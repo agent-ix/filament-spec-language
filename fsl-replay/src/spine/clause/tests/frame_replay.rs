@@ -10,10 +10,10 @@ use super::frame::{identifier, object, snapshot};
 use super::*;
 use crate::spine::OperationName;
 use crate::{
-    replay_frame, ClaimedChange, DisagreementCause, FamilyPayload, FrameCounterexample,
-    FrameIdentityMismatch, FrameOperation, FrameReplayResult, ProfileSelection, ReplayRefusal,
-    ReplayRequestRefusal, ReplayRequestWire, ReplayResult, ReplaySource, ReplayTarget,
-    StateEnvironment, Verdict, Witness, WitnessEnvelope, WitnessPacket, WitnessSettlement,
+    ClaimedChange, DisagreementCause, FamilyPayload, FrameCounterexample, FrameIdentityMismatch,
+    FrameOperation, FrameReplayResult, ProfileSelection, ReplayRefusal, ReplayRequestRefusal,
+    ReplayRequestWire, ReplayResult, ReplaySource, ReplayTarget, StateEnvironment, Verdict,
+    Witness, WitnessEnvelope, WitnessPacket, WitnessSettlement,
 };
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
@@ -21,6 +21,15 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange, SelectedObject};
+
+fn replay_frame(
+    wire: ReplayRequestWire,
+    envelope: &WitnessEnvelope<FrameCounterexample>,
+    limits: crate::ReplayLimits,
+) -> Result<FrameReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_frame(wire, &packages, envelope, limits)
+}
 
 /// The labels `source()` gives the unit, as the request's source reference
 /// spells them; the recompile displays the unit under its identity.
@@ -35,8 +44,7 @@ pub(super) struct Unit {
 }
 
 pub(super) fn unit_for(unit: String, domain_document: Vec<u8>) -> Unit {
-    let packages =
-        fsl_semantics::model::intake::package_input([domain_document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
     let compiled = compose(
         source(),
         IDENTITY,
@@ -58,8 +66,7 @@ pub(super) fn unit_for_with_function_modes(
     domain_document: Vec<u8>,
     function_modes: &std::collections::BTreeMap<String, CheckMode>,
 ) -> Unit {
-    let packages =
-        fsl_semantics::model::intake::package_input([domain_document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
     let compiled = crate::spine::compose_in_mode(
         source(),
         IDENTITY,
@@ -273,7 +280,7 @@ pub(super) fn request(
             path: IDENTITY,
             bytes: source_bytes,
         },
-        [domain_document],
+        &fsl_model_intake::package_input([domain_document]).expect("fixture model packages admit"),
         &crate::DependencyInput::default(),
         crate::StageLimits::default(),
         crate::ReplayLimits::default(),

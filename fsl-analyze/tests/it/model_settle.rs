@@ -197,7 +197,7 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
     let payload = counterexample(&case);
     let (node, occurrence) = deadlock_freedom_clause();
     let replay_at = |payload: TemporalCounterexample, node, occurrence| {
-        replay_model_trace(
+        crate::model_intake_support::replay_model_trace(
             request(
                 &case.checked,
                 &[],
@@ -776,7 +776,7 @@ fn a_race_counterexample_over_a_model_subject_refuses_the_replay() {
         later: 1,
     });
     let (node, occurrence) = crate::model_settle_support::deadlock_freedom_clause();
-    let result = replay_model_trace(
+    let result = crate::model_intake_support::replay_model_trace(
         request(
             &case.checked,
             &[],
@@ -852,7 +852,7 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
     let node = clause.identity();
     let occurrence = OccurrenceKey::new(node.clone(), clause.claim().clone());
     let run = |payload: TemporalCounterexample| {
-        replay_model_trace(
+        crate::model_intake_support::replay_model_trace(
             request(
                 &case.checked,
                 &[],

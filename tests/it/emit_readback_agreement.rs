@@ -11,7 +11,10 @@ use serde_json::Value;
 use crate::support::front_end::emitted;
 
 /// The emitted package's bytes for `text`.
-fn package_bytes(text: &str, packages: &fsl_semantics::model::intake::PackageInput) -> Vec<u8> {
+fn package_bytes(
+    text: &str,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+) -> Vec<u8> {
     emitted(
         SourceIdentity::new("test", "format-readback"),
         "unit.native",
@@ -73,8 +76,7 @@ fn verdict(bytes: &[u8], document: &[u8]) -> Result<(), String> {
 fn format_then_emit_reads_back_the_same_package() {
     let model = crate::support::spine_model::unit();
     let document = crate::support::spine_model::DOCUMENT;
-    let packages =
-        fsl_semantics::model::intake::package_input([document]).expect("the domain fixture admits");
+    let packages = fsl_model_intake::package_input([document]).expect("the domain fixture admits");
     for (name, original) in [
         (
             "spine-compile.native",

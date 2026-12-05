@@ -110,9 +110,12 @@ struct Compiled {
 
 /// The unit selecting the Switch model and the protocol profile (unless
 /// `protocol` is false), followed by `clauses`.
-fn unit(clauses: &str, protocol: bool) -> (String, fsl_semantics::model::intake::PackageInput) {
+fn unit(
+    clauses: &str,
+    protocol: bool,
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = crate::emit::tests::wire_bytes(&document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let profile = if protocol {
         "profile p = \"filament.protocol.finite-global/v1\";\n"
     } else {
@@ -132,7 +135,10 @@ fn unit(clauses: &str, protocol: bool) -> (String, fsl_semantics::model::intake:
 fn check(
     clauses: &str,
     protocol: bool,
-) -> (CheckedPackage, fsl_semantics::model::intake::PackageInput) {
+) -> (
+    CheckedPackage,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     let (unit, packages) = unit(clauses, protocol);
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")

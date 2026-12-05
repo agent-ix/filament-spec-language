@@ -425,7 +425,7 @@ The cross-repository check runs separately with
 | `fsl-replay` | Recompiles and re-runs counterexamples; codegen calls it. |
 | `fsl-source` | Reads rules from Quire Markdown; its `filament-extraction` feature is enabled by `fsl-replay/filament-extraction`. |
 | `fsl-string-edge` | The FR-064 string-edge scanner (library and `fsl-string-edge` command) that FSL's `xtask string-edge` and consumer repositories run; see [`fsl-string-edge/README.md`](fsl-string-edge/README.md). |
-| `fsl-walk-grow`, `fsl-bench` | Deep-recursion stack growth, benchmarks. |
+| `fsl-bench` | Benchmarks. |
 | root crate | The library facade. |
 | `xtask`, `tools/arch-lint` | Repository checks: dependency direction, API surface, qualification and refinement. |
 

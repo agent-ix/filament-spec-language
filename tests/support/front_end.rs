@@ -20,7 +20,7 @@ pub fn emitted(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
 ) -> Result<EmittedUnit, Box<CompileRefusal>> {
     emitted_with_authority(
@@ -38,7 +38,7 @@ pub fn emitted_with_authority(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
 ) -> Result<EmittedUnit, Box<CompileRefusal>> {
@@ -62,7 +62,7 @@ pub fn emitted_with_default_clocks(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
 ) -> Result<EmittedUnit, Box<CompileRefusal>> {
     emitted_selecting(
@@ -87,7 +87,7 @@ fn emitted_selecting(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     clocks: Clocks,
@@ -121,7 +121,7 @@ fn assert_format_identity(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     (limits, clocks): (SpineLimits, Clocks),
 ) {
@@ -334,7 +334,7 @@ fn emitted_once(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     clocks: Clocks,
@@ -406,7 +406,7 @@ fn checked_once(
     source: &SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
@@ -445,7 +445,7 @@ pub fn checked(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
     checked_once(
@@ -506,7 +506,7 @@ pub fn dependency_fixture_identity(
     let original_input = DependencyInput::new(libraries).unwrap();
     let formatted_input = DependencyInput::new(formatted_libraries).unwrap();
     let formatted_text = format(source.clone(), path, text.as_bytes());
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let limits = SpineLimits::default();
     let formatted_source = source.clone();
     // The two sides are independent: check them on two threads.

@@ -24,9 +24,9 @@ fn population() -> String {
 /// package input.
 pub(super) fn unit_and_packages(
     operations: &[&str],
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = serde_json::to_vec(&fixture::document(operations, &[])).expect("fixture");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

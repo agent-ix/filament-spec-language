@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
+use fsl_model_intake::package_input;
 use fsl_package::{
     read_import_view, AdmittedPackages, CheckedNodeId, ClockConfiguration, ClockExactNumber,
     ClockSelectionCause, EmitLimits, EmitRefusal, V2ReadLimits,
@@ -14,7 +15,6 @@ use fsl_replay::spine::{
     SpineLimits,
 };
 use fsl_replay::StateGraphIdentity;
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const MODEL_SOURCE: &[u8] = br#"language "ix:native" edition "1-draft";
@@ -39,7 +39,7 @@ possible CounterClaim using v over (c: M::Counter) { true }
 fn prepared_unit() -> (
     fsl_replay::spine::ParsedUnitSource,
     fsl_replay::spine::AdmittedModels,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let cancel = Cancel::new();
     let source = fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2094-ac30");
@@ -55,7 +55,8 @@ fn prepared_unit() -> (
     .expect("S1 and S2 admit the fixture")
     .into_value();
     let model = model_bytes();
-    let packages = package_input([model.as_slice()]).expect("the domain package admits");
+    let packages =
+        fsl_model_intake::package_input([model.as_slice()]).expect("the domain package admits");
     let models = select(
         &parsed,
         &packages,
@@ -68,7 +69,8 @@ fn prepared_unit() -> (
 }
 
 fn model_bytes() -> Vec<u8> {
-    let input = package_input([MODEL_SOURCE]).expect("the base domain package compiles");
+    let input =
+        fsl_model_intake::package_input([MODEL_SOURCE]).expect("the base domain package compiles");
     let mut document: serde_json::Value =
         serde_json::from_slice(&input["acme/rpc"]).expect("the model package is JSON");
     let mut millisecond = document["units"][0].clone();
@@ -88,7 +90,7 @@ fn checked_with_clocks(
 ) -> (
     fsl_replay::spine::ParsedUnitSource,
     fsl_replay::spine::AdmittedModels,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
     fsl_replay::spine::CheckedUnit,
 ) {
     let cancel = Cancel::new();

@@ -663,15 +663,15 @@ fn protocol_check_stage(
     bytes: &[u8],
     checking: CheckingLimits,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     protocol_check_stage_with_packages(bytes, checking, &packages)
 }
 
 fn protocol_check_stage_with_packages(
     bytes: &[u8],
     checking: CheckingLimits,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
     let cancel = Cancel::new();
     let parsed = super::parse_for_continuation(&request(bytes), SourceLimits::default(), &cancel)
@@ -704,8 +704,8 @@ fn standalone_protocol_check_code(bytes: &[u8]) -> Code {
     let parsed = parse(&request(bytes), SourceLimits::default(), &cancel)
         .expect("standalone protocol source parses")
         .into_value();
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1092,8 +1092,8 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
          }}"
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1185,8 +1185,8 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
          }}"
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1257,8 +1257,8 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
          }}"
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -1317,8 +1317,8 @@ fn protocol_check_proof_retains_goals_and_refuses_adverse_correspondence() {
          }}"
     );
     let parsed = parse_named(&identity(), bytes.as_bytes());
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2140,8 +2140,8 @@ fn aggregate_model_selection_admits_selections_from_every_unit() {
     let dependencies = DependencyInput::default();
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .expect("distinct source units are admitted");
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let selected = select_units(
         &admitted,
         &packages,
@@ -2208,8 +2208,8 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     let dependencies = DependencyInput::default();
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .expect("the distinct source units are admitted");
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select_units(
         &admitted,
         &packages,
@@ -2317,7 +2317,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
             path: "unit.native",
             bytes: unit.as_bytes(),
         },
-        [MODEL_DOCUMENT],
+        &fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model packages admit"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -2365,8 +2365,8 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
         super::parse_for_continuation(&request(unit.as_bytes()), SourceLimits::default(), &cancel)
             .expect("the attributed protocol refusal is continuable")
             .into_value();
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("the fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("the fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2413,8 +2413,8 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
     );
     let cancel = Cancel::new();
     let dependencies = DependencyInput::default();
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("the fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("the fixture model package input");
     let run = |continue_protocol_refusals| {
         let parsed = super::parse_for_continuation(
             &request(unit.as_bytes()),
@@ -2481,8 +2481,8 @@ fn check_retains_the_owning_protocol_locus() {
     let parsed = parse(&request(unit.as_bytes()), SourceLimits::default(), &cancel)
         .expect("the unit syntax is valid")
         .into_value();
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2618,8 +2618,8 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
     let parsed = parse(&request(unit.as_bytes()), SourceLimits::default(), &cancel)
         .expect("the unit syntax is valid")
         .into_value();
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -2667,7 +2667,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
             path: "unit.native",
             bytes: unit.as_bytes(),
         },
-        [MODEL_DOCUMENT],
+        &fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model packages admit"),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -2701,7 +2701,7 @@ struct Chain {
 
 fn chain_of(
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
 ) -> Result<Chain, FrontEndFailure> {
@@ -2729,7 +2729,7 @@ fn chain_of(
 fn fixture_chain() -> Chain {
     chain_of(
         FIXTURE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -2938,7 +2938,7 @@ fn arbitrary_source_bytes_never_panic_an_operation() {
         }
         if let Ok(chain) = chain_of(
             &bytes,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         ) {
@@ -3074,7 +3074,7 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
     ));
     assert_requested(select(
         &chain.parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancelled,
     ));
@@ -3180,7 +3180,7 @@ fn parsed_declarations(count: usize) -> (ParsedUnitSource, AdmittedModels, Spine
         .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &live,
     )
@@ -3277,7 +3277,7 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
         .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &live,
     )
@@ -3309,7 +3309,7 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
 fn a_cancel_inside_select_stops_within_one_charge() {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let limits = SpineLimits::default();
     let live = Cancel::new();
     let parsed = parse(
@@ -3340,7 +3340,7 @@ fn a_cancel_inside_select_stops_within_one_charge() {
 #[trace("TC-732", "FR-260-AC-4", "FR-255-AC-1", "FR-506-AC-5")]
 #[test]
 fn select_names_the_intake_limit_for_an_oversize_document() {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let mut limits = SpineLimits::default();
     let size = u64::try_from(MODEL_DOCUMENT.len()).expect("a small document");
     limits.model.intake = fsl_foundation::IntakeLimits::default().with_input_bytes(size - 1);
@@ -3436,7 +3436,7 @@ fn an_execute_cancelled_from_another_thread_returns_no_value() {
     let source = doubling(24);
     let chain = chain_of(
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -3486,7 +3486,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &crate::spine::Call {
@@ -3510,7 +3510,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
         let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, cancel)?.into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             cancel,
         )?
@@ -3573,13 +3573,13 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
     let fixture = fixture_chain();
     read_back(
         &fixture,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         "fixture",
     );
 
     // A domain-package request: the unit's `model` names the document by
     // its `sha256-jcs` digest.
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let model = chain_of(
         spine_model::unit().as_bytes(),
         &packages,
@@ -3607,7 +3607,7 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
     );
     let importing = chain_of(
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         SpineLimits::default(),
     )
@@ -3615,7 +3615,7 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
     assert_eq!(importing.checked.libraries().len(), 1);
     read_back(
         &importing,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         "fixture",
     );
 }
@@ -3640,7 +3640,7 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
         .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -3686,7 +3686,11 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
 }
 
 /// `chain`'s emitted bytes through the I2 reader, as `identity` (the name the package was checked under).
-fn read_back(chain: &Chain, packages: &fsl_semantics::model::intake::PackageInput, identity: &str) {
+fn read_back(
+    chain: &Chain,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    identity: &str,
+) {
     let emission =
         emit_checked(chain.checked.package(), EmitLimits::fixture()).expect("the package emits");
     assert_eq!(emission.package(), chain.emitted.package());
@@ -3734,7 +3738,7 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     let missing = refusal(
         select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &live,
         )
@@ -3759,7 +3763,7 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
         .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &live,
     )
@@ -3808,7 +3812,7 @@ fn the_provision_names_every_source_the_package_was_compiled_from() {
     );
     let chain = chain_of(
         unit.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::new(vec![geometry.clone()]).expect("admissible"),
         SpineLimits::default(),
     )
@@ -3839,7 +3843,7 @@ fn each_operation_reports_the_work_of_its_own_stages() {
 
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -4065,7 +4069,7 @@ fn parse_names_the_source_limit_field_it_reached() {
 #[trace("TC-758", "FR-277-AC-1", "FR-255-AC-1")]
 #[test]
 fn select_names_the_model_limit_field_it_reached() {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let live = Cancel::new();
     let parsed = parse(
         &request(spine_model::unit().as_bytes()),
@@ -4124,7 +4128,7 @@ fn select_names_the_model_limit_field_it_reached() {
 #[trace("TC-758", "FR-255-AC-1")]
 #[test]
 fn select_retains_the_denied_charge_of_a_normalization_ceiling() {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let parsed = parse(
         &request(spine_model::unit().as_bytes()),
         SpineLimits::default().source,
@@ -4235,7 +4239,7 @@ fn check_names_the_checking_limit_field_it_reached() {
 #[trace("FR-506-AC-5", "TC-1301")]
 #[test]
 fn selected_model_formal_node_limit_is_exact() {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let parsed = parse(
         &request(spine_model::unit().as_bytes()),
         SpineLimits::default().source,
@@ -4430,7 +4434,7 @@ fn the_effective_limits_a_checked_package_records_are_the_defaults() {
 #[trace("TC-758", "FR-277-AC-1")]
 #[test]
 fn check_names_the_type_environment_limit_field_it_reached() {
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let model = chain_of(
         spine_model::unit().as_bytes(),
         &packages,
@@ -4490,7 +4494,7 @@ fn check_names_the_dependency_limit_field_it_reached() {
     .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         SpineLimits::default().model,
         &cancel,
     )
@@ -4647,7 +4651,7 @@ fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_pack
 /// holds `clauses` (`language`, `text`), and the unit selecting it.
 fn widget_with_touch(
     clauses: &[(&str, &str)],
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let mut document: serde_json::Value =
         serde_json::from_slice(MODEL_DOCUMENT).expect("the model fixture is JSON");
     let generated = |identity: &str| {
@@ -4694,9 +4698,9 @@ fn widget_with_touch(
 /// The unit selecting `document`, the model fixture with its digest.
 fn offered_model(
     document: &serde_json::Value,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let bytes = serde_json::to_vec(document).expect("the document serializes");
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     (spine_model::unit(), packages)
 }
 
@@ -4704,7 +4708,7 @@ fn offered_model(
 /// on the type `Widget`, and the unit selecting it.
 fn widget_with_type_clauses(
     clauses: &[(&str, &str, &str)],
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let mut document: serde_json::Value =
         serde_json::from_slice(MODEL_DOCUMENT).expect("the model fixture is JSON");
     let widget = document["types"]
@@ -4920,8 +4924,8 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     )
     .expect("the deep source parses under raised limits")
     .into_value();
-    let packages = fsl_semantics::model::intake::package_input([MODEL_DOCUMENT])
-        .expect("fixture model package input");
+    let packages =
+        fsl_model_intake::package_input([MODEL_DOCUMENT]).expect("fixture model package input");
     let models = select(
         &parsed,
         &packages,
@@ -4973,7 +4977,7 @@ fn the_recompile_checks_under_the_given_check_mode() {
     let unit = format!("{HEADER}function r using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
     let cancel = Cancel::new();
     let dependencies = DependencyInput::default();
-    let packages = fsl_semantics::model::intake::package_input([]).expect("no model packages");
+    let packages = fsl_model_intake::package_input([]).expect("no model packages");
     let run = |check_mode| {
         let parsed = super::parse_for_continuation(
             &request(unit.as_bytes()),
@@ -5043,7 +5047,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
          function h using v(): Boolean pure {{ true }}\n"
     );
     let cancel = Cancel::new();
-    let packages = fsl_semantics::model::intake::package_input([]).expect("no model packages");
+    let packages = fsl_model_intake::package_input([]).expect("no model packages");
     let run = |external_package_bytes| {
         let parsed = super::parse_for_continuation(
             &request(unit.as_bytes()),

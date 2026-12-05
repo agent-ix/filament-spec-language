@@ -240,7 +240,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
 
 /// FR-766-AC-5 (TC-2195): the `AtMostOne` unit, whose `count<One>` over a
 /// two-element sequence can reach 2, with `One` spelled `one`.
-fn at_most_one(one: &str) -> (String, fsl_semantics::model::intake::PackageInput) {
+fn at_most_one(one: &str) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (base, packages) = config_version_unit_and_packages();
     let unit = format!(
         "{base}type One = {one};\n\

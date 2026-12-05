@@ -20,7 +20,7 @@ use fsl_semantics::check::{
     PackageDeclarations, Reward, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
@@ -201,7 +201,7 @@ pub struct Checked {
     /// The checked graph.
     pub graph: CheckedGraph,
     /// The domain package, by declared identity.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 /// The unit over the package (with `archive` when asked) holding
@@ -240,7 +240,15 @@ pub fn check_with_checker(
 ) -> Result<Checked, Vec<Refused>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document(archive);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let value: Json = serde_json::from_slice(&document).unwrap();
+    let mut packages = ModelPackageInput::new();
+    packages
+        .insert(
+            PACKAGE.to_owned(),
+            ModelPackageDocument::from_value(value),
+            document.len() as u64,
+        )
+        .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

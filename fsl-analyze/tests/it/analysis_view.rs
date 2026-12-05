@@ -28,7 +28,7 @@ fn both_views_read_equal_facts_for_the_counter_package() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let domain = fsl_semantics::model::intake::package_input([model.as_slice()])
+    let domain = fsl_model_intake::package_input([model.as_slice()])
         .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &package,
@@ -106,7 +106,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let domain = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
+    let domain = fsl_model_intake::package_input([model.as_slice()]).unwrap();
     let mixed = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new(UNIT).unwrap(),
@@ -137,7 +137,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
          function Other using v(x: Int[0, 9]): Integer pure { x + 1 }\n\
          function Ready using v(s: Status): Boolean pure { s = Status::MID }",
     );
-    let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("package").unwrap(),

@@ -656,7 +656,7 @@ fn modelled(
     document: &'static [u8],
     functions: Vec<FunctionDeclaration>,
 ) -> CheckedPackage {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     declarations.functions.extend(functions);
@@ -670,8 +670,7 @@ fn modelled_with_documents(
     documents: &[Vec<u8>],
     functions: Vec<FunctionDeclaration>,
 ) -> CheckedPackage {
-    let packages =
-        fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     declarations.functions.extend(functions);
@@ -1079,11 +1078,8 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
     emitted.emission.package =
         EmittedPackage::new(&identity.name, &identity.lock, |_| Ok::<_, ()>(bytes))
             .expect("package");
-    let documents = emitted
-        .documents
-        .iter()
-        .map(|document| (package_identity(document), document.clone()))
-        .collect();
+    let documents = fsl_model_intake::package_input(emitted.documents.iter().map(Vec::as_slice))
+        .expect("the emitted package documents admit");
     let source = crate::read_evaluation_emission(
         &emitted.package,
         &emitted.emission,
@@ -1760,8 +1756,7 @@ fn package_with_internals(
     documents: &[Vec<u8>],
     internals: Option<Value>,
 ) -> CheckedPackage {
-    let packages =
-        fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     if let Some(value) = internals {
@@ -1944,7 +1939,7 @@ fn import_protocol_dependency(
 ) -> ProtocolDependency {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let dependency_models =
-        fsl_semantics::model::intake::package_input(dependency_documents.iter().map(Vec::as_slice))
+        fsl_model_intake::package_input(dependency_documents.iter().map(Vec::as_slice))
             .expect("dependency model package");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -2004,9 +1999,8 @@ fn import_protocol_dependency(
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let unit_form = fsl_forms::build_unit(&parsed).expect("unit form");
-    let root_models =
-        fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice))
-            .expect("importing unit model package");
+    let root_models = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+        .expect("importing unit model package");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit_form.selections().models,
         &root_models,
@@ -2145,9 +2139,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .protocol_node_keys("Twice")
         .and_then(|keys| keys.clause.as_ref())
         .is_some());
-    let root_models =
-        fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice))
-            .expect("concrete model package");
+    let root_models = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+        .expect("concrete model package");
     let declarations = importer
         .with_refinement_internals(json!([{"refinement":"R","internal":["Spec::Twice::Done"]}]));
     let root = CheckedPackage::link_with(
@@ -2550,9 +2543,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
          finish Done as (d: Boolean) {{ true }};\n\
          }}\n"
     );
-    let dependency_models =
-        fsl_semantics::model::intake::package_input([dependency_model.as_slice()])
-            .expect("dependency model package");
+    let dependency_models = fsl_model_intake::package_input([dependency_model.as_slice()])
+        .expect("dependency model package");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:dep-protocol"),
@@ -2619,7 +2611,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
         )
         .expect("root unit parses");
         let form = fsl_forms::build_unit(&parsed).expect("root unit form");
-        let models = fsl_semantics::model::intake::package_input([
+        let models = fsl_model_intake::package_input([
             dependency_model.as_slice(),
             concrete_model.as_slice(),
         ])
@@ -4346,8 +4338,7 @@ fn history_refusals(
     unit: &str,
     documents: &[Vec<u8>],
 ) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
-    let packages =
-        fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(

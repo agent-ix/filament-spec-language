@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use super::{identity, source};
 use filament_semantic_value::call::InputRefusal;
 use fsl_replay::{
-    call_site, replay, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue,
-    Identifier, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal,
-    ReplayRequestWire, ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
+    call_site, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue, Identifier,
+    InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
+    ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -28,7 +28,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             "bindings.native",
             text.as_bytes(),
         ),
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &selected,
@@ -86,7 +86,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
 }
 
 fn assert_value(request: ReplayRequestWire, expected: bool) {
-    let result = replay(request, ReplayLimits::default())
+    let result = crate::support::replay_with_model_input(request, ReplayLimits::default())
         .expect("the source and actual parameter ids recompile and bind");
     let ReplayResult::Input(result) = result else {
         panic!("the input arm must stay input: {result:?}");
@@ -158,7 +158,7 @@ fn boolean_input_assignments_require_boolean_values_instead_of_integer_aliases()
         request("flag", &[("x", WitnessValue::Boolean(false))]),
         true,
     );
-    let refusal = replay(
+    let refusal = crate::support::replay_with_model_input(
         request("flag", &[("x", WitnessValue::Integer(1))]),
         ReplayLimits::default(),
     )
@@ -175,7 +175,9 @@ fn boolean_input_assignments_require_boolean_values_instead_of_integer_aliases()
 #[test]
 #[trace("FR-121-AC-1", "FR-098-AC-2")]
 fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
-    let refusal = replay(request("positive", &[]), ReplayLimits::default()).unwrap_err();
+    let refusal =
+        crate::support::replay_with_model_input(request("positive", &[]), ReplayLimits::default())
+            .unwrap_err();
     assert!(
         matches!(refusal, ReplayRefusal::UnboundParameter(_)),
         "{refusal:?}"
@@ -194,7 +196,7 @@ fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
             "bindings.native",
             text.as_bytes(),
         ),
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &qualified("foreign"),
@@ -207,7 +209,8 @@ fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
         value: WitnessValue::Integer(0),
     }])
     .into();
-    let refusal = replay(wire, ReplayLimits::default()).unwrap_err();
+    let refusal =
+        crate::support::replay_with_model_input(wire, ReplayLimits::default()).unwrap_err();
     assert!(
         matches!(refusal, ReplayRefusal::UnknownParameter(ref parameter) if parameter == &foreign_parameter),
         "{refusal:?}"

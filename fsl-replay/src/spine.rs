@@ -72,8 +72,8 @@ pub(crate) use clocks::ClockLocator;
 pub use clocks::{InvalidClock, RequestClocks};
 #[cfg(feature = "filament-extraction")]
 pub use filament_fences::{
-    check_fences, FenceArtifact, FenceCheckRequest, FenceDiagnostic, FenceReport, FenceResult,
-    FilamentFenceCheckCause,
+    check_fences, FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
+    FenceReport, FenceResult, FilamentFenceCheckCause,
 };
 pub use fsl_package::checked_views::{
     support_of as tl_support_of, Closure as TlClosure, Support as TlSupport, Target as TlTarget,
@@ -4376,7 +4376,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             UNIT.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits {
                 checking: CheckingLimits::new(4),
@@ -4422,7 +4422,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4456,7 +4456,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4488,7 +4488,7 @@ mod tests {
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 unit.as_bytes(),
-                &fsl_semantics::model::intake::PackageInput::new(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
             )
@@ -4649,7 +4649,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4684,7 +4684,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4831,7 +4831,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )

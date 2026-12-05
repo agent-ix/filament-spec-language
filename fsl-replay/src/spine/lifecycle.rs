@@ -907,7 +907,7 @@ fn assembly_error_source<'a>(
 #[derive(Clone, Debug, Default)]
 pub struct AdmittedModels {
     models: SelectedModels,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 impl AdmittedModels {
@@ -923,7 +923,7 @@ impl AdmittedModels {
     }
 
     /// The supplied domain package documents, by package identity.
-    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.packages
     }
 }
@@ -1702,7 +1702,7 @@ fn parse_operation(
 /// admit.
 pub fn select(
     parsed: &ParsedUnitSource,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
     cancel: &Cancel,
 ) -> Result<Staged<AdmittedModels>, FrontEndFailure> {
@@ -1724,7 +1724,7 @@ pub fn select(
 /// aggregate operation.
 pub fn select_units(
     admitted: &AdmittedUnitList,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
     source_limits: SourceLimits,
     cancel: &Cancel,
@@ -3633,7 +3633,7 @@ fn syntax_protocol_results(
 /// I1 over one unit's `model` declarations.
 fn select_models(
     parsed: &ParsedUnitSource,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: ModelNormalizationLimits,
     cancel: &Cancel,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
@@ -3804,7 +3804,7 @@ pub(crate) fn compose(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
 ) -> Result<ComposedUnit, Box<CompileRefusal>> {
@@ -3840,7 +3840,7 @@ pub(crate) fn compose_in_mode(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     modes: ComposeModes<'_>,
@@ -4017,7 +4017,7 @@ fn resolved_libraries_for_unit(
 /// One compile's S4 source resolution state (ADR-015 D-1).
 struct Resolution<'a> {
     dependencies: &'a DependencyInput,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     continuation_source: RawSourceRef,
     check_mode: CheckMode,
     function_modes: Option<&'a BTreeMap<String, CheckMode>>,

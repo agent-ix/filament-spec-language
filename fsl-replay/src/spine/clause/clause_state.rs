@@ -42,7 +42,7 @@ use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
 use fsl_package::number::ExactRational;
 use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode, TemporalProfile};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -138,7 +138,7 @@ pub struct ClauseOpen<'a> {
     /// unauthenticated, as a `Finite` trace needs no binding.
     pub authentication: Option<Arc<PackageAuthentication>>,
     /// FR-056's package input.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The object a model-subject clause's `over` parameter names.
     pub over: Option<OverObject>,
     /// The limits of each run.

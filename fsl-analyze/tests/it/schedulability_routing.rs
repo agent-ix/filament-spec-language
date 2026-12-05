@@ -84,15 +84,15 @@ const CTL: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// provision of its one source.
 struct World {
     package: fsl_package::CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     provision: fsl_analyze::analyze::SourceProvision,
 }
 
 fn checked_graph(source: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no model documents");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model documents");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:schedulability-routing"),
@@ -130,7 +130,7 @@ impl World {
     }
 
     fn from_source(source: &str) -> Self {
-        let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
             .expect("no model documents");
         let graph = checked_graph(source).expect("the unit checks");
         Self {

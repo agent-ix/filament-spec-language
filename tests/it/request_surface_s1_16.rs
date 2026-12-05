@@ -4622,7 +4622,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             let package_bytes = std::fs::read(directory.path().join("package.json")).unwrap();
             let package = fsl_package::admit_checked_package(
                 &package_bytes,
-                &fsl_semantics::model::intake::PackageInput::new(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 fsl_replay::spine::SpineLimits::default().imports,
             )
             .expect("the genuine package strictly admits");
@@ -4729,7 +4729,7 @@ fn package_window_adapter_controls(
         )
         .expect("the one bounded join admits the caller's actual witnesses");
     let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
-    let packages = fsl_semantics::model::intake::PackageInput::default();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::default();
     let model = fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.model)
         .expect("the admitted record package supplies its own type world")
         .with_reference_budget(

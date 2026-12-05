@@ -2082,8 +2082,8 @@ mod tests {
         let model = include_bytes!(
             "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
-            .expect("the Link model admits");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2214,8 +2214,8 @@ mod tests {
         let model = include_bytes!(
             "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
-            .expect("the Link model admits");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
         let text = format!(
             "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
              with alpha 0.01, beta 0.01, indifference 0.05 \
@@ -2482,7 +2482,7 @@ mod dependency_walk_tests {
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::library::LibraryName;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_unit, package_input};
+    use fsl_semantics::model::intake::admit_unit;
     use ix_trace_rs::trace;
 
     use super::add_dependencies;
@@ -2550,7 +2550,7 @@ mod dependency_walk_tests {
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the library");
         let models = admit_unit(
             &unit.selections().models,
-            &package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
+            &fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
             ModelNormalizationLimits::default(),
         )
         .expect("the library selects no model");

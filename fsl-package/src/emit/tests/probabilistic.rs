@@ -12,7 +12,7 @@ use filament_semantic_value::checking::CheckMode;
 /// The ConfigVersion unit with a workload and a reward on `attemptUpdate`.
 fn probabilistic_package() -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = format!(
         "{}workload Steady on Config {{ weight ConfigVersion::attemptUpdate = 1; }}\n\
          reward cost on ConfigVersion::attemptUpdate = 1;\n",
@@ -33,7 +33,7 @@ fn probabilistic_package() -> CheckedPackage {
 /// The ConfigVersion unit with `declarations` appended.
 pub(super) fn reward_package(declarations: &str) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = format!("{}{declarations}\n", config_version_unit::unit_text());
     check_linked_prepared(
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
@@ -44,7 +44,7 @@ pub(super) fn reward_package(declarations: &str) -> CheckedPackage {
 /// The ConfigVersion unit with `weights` written in a workload `Steady`.
 pub(super) fn workload_package(weights: &str) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = format!(
         "{}workload Steady on Config {{ {weights} }}\n",
         config_version_unit::unit_text()
@@ -59,7 +59,7 @@ pub(super) fn workload_package(weights: &str) -> CheckedPackage {
 /// `declarations` appended in order.
 pub(super) fn claims_package(declarations: &[&str]) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -76,7 +76,7 @@ pub(super) fn claims_package(declarations: &[&str]) -> CheckedPackage {
 /// source operation so the uncached raw emission route measures it.
 pub(super) fn claims_package_plain(declarations: &[&str]) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -134,7 +134,7 @@ fn repeated_operand_claims_package(declarations: &[&str]) -> (CheckedPackage, Ve
             }));
     }
     let document = serde_json::to_vec(&document).expect("the model stays JSON");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the extended model is admitted");
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
@@ -432,7 +432,7 @@ fn probabilistic_claims_with_repeated_expression_operands_keep_identity_when_reo
 #[test]
 fn a_second_same_named_probabilistic_claim_is_ambiguous() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -528,7 +528,7 @@ pub(super) fn random_parameter_package() -> (Vec<u8>, CheckedPackage) {
     use super::abstraction::fixture;
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -764,7 +764,7 @@ fn try_read_back(
         package.graph().scope().types()
     };
     let selections = crate::AnalysisView::model_selections(&bare);
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, &[]),
         types,
@@ -878,7 +878,7 @@ fn a_workload_reads_back_as_the_s3_record() {
 fn an_enum_valued_random_parameter_is_emitted_and_read_back() {
     use super::variant_types::fixture;
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -930,7 +930,7 @@ fn a_boolean_valued_random_parameter_is_emitted_and_read_back() {
         .expect("the first parameter of attemptUpdate");
     parameter["typeRef"] = json!("ix://filament/native/Boolean");
     let document = crate::emit::tests::wire_bytes(&model).expect("the model serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -980,7 +980,7 @@ fn a_quantity_valued_random_parameter_reads_back_as_the_s3_record() {
     use super::abstraction::fixture;
     let document = crate::emit::tests::wire_bytes(&fixture::quantity_document())
         .expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1027,7 +1027,7 @@ fn lineage_package_with_profiles(profiles: &str, declarations: &str) -> (Vec<u8>
     use super::abstraction::fixture;
     let document = crate::emit::tests::wire_bytes(&fixture::lineage_document())
         .expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1088,7 +1088,7 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
 #[test]
 fn a_workload_over_unrelated_types_uses_the_selected_model_root() {
     let document = include_bytes!("../../../../fsl-conformance/cases/mixed-workload-package.json");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1195,7 +1195,7 @@ fn changing_one_weight_or_support_value_changes_the_node_identity() {
         use super::abstraction::fixture;
         let document =
             crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
@@ -1395,7 +1395,7 @@ fn random_claims_wire(support: &str, claims: &[String]) -> Value {
     use super::abstraction::fixture;
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1669,7 +1669,7 @@ fn the_reader_refuses_a_workload_that_misnames_an_operation() {
 /// document.
 pub(super) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
     let document = super::timed_source::package_units_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1908,7 +1908,7 @@ fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source() {
     use super::abstraction::fixture;
     let document = crate::emit::tests::wire_bytes(&fixture::lineage_document())
         .expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1979,7 +1979,7 @@ fn reward_over_parameter(declarations: &str) -> (Vec<u8>, CheckedPackage) {
     use super::abstraction::fixture;
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -2374,7 +2374,7 @@ fn source_object_reward(declarations: &str) -> CheckedPackage {
          object O {{ n: Integer; operation step(x: Integer) modifies self.n; }}\n\
          {declarations}\n"
     );
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -2413,7 +2413,7 @@ fn refusal_of(
     EmitRefusal,
     fsl_foundation::source::provenance::RawSourceRef,
 ) {
-    let packages = fsl_semantics::model::intake::package_input(documents.iter().copied())
+    let packages = fsl_model_intake::package_input(documents.iter().copied())
         .expect("the package input is valid");
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -2789,7 +2789,7 @@ fn a_long_run_claim_retains_its_selected_event_position_profile() {
 /// states its own `using`.
 fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -3226,7 +3226,7 @@ fn timed_claims_check_in(
     Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     let (document, unit) = timed_claims_source_in(time_clause, declarations);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let checked =
         check_linked_prepared(assemble_with_models(&unit, &packages).expect("the unit assembles"));
     (document, checked)
@@ -3547,7 +3547,7 @@ fn a_source_random_parameter_and_workload_are_read_back_equal() {
     let sources = package.graph().source_packages();
     let mut selections = crate::AnalysisView::model_selections(&bare);
     selections.extend(sources.iter().map(|source| source.model_selection.clone()));
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, sources),

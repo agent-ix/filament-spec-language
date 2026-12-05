@@ -12,7 +12,7 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
-    replay, run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
+    run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
     ReplayLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
 };
@@ -53,7 +53,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
         invocation.clone(),
@@ -76,7 +76,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("the model is admitted");
@@ -121,7 +121,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     );
     assert_eq!(wire.invocation.as_ref(), Some(&invocation));
     assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
-    let replayed = replay(wire, ReplayLimits::default());
+    let replayed = crate::support::replay_with_model_input(wire, ReplayLimits::default());
     let record = TerminalRecord::from_plugin_counterexample(
         member.request_index(),
         plugin.clone(),

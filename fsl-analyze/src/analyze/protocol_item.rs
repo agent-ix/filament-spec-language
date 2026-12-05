@@ -434,6 +434,7 @@ fn replay_protocol(
     let (wire, envelope) = replay_wire(inputs, shape, payload)?;
     replay_protocol_trace_with_temporal_selections(
         wire,
+        inputs.binding.packages,
         trace,
         &envelope,
         inputs.reference_budget.clone(),

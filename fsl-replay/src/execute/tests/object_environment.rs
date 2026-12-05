@@ -176,12 +176,12 @@ struct Graph {
     unit: String,
     compiled: ComposedUnit,
     package: Vec<u8>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 fn graph() -> Graph {
     let package = domain_document();
-    let packages = package_input([package.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([package.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n{MODEL_PROFILE}\
          model M = {PACKAGE:?};\n\
