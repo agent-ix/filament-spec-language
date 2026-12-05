@@ -2196,10 +2196,28 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
     let system = world.system();
     let start = initial(&system);
+    let mut sizing = TightBudget {
+        storage_used: 0,
+        storage_limit: usize::MAX,
+    };
+    let sized = system
+        .weighted_steps_with_budget(
+            &start,
+            world.workload("Unit"),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut sizing,
+            &Cancel::new(),
+        )
+        .expect("the zero-successor refusal fits without example storage");
+    let sized = not_markov_of(sized, "zero successors");
+    assert_eq!(sized.post_states, 0);
+    assert!(sized.post_state_examples.is_empty());
+
+    // Derive the exact successful prefix at runtime so this boundary follows
+    // the concrete key representation instead of a stale byte constant.
     let mut budget = TightBudget {
         storage_used: 0,
-        // This is an admission ceiling, not a target the expansion must consume.
-        storage_limit: 29_749,
+        storage_limit: sizing.storage_used,
     };
     let result = system.weighted_steps_with_budget(
         &start,
