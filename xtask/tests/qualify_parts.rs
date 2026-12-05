@@ -73,6 +73,14 @@ fn decimal_parity_fixture() -> TempDir {
                 {"kind":"call","path":"call.json"}
             ]},
             "expected":{"disposition":"value","value":null}
+        }, {
+            "id":"rounding-refusal",
+            "capability_id":"V1-TOOL-004",
+            "class":"refusal",
+            "applicability":{"consumer_types":["monitor"]},
+            "subject":{"consumer_type":"runtime","operation":"run"},
+            "input":{"files":[{"kind":"source","path":"unit.native"}]},
+            "expected":{"disposition":"refusal","code":"invalid_syntax"}
         }],
         "results":[],
         "coverage":{
