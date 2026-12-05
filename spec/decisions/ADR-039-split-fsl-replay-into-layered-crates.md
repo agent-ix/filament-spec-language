@@ -12,7 +12,7 @@ relationships:
 
 ## Status
 
-Proposed, 2026-12-04 (QSL-4182). Refines the layer-6 row of ADR-011 section
+Proposed, 2026-12-04. Refines the layer-6 row of ADR-011 section
 6.1: `fsl-replay` stays the one crate that consumers name, and its body moves
 into the crates below.
 
@@ -24,8 +24,8 @@ or reviewed alone, and a change to any module rebuilds all of it. The cycle
 exists because result and envelope types name the engines that fill them, and
 the engines name each other. `spec/architecture/replay-split.toml` maps every
 module to one planned crate and `arch-lint replay-split` counts the references
-that point upward or sideways across a planned boundary. At the time of this
-record there are 90 upward file pairs, 205 crossing items and no sideways ones.
+that point upward or sideways across a planned boundary. The current counts
+are the `[ratchet]` table in that file.
 
 ## Decision
 
@@ -62,8 +62,8 @@ goes up with no code change.
    fields reach a higher crate, is inverted instead.
 3. A move changes no behaviour: bodies are identical apart from paths, no
    visibility widens, and the old path keeps working through `pub use`.
-4. The root surface (`replay-root-surface.txt`, 1,318 entries) and the
-   path-consumer list (`replay-path-consumers.txt`, 65 files) do not change;
+4. The root surface (`replay-root-surface.txt`) and the
+   path-consumer list (`replay-path-consumers.txt`) do not change;
    the facade re-exports every public path.
 
 ### Targets
@@ -75,8 +75,10 @@ goes up with no code change.
 ### Ratchet and stop rule
 
 `[ratchet]` in `replay-split.toml` is the count reached so far and may only
-fall. `arch-lint replay-split` fails when a count rises or when a crossing item
-has no class in `replay-split-items.toml`. A cut series stops, and is reported
+fall. `arch-lint replay-split` fails when a count rises above the ratchet, when a
+crossing item has no class in `replay-split-items.toml`, when a class
+contradicts the item's fields, when `replay-path-consumers.txt` is wrong, or
+when the root surface differs from `replay-root-surface.txt`. A cut series stops, and is reported
 instead of continued, when two consecutive commits each lower `items_upward`
 by fewer than 5, or when a cut needs a file that another open pull request
 changes.
@@ -102,9 +104,6 @@ changes.
 - Layering policy (`layering.toml`) gains one row per crate in the same change
   that creates the crate. The workspace check refuses a policy row for a
   package that does not exist, so the rows land with the crates.
-- The split lands as one change per coherent block, after the pull requests
-  that rewrite the checker files have merged, because a move of a held file
-  turns their rebase into a conflict.
 
 ## Alternatives Considered
 

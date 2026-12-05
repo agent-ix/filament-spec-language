@@ -4177,14 +4177,18 @@ mod tests {
                         assert_eq!(reference.object().as_str(), object, "{form}");
                     }
                     (Err(error), Err((code, cause))) => {
-                        assert_eq!(crate::spine::reference_error_code(&error), code, "{form}");
                         assert_eq!(
-                            crate::spine::reference_error_cause(&error),
+                            crate::reference_codec::refusal::reference_error_code(&error),
+                            code,
+                            "{form}"
+                        );
+                        assert_eq!(
+                            crate::reference_codec::refusal::reference_error_cause(&error),
                             Some(cause),
                             "{form}"
                         );
                         assert_eq!(
-                            crate::spine::reference_error_pointer(&error),
+                            crate::reference_codec::refusal::reference_error_pointer(&error),
                             "/identity",
                             "{form}"
                         );

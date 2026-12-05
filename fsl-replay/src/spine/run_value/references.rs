@@ -5,7 +5,6 @@ use filament_exact::{IntegerDecimalBudget, Reservation, ReservationDenied};
 
 use crate::reference_budget::{NormalizationReferenceBudget, PhysicalReferenceBudget};
 use crate::reference_codec::ReferenceCodecError;
-use ix_trace_rs::implements;
 
 pub(crate) fn catalog_refusal(
     cause: fsl_package::ReferenceCatalogError,
