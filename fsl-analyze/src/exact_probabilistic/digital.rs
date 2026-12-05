@@ -7483,7 +7483,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         factors: &order_factors,
                     },
                     &probability,
-                    (probability.clone(), least == 0, least, &winner),
+                    (probability.clone(), least == 0, least, &representative),
                     None,
                     planned,
                 )?;

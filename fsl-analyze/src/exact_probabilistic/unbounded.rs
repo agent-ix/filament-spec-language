@@ -1585,7 +1585,6 @@ impl<'a> Graph<'a> {
     }
 
     #[implements("FR-204-AC-44", "FR-196-AC-16")]
-    #[implements("FR-204-AC-32")]
     fn build(
         product: &'a ProbProduct,
         terminal: &[Option<Rational>],
@@ -1613,13 +1612,15 @@ impl<'a> Graph<'a> {
                 if edge.probability.is_zero() {
                     continue;
                 }
-                if let Some(group) = groups.iter_mut().find(|group| {
+                if groups.last().is_some_and(|group| {
                     group.edges.first().is_some_and(|first| {
                         product.kind == ProductKind::Dtmc
                             || same_action(&first.choice, &edge.choice)
                     })
                 }) {
-                    group.edges.push(edge);
+                    if let Some(group) = groups.last_mut() {
+                        group.edges.push(edge);
+                    }
                 } else {
                     groups.push(Choice { edges: vec![edge] });
                 }
