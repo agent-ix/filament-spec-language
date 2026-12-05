@@ -114,10 +114,19 @@ message never activates and does not count against the claim.
   under statistical evidence, carrying the instances' evidence in FR-741's
   result members.
 - The item SHALL NOT be settled `unsupported` for its activation.
+- A failing every-scheduler reachability instance SHALL be refuted by its
+  conditional `Optimum` document carried as subsystem evidence. Replay SHALL
+  check the document against the original claim and named instance, retaining
+  all independent post/reset checks, and require strict threshold violation;
+  an equal optimum never refutes. Proof-role documents still require the
+  original threshold to hold.
 - **Profile boundary.** FR-201's `on-each-reachability/v1` profile admits
   an exact, untimed, unbounded `eventually` reachability claim under a
-  resolved workload that leaves no choice, with no fairness, clocks, rewards
-  or cyclic continuation. The timed `on each` extensions are an exact
+  resolved workload that leaves no choice or under every scheduler, with no
+  fairness, clocks, rewards or cyclic continuation. A resolved workload uses
+  its conditional ratio; every-scheduler claims use FR-196's reset construction
+  and FR-201's `Conditional` optimum certificate, selecting the minimum for
+  `>=` and the maximum for `<=` over schedulers that activate. The timed `on each` extensions are an exact
   bounded `steps` comparison of the form `steps from holds(A) until holds(B)
   within h <= n`, under every scheduler or a resolved workload whose delays
   are all discrete, and the time-window measures of FR-204-AC-57 (a weighted
@@ -161,7 +170,7 @@ message never activates and does not count against the claim.
 | FR-875-AC-1 | Through `fsl analyze` over the `Link` model, the claim `E` of the use case with a start snapshot whose `msgs` population holds no object settles `inconclusive` with cause `no-instance`, never `proved` and never `unsupported`. | Test (TC-2485) |
 | FR-875-AC-2 | With a start snapshot holding `m` undelivered and `n` already delivered, `E` settles `proved`: `n` never activates and holds vacuously. The same claim at `rational(99, 100)` settles `refuted`, its counterexample naming `m` and not `n`. | Test (TC-2486) |
 | FR-875-AC-3 | With a start snapshot holding `a` and `b`, both undelivered, `E` at `rational(99, 100)` settles `refuted` with a counterexample naming `a`, the first failing instance in key order; two runs give equal items. | Test (TC-2487) |
-| FR-875-AC-4 | With a nonempty `Link` snapshot, an on-each eventuality requested under every scheduler, and an on-each eventuality under a workload whose subject has a free delay, each item settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; neither is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
+| FR-875-AC-4 | With a `Link` snapshot holding one undelivered message, an exact on-each eventuality under every scheduler is `proved` at `>= rational(24, 25)` with conditioned minimum `24/25` and at `<= rational(99, 100)` with conditioned maximum `99/100`, each carrying a `Conditional` optimum certificate. It is `refuted` at `>= rational(97, 100)` and at `<= rational(98, 100)`. The same form under a workload whose subject has a free delay settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; it is not reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-5 | With a nonempty `Link` snapshot, an on-each eventuality requested with statistical evidence settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, measurement or certificate; it is not reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-6 | With a nonempty `Link` snapshot whose on-each instance has a cyclic continuation graph, the item settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; it is not reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
 | FR-875-AC-7 | With a nonempty `Link` snapshot, on-each `always`, `until`, bounded eventuality, expected-reward, long-run-fraction, every measure other than FR-875-AC-11's bounded timed `steps` comparison and FR-204-AC-57's time-window measures, and quantile claims each settle `unsupported` with `unsupported_construct`/`not-yet-implemented`, no `cause`, numeric value or certificate; none is reported as unsupported for activation or as `no-instance`. | Test (TC-3211) |
