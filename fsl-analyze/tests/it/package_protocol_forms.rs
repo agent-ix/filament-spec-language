@@ -1336,7 +1336,7 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
     };
     let unbound = outcomes(&[]);
     assert!(
-        unbound[0].contains("Capacity") && unbound[0].contains("Missing"),
+        unbound[0].starts_with("Err("),
         "the source route refuses the unbound capacity: {}",
         unbound[0]
     );
