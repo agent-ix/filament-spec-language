@@ -31,7 +31,7 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
-use crate::model_check::trace_engine::letters::{replayed_letters, ReplayedLetters};
+use letters::{replayed_letters, ReplayedLetters};
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
@@ -77,6 +77,7 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 mod handoff_supply_tests;
 pub(crate) mod identity;
+mod letters;
 mod native_wire;
 mod task_product;
 mod timed;
@@ -3319,7 +3320,11 @@ pub(super) fn fault(invariant: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(InternalFault::new("replay-model-trace", invariant))
 }
 
-pub(super) use crate::model_check::trace_engine::prefix::Position;
+/// One replayed position: its state and state key.
+pub(super) struct Position<State = ModelSimState> {
+    pub(super) state: State,
+    pub(super) state_key: fsl_eval::simulation::StateKey,
+}
 
 /// One expansion of a subject's state.
 type SubjectExpansion<S> = Expansion<
