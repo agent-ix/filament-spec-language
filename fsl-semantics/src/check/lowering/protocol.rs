@@ -32,6 +32,7 @@ use filament_semantic_value::protocol::{
     ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector, ProtocolNodeKind,
 };
 use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
+use ix_trace_rs::implements;
 
 mod controls;
 
@@ -368,8 +369,14 @@ type ChannelNodes = (Vec<NodeKey>, Vec<NodeKey>, Vec<(String, NodeKey)>);
 struct ProtocolClauseMembers<'a> {
     attempts: &'a [AttemptNodes],
     compensations: &'a [CompensationNodes],
-    requirements: &'a [NodeKey],
+    /// Lowers a deferred temporal clause, by its source index, once this
+    /// protocol's own nodes are keyed (QSL-4214); `None` when no temporal
+    /// clause waits on them.
+    lower_required: Option<LowerRequired<'a>>,
 }
+
+/// Lowers the deferred temporal clause with this source index, if it is one.
+pub(crate) type LowerRequired<'a> = &'a mut dyn for<'l> FnMut(&mut Lowering<'l>, usize);
 
 /// The operations of a protocol's `channel` and `queue` nodes.
 struct ChannelOperations {
@@ -383,6 +390,13 @@ fn sorted(keys: impl IntoIterator<Item = NodeKey>) -> Vec<NodeKey> {
     keys.sort();
     keys.dedup();
     keys
+}
+
+fn sorted_nodes(nodes: impl IntoIterator<Item = NodeRef>) -> Vec<NodeRef> {
+    let mut nodes: Vec<_> = nodes.into_iter().collect();
+    nodes.sort();
+    nodes.dedup();
+    nodes
 }
 
 /// A channel's `delivery` text (FR-465 "Channel").
@@ -428,7 +442,10 @@ fn empty_group() -> BindingValue {
 
 /// The refusal that `construct` of the protocol at `location` has no node
 /// written yet.
-fn not_emitted(construct: ProtocolConstruct, location: &Location) -> SemanticCheckRefusal {
+pub(crate) fn not_emitted(
+    construct: ProtocolConstruct,
+    location: &Location,
+) -> SemanticCheckRefusal {
     refuse(
         location,
         CheckCause::ProtocolReference(Box::new(ProtocolReferenceCause::NotEmitted { construct })),
@@ -445,8 +462,21 @@ impl Lowering<'_> {
     }
 
     /// Record a temporal clause key for the protocols that require it.
-    pub(crate) fn record_temporal_key(&mut self, index: usize, key: NodeKey) {
+    pub(crate) fn record_temporal_key(&mut self, index: usize, key: NodeRef) {
         self.temporal_keys.insert(index, key);
+    }
+
+    /// Protocols (by source index) whose clause waits for a temporal clause
+    /// with a protocol-node fairness target, so it is keyed after that
+    /// clause's nodes (QSL-4214).
+    pub(crate) fn defer_protocols_for_fairness(&mut self, protocols: BTreeSet<usize>) {
+        self.fairness_deferred_protocols = protocols;
+    }
+
+    /// Whether protocol `name` has recorded its nodes, as a partial entry or
+    /// complete.
+    pub(crate) fn has_protocol_members(&self, name: &str) -> bool {
+        self.protocol_members.contains_key(name)
     }
 
     /// Record that the `index`-th temporal clause's lowering refused.
@@ -465,7 +495,7 @@ impl Lowering<'_> {
         &self,
         protocol: &ProtocolInput<'_>,
         location: &Location,
-    ) -> Result<Option<Vec<NodeKey>>, SemanticCheckRefusal> {
+    ) -> Result<Option<Vec<NodeRef>>, SemanticCheckRefusal> {
         let requirements = protocol.checked.requirements.iter();
         resolve_temporal_requirement_keys(
             requirements.map(|requirement| {
@@ -497,6 +527,7 @@ impl Lowering<'_> {
     /// placeholder in a mixed function/protocol recursion component; its
     /// final key is resolved when every member of that component has been
     /// lowered. Dependencies outside the component are keyed first (FR-093).
+    #[implements("FR-212-AC-3")]
     pub(crate) fn protocol_node_step(
         &mut self,
         index: usize,
@@ -526,7 +557,7 @@ impl Lowering<'_> {
             Some(ProtocolKey::Keyed(NodeRef::Pending(handle))) if cyclic => Some(*handle),
             _ => None,
         };
-        if protocol.has_attempt() {
+        if protocol.has_attempt() || self.fairness_deferred_protocols.contains(&index) {
             if placeholder.is_none() {
                 let placeholder = self.placeholder();
                 self.set_protocol_key(index, ProtocolKey::Keyed(placeholder));
@@ -537,10 +568,6 @@ impl Lowering<'_> {
             self.deferred_mixed_settlement = true;
             return Ok(Vec::new());
         }
-        let Some(requirements) = self.required_temporal_keys(protocol, &location)? else {
-            self.set_protocol_key(index, ProtocolKey::Unkeyed);
-            return Ok(Vec::new());
-        };
         match self.protocol_node_for(
             protocol,
             &law,
@@ -548,11 +575,15 @@ impl Lowering<'_> {
             ProtocolClauseMembers {
                 attempts: &[],
                 compensations: &[],
-                requirements: &requirements,
+                lower_required: None,
             },
             &location,
         ) {
-            Ok(key) => {
+            Ok(None) => {
+                self.set_protocol_key(index, ProtocolKey::Unkeyed);
+                Ok(Vec::new())
+            }
+            Ok(Some(key)) => {
                 if let Some(placeholder) = placeholder {
                     self.placeholders.insert(placeholder, Some(key));
                 } else {
@@ -590,11 +621,13 @@ impl Lowering<'_> {
     /// Retain attempt and compensation nodes and write clauses that hold an
     /// `attempt` once their state clauses and operation anchors are keyed.
     /// The mixed dependency order has already keyed temporal requirements.
+    #[implements("FR-212-AC-3")]
     pub(crate) fn protocol_nodes_with_attempts(
         &mut self,
         protocols: &[ProtocolInput<'_>],
         attempts: &[Vec<AttemptNodes>],
         compensations: &[Vec<CompensationNodes>],
+        lower_required: LowerRequired<'_>,
     ) -> Result<(), SemanticCheckRefusal> {
         for (compact_index, protocol) in protocols.iter().enumerate() {
             let source_index = protocol.source_index;
@@ -610,7 +643,8 @@ impl Lowering<'_> {
         }
         for (compact_index, protocol) in protocols.iter().enumerate() {
             let source_index = protocol.source_index;
-            if !protocol.has_attempt() {
+            if !protocol.has_attempt() && !self.fairness_deferred_protocols.contains(&source_index)
+            {
                 continue;
             }
             let placeholder = match self.protocol_keys.get(source_index) {
@@ -626,21 +660,21 @@ impl Lowering<'_> {
             let compensation_nodes = compensations
                 .get(compact_index)
                 .map_or(&[][..], Vec::as_slice);
-            let Some(requirements) = self.required_temporal_keys(protocol, &location)? else {
-                self.set_protocol_key(source_index, ProtocolKey::Unkeyed);
-                continue;
-            };
-            let key = self.protocol_node_for(
+            let Some(key) = self.protocol_node_for(
                 protocol,
                 &law,
                 self.owner_model_object(protocol),
                 ProtocolClauseMembers {
                     attempts: nodes,
                     compensations: compensation_nodes,
-                    requirements: &requirements,
+                    lower_required: Some(&mut *lower_required),
                 },
                 &location,
-            )?;
+            )?
+            else {
+                self.set_protocol_key(source_index, ProtocolKey::Unkeyed);
+                continue;
+            };
             if let Some(placeholder) = placeholder {
                 self.placeholders.insert(placeholder, Some(key));
             } else {
@@ -757,25 +791,42 @@ impl Lowering<'_> {
         owner: Option<EffectiveId>,
         members: ProtocolClauseMembers<'_>,
         location: &Location,
-    ) -> Result<NodeRef, SemanticCheckRefusal> {
+    ) -> Result<Option<NodeRef>, SemanticCheckRefusal> {
         let previous = self
             .active_protocol
             .replace(protocol.form.name.name.clone());
+        let deferring = members.lower_required.is_some();
         let result = self.protocol_node(protocol, law, owner, members, location);
+        // A deferring protocol records a partial entry while it waits for its
+        // temporal clauses; any exit but the keyed clause drops it.
+        if deferring && !matches!(result, Ok(Some(_))) {
+            self.protocol_members
+                .remove(protocol.form.name.name.as_str());
+        }
         self.active_protocol = previous;
         result
     }
 
     /// The nodes of one protocol whose every part is written, and its
     /// `protocol_clause` node's key.
+    #[implements("FR-212-AC-3")]
     fn protocol_node(
         &mut self,
         protocol: &ProtocolInput<'_>,
         law: &OperationLaw,
         owner: Option<EffectiveId>,
-        members: ProtocolClauseMembers<'_>,
+        mut members: ProtocolClauseMembers<'_>,
         location: &Location,
-    ) -> Result<NodeRef, SemanticCheckRefusal> {
+    ) -> Result<Option<NodeRef>, SemanticCheckRefusal> {
+        // A protocol that does not defer resolves its requirements first.
+        let mut requirements = if members.lower_required.is_none() {
+            match self.required_temporal_keys(protocol, location)? {
+                Some(keys) => Some(keys),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
         let name = protocol.form.name.name.as_str();
         let slots = &protocol.checked.slots;
         let owner_model = owner
@@ -917,6 +968,49 @@ impl Lowering<'_> {
                 )]))
             }
         };
+        // Record the nodes a deferred temporal clause's protocol targets
+        // name, lower the clauses this protocol requires, then key them. The
+        // final insert below replaces this partial entry. Root targets retain
+        // this pending clause reference for graph settlement.
+        if let Some(lower_required) = members.lower_required.take() {
+            let pending_clause = match self.protocol_keys.get(protocol.source_index) {
+                Some(ProtocolKey::Keyed(pending @ NodeRef::Pending(_))) => pending.clone(),
+                _ => return Err(fault(location, super::KeyFault::UnresolvedDraft)),
+            };
+            self.protocol_members.insert(
+                name.to_owned(),
+                ProtocolMembers {
+                    clause: pending_clause,
+                    nodes: nodes.clone(),
+                    channels: named_channels.iter().cloned().collect(),
+                    roles: named_roles.clone(),
+                    compensations: compensation_keys.clone(),
+                    terminal: terminal_key.clone(),
+                    binders: Vec::new(),
+                    expressions: Vec::new(),
+                },
+            );
+            let active = self.active_protocol.take();
+            let mut required: Vec<usize> = protocol
+                .checked
+                .requirements
+                .iter()
+                .map(|requirement| requirement.temporal)
+                .collect();
+            required.sort_unstable();
+            required.dedup();
+            for temporal in required {
+                lower_required(self, temporal);
+            }
+            self.active_protocol = active;
+        }
+        let requirements = match requirements.take() {
+            Some(keys) => keys,
+            None => match self.required_temporal_keys(protocol, location)? {
+                Some(keys) => keys,
+                None => return Ok(None),
+            },
+        };
         let clause = self.protocol_member_ref(
             location,
             "protocol_clause",
@@ -946,8 +1040,8 @@ impl Lowering<'_> {
                     ),
                     MemberTerm::binding(
                         "requirements",
-                        BindingValue::Group(GroupTerm::references(sorted(
-                            members.requirements.iter().cloned(),
+                        BindingValue::Group(GroupTerm::references_nodes(sorted_nodes(
+                            requirements.iter().cloned(),
                         ))),
                     ),
                     MemberTerm::binding(
@@ -982,7 +1076,7 @@ impl Lowering<'_> {
                     .unwrap_or_default(),
             },
         );
-        Ok(clause)
+        Ok(Some(clause))
     }
 
     /// The `guard` term of the `activation on each` guard of `protocol`
@@ -2113,12 +2207,13 @@ impl Lowering<'_> {
     }
 }
 
+#[implements("FR-212-AC-3")]
 fn resolve_temporal_requirement_keys<'n>(
     requirements: impl IntoIterator<Item = (usize, &'n str)>,
-    temporal_keys: &BTreeMap<usize, NodeKey>,
+    temporal_keys: &BTreeMap<usize, NodeRef>,
     refused: &BTreeSet<usize>,
     location: &Location,
-) -> Result<Option<Vec<NodeKey>>, SemanticCheckRefusal> {
+) -> Result<Option<Vec<NodeRef>>, SemanticCheckRefusal> {
     let mut keys = Vec::new();
     let mut any_refused = false;
     for (requirement, name) in requirements {
@@ -2419,13 +2514,13 @@ mod requirement_key_tests {
             0,
         )
         .expect("a fixture key");
-        let keys = BTreeMap::from([(1, one.clone())]);
+        let keys = BTreeMap::from([(1, NodeRef::Admitted(one.clone()))]);
         let refused = BTreeSet::from([7]);
         let resolved =
             resolve_temporal_requirement_keys([(1, "A"), (7, "Due")], &keys, &refused, &location());
         assert!(matches!(resolved, Ok(None)), "{resolved:?}");
         let resolved = resolve_temporal_requirement_keys([(1, "A")], &keys, &refused, &location());
-        assert!(matches!(resolved, Ok(Some(found)) if found == [one.clone()]));
+        assert!(matches!(resolved, Ok(Some(found)) if found == [NodeRef::Admitted(one.clone())]));
     }
 }
 

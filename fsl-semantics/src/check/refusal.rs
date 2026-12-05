@@ -980,6 +980,11 @@ pub enum ProtocolConstruct {
     /// `attempt`: that protocol's node is written after the state clauses
     /// its attempts list, which are written after the functions. QSL-1121g.
     ReferenceToAttemptProtocol,
+    /// A `fair` member whose target is the protocol clause itself (`fair weak
+    /// whole P`), on a protocol that lists the clause in `requires temporal`:
+    /// the clause node would name the temporal clause that names the clause
+    /// node. QSL-4238.
+    ProtocolRootFairnessTarget,
 }
 
 impl ProtocolConstruct {
@@ -990,6 +995,7 @@ impl ProtocolConstruct {
             Self::Control(_) => "QSL-1126",
             Self::ReferenceCycle => "QSL-844",
             Self::ReferenceToAttemptProtocol => "QSL-1121g",
+            Self::ProtocolRootFairnessTarget => "QSL-4238",
             Self::Relationships => "QSL-1141",
             Self::PostTestRepeat | Self::RepeatDecisionReadsBody => "STD-539",
         }
