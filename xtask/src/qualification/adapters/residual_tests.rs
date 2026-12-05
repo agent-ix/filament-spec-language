@@ -208,7 +208,8 @@ fn comparison(
     "FR-630-AC-13",
     "FR-630-AC-14",
     "FSpec-FR-368-AC-28",
-    "FSpec-FR-379-AC-15"
+    "FSpec-FR-379-AC-15",
+    "FR-621-AC-39"
 )]
 fn protocol_refinement_source_and_real_package_match_independent_oracles() {
     for (request, oracle) in [
@@ -352,6 +353,14 @@ fn native_cycle_keeps_its_independent_control_and_mutated_cause_fails() {
 #[trace("FR-350-AC-72")]
 fn invalid_protocol_refinement_wiring_fails_before_the_host() {
     let (files, mut bytes) = fixture("refinement-cas-analyze.json");
+    let host = Host::default();
+    let original = Inputs {
+        files: files.iter().zip(bytes.clone()).collect(),
+        unreadable_bytes: Vec::new(),
+    };
+    super::protocol_refinement::execute(&original, &[], Some(&host))
+        .expect("the same host executes the valid protocol refinement");
+    assert_eq!(host.calls.get(), 1);
     let at = files
         .iter()
         .position(|file| file.path == "refinement-cas-analyze.json")
@@ -363,9 +372,12 @@ fn invalid_protocol_refinement_wiring_fails_before_the_host() {
         files: files.iter().zip(bytes).collect(),
         unreadable_bytes: Vec::new(),
     };
-    let host = Host::default();
     let failure = super::protocol_refinement::execute(&inputs, &[], Some(&host))
         .expect_err("wrong route is not an admitted refinement");
     assert_eq!(failure.cause, Some("corpus-decode"));
-    assert_eq!(host.calls.get(), 0);
+    assert_eq!(
+        host.calls.get(),
+        1,
+        "invalid wiring invokes no additional host call"
+    );
 }
