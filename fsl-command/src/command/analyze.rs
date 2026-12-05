@@ -2088,14 +2088,20 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
-/// Whether `items` select only relation, refinement, universal hyper and exact
-/// probabilistic claims of `package` and name nothing the admitted package
-/// route reads differently: the families whose admitted forms qualify the
-/// program route for the package settlement (FR-940-AC-65).
+/// Whether `items` select only relation, refinement, universal hyper, exact
+/// probabilistic, loop-proof and timed state-graph claims of `package` and
+/// name nothing the admitted package route reads differently: the families
+/// whose admitted forms qualify the program
+/// route for the package settlement (FR-940-AC-65).
+///
+/// A loop-proof item also needs a caller-selected named invocation: the
+/// package settlement refuses a protocol item without one, where the source
+/// settlement runs a loop proof without it.
 #[implements("FR-940-AC-65")]
 fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
+    invocation_named: bool,
 ) -> bool {
     let graph = package.graph();
     let Some(items) = items.filter(|items| !items.is_empty()) else {
@@ -2103,51 +2109,134 @@ fn selects_only_admitted_families(
     };
     graph.source_packages().is_empty()
         && items.iter().all(|item| {
-            let Some(claim) = item.claim.as_deref() else {
-                return false;
-            };
-            let names_family = graph
-                .refinements()
-                .iter()
-                .any(|refinement| refinement.name() == claim)
-                || graph
-                    .step_relations()
-                    .iter()
-                    .any(|relation| relation.name() == claim)
-                || graph
-                    .hyper_clauses()
-                    .iter()
-                    .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper))
-                || admitted_exact_probability(graph, claim, item);
-            // FSpec FR-368: an `abstract_subject` naming another package is the
-            // source settlement's invalid request; the admitted route does not
-            // check it yet.
-            let abstract_agrees = item
-                .temporal
-                .as_ref()
-                .and_then(|temporal| temporal.abstract_subject.as_ref())
-                .is_none_or(|subject| {
-                    graph.refinements().iter().any(|refinement| {
-                        refinement.name() == claim
-                            && refinement.abstract_model_selection().identity == subject.identity
-                    })
-                });
-            names_family
-                && abstract_agrees
-                && (item.probabilistic.is_none()
-                    || graph.probabilistic_model().claim(claim).is_some())
-                && item.hybrid.is_none()
-                && item.reductions.is_none()
-                && item.correspondence.is_none()
-                && item.premises.is_none()
-                && item.assessed_root.is_none()
-                && item.trace.is_none()
-                && item.traces.is_none()
-                && item.recording.is_none()
-                && item.population.is_none()
-                && item.assessment.is_none()
-                && item.simulation.is_none()
+            relation_refinement_or_hyper_item(graph, item)
+                || (invocation_named && loop_proof_item(graph, item))
         })
+}
+
+/// Whether `item` selects a refinement, a step relation, a universal hyper or an exact
+/// probabilistic claim
+/// of `graph` that the admitted package route reads as the source does.
+fn relation_refinement_or_hyper_item(
+    graph: &fsl_semantics::CheckedGraph,
+    item: &ItemSelection,
+) -> bool {
+    let Some(claim) = item.claim.as_deref() else {
+        return false;
+    };
+    let names_family = graph
+        .refinements()
+        .iter()
+        .any(|refinement| refinement.name() == claim)
+        || graph
+            .step_relations()
+            .iter()
+            .any(|relation| relation.name() == claim)
+        || graph
+            .hyper_clauses()
+            .iter()
+            .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper))
+        || admitted_exact_probability(graph, claim, item);
+    // FSpec FR-368: an `abstract_subject` naming another package is the
+    // source settlement's invalid request; the admitted route does not
+    // check it yet.
+    let abstract_agrees = item
+        .temporal
+        .as_ref()
+        .and_then(|temporal| temporal.abstract_subject.as_ref())
+        .is_none_or(|subject| {
+            graph.refinements().iter().any(|refinement| {
+                refinement.name() == claim
+                    && refinement.abstract_model_selection().identity == subject.identity
+            })
+        });
+    names_family
+        && abstract_agrees
+        && (item.probabilistic.is_none() || graph.probabilistic_model().claim(claim).is_some())
+        && item.hybrid.is_none()
+        && item.reductions.is_none()
+        && item.correspondence.is_none()
+        && item.premises.is_none()
+        && item.assessed_root.is_none()
+        && item.trace.is_none()
+        && item.traces.is_none()
+        && item.recording.is_none()
+        && item.population.is_none()
+        && item.assessment.is_none()
+        && item.simulation.is_none()
+}
+
+/// Whether `item` selects the loop proof (invariant or termination) of a
+/// repeat of a declared protocol (`Protocol::path`), as the source resolution
+/// does: the named control is a repeat that carries a loop proof, a
+/// termination item names an unbounded repeat, and no `max_depth` is set.
+///
+/// The package settlement builds the whole protocol's program and writes a
+/// refusal of any of its controls as a finished item, with no fallback, where
+/// the source settlement runs the protocol. A protocol with a predicate join
+/// or a `relationship` correlation therefore stays on the source settlement.
+/// Protocol analysis, freedom and supplied-replay items stay there too.
+#[implements("FR-940-AC-65")]
+fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
+    use fsl_analyze::analyze::document::ItemKindSelection;
+    use fsl_semantics::check::CheckedJoinPolicy;
+    let Some((owner, path)) = item
+        .claim
+        .as_deref()
+        .and_then(|claim| claim.split_once("::"))
+    else {
+        return false;
+    };
+    let Some(temporal) = item.temporal.as_ref() else {
+        return false;
+    };
+    let Some(kind @ (ItemKindSelection::LoopInvariant | ItemKindSelection::LoopTermination)) =
+        temporal.item_kind
+    else {
+        return false;
+    };
+    // A per-item subject controls which protocol is bound by the source
+    // resolver. The admitted path may read the same loop proof only when that
+    // subject explicitly names this claim's protocol; an absent protocol is
+    // a source-side missing-member disposition, and a different protocol is
+    // an unknown claim.
+    let subject_agrees = temporal.subject.as_ref().is_none_or(|subject| {
+        subject
+            .protocol
+            .as_ref()
+            .is_some_and(|selected| selected.protocol == owner)
+    });
+    let Some(checked) = graph.protocol(owner) else {
+        return false;
+    };
+    let path = path.split("::").collect::<Vec<_>>();
+    let Some(control) = checked.controls.at_path(&path) else {
+        return false;
+    };
+    let Some(repeat) = checked
+        .slots
+        .repeats
+        .iter()
+        .find(|repeat| repeat.node == control.node && repeat.loop_proof.is_some())
+    else {
+        return false;
+    };
+    subject_agrees
+        && (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
+        && temporal.max_depth.is_none()
+        && checked
+            .parallels
+            .iter()
+            .all(|parallel| !matches!(parallel.policy, CheckedJoinPolicy::Predicate { .. }))
+        && checked.relationships.is_empty()
+        && item.probabilistic.is_none()
+        && item.hybrid.is_none()
+        && item.reductions.is_none()
+        && item.correspondence.is_none()
+        && item.premises.is_none()
+        && item.assessed_root.is_none()
+        && item.traces.is_none()
+        && item.simulation.is_none()
 }
 
 /// Whether `items` select only state-graph claims over a timed model of
@@ -2306,12 +2395,13 @@ enum AdmittedAttempt<R> {
     Fallback,
 }
 
-/// FR-940-AC-65: the program route's relation, refinement, universal hyper
-/// and timed state-graph items settle over the strict read-back of the program's own emission through the
-/// same package settlement a package selection reaches, on one native
-/// allowance, the request's Cancel and its deadline. The source settlement
-/// keeps what that read-back does not carry (FR-940-AC-61, AC-66): an
-/// emission only its graph survives, a read the source reports itself, or a
+/// FR-940-AC-65: relation, refinement, universal hyper, exact probabilistic,
+/// loop-proof and timed state-graph items settle over the strict read-back of
+/// the program's own emission through the same package settlement a package
+/// selection reaches, under one native allowance, request cancellation and
+/// deadline. The source settlement keeps what that read-back does not carry
+/// (FR-940-AC-61, AC-66): an emission only its graph survives, a read the
+/// source reports itself, a loop proof the package reader cannot project, or
 /// request the package forms do not cover yet.
 #[implements("FR-940-AC-65")]
 #[allow(clippy::too_many_arguments)]
@@ -2346,6 +2436,13 @@ fn settle_over_admitted_package<R>(
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
     };
+    // The package program refuses a loop proof it cannot project as a finished
+    // item, where the source settlement runs it: that request keeps the source.
+    match package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
+        Ok(true) => return AdmittedAttempt::Fallback,
+        Ok(false) => {}
+        Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
+    }
     let subject = routed.subject.clone();
     let binding = subject.binding(packages, &routed.documents);
     let run = PackageRun {
@@ -2412,8 +2509,14 @@ fn with_settled_items<'u, R>(
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
-        if selects_only_admitted_families(package, routed.items.as_deref())
-            || selects_only_timed_claims(package, routed.items.as_deref())
+        if selects_only_admitted_families(
+            package,
+            routed.items.as_deref(),
+            routed
+                .invocation
+                .as_ref()
+                .is_some_and(fsl_foundation::witness::InvocationDocumentRef::is_named),
+        ) || selects_only_timed_claims(package, routed.items.as_deref())
         {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
                 settle_over_admitted_package(
@@ -3400,5 +3503,138 @@ pub(super) fn native_construction_cause(
             location,
         },
         _ => RunCause::AnalyzeFault,
+    }
+}
+
+/// FR-1048-AC-4: whether the package program of a selected loop-proof item
+/// would refuse one of its repeats' proof expressions. It builds the whole
+/// protocol and writes that refusal as a finished item with no fallback, so
+/// the request stays with the source settlement, which runs the proof.
+#[implements("FR-940-AC-65")]
+fn package_loop_proofs_unreadable(
+    bare: &fsl_package::BarePackage<'_>,
+    items: Option<&[ItemSelection]>,
+) -> std::result::Result<bool, RunCause> {
+    use fsl_analyze::analyze::document::ItemKindSelection;
+    use fsl_package::protocol_view::ControlOperation;
+    use fsl_package::{AnalysisView, CheckedTerm, ProtocolProofKind};
+
+    fn member<'a>(term: &'a CheckedTerm, selected: &str) -> Option<&'a CheckedTerm> {
+        let terms = match term {
+            CheckedTerm::Application { arguments, .. } => arguments,
+            CheckedTerm::Aggregate { members, .. } => members,
+            _ => return None,
+        };
+        terms.iter().find_map(|term| match term {
+            CheckedTerm::Binding { name, value, .. } if &**name == selected => Some(&**value),
+            _ => None,
+        })
+    }
+
+    let mut unreadable = false;
+    for item in items.into_iter().flatten() {
+        let loop_item = item
+            .temporal
+            .as_ref()
+            .and_then(|temporal| temporal.item_kind)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    ItemKindSelection::LoopInvariant | ItemKindSelection::LoopTermination
+                )
+            });
+        let Some(owner) = item
+            .claim
+            .as_deref()
+            .and_then(|claim| claim.split("::").next())
+            .filter(|_| loop_item)
+        else {
+            continue;
+        };
+        let form = match bare.protocol_execution_named(owner) {
+            Ok(Some(form)) => form,
+            Ok(None) => return Ok(true),
+            Err(refusal) => {
+                return Err(RunCause::AnalyzePackage {
+                    code: fsl_foundation::Code::InvalidPackage,
+                    cause: Some("established-invariant-broken".to_owned()),
+                    pointer: None,
+                    message: refusal.to_string(),
+                })
+            }
+        };
+        for control in form
+            .controls
+            .iter()
+            .filter(|control| control.operation == ControlOperation::Repeat)
+        {
+            let Some(CheckedTerm::Aggregate { members, .. }) =
+                member(&control.node.body, "proof")
+            else {
+                continue;
+            };
+            if members.is_empty() {
+                continue;
+            }
+            let Some(key) = bare.node_key(&control.node.node_id) else {
+                return Err(RunCause::AnalyzePackage {
+                    code: fsl_foundation::Code::InvalidPackage,
+                    cause: Some("established-invariant-broken".to_owned()),
+                    pointer: None,
+                    message: "selected repeat has an admitted node identity".to_owned(),
+                });
+            };
+            for kind in [ProtocolProofKind::Invariant, ProtocolProofKind::Variant] {
+                if let Err(failure) = bare.select_protocol_proof(&key, kind) {
+                    match loop_proof_projection_requires_fallback(failure) {
+                        Ok(()) => unreadable = true,
+                        Err(failure) => {
+                            let refusal =
+                                fsl_eval::simulation::model::PendingPackageForm::World(failure);
+                            return Err(package_input_refusal(refusal, bare.package().name()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(unreadable)
+}
+
+/// Only a typed projection refusal or an absent proof member keeps this item
+/// with the source route; faults and all other selection failures are errors.
+#[implements("FR-940-AC-65")]
+fn loop_proof_projection_requires_fallback(
+    failure: fsl_package::BareSelectionFailure,
+) -> std::result::Result<(), fsl_package::BareSelectionFailure> {
+    match failure {
+        fsl_package::BareSelectionFailure::Unsupported(_)
+        | fsl_package::BareSelectionFailure::Slot(
+            fsl_package::SlotSelectionFailure::MissingMember { .. },
+        ) => Ok(()),
+        failure => Err(failure),
+    }
+}
+
+#[cfg(test)]
+mod loop_proof_projection_fallback_tests {
+    use super::loop_proof_projection_requires_fallback;
+    use fsl_package::{BareSelectionFailure, SlotSelectionFailure};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-940-AC-65")]
+    #[test]
+    fn slot_selection_fault_does_not_request_source_fallback() {
+        let failure = BareSelectionFailure::Slot(SlotSelectionFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "loop-proof-selection-invariant",
+            ),
+        ));
+
+        assert!(matches!(
+            loop_proof_projection_requires_fallback(failure),
+            Err(BareSelectionFailure::Slot(SlotSelectionFailure::Fault(_)))
+        ));
     }
 }

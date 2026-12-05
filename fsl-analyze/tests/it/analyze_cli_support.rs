@@ -215,6 +215,44 @@ pub(crate) fn analyze(request: &Path) -> Run {
     analyze_with_providers(request, Vec::new())
 }
 
+/// `unit` plus a temporal declaration no item uses, whose clock selection the
+/// request supplies or leaves out.
+fn with_unused_temporal(unit: &str) -> String {
+    let at = unit.find("profile ").expect("a unit with a profile header");
+    let end = at + unit[at..].find('\n').expect("a header line end") + 1;
+    format!(
+        "{}profile unused_ep = \"filament.temporal.event-position.false-extension/v1\";\n{}\n\
+         record Sample {{ ok: Boolean; }}\n\
+         temporal Unused using unused_ep over (s: Sample) clock \"events\" on origin \
+         {{ always[0, 1] holds(s.ok) }}\n",
+        &unit[..end],
+        &unit[end..],
+    )
+}
+
+/// `request` over the unit of `ws` with the unused temporal declaration,
+/// whose clock selection the request supplies only when `with_clock`; returns
+/// the run and the number of strict package reads it started.
+pub(crate) fn analyze_with_unused_temporal(
+    ws: &Workspace,
+    request: &Path,
+    with_clock: bool,
+) -> (Run, usize) {
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("the program is written");
+    ws.write("program.fsl", with_unused_temporal(&unit).as_bytes());
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(request).expect("the request is written"))
+            .expect("request JSON");
+    if with_clock {
+        document["request"]["clocks"] =
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    }
+    ws.write("analyze.json", document.to_string().as_bytes());
+    let before = fsl_package::test_support::strict_read_count();
+    let run = analyze(request);
+    (run, fsl_package::test_support::strict_read_count() - before)
+}
+
 /// [`analyze`] with `providers` registered as the caller's process providers
 /// (FR-635), through `fsl_command::command::analyze_with_providers`.
 pub(crate) fn analyze_with_providers(

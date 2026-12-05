@@ -10,7 +10,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request, label, request_members, request_over, Workspace,
+    analyze, analyze_with_unused_temporal, counter_request, label, request_members, request_over,
+    Workspace,
 };
 
 /// The two items' results, in request order.
@@ -1835,44 +1836,6 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     );
     measured_search_controls(&document, &"56".repeat(32), 2);
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
-}
-
-/// `unit` plus a temporal declaration no item uses, whose clock selection a
-/// request supplies or leaves out.
-fn with_unused_temporal(unit: &str) -> String {
-    let at = unit.find("profile ").expect("a unit with a profile header");
-    let end = at + unit[at..].find('\n').expect("a header line end") + 1;
-    format!(
-        "{}profile unused_ep = \"filament.temporal.event-position.false-extension/v1\";\n{}\n\
-         record Sample {{ ok: Boolean; }}\n\
-         temporal Unused using unused_ep over (s: Sample) clock \"events\" on origin \
-         {{ always[0, 1] holds(s.ok) }}\n",
-        &unit[..end],
-        &unit[end..],
-    )
-}
-
-/// `request` over the unit of `ws` with the unused temporal declaration,
-/// whose clock selection the request supplies only when `with_clock`; the run
-/// and the strict reads it started.
-fn analyze_with_unused_temporal(
-    ws: &Workspace,
-    request: &std::path::Path,
-    with_clock: bool,
-) -> (crate::analyze_cli_support::Run, usize) {
-    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("the program is written");
-    ws.write("program.fsl", with_unused_temporal(&unit).as_bytes());
-    let mut document: Value =
-        serde_json::from_slice(&std::fs::read(request).expect("the request is written"))
-            .expect("request JSON");
-    if with_clock {
-        document["request"]["clocks"] =
-            json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
-    }
-    ws.write("analyze.json", document.to_string().as_bytes());
-    let before = fsl_package::test_support::strict_read_count();
-    let run = analyze(request);
-    (run, fsl_package::test_support::strict_read_count() - before)
 }
 
 /// FR-940-AC-65, FR-940-AC-66: a program request that selects only relation,
