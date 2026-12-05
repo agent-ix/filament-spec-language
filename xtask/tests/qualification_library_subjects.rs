@@ -69,6 +69,17 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         use fsl_semantics::check::Capability;
+        if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
+            if set.candidates().is_empty() {
+                return (
+                    fsl_route::routing::Disposition::Unsupported,
+                    Some(fsl_analyze::analyze::Diagnostic {
+                        code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                        payload: fsl_analyze::analyze::Payload::Kind(item.kind),
+                    }),
+                );
+            }
+        }
         if matches!(
             item.kind,
             Capability::LocalProjection | Capability::Realizability
