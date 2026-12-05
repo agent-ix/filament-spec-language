@@ -6162,6 +6162,16 @@ impl<'a> Lowering<'a> {
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
+            NodeKind::StepRead {
+                field,
+                protocol,
+                node: step,
+            } => {
+                return self
+                    .step_read(node, *field, *protocol, step.index())
+                    .map(CapturedLeaf::atomic)
+                    .map(LowerStep::Lowered);
+            }
             // FR-063/S3 seam: no arm for `NodeKind::__SeamProbe`
             // under `--cfg seam_probe` alone -- this match (already
             // `#[deny(clippy::wildcard_enum_match_arm)]`, this function's own

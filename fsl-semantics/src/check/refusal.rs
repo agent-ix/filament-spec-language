@@ -4717,7 +4717,7 @@ pub struct IdentityObserving {
 /// A located checking refusal, made before any charge.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, Hash, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("{} at {location:?}: {cause:?}", cause.rendered_code())]
 pub struct SemanticCheckRefusal {
     /// Where the refusal originates.
