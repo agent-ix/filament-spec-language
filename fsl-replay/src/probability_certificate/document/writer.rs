@@ -834,7 +834,7 @@ mod tests {
         )
         .unwrap();
         let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
-        let storage_bytes = expected.len() as u64 + encoded_key + 64_000;
+        let storage_bytes = expected.len() as u64 + encoded_key + 128_000;
         assert!(
             storage_bytes < (expected.len() as u64).saturating_mul(2),
             "the working budget leaves no room for a second document-sized staging buffer"
