@@ -4,7 +4,7 @@
 //! value and of a transition identity.
 //!
 //! A value, key or identity is built as an owned [`Enc`] tree and written
-//! through `quire-canonical`'s event writer, or by [`Canonicalizer`] straight
+//! through `filament-canonical`'s event writer, or by [`Canonicalizer`] straight
 //! to the same RFC 8785 bytes. The tree's depth follows the nesting of the
 //! declared value types, so a recursive record makes it as deep as the value
 //! it holds: building, writing and dropping it use heap work lists, and
@@ -16,13 +16,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
     EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, PathSegmentView,
     UniverseId, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_foundation::node_wire::node_key_from_json;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
@@ -548,11 +548,11 @@ fn unencodable(what: &str) -> Error {
 /// written in the order held and then arranged by name, a map's entries by
 /// key bytes, and a string with nothing to escape is its UTF-8 bytes in
 /// quotes (RFC 8785 section 3.2.2.2); any other string, and each node,
-/// effective and declaration identity, is encoded by `quire-canonical`.
-/// Those bytes are the ones `quire_canonical::to_vec` gives for the tree.
+/// effective and declaration identity, is encoded by `filament-canonical`.
+/// Those bytes are the ones `filament_canonical::to_vec` gives for the tree.
 /// Whenever the tree has no encoding or its bytes exceed the caller's bound,
-/// `quire_canonical::to_vec` writes it instead, so every refusal is
-/// `quire-canonical`'s own. An identity's bytes are encoded once per
+/// `filament_canonical::to_vec` writes it instead, so every refusal is
+/// `filament-canonical`'s own. An identity's bytes are encoded once per
 /// canonicalizer and reused, so the keys of one system encode each location
 /// or reference they name once.
 ///
@@ -571,7 +571,7 @@ pub struct Canonicalizer {
 ///
 /// Every write returns `None` when the direct path stops: the tree has no
 /// encoding, or the bytes already exceed the bound, which the whole tree's
-/// bytes then exceed too. `quire_canonical::to_vec` then decides.
+/// bytes then exceed too. `filament_canonical::to_vec` then decides.
 struct Out {
     bytes: Vec<u8>,
     bound: u64,
@@ -596,7 +596,7 @@ impl Out {
         Some(())
     }
 
-    /// The bytes written, when `quire-canonical`'s writer gives them too:
+    /// The bytes written, when `filament-canonical`'s writer gives them too:
     /// it buffers an object's bytes behind 32-bit offsets, so bytes past
     /// `u32::MAX` are left to it.
     fn finish(self) -> Option<Vec<u8>> {
@@ -644,7 +644,7 @@ struct ObjectFrame {
     spans: Vec<(&'static str, usize, usize)>,
 }
 
-/// One `quire-canonical` string event's value.
+/// One `filament-canonical` string event's value.
 struct Text<'t>(&'t str);
 
 impl Encode for Text<'_> {
@@ -660,23 +660,23 @@ fn cmp_names(left: &str, right: &str) -> std::cmp::Ordering {
 
 impl Canonicalizer {
     /// `value`'s RFC 8785 bytes under `limits`: the result
-    /// `quire_canonical::to_vec(value, limits)` gives.
+    /// `filament_canonical::to_vec(value, limits)` gives.
     ///
     /// # Errors
     ///
-    /// The refusal `quire_canonical::to_vec(value, limits)` gives.
+    /// The refusal `filament_canonical::to_vec(value, limits)` gives.
     pub(crate) fn to_vec(&self, value: &Enc, limits: Limits) -> Result<Vec<u8>, Error> {
         match self.written(value, limits) {
             Some(bytes) => Ok(bytes),
-            None => quire_canonical::to_vec(value, limits),
+            None => filament_canonical::to_vec(value, limits),
         }
     }
 
     /// `value`'s RFC 8785 bytes under `limits`, when they can be written
-    /// directly: the bytes `quire_canonical::to_vec(value, limits)` gives.
+    /// directly: the bytes `filament_canonical::to_vec(value, limits)` gives.
     ///
     /// `None` when `value` has no encoding or exceeds `limits`:
-    /// `quire_canonical::to_vec` then decides the refusal.
+    /// `filament_canonical::to_vec` then decides the refusal.
     pub(crate) fn written(&self, value: &Enc, limits: Limits) -> Option<Vec<u8>> {
         let mut out = Out::new(limits.max_bytes());
         self.write(value, &mut out)?;
@@ -908,7 +908,7 @@ impl Canonicalizer {
             out.push(text.as_bytes())?;
             out.push(b"\"")
         } else {
-            out.push(&quire_canonical::to_vec(&Text(text), Limits::new(out.bound)).ok()?)
+            out.push(&filament_canonical::to_vec(&Text(text), Limits::new(out.bound)).ok()?)
         }
     }
 
@@ -927,7 +927,7 @@ impl Canonicalizer {
         let bytes = match known {
             Some(bytes) => bytes,
             None => {
-                let bytes: Arc<[u8]> = quire_canonical::to_vec(leaf, Limits::new(u64::MAX))
+                let bytes: Arc<[u8]> = filament_canonical::to_vec(leaf, Limits::new(u64::MAX))
                     .ok()?
                     .into();
                 memo.write()
@@ -973,7 +973,7 @@ impl Enc {
     ///
     /// [`Error`] when the tree holds an unencodable value or exceeds `limits`.
     pub(crate) fn canonical_text(&self, limits: Limits) -> Result<String, Error> {
-        let bytes = quire_canonical::to_vec(self, limits)?;
+        let bytes = filament_canonical::to_vec(self, limits)?;
         String::from_utf8(bytes).map_err(|_| Error::Serialize("canonical text is UTF-8".into()))
     }
 }
@@ -1047,7 +1047,7 @@ impl<'a> DeclarationRecord<'a> {
     }
 
     fn text(self, limits: Limits) -> Result<String, Error> {
-        let bytes = quire_canonical::to_vec(&self, limits)?;
+        let bytes = filament_canonical::to_vec(&self, limits)?;
         String::from_utf8(bytes).map_err(|_| Error::Serialize("canonical text is UTF-8".into()))
     }
 }
@@ -1829,8 +1829,10 @@ pub fn run_declaration_name(key: &NodeKey) -> Option<String> {
 /// `value` through the one canonical writer, read back as JSON.
 ///
 /// `None` when the value is unencodable.
-pub fn canonical_json<T: quire_canonical::Encode + ?Sized>(value: &T) -> Option<serde_json::Value> {
-    let bytes = quire_canonical::to_vec(value, Limits::new(u64::MAX)).ok()?;
+pub fn canonical_json<T: filament_canonical::Encode + ?Sized>(
+    value: &T,
+) -> Option<serde_json::Value> {
+    let bytes = filament_canonical::to_vec(value, Limits::new(u64::MAX)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -2103,12 +2105,12 @@ mod tests {
         }
         let expected = reference_canonical_text(&reference).unwrap();
         assert_eq!(
-            quire_canonical::to_vec(&Borrowed(&reference), Limits::new(expected.len() as u64))
+            filament_canonical::to_vec(&Borrowed(&reference), Limits::new(expected.len() as u64))
                 .unwrap(),
             expected.as_bytes()
         );
         assert!(matches!(
-            quire_canonical::to_vec(
+            filament_canonical::to_vec(
                 &Borrowed(&reference),
                 Limits::new(expected.len() as u64 - 1)
             ),
@@ -2426,11 +2428,11 @@ mod tests {
     }
 
     /// The direct writer's result for `value` under a `bound`-byte limit,
-    /// bytes or refusal, against `quire_canonical::to_vec`'s.
+    /// bytes or refusal, against `filament_canonical::to_vec`'s.
     fn assert_written_as_encoded(canonical: &Canonicalizer, value: &Enc, bound: u64) {
         let limits = Limits::new(bound);
         let written = canonical.to_vec(value, limits);
-        let encoded = quire_canonical::to_vec(value, limits);
+        let encoded = filament_canonical::to_vec(value, limits);
         assert_eq!(
             format!("{written:?}"),
             format!("{encoded:?}"),
@@ -2439,7 +2441,7 @@ mod tests {
     }
 
     /// FR-101-AC-2 and FR-101-AC-11: [`Canonicalizer`] writes the bytes and
-    /// the refusals `quire-canonical` gives, at every byte bound, for strings
+    /// the refusals `filament-canonical` gives, at every byte bound, for strings
     /// that escape and that do not, member names held in any order or
     /// twice, maps whose keys or values do not encode, shared values, and
     /// node, effective and declaration identities.
@@ -2513,9 +2515,10 @@ mod tests {
         // written from its caches after their first use.
         let canonical = Canonicalizer::default();
         for tree in &trees {
-            let length = quire_canonical::to_vec(tree, Limits::new(u64::MAX)).map_or(64, |bytes| {
-                u64::try_from(bytes.len()).expect("a length fits u64")
-            });
+            let length = filament_canonical::to_vec(tree, Limits::new(u64::MAX))
+                .map_or(64, |bytes| {
+                    u64::try_from(bytes.len()).expect("a length fits u64")
+                });
             for bound in (0..=length.saturating_add(1)).chain([u64::MAX]) {
                 assert_written_as_encoded(&canonical, tree, bound);
             }
@@ -2685,7 +2688,7 @@ mod tests {
     }
 
     /// The direct writer writes a tree of any depth, on a small stack, and
-    /// its bytes are the ones `quire-canonical` gives.
+    /// its bytes are the ones `filament-canonical` gives.
     #[test]
     fn the_direct_writer_writes_any_depth_as_the_encoder_does() {
         on_small_stack(|| {
@@ -2701,7 +2704,10 @@ mod tests {
             let written = canonical
                 .written(&mixed, limits)
                 .expect("a mixed tree writes");
-            assert_eq!(quire_canonical::to_vec(&mixed, limits).ok(), Some(written));
+            assert_eq!(
+                filament_canonical::to_vec(&mixed, limits).ok(),
+                Some(written)
+            );
         });
     }
 
@@ -2773,7 +2779,7 @@ mod tests {
                 let tree = keyed_chain(depth, others);
                 let expected = reference_text(&tree);
                 assert_eq!(
-                    quire_canonical::to_vec(&tree, limits).ok(),
+                    filament_canonical::to_vec(&tree, limits).ok(),
                     Some(expected.clone().into_bytes()),
                     "depth {depth}, {} more entries",
                     others.len()
@@ -2793,7 +2799,7 @@ mod tests {
         on_small_stack(|| {
             let limits = Limits::new(u64::MAX);
             let tree = keyed_chain(DEEP, &[]);
-            let encoded = quire_canonical::to_vec(&tree, limits).expect("the chain encodes");
+            let encoded = filament_canonical::to_vec(&tree, limits).expect("the chain encodes");
             assert_eq!(
                 Canonicalizer::default().written(&tree, limits),
                 Some(encoded)
@@ -2809,7 +2815,7 @@ mod tests {
         on_small_stack(|| {
             let limits = Limits::new(u64::MAX);
             let tree = keyed_chain(4_000, &[Enc::text("z")]);
-            let encoded = quire_canonical::to_vec(&tree, limits).expect("the chain encodes");
+            let encoded = filament_canonical::to_vec(&tree, limits).expect("the chain encodes");
             assert_eq!(
                 Canonicalizer::default().written(&tree, limits),
                 Some(encoded)

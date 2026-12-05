@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 
 use super::*;
+use filament_canonical::{Encode, Error, Reservation, ReservationDenied, Sink, Writer};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Reservation, ReservationDenied, Sink, Writer};
 
 pub(super) struct Admission<'a> {
     used: u64,
@@ -123,8 +123,8 @@ impl<'a> Text<'a> {
             .saturating_add(len as u64)
             .saturating_add(2 + u64::from(separator));
         if required > self.limits.bytes {
-            return Err(Error::Limit(quire_canonical::LimitExceeded {
-                kind: quire_canonical::LimitKind::CanonicalBytes,
+            return Err(Error::Limit(filament_canonical::LimitExceeded {
+                kind: filament_canonical::LimitKind::CanonicalBytes,
                 bound: self.limits.bytes,
                 required,
             }));
@@ -189,7 +189,7 @@ impl<'a> Text<'a> {
                 writer.string(&rendered)
             })
             .map_err(|error| match error {
-                Error::Limit(limit) => Error::Limit(quire_canonical::LimitExceeded {
+                Error::Limit(limit) => Error::Limit(filament_canonical::LimitExceeded {
                     kind: limit.kind,
                     bound: self.limits.bytes,
                     required: writer
@@ -516,7 +516,7 @@ impl Encode for Events<'_> {
                 writer.name("state")?;
                 self.text.key(key, writer, index != 0)?;
                 writer.name("choice")?;
-                let parsed = quire_canonical::read_bounded(
+                let parsed = filament_canonical::read_bounded(
                     choice,
                     self.text.limits.bytes,
                     self.text.limits.storage_bytes,
@@ -742,10 +742,10 @@ pub(super) fn encode_admitted(
         bytes: &mut output,
         reservation: &shared,
     };
-    quire_canonical::encode_with_reservation(
+    filament_canonical::encode_with_reservation(
         &mut sink,
         value,
-        quire_canonical::Limits::new(bytes),
+        filament_canonical::Limits::new(bytes),
         &mut Shared(&shared),
     )?;
     Ok(output)
@@ -837,7 +837,7 @@ mod tests {
             let mut reservation = Reserve(&admission);
             let mut writer = Writer::with_reservation(
                 &mut output,
-                quire_canonical::Limits::new(bytes),
+                filament_canonical::Limits::new(bytes),
                 &mut reservation,
             );
             let error = events.text.integer(&integer, &mut writer).unwrap_err();
@@ -853,7 +853,7 @@ mod tests {
             } else {
                 assert!(matches!(
                     error,
-                    Error::Limit(quire_canonical::LimitExceeded {
+                    Error::Limit(filament_canonical::LimitExceeded {
                         bound: 3,
                         required: 10_003,
                         ..
@@ -880,7 +880,7 @@ mod tests {
         let integer = Integer::from(42_u64);
         let text = Text::new(limits, &cancel);
         let mut output = Vec::new();
-        let mut writer = Writer::new(&mut output, quire_canonical::Limits::new(limits.bytes));
+        let mut writer = Writer::new(&mut output, filament_canonical::Limits::new(limits.bytes));
         text.integer(&integer, &mut writer).unwrap();
         assert_eq!(text.texts.get(), 1, "admitted decimal text was retained");
         assert_eq!(output, br#""42""#);
@@ -888,7 +888,7 @@ mod tests {
         let text = Text::new(limits, &cancel);
         let calls = std::cell::Cell::new(0);
         let mut sink = RefusingSink(&calls);
-        let mut writer = Writer::new(&mut sink, quire_canonical::Limits::new(limits.bytes));
+        let mut writer = Writer::new(&mut sink, filament_canonical::Limits::new(limits.bytes));
         assert!(
             matches!(text.integer(&integer, &mut writer), Err(Error::ReservationDenied { requested }) if requested > 0)
         );
@@ -932,11 +932,11 @@ mod tests {
             },
         };
         let mut output = Vec::new();
-        let mut writer = Writer::new(&mut output, quire_canonical::Limits::new(cap));
+        let mut writer = Writer::new(&mut output, filament_canonical::Limits::new(cap));
         writer.begin_array().unwrap();
         events.text.key(&key, &mut writer, false).unwrap();
         assert!(
-            matches!(events.text.key(&key, &mut writer, true), Err(Error::Limit(quire_canonical::LimitExceeded { required, .. })) if required == cap + 1)
+            matches!(events.text.key(&key, &mut writer, true), Err(Error::Limit(filament_canonical::LimitExceeded { required, .. })) if required == cap + 1)
         );
         assert_eq!(
             events.text.texts.get(),

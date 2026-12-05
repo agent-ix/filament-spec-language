@@ -139,7 +139,10 @@ fn walk(root: &Path, dir: &Path, found: &mut Found) {
             .and_then(|name| name.to_str())
             .unwrap_or("");
         if path.is_dir() {
-            if matches!(name, "target" | ".git" | "node_modules") {
+            // Dot directories are not this repository's sources: `.git`, and
+            // the gitignored cargo homes (`.task-cargo`, `.cargo-target-*`) whose
+            // git checkouts hold other repositories' `struct World`.
+            if name.starts_with('.') || matches!(name, "target" | "node_modules") {
                 continue;
             }
             walk(root, &path, found);
@@ -258,16 +261,22 @@ fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The walk must have seen the workspace: a tree with no world file is an empty
+/// file set, not a clean one.
+fn assert_walked(found: &Found, root: &Path) {
+    assert!(
+        found.world_files.len() > 10,
+        "the file set is empty or too small: the walk found {} world files; is the root right? {}",
+        found.world_files.len(),
+        root.display()
+    );
+}
+
 #[test]
 fn world_and_replace_source_are_defined_where_the_list_says() {
     let mut found = Found::default();
     walk(workspace_root(), workspace_root(), &mut found);
-    assert!(
-        found.world_files.len() > 10,
-        "the walk found {} files; is the root right? {}",
-        found.world_files.len(),
-        workspace_root().display()
-    );
+    assert_walked(&found, workspace_root());
     let findings = findings(&found, WORLDS);
     assert!(findings.is_empty(), "{}", findings.join("\n"));
     assert_eq!(
@@ -290,6 +299,12 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     fs::write(root.join("a/tests/stray.rs"), "struct World<'a> {\n}\n").unwrap();
     fs::write(root.join("a/tests/longer.rs"), "struct WorldView {\n}\n").unwrap();
     fs::write(root.join("target/ignored.rs"), "struct World {}\n").unwrap();
+    fs::create_dir_all(root.join(".task-cargo/git/checkouts/dep/rev/tests/it")).unwrap();
+    fs::write(
+        root.join(".task-cargo/git/checkouts/dep/rev/tests/it/vendored.rs"),
+        "struct World {}\n",
+    )
+    .unwrap();
     fs::write(
         root.join("a/tests/helper.rs"),
         "fn replace_source(x: &mut Value) {}\n",
@@ -322,6 +337,15 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     assert!(has("fn swap_the_source"), "{findings:#?}");
     assert!(has("exactly once"), "{findings:#?}");
     assert_eq!(findings.len(), 7, "{findings:#?}");
-    // `target/` and `WorldView` were not counted.
+    // `target/`, `.task-cargo/` and `WorldView` were not counted.
     assert_eq!(found.world_files.len(), 2);
+}
+
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_walk_fails_on_an_empty_tree() {
+    let root = tempfile::tempdir().expect("an empty directory");
+    let mut found = Found::default();
+    walk(root.path(), root.path(), &mut found);
+    assert_walked(&found, root.path());
 }

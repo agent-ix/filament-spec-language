@@ -29,7 +29,7 @@ pub enum RefinementWitnessError {
     NotCanonical,
     /// The canonical encoder could not write the record.
     #[error("cannot encode the refinement witness canonically: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
 }
 
 /// The FR-351 record of a decisive protocol refinement counterexample: the
@@ -88,11 +88,11 @@ impl RefinementWitness {
     /// built or read record does.
     pub fn to_bytes(&self) -> Result<Vec<u8>, RefinementWitnessError> {
         let json = serde_json::to_vec(&self.wire)?;
-        let parsed = quire_canonical::read(&json, u64::MAX)
+        let parsed = filament_canonical::read(&json, u64::MAX)
             .map_err(|_| RefinementWitnessError::NotCanonical)?;
-        Ok(quire_canonical::to_vec(
+        Ok(filament_canonical::to_vec(
             &parsed.root(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )?)
     }
 

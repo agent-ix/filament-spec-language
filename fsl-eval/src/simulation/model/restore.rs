@@ -2,6 +2,7 @@
 //! Typed inverse of the model owner's canonical state identity.
 
 use super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem};
+use filament_canonical::{Node, NodeRef};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     ClockPlaceReference, CollectionType, FieldValue, Integer, IntegerDecimalBudget, MapType, Meter,
@@ -13,7 +14,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct ReconstructionBudget {
@@ -64,14 +64,14 @@ pub enum ModelRestoreError {
     Accounting(Box<filament_exact::Incomplete>),
 }
 #[implements("FR-120-AC-42", "FR-259-AC-7")]
-fn read_error(error: quire_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
+fn read_error(error: filament_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
-        quire_canonical::ReadError::Allocation { requested } => {
+        filament_canonical::ReadError::Allocation { requested } => {
             ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested })
                 .into()
         }
-        quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
-        quire_canonical::ReadError::Limit(limit) => {
+        filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
+        filament_canonical::ReadError::Limit(limit) => {
             ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
@@ -275,7 +275,7 @@ impl Restore<'_, '_, '_> {
             self.budget,
             self.cancel,
             |reservation| {
-                quire_canonical::read_with_reservation(
+                filament_canonical::read_with_reservation(
                     spelling.as_bytes(),
                     self.identity.input_bytes,
                     reservation,
@@ -1003,9 +1003,11 @@ impl ModelSystem<'_> {
         expected: &ValueType,
     ) -> Result<Value, ModelRestoreError> {
         let identity = super::identity_limits();
-        let bytes =
-            quire_canonical::to_vec(value, quire_canonical::Limits::new(identity.input_bytes))
-                .map_err(|_| bad())?;
+        let bytes = filament_canonical::to_vec(
+            value,
+            filament_canonical::Limits::new(identity.input_bytes),
+        )
+        .map_err(|_| bad())?;
         let mut budget = ReconstructionBudget {
             meter: Meter::new(self.meter_limits()),
         };
@@ -1015,7 +1017,7 @@ impl ModelSystem<'_> {
             &mut budget,
             &cancel,
             |reservation| {
-                quire_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
+                filament_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
             },
         )?
         .map_err(|error| read_error(error, identity))?;
@@ -1073,7 +1075,7 @@ impl ModelSystem<'_> {
             .map_err(|_| ModelKeyError::Denied)?;
         let document =
             super::encode::bounded::with_reservation(identity, budget, cancel, |reservation| {
-                quire_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
+                filament_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
             })?
             .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
@@ -1107,9 +1109,9 @@ mod purpose_tests {
 
     /// Decorates the existing canonical permission only AFTER its complete
     /// owner/poll prefix. The native reader's next action is its fallible reserve.
-    struct FailNative<'a>(&'a mut dyn quire_canonical::Reservation);
-    impl quire_canonical::Reservation for FailNative<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+    struct FailNative<'a>(&'a mut dyn filament_canonical::Reservation);
+    impl filament_canonical::Reservation for FailNative<'_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
             self.0.reserve(bytes)?;
             fsv_failing_allocator::arm(0);
             Ok(())
@@ -1138,7 +1140,7 @@ mod purpose_tests {
             &mut budget,
             &cancel,
             |reservation| {
-                let native = quire_canonical::read_with_reservation(
+                let native = filament_canonical::read_with_reservation(
                     b"[]",
                     100,
                     &mut FailNative(reservation),
@@ -1154,7 +1156,7 @@ mod purpose_tests {
             .expect("native read failure precedes later cancellation")
             .expect_err("no partial document is returned after actual allocation failure");
         assert!(matches!(&native,
-            quire_canonical::ReadError::Allocation { requested: actual } if *actual == requested));
+            filament_canonical::ReadError::Allocation { requested: actual } if *actual == requested));
         let error = read_error(native, IdentityLimits::default());
         assert_eq!(
             error,
@@ -1178,7 +1180,7 @@ mod identity_resource_tests {
     #[test]
     fn model_restore_reader_keeps_allocation_distinct_from_malformed() {
         let error = read_error(
-            quire_canonical::ReadError::Allocation { requested: 4096 },
+            filament_canonical::ReadError::Allocation { requested: 4096 },
             IdentityLimits { input_bytes: 1000 },
         );
         assert_eq!(

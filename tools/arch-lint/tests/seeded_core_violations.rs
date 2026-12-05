@@ -39,7 +39,7 @@ fn stub_workspace(extra_edges: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 /// [`stub_workspace`] with additional stub crates, named by `extra_crates`,
-/// such as an argument parser or FCD's extraction frontend.
+/// such as an argument parser.
 fn stub_workspace_with(extra_crates: &[&str], extra_edges: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path().join("fsl");
@@ -166,11 +166,9 @@ fn a_seeded_ambient_read_fails_the_ambient_gate() {
     assert!(report.contains("Direction: PASS"), "{report}");
 }
 
-const FRONTEND: &str = "agent-ix-extraction-frontend";
-
 #[trace("TC-767", "FR-284-AC-1")]
 #[test]
-fn a_seeded_argument_parser_fails_and_only_the_fcd_clap_edge_passes() {
+fn a_seeded_argument_parser_fails() {
     // An argument-parser crate under `fsl-replay` fails naming the pair.
     let dir = stub_workspace_with(&["clap"], &[("fsl-replay", "clap")]);
     let output = qualified_core(&root(&dir));
@@ -178,24 +176,6 @@ fn a_seeded_argument_parser_fails_and_only_the_fcd_clap_edge_passes() {
     let report = stdout(&output);
     assert!(report.contains("Direction: FAIL"), "{report}");
     assert!(report.contains("(fsl-replay, clap)"), "{report}");
-
-    // `fsl-semantics` -> the FCD frontend -> `clap` is the one exemption.
-    let sanctioned = [("fsl-semantics", FRONTEND), (FRONTEND, "clap")];
-    let dir = stub_workspace_with(&[FRONTEND, "clap"], &sanctioned);
-    let output = qualified_core(&root(&dir));
-    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
-
-    // Any other crate reaching the frontend, or `fsl-semantics` reaching
-    // `clap` directly, still fails.
-    let dir = stub_workspace_with(
-        &[FRONTEND, "clap"],
-        &[("fsl-eval", FRONTEND), (FRONTEND, "clap")],
-    );
-    let report = stdout(&qualified_core(&root(&dir)));
-    assert!(
-        report.contains(&format!("(fsl-eval, {FRONTEND})")),
-        "{report}"
-    );
     let dir = stub_workspace_with(&["clap"], &[("fsl-semantics", "clap")]);
     let report = stdout(&qualified_core(&root(&dir)));
     assert!(report.contains("(fsl-semantics, clap)"), "{report}");

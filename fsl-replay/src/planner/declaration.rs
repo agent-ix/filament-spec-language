@@ -6,6 +6,7 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::source::provenance::SourceRegion;
 
@@ -213,6 +214,9 @@ pub struct DerivedSlot {
     /// Its FR-363 form is the clause's own, so a claim of this node has the
     /// slot's form.
     pub peer_clause: Option<NodeKey>,
+    /// The source-derived claim occurrence of `peer_clause`; role and ordinal
+    /// are part of the premise identity.
+    pub peer_occurrence: Option<OccurrenceKey>,
     /// The source region of the declaration member that produced the slot
     /// (FSpec FR-322 source map), carried into the planner result.
     pub source: Option<SourceRegion>,

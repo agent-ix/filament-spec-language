@@ -173,9 +173,10 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     // producer checking used to create the retained refinement class.
     offered["lock"]["refinement_internals"] = root_internals;
     let offered = serde_json::to_vec(&offered).unwrap();
-    let offered = quire_canonical::read(&offered, u64::MAX).unwrap();
+    let offered = filament_canonical::read(&offered, u64::MAX).unwrap();
     let offered =
-        quire_canonical::to_vec(&offered.root(), quire_canonical::Limits::new(u64::MAX)).unwrap();
+        filament_canonical::to_vec(&offered.root(), filament_canonical::Limits::new(u64::MAX))
+            .unwrap();
     let mut byte_provision = vec![("test".into(), "root".into(), program.into_bytes())];
     byte_provision.extend(libraries.iter().map(|library| {
         (

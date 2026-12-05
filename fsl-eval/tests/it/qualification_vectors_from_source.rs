@@ -5323,11 +5323,6 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
                 "tests/it/request_builder.rs":
                 requires_bound_division_items_route_to_no_target_in_both_runs
             ),
-            // The Codegen differential for this row left fsl-analyze with QSL-4021 W
-            // (`missing_division_bound_is_negotiated_and_skips_value_evaluation` is
-            // `cfg(any())` there). QSL-4148 hosts it in filament-contract-codegen as
-            // `codegen_requires_bound_settles_in_fsl_without_running_the_value_arm`
-            // (tests/it/qsl4148_analyze_integration.rs), which this harness cannot name.
         ]),
     ),
     (

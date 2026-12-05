@@ -7,7 +7,7 @@
 //! `Cargo.toml`, and not repeated here).
 //!
 //! `lifts_the_architecture_bundle_and_admits_it` proves
-//! `crate::model::intake::lift_document` drives FCD's real `lift` pipeline
+//! `crate::lift_document::lift_document` drives FCD's real `lift` pipeline
 //! end to end (not an FSL-authored stand-in for its output) by checking the
 //! produced document against the fixture's own committed expected document, then
 //! proves `crate::model::intake::admit` accepts that output under a
@@ -44,6 +44,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Barrier, OnceLock};
 
+use crate::lift_document::lift_document;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::selection::ModelSelection;
@@ -54,8 +55,8 @@ use fsl_semantics::model::accounting::{
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
-    admit, admit_unit, lift_document, meaning, package_input, read_domain_package, read_records,
-    PackageDocument, PackageInput,
+    admit, admit_unit, meaning, package_input, read_domain_package, read_records, PackageDocument,
+    PackageInput,
 };
 use fsl_semantics::model::normalize::{normalize, normalize_with_meter, NormalizeOutcome};
 use fsl_semantics::model::systems::{
@@ -2356,12 +2357,12 @@ fn admit_selections_refuses_a_second_selection_of_the_same_identity() {
     // below is provably about the *second* selection's repeated identity,
     // not a byte-level failure of the first: the document bytes are its
     // RFC 8785 encoding, from the one encoder (ADR-013:113).
-    let tree = quire_canonical::read(
+    let tree = filament_canonical::read(
         br#"{"package": {"identity": "acme/orders", "version": "1"}}"#,
         u64::MAX,
     )
     .expect("the document reads");
-    let document = quire_canonical::to_vec(
+    let document = filament_canonical::to_vec(
         &tree,
         filament_semantic_value::semantic_node::IDENTITY_LIMITS,
     )
@@ -2522,7 +2523,7 @@ fn lift_document_refuses_a_bundle_with_no_identity() {
     let error = lift_document(bundle.path(), &module_roots)
         .expect_err("a bundle with no org: carries no identity for FCD to mint");
     match error {
-        fsl_semantics::model::intake::LiftFailure::Refused(refusal) => {
+        crate::lift_document::LiftFailure::Refused(refusal) => {
             assert_eq!(
                 refusal,
                 agent_ix_extraction_frontend::Refusal {
@@ -2592,7 +2593,7 @@ fn lift_document_blocks_on_a_duplicate_identity() {
         "FR-001's own field and its own operation, both named `revision`, mint the same identity",
     );
     match error {
-        fsl_semantics::model::intake::LiftFailure::Blocked(diagnostics) => {
+        crate::lift_document::LiftFailure::Blocked(diagnostics) => {
             assert_eq!(
                 diagnostics,
                 vec![agent_ix_extraction_frontend::Diagnostic {

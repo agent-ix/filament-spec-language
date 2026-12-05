@@ -125,7 +125,7 @@ fn reference_scalar_carriers_share_exact_work_storage_and_native_roundtrips() {
             let identity = json!({"name": "scalar\n雪\""});
             let expected = certificate.to_wire(identity.clone()).unwrap();
             let cancel = Cancel::new();
-            let limits = quire_canonical::Limits::new(1_000_000);
+            let limits = filament_canonical::Limits::new(1_000_000);
             let mut measured = Budget::new(10_000_000, 10_000_000);
             let actual = certificate
                 .to_wire_with_references(
@@ -215,7 +215,7 @@ fn reference_scalar_carriers_share_exact_work_storage_and_native_roundtrips() {
 fn reference_scalar_groups_cannot_reset_the_original_budget() {
     super::tests::with_carrier_codec(|codec| {
         let cancel = Cancel::new();
-        let limits = quire_canonical::Limits::new(1_000_000);
+        let limits = filament_canonical::Limits::new(1_000_000);
         let single = product(1);
         let combined = product(2);
         for restore in [false, true] {
@@ -265,7 +265,7 @@ fn reference_scalar_groups_cannot_reset_the_original_budget() {
 fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
     super::tests::with_carrier_codec(|codec| {
         let cancel = Cancel::new();
-        let limits = quire_canonical::Limits::new(1_000_000);
+        let limits = filament_canonical::Limits::new(1_000_000);
         let original = product(1).to_wire().unwrap();
         for numerator in ["3", "340282366920938463463374607431768211457"] {
             let mut wire = original.clone();
@@ -346,7 +346,7 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
 #[test]
 fn reference_scalar_cancellation_and_checked_capacity_keep_the_original_cause() {
     super::tests::with_carrier_codec(|codec| {
-        let limits = quire_canonical::Limits::new(1_000_000);
+        let limits = filament_canonical::Limits::new(1_000_000);
         let mut wire = certificate(Some(product(2))).to_wire(json!(null)).unwrap();
         wire["task_product"]["queue_bounds"][1]["work_upper"]["numerator"] =
             Value::String("9".repeat(200));

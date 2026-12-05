@@ -454,6 +454,18 @@ pub struct DurationWindow {
 }
 
 impl DurationWindow {
+    /// A window read from a package: its bounds and the unit node they are
+    /// written in. The model-owned nominal closure is the emitter's, so a
+    /// read window holds none.
+    pub fn of_package(lower: Rational, upper: Rational, unit: NodeKey) -> Self {
+        Self {
+            lower,
+            upper,
+            unit,
+            nominal_nodes: Vec::new(),
+        }
+    }
+
     /// The actual selected clock unit to which both bounds were normalized.
     pub fn unit(&self) -> &NodeKey {
         &self.unit

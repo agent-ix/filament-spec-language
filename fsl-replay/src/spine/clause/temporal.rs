@@ -327,7 +327,7 @@ pub fn sample_position(canonical: &str) -> DocumentRef {
 /// FR-993: the content fingerprint of the record sample whose canonical JSON
 /// text is `text`: `sha256:` and the 64 lowercase hexadecimal digits of the
 /// SHA-256 digest of its canonical value bytes, encoded by ADR-013's one
-/// RFC 8785 encoder (`quire-canonical`). It is integrity data beside the
+/// RFC 8785 encoder (`filament-canonical`). It is integrity data beside the
 /// sample's index identity, never an identity (ADR-013 §2). Missing atom
 /// indices are included as absence content when supplied.
 ///
@@ -359,8 +359,8 @@ pub(crate) fn sample_fingerprint_with(
             "content-fingerprint-failed",
         )
     };
-    let document = quire_canonical::read(text.as_bytes(), u64::MAX).map_err(|_| failed())?;
-    let digest = quire_canonical::sha256(&document, quire_canonical::Limits::new(u64::MAX))
+    let document = filament_canonical::read(text.as_bytes(), u64::MAX).map_err(|_| failed())?;
+    let digest = filament_canonical::sha256(&document, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| failed())?;
     let mut fingerprint = String::with_capacity(71);
     fingerprint.push_str("sha256:");

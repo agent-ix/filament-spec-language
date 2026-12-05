@@ -1422,7 +1422,7 @@ impl<'p> BarePackage<'p> {
         let root_key = graph
             .key(body)
             .map_err(|_| fault("bare-package-has-structural-keys"))?;
-        let projection = walker
+        let mut projection = walker
             .project_term(
                 &root_key,
                 &keys,
@@ -1432,6 +1432,25 @@ impl<'p> BarePackage<'p> {
                 },
             )
             .map_err(walk_failure)?;
+        // Structurally equal expressions of two clauses share one node; the
+        // clause's own declaration region names which occurrence is this clause's.
+        if let Some(row) = package
+            .claim_names()
+            .unwrap_or_default()
+            .iter()
+            .find(|row| {
+                row.declaration == node.node_id
+                    && crate::analysis_view::qualified_name_matches(
+                        &row.qualified_name
+                            .iter()
+                            .map(AsRef::as_ref)
+                            .collect::<Vec<&str>>(),
+                        name,
+                    )
+            })
+        {
+            projection.select_occurrences_within(package.source_map(), &row.declaration_region);
+        }
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
             return Err(BareSelectionFailure::Unsupported(Box::new(
@@ -2009,7 +2028,7 @@ impl<'p> BarePackage<'p> {
                 }
                 FormulaOperation::Aggregate => {
                     let atom_span = atom_span(position, entry, work)?;
-                    let aggregate = aggregate::read(entry, work)?;
+                    let aggregate = aggregate::read(self, entry, work)?;
                     work.items(1)?;
                     PackageFormulaNode::Aggregate {
                         span: atom_span,

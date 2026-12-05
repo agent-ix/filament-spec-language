@@ -4,11 +4,12 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
+use ix_trace_rs::implements;
 
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
-use crate::simulation::order::{expand, sorted_initial, Expanded};
+use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::NotSimulated;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
@@ -139,18 +140,18 @@ pub enum ReplayError<T: std::fmt::Debug> {
 /// # Errors
 ///
 /// The first [`ReplayError`] reached, in step order.
+#[implements("FR-101-AC-11")]
 pub fn replay<S: TransitionSystem>(
     system: &S,
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
 ) -> Result<(), ReplayError<S::TransitionId>> {
-    // FR-101-AC-11: a key with no RFC 8785 encoding is `ReplayError::KeyEncoding`,
-    // also when it is an initial state's key.
-    let initial = sorted_initial(system, identity).map_err(|refusal| match refusal {
-        NotSimulated::KeyEncoding(encoding) => ReplayError::KeyEncoding(encoding),
-        other => ReplayError::Initial(other),
-    })?;
-    let mut current = initial
+    let initial = system
+        .try_initial()
+        .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
+    // An initial key with no RFC 8785 encoding is replay's own key refusal
+    // (FR-101-AC-11), not a failure of initial construction.
+    let mut current = sort_initial(system, identity, initial)?
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)

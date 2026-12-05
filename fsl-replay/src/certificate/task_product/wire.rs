@@ -8,10 +8,10 @@
 //! certificate's `malformed` rule at the `task_product` member. It checks
 //! wire shape only; recomputing the product is the checker's work.
 
+use filament_canonical::Limits;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
-use quire_canonical::Limits;
 use serde_json::{json, Map, Value};
 
 use super::{
@@ -1658,7 +1658,7 @@ mod tests {
         };
         let text = |value: &Value| {
             String::from_utf8(
-                quire_canonical::to_vec(value, IDENTITY_LIMITS).expect("canonical bytes"),
+                filament_canonical::to_vec(value, IDENTITY_LIMITS).expect("canonical bytes"),
             )
             .expect("UTF-8")
         };

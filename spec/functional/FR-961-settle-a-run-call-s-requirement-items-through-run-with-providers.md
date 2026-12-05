@@ -52,8 +52,8 @@ fsl_command::command::run_with_providers(
 
 It runs the call the native-run/1 request names as FR-100 does and, when the
 call carries `requirements` (FR-960), settles the call's requirement items
-against the registry `Engines::fsl()` together with `providers`, by FR-635's
-rule for every provider-routing entry. `fsl run` calls it, with the processes
+against the registry selected by `options.engine_set` (FR-964) together with
+`providers`, by FR-635's rule for every provider-routing entry. `fsl run` calls it, with the processes
 it started from `--provider-config` as `providers` (an empty vector when the
 option is absent) and the limits it resolved from `--provider-limit` as
 `options.provider_limits` (FR-287, FR-964).
@@ -145,9 +145,9 @@ The entry SHALL work in this order:
 1. Read and admit the request envelope for `run` (FR-100 "Request-file
    preparation for the driver"), including its required `/format` and `/request`
    members.
-2. Build the registry from `Engines::fsl()` and `providers` before any stage
-   runs. A provider repeating a registered `BackendId` refuses the request
-   `invalid-request` naming `providers`, before any stage, as
+2. Build the registry from `options.engine_set` and `providers` before any
+   stage runs. If a provider repeats a registered `BackendId`, the entry
+   refuses the request `invalid-request` naming `providers`, as
    `analyze_with_providers` does.
 3. Compile and run the call through FR-395's `run_with_requirements`, under
    the caller's `limits` and `overrides` ("Caller overrides"), which

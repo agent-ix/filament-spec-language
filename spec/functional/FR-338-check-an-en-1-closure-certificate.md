@@ -215,7 +215,7 @@ materialization counter or provider-selected encoding is not a member.
 
 `AutomatonStateKey` SHALL be the RFC 8785 canonical UTF-8 octets of
 `["filament.automaton-state-key/v1", context, state]`, through ADR-013's one
-`quire-canonical` encoder. There is no BOM, whitespace, trailing newline
+`filament-canonical` encoder. There is no BOM, whitespace, trailing newline
 in this array. Equality SHALL compare complete octets; order SHALL be ascending unsigned
 lexicographic octet order. FR-331's base64url is a transport of these
 octets, not a second state identity.

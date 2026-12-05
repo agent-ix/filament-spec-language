@@ -115,7 +115,7 @@ impl SymbolicOperation<'_> {
     /// is the identity text of `key`, as FR-120 matches an abstract
     /// application to its operation.
     pub(crate) fn is(&self, key: &DeclarationKey) -> bool {
-        super::encode::declaration_text(key, quire_canonical::Limits::new(u64::MAX))
+        super::encode::declaration_text(key, filament_canonical::Limits::new(u64::MAX))
             .is_ok_and(|text| text == self.text)
     }
 
@@ -382,7 +382,7 @@ impl<'a> ModelSystem<'a> {
                     if order {
                         let mut keyed = Vec::with_capacity(values.len());
                         for value in values {
-                            let bytes = quire_canonical::to_vec(
+                            let bytes = filament_canonical::to_vec(
                                 &value_enc(&value, self.typing()),
                                 text_limits(),
                             )

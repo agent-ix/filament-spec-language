@@ -836,7 +836,7 @@ temporal T using t over (r: M::Widget) clock \"model-time\" on origin { eventual
             None,
             fsl_analyze::monitor_root::PlanAuthorityValidationCaps {
                 read: filament_contract_model::CheckedPackageReadLimits::bounded(),
-                order: quire_canonical::Limits::new(1 << 20),
+                order: filament_canonical::Limits::new(1 << 20),
             },
             &mut budget,
             filament_contract_model::NativeJoinLocus {

@@ -171,7 +171,7 @@ fn push_identity(
 
 #[cfg(test)]
 mod tests {
-    use quire_canonical::Limits;
+    use filament_canonical::Limits;
 
     use super::*;
 

@@ -39,7 +39,7 @@ fn a_transition_identity_conforms_and_round_trips() {
         r#""tick""#.to_owned(),
         None,
         vec![r#"{"type":"integer","value":"1"}"#.to_owned()],
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .expect("a canonical identity");
     let identity = TransitionIdentity::borrowed(&transition);
@@ -71,7 +71,7 @@ fn a_source_operation_is_written_as_its_node_uri_and_restored_by_the_package() {
         declaration.to_owned(),
         None,
         Vec::new(),
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .expect("a canonical identity");
     let written =
@@ -127,7 +127,7 @@ fn every_source_writer_writes_the_operation_node_uri_the_schema_requires() {
             declaration,
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical identity");
         let counterexample_step =
@@ -185,7 +185,7 @@ fn a_counterexample_step_is_restored_by_the_checked_package_or_refused() {
         declaration.to_owned(),
         None,
         Vec::new(),
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .expect("a canonical identity");
     let key = StateKey::from_canonical_bytes(b"[0,[]]".to_vec());
