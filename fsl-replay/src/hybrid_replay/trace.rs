@@ -9,6 +9,7 @@
 use filament_exact::Rational;
 use fsl_foundation::diagnostic::JsonPointer;
 use fsl_semantics::check::{CheckedHybridModel, ModeIndex};
+use ix_trace_rs::implements;
 
 /// An FR-331 `Interval` of exact rationals, `lower <= upper` once the trace
 /// is admitted ([`admit`]).
@@ -349,5 +350,253 @@ impl HybridTrace {
             });
         }
         wire
+    }
+}
+
+/// Why a hybrid trace or counterexample wire value is refused by
+/// `from_wire` (FR-450-AC-21).
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum HybridWireRefusal {
+    /// A member is missing, unknown, of another JSON kind or not a canonical
+    /// spelling, at `pointer`.
+    #[error("{kind} at `{pointer}`")]
+    Shape {
+        /// The RFC 6901 pointer of the member at fault.
+        pointer: JsonPointer,
+        /// Why.
+        kind: crate::shared_wire::WireDefectKind,
+    },
+    /// The decoded trace breaks FSpec FR-193 "Hybrid trace" ([`admit`]).
+    #[error(transparent)]
+    Trace(#[from] TraceRefusal),
+}
+
+pub(super) type Read<T> = Result<T, HybridWireRefusal>;
+
+pub(super) fn shape<T>(pointer: &JsonPointer, kind: crate::shared_wire::WireDefectKind) -> Read<T> {
+    Err(HybridWireRefusal::Shape {
+        pointer: pointer.clone(),
+        kind,
+    })
+}
+
+pub(super) fn object<'v>(
+    value: &'v serde_json::Value,
+    at: &JsonPointer,
+    required: &[&str],
+    optional: &[&str],
+) -> Read<&'v serde_json::Map<String, serde_json::Value>> {
+    use crate::shared_wire::WireDefectKind as Kind;
+    let Some(map) = value.as_object() else {
+        return shape(at, Kind::WrongKind);
+    };
+    if let Some(name) = required.iter().find(|name| !map.contains_key(**name)) {
+        return shape(&at.clone().key(name), Kind::Missing);
+    }
+    if let Some(name) = map
+        .keys()
+        .find(|name| !required.contains(&name.as_str()) && !optional.contains(&name.as_str()))
+    {
+        return shape(&at.clone().key(name), Kind::UnknownMember);
+    }
+    Ok(map)
+}
+
+/// Whether `text` spells an integer in canonical decimal form.
+#[ix_trace_rs::string_edge]
+fn canonical_integer(text: &str) -> Option<filament_exact::Integer> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let canonical = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && text != "-0";
+    canonical.then(|| text.parse().ok()).flatten()
+}
+
+fn read_rational(value: &serde_json::Value, at: &JsonPointer) -> Read<Rational> {
+    use crate::shared_wire::WireDefectKind as Kind;
+    let map = object(value, at, &["denominator", "numerator"], &[])?;
+    let part = |name: &str| -> Read<filament_exact::Integer> {
+        let pointer = at.clone().key(name);
+        match map[name].as_str() {
+            None => shape(&pointer, Kind::WrongKind),
+            Some(text) => {
+                canonical_integer(text).map_or_else(|| shape(&pointer, Kind::Invalid), Ok)
+            }
+        }
+    };
+    let numerator = part("numerator")?;
+    let denominator = part("denominator")?;
+    match Rational::new(numerator.clone(), denominator.clone()) {
+        Ok(reduced)
+            if reduced.numerator() == &numerator && reduced.denominator() == &denominator =>
+        {
+            Ok(reduced)
+        }
+        _ => shape(at, Kind::Invalid),
+    }
+}
+
+pub(super) fn read_interval(value: &serde_json::Value, at: &JsonPointer) -> Read<ExactInterval> {
+    let map = object(value, at, &["lower", "upper"], &[])?;
+    Ok(ExactInterval::new(
+        read_rational(&map["lower"], &at.clone().key("lower"))?,
+        read_rational(&map["upper"], &at.clone().key("upper"))?,
+    ))
+}
+
+#[implements("FR-450-AC-21")]
+fn read_enclosure(
+    value: &serde_json::Value,
+    at: &JsonPointer,
+    model: &CheckedHybridModel,
+) -> Read<Vec<ExactInterval>> {
+    use crate::shared_wire::WireDefectKind as Kind;
+    let Some(map) = value.as_object() else {
+        return shape(at, Kind::WrongKind);
+    };
+    let known = |name: &str| model.variables.iter().any(|v| v.name.as_str() == name);
+    if let Some(name) = map.keys().find(|name| !known(name)) {
+        return shape(&at.clone().key(name), Kind::Invalid);
+    }
+    model
+        .variables
+        .iter()
+        .map(|variable| {
+            let name = variable.name.as_str();
+            let pointer = at.clone().key(name);
+            match map.get(name) {
+                None => shape(&pointer, Kind::Missing),
+                Some(interval) => read_interval(interval, &pointer),
+            }
+        })
+        .collect()
+}
+
+fn read_before(
+    value: &serde_json::Value,
+    at: &JsonPointer,
+    model: &CheckedHybridModel,
+) -> Read<TraceBefore> {
+    let map = object(value, at, &["enclosure", "time"], &[])?;
+    Ok(TraceBefore {
+        time: read_interval(&map["time"], &at.clone().key("time"))?,
+        enclosure: read_enclosure(&map["enclosure"], &at.clone().key("enclosure"), model)?,
+    })
+}
+
+fn read_state(
+    value: &serde_json::Value,
+    at: &JsonPointer,
+    model: &CheckedHybridModel,
+) -> Read<TraceState> {
+    use crate::shared_wire::WireDefectKind as Kind;
+    let map = object(value, at, &["enclosure", "mode", "time"], &[])?;
+    let mode_at = at.clone().key("mode");
+    let Some(name) = map["mode"].as_str() else {
+        return shape(&mode_at, Kind::WrongKind);
+    };
+    let Some(mode) = model
+        .modes
+        .iter()
+        .position(|mode| mode.name.as_str() == name)
+    else {
+        return Err(TraceRefusal {
+            pointer: mode_at,
+            fault: TraceFault::UnknownMode,
+        }
+        .into());
+    };
+    Ok(TraceState {
+        mode: ModeIndex::new(mode),
+        time: read_interval(&map["time"], &at.clone().key("time"))?,
+        enclosure: read_enclosure(&map["enclosure"], &at.clone().key("enclosure"), model)?,
+    })
+}
+
+fn read_count(value: &serde_json::Value, at: &JsonPointer) -> Read<u64> {
+    use crate::shared_wire::WireDefectKind as Kind;
+    if !value.is_number() {
+        return shape(at, Kind::WrongKind);
+    }
+    value.as_u64().map_or_else(|| shape(at, Kind::Invalid), Ok)
+}
+
+/// `pointer` below `base`.
+fn below(base: &JsonPointer, pointer: &JsonPointer) -> JsonPointer {
+    format!("{}{}", base.as_str(), pointer.as_str())
+        .parse()
+        .unwrap_or_else(|_| base.clone())
+}
+
+impl HybridTrace {
+    /// Read FSpec FR-193's "Hybrid trace" wire form over `model`, the
+    /// inverse of [`Self::to_wire`]: names resolve to the model's indices,
+    /// every `Rational` is a canonical lowest-terms object, and the decoded
+    /// trace passes [`admit`]. A refusal names its member's RFC 6901 pointer
+    /// into `wire`.
+    ///
+    /// # Errors
+    /// [`HybridWireRefusal`] at the first member in trace order that is not
+    /// a trace of `model`.
+    #[implements("FR-450-AC-21")]
+    pub fn from_wire(
+        wire: &serde_json::Value,
+        model: &CheckedHybridModel,
+    ) -> Result<Self, HybridWireRefusal> {
+        Self::from_wire_at(wire, &JsonPointer::root(), model)
+    }
+
+    /// [`Self::from_wire`] for a trace held at `base` of a larger document.
+    pub(crate) fn from_wire_at(
+        wire: &serde_json::Value,
+        base: &JsonPointer,
+        model: &CheckedHybridModel,
+    ) -> Read<Self> {
+        let map = object(wire, base, &["jumps", "start"], &["delta", "end", "loop"])?;
+        let start = read_state(&map["start"], &base.clone().key("start"), model)?;
+        let jumps_at = base.clone().key("jumps");
+        let Some(jumps) = map["jumps"].as_array() else {
+            return shape(&jumps_at, crate::shared_wire::WireDefectKind::WrongKind);
+        };
+        let jumps = jumps
+            .iter()
+            .enumerate()
+            .map(|(index, jump)| {
+                let at = jumps_at.clone().key(&index.to_string());
+                let map = object(jump, &at, &["state", "transition"], &["before"])?;
+                Ok(TraceJump {
+                    transition: read_count(&map["transition"], &at.clone().key("transition"))?,
+                    before: map
+                        .get("before")
+                        .map(|before| read_before(before, &at.clone().key("before"), model))
+                        .transpose()?,
+                    state: read_state(&map["state"], &at.clone().key("state"), model)?,
+                })
+            })
+            .collect::<Read<Vec<_>>>()?;
+        let trace = Self {
+            start,
+            jumps,
+            delta: map
+                .get("delta")
+                .map(|delta| read_rational(delta, &base.clone().key("delta")))
+                .transpose()?,
+            loop_to: map
+                .get("loop")
+                .map(|index| read_count(index, &base.clone().key("loop")))
+                .transpose()?,
+            end: map
+                .get("end")
+                .map(|end| read_before(end, &base.clone().key("end"), model))
+                .transpose()?,
+        };
+        admit(model, &trace).map_err(|refusal| {
+            HybridWireRefusal::Trace(TraceRefusal {
+                pointer: below(base, &refusal.pointer),
+                fault: refusal.fault,
+            })
+        })?;
+        Ok(trace)
     }
 }
