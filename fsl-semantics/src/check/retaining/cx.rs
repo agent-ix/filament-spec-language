@@ -246,6 +246,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) time_units: Late<crate::check::time_units::TimeUnits>,
     pub(in crate::check) hybrid_claim_sites: Late<Vec<crate::check::ClauseSite>>,
     pub(in crate::check) clause_populations: Late<
         BTreeMap<NodeKey, std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>>,
@@ -338,7 +339,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) probabilistic_formed_units:
         Late<filament_semantic_value::quantity::UnitTable>,
     pub(in crate::check) probabilistic_model: Late<probabilistic::CheckedProbabilisticModel>,
-    pub(in crate::check) time_units: Late<TimeUnits>,
     pub(in crate::check) access_views: Late<Option<Vec<crate::model::normalize::EffectiveView>>>,
     pub(in crate::check) checked_protocols: Late<Vec<CheckedProtocol>>,
     pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,
