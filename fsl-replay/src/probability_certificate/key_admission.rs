@@ -60,6 +60,17 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         Ok(())
     }
 
+    /// The cumulative storage count now, to release transient working storage to.
+    pub(super) fn storage_mark(&self) -> u64 {
+        *self.storage
+    }
+
+    /// Refund transient working storage back to an earlier mark. Never raises
+    /// the count, so a refund cannot hide storage reserved after the mark.
+    pub(super) fn release_to(&mut self, mark: u64) {
+        *self.storage = (*self.storage).min(mark);
+    }
+
     /// Reserve working storage in the same prefix as model identity storage.
     #[implements("FR-204-AC-45")]
     pub fn reserve_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
