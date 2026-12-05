@@ -1430,6 +1430,7 @@ pub fn read_protocol_counterexample(
 ///
 /// [`TemporalCounterexampleReadRefusal`] preserves the existing member cause
 /// and pointer, or the foreign transition alphabet's `/transition/type` pointer.
+#[implements("FR-217-AC-11")]
 pub fn read_protocol_step(
     value: &Json,
     pointer: &str,
