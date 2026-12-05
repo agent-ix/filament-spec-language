@@ -346,7 +346,7 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         (
             "V1-TOOL-002",
             "V1-TOOL-002-refusal-prove-wrong-wire",
-            "/expected/value/code",
+            "/expected/code",
         ),
         (
             "V1-BACK-025",
@@ -382,8 +382,13 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         );
         // A catalog code that differs from the real one keeps the corpus valid.
         let shown = value["vectors"][0].to_string();
+        let effective_pointer = if value["vectors"][0].pointer(pointer).is_some() {
+            pointer
+        } else {
+            "/expected/value/code"
+        };
         *value["vectors"][0]
-            .pointer_mut(pointer)
+            .pointer_mut(effective_pointer)
             .unwrap_or_else(|| panic!("{id} has no {pointer}: {shown}")) =
             json!(if pointer == "/expected/code" {
                 "ill_typed"

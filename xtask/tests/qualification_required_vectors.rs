@@ -111,9 +111,14 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
         &xtask::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
             operands,
+            #[cfg(feature = "test-support")]
             matrix: None,
+            #[cfg(feature = "test-support")]
             parity: None,
+            #[cfg(feature = "test-support")]
             parity_count: Some(8),
+            #[cfg(not(feature = "test-support"))]
+            _marker: std::marker::PhantomData,
         },
         Some(&Host),
     )
@@ -200,9 +205,14 @@ fn text_output_prints_the_gap() {
                 "V1-SRC-001".into(),
                 "--text".into(),
             ],
+            #[cfg(feature = "test-support")]
             matrix: None,
+            #[cfg(feature = "test-support")]
             parity: None,
+            #[cfg(feature = "test-support")]
             parity_count: Some(8),
+            #[cfg(not(feature = "test-support"))]
+            _marker: std::marker::PhantomData,
         },
         Some(&Host),
     )
