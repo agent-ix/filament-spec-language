@@ -1226,7 +1226,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
 fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
-    use fsl_replay::{check_protocol_closure, ProofCertificate, TemporalCertificateCheck};
+    use fsl_replay::{check_protocol_components, ProofCertificate, TemporalCertificateCheck};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let fairness = "fair weak whole Chatter::Both::s;";
@@ -1316,13 +1316,9 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     .expect("the package-route closure producer runs");
     let certificate = match outcome {
         ModelCheckOutcome::Holds {
-            certificate: ProofCertificate::Closure(certificate),
-            ..
-        } => certificate,
-        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Component(certificate),
             ..
-        } => certificate.closure,
+        } => certificate,
         other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
     let evaluator_clause = chatter.clause().evaluator_view();
@@ -1346,20 +1342,20 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     )
     .expect("the package route resolves the checked claim");
     assert_eq!(
-        check_protocol_closure(&request, &certificate, &limits, &Cancel::new())
+        check_protocol_components(&request, &certificate, &limits, &Cancel::new())
             .expect("the package-route checker admits"),
         TemporalCertificateCheck::Accepted,
         "the checker reconstructs the authored branch fairness target from the package"
     );
     let mut forged = certificate;
     assert!(
-        forged.states.len() > 1,
+        forged.closure.states.len() > 1,
         "the closure includes a reached successor"
     );
-    forged.states.pop();
+    forged.closure.states.pop();
     assert!(
         matches!(
-            check_protocol_closure(&request, &forged, &limits, &Cancel::new())
+            check_protocol_components(&request, &forged, &limits, &Cancel::new())
                 .expect("the forged proof remains well-formed"),
             TemporalCertificateCheck::Rejected(_)
         ),
