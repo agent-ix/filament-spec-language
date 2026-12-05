@@ -278,6 +278,7 @@ pub fn evaluate_reward_in_graph(
 pub struct S6aRewardEvaluator;
 
 impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
+    #[implements("FR-090-AC-27")]
     fn evaluate(
         &self,
         graph: &fsl_semantics::CheckedGraph,
@@ -385,7 +386,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                 let mut failure = failure(
                     Code::StageLimitExceeded,
                     cause.catalog_code(),
-                    cause.catalog_fields().unwrap_or_default(),
+                    std::iter::empty(),
                 );
                 failure.semantic_incomplete = Some(Box::new(crate::semantic_incomplete::snapshot(
                     cause.as_ref(),

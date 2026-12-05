@@ -5,58 +5,38 @@ use filament_semantic_value::incomplete::IncompleteCoded;
 pub use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 use ix_trace_rs::implements;
 
-/// Copies shared cause data once at the FSL evaluator boundary.
+/// Copies the cause identity and occurrence at the FSL evaluator boundary.
+///
+/// This boundary has no field-projection funding policy, so it does not ask
+/// the cause to materialize catalog fields outside its owner's budget.
 #[implements("FR-090-AC-27")]
 pub fn snapshot(cause: &dyn IncompleteCoded) -> SemanticIncomplete {
     let code = cause.catalog_code();
     SemanticIncomplete {
         code: code.code().to_owned(),
         cause: code.cause().to_owned(),
-        fields: cause.catalog_fields().map(|fields| {
-            fields
-                .into_iter()
-                .map(|(name, value)| (name.to_owned(), value))
-                .collect()
-        }),
+        fields: None,
         occurrence_index: cause.occurrence_index(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{snapshot, IncompleteCoded, SemanticIncomplete};
-    use filament_semantic_value::catalog::CatalogCode;
+    use super::{snapshot, SemanticIncomplete};
+    use filament_semantic_value::incomplete::UnavailableObservation;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
 
-    #[derive(Debug)]
-    struct CauseWithFields;
-
-    impl IncompleteCoded for CauseWithFields {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "unclosed-subtypes")
-        }
-
-        fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-            Some(BTreeMap::from([("type", "Vehicle".to_owned())]))
-        }
-
-        fn occurrence_index(&self) -> Option<usize> {
-            Some(4)
-        }
-    }
-
-    /// FR-090-AC-27: snapshot preserves present catalog fields and occurrence identity.
+    /// FR-090-AC-27: snapshot preserves cause identity without unfunded fields.
     #[test]
     #[trace("FR-090-AC-27")]
-    fn snapshot_preserves_some_catalog_fields() {
-        let actual = snapshot(&CauseWithFields);
+    fn snapshot_preserves_unavailable_observation_identity() {
+        let actual = snapshot(&UnavailableObservation::new(4));
         assert_eq!(
             actual,
             SemanticIncomplete {
-                code: "incomplete_population".to_owned(),
-                cause: "unclosed-subtypes".to_owned(),
-                fields: Some(BTreeMap::from([("type".to_owned(), "Vehicle".to_owned())])),
+                code: "unavailable_observation".to_owned(),
+                cause: "missing-required-valuation".to_owned(),
+                fields: None,
                 occurrence_index: Some(4),
             }
         );
