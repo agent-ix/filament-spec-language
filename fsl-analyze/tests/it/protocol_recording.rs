@@ -762,7 +762,7 @@ fn receive_before_send_is_a_causal_order_violation() {
 }
 
 /// Trace: FR-895-AC-6.
-#[trace("FR-895-AC-6")]
+#[trace("FR-895-AC-6", "FR-895-AC-52", "FR-990-AC-16", "FSpec-FR-059-AC-9")]
 #[test]
 fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading() {
     let package = paid_protocol_window();
@@ -772,6 +772,11 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
         let observations = json!([attempt]);
         let mut run = paid_recording(observations.clone());
         run["closure"]["state"] = json!(closure);
+        if closure == "closed" {
+            run["closure"]["premises"] = json!([
+                {"kind":"execution", "node":"Pay::Done"}
+            ]);
+        }
         assess_recording(&package, run.to_string().as_bytes()).expect("readable recording")
     };
 
@@ -789,11 +794,34 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
     let missing_reading = assess(json!({}), "open");
     assert!(
         missing_reading.obligations.iter().any(|entry| {
-            entry.obligation.kind == "window" && entry.verdict == RecordingVerdict::Pending
+            entry.obligation.kind == "window"
+                && entry.verdict == RecordingVerdict::Pending
+                && entry.witness.is_empty()
         }),
         "{:#?}",
         missing_reading.obligations
     );
+    let serialized = serde_json::to_value(&missing_reading).expect("assessment serializes");
+    let window = serialized["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "window")
+        .expect("window row");
+    assert_eq!(window["witness"], json!([]));
+
+    let closed_missing = assess(json!({}), "closed");
+    let window = closed_missing
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "window")
+        .expect("window row");
+    assert_eq!(window.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        window.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
+    );
+    assert!(window.witness.is_empty());
 
     let assert_batch_incremental_parity = |clocks: Value| {
         let mut observation = compensation_attempt("comp-1", "successful", None);
@@ -969,7 +997,7 @@ fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
 }
 
 /// Trace: FR-894-AC-5, TC-2529.
-#[trace("TC-2529", "FR-894-AC-5")]
+#[trace("TC-2529", "FR-894-AC-5", "FR-990-AC-16")]
 #[test]
 fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise() {
     let admitted = assess_duplicate_delivery("at-least-once");
@@ -987,6 +1015,14 @@ fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise(
             && entry.obligation.node.as_deref() == Some("Order")
             && entry.verdict == RecordingVerdict::Pending
     }));
+    let serialized = serde_json::to_value(&admitted).expect("assessment serializes");
+    let channel = serialized["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|entry| entry["obligation"]["kind"] == "channel-premise")
+        .expect("channel premise");
+    assert_eq!(channel["witness"], json!([]));
 
     let refused = assess_duplicate_delivery("exactly-once-premise");
     assert!(refused
@@ -1348,7 +1384,7 @@ fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed
 }
 
 /// Trace: FR-895-AC-2.
-#[trace("FR-895-AC-2")]
+#[trace("FR-895-AC-2", "FR-895-AC-47")]
 #[test]
 fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
     let package = paid_protocol();
@@ -1369,11 +1405,72 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
         assessed.obligations.iter().any(|entry| {
             entry.obligation.kind == "compensation"
                 && entry.verdict == RecordingVerdict::Satisfied
-                && entry.witness == [2, 1, 0]
+                && entry.witness == [2, 0, 1]
         }),
         "{:#?}",
         assessed.obligations
     );
+}
+
+#[trace("FR-895-AC-47", "FR-895-AC-49", "FR-895-AC-51", "FR-894-AC-3")]
+#[test]
+fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_selected_commit() {
+    let body = crate::protocol_compensation::pay("true")
+        .replace("attempts 1 of M::Attempt;", "attempts 2 of M::Attempt;")
+        .replace("commit never;", "commit Main::Committed;")
+        .replace(
+            "event Fail by w as (failed: Boolean) { true };",
+            "commit Committed by w as (ok: M::Cell) { true }; event Fail by w as (failed: Boolean) { true };",
+        );
+    let package = crate::fill::package(&body);
+    let first = compensation_attempt("comp-1", "failed", None);
+    let completion = recovery("successful");
+    let observations = json!([
+        paid_effect("effect-1", "operation-1"),
+        first.clone(),
+        completion.clone(),
+        compensation_attempt("comp-2", "successful", Some("comp-1")),
+        first,
+        completion,
+        {"kind":"commit","node":"Pay::Main::Committed","role":"w",
+         "instance":"instance-1","keys":{}}
+    ]);
+    let original = paid_recording(observations.clone());
+    for (run, expected) in [
+        (original, vec![0, 1, 2, 3, 6]),
+        (
+            {
+                let permutation = [6, 2, 3, 0, 1, 4, 5];
+                let reordered: Vec<_> = permutation
+                    .iter()
+                    .map(|index| observations[*index].clone())
+                    .collect();
+                let mut run = paid_recording(json!(reordered));
+                run["local_order"]["w"] = json!([3, 4, 1, 2, 5, 6, 0]);
+                run
+            },
+            vec![3, 1, 2, 4, 0],
+        ),
+    ] {
+        let assessment = assess_recording(&package, run.to_string().as_bytes()).expect("recording");
+        let entry = assessment
+            .obligations
+            .iter()
+            .find(|entry| entry.obligation.kind == "compensation")
+            .expect("compensation row");
+        assert_eq!(entry.witness, expected);
+        assert_eq!(entry.verdict, RecordingVerdict::Satisfied);
+        let mut labels: Vec<_> = assessment
+            .facts
+            .iter()
+            .filter_map(|fact| match fact {
+                RecordingFact::AttemptOutcome { outcome, .. } => Some(outcome.as_str()),
+                _ => None,
+            })
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(labels, ["failed", "failed", "successful"]);
+    }
 }
 
 /// Trace: FR-895-AC-1.
@@ -2021,13 +2118,25 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
     );
 }
 
-#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14", "FSpec-FR-059-AC-9")]
+#[trace(
+    "FR-990-AC-12",
+    "FR-990-AC-13",
+    "FR-990-AC-14",
+    "FR-990-AC-16",
+    "FR-895-AC-52",
+    "FSpec-FR-059-AC-9"
+)]
 #[test]
 fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
     let body = crate::protocol_replay_mode::await_protocol();
-    let mut recording =
-        crate::protocol_replay_mode::await_recording(&["Start", "W1::Seen1", "W1::Seen1", "End"]);
+    let mut recording = crate::protocol_replay_mode::await_recording(&[
+        "Start",
+        "W1::Seen1",
+        "W1::Seen1",
+        "W1::Seen1",
+        "End",
+    ]);
     recording["closure"] = json!({"state":"open","premises":[]});
     recording["identity"] = json!({"authority":"test","identity":"recording"});
     recording["observations"][1]["clocks"] = json!({"c":0});
@@ -2056,19 +2165,22 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
             row["obligation"]["kind"] == "window" && row["obligation"]["node"] == "P::Main::W1"
         })
         .collect();
-    assert_eq!(observed.len(), 2);
+    assert_eq!(observed.len(), 3);
     assert_eq!(observed[0]["witness"], json!([1]));
     assert_eq!(observed[0]["verdict"], "satisfied");
     assert_eq!(observed[1]["witness"], json!([2]));
     assert_eq!(observed[1]["verdict"], "violated");
     assert_eq!(observed[1]["cause"], "unexpected");
+    assert_eq!(observed[2]["witness"], json!([]));
+    assert_eq!(observed[2]["verdict"], "pending");
+    assert!(observed[2].get("cause").is_none());
     let absent = rows
         .iter()
         .find(|row| {
             row["obligation"]["kind"] == "window" && row["obligation"]["node"] == "P::Main::W2"
         })
         .expect("unobserved await window remains");
-    assert!(absent.get("witness").is_none());
+    assert_eq!(absent["witness"], json!([]));
     assert_eq!(absent["verdict"], "pending");
     assert_eq!(item["record"]["obligations"], item["obligations"]);
 }

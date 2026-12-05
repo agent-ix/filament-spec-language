@@ -67,26 +67,60 @@ pub struct RecordingObligationId {
 }
 
 /// The result for one obligation.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordingObligation {
-    #[serde(skip)]
     pub(super) publication_key: PublicationKey,
     /// The obligation being decided.
     pub obligation: RecordingObligationId,
     /// Its verdict.
     pub verdict: RecordingVerdict,
     /// Why the obligation was violated, when it was violated.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub cause: Option<RecordingCause>,
     /// Observation indices that witness the verdict.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub witness: Vec<usize>,
     /// FR-059 compensation violations in their wire-defined order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub violations: Vec<String>,
     /// FR-059 inputs that may still arrive on an open recording.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub awaiting: Vec<String>,
+}
+
+impl RecordingObligation {
+    pub(super) fn witness_output(&self) -> Option<&[usize]> {
+        let required = matches!(
+            self.obligation.kind.as_str(),
+            "channel-premise" | "window" | "compensation"
+        );
+        (required || !self.witness.is_empty()).then_some(self.witness.as_slice())
+    }
+}
+
+impl Serialize for RecordingObligation {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let witness = self.witness_output();
+        let fields = 2
+            + usize::from(self.cause.is_some())
+            + usize::from(witness.is_some())
+            + usize::from(!self.violations.is_empty())
+            + usize::from(!self.awaiting.is_empty());
+        let mut row = serializer.serialize_struct("RecordingObligation", fields)?;
+        row.serialize_field("obligation", &self.obligation)?;
+        row.serialize_field("verdict", &self.verdict)?;
+        if let Some(cause) = &self.cause {
+            row.serialize_field("cause", cause)?;
+        }
+        if let Some(witness) = witness {
+            row.serialize_field("witness", witness)?;
+        }
+        if !self.violations.is_empty() {
+            row.serialize_field("violations", &self.violations)?;
+        }
+        if !self.awaiting.is_empty() {
+            row.serialize_field("awaiting", &self.awaiting)?;
+        }
+        row.end()
+    }
 }
 
 /// The closure facts copied from the recording.
@@ -2761,7 +2795,7 @@ fn compensation_window_obligations(
                 },
                 verdict,
                 cause,
-                witness: vec![position],
+                witness: reading.map(|_| position).into_iter().collect(),
                 violations: Vec::new(),
                 awaiting: Vec::new(),
             });
@@ -2855,7 +2889,7 @@ fn await_window_obligations(
                     },
                     verdict,
                     cause,
-                    witness: vec![position],
+                    witness: reading.map(|_| position).into_iter().collect(),
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -3027,8 +3061,10 @@ fn compensation_registration_obligations(
                 })
                 .collect::<Vec<_>>();
             let mut witness = effect_position.into_iter().collect::<Vec<_>>();
-            witness.extend(attempts.iter().copied());
-            witness.extend(recoveries.iter().map(|(position, _)| *position));
+            let mut compensation_observations = attempts.clone();
+            compensation_observations.extend(recoveries.iter().map(|(position, _)| *position));
+            compensation_observations.sort_unstable();
+            witness.extend(compensation_observations);
             witness.extend(commit_position);
             let mut violations = Vec::new();
             if registration_after_commit {

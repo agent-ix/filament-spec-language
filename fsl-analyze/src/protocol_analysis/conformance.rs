@@ -2076,7 +2076,9 @@ fn obligation_outputs(
     obligations
         .into_iter()
         .map(|mut obligation| {
-            let expose_empty_channel_witness = obligation.obligation.kind == "channel-premise";
+            let witness = obligation
+                .witness_output()
+                .map(|indices| serde_json::json!(indices));
             if obligation.obligation.kind == "causal-edge" {
                 obligation.obligation.kind = "causal-order".to_owned();
             } else if obligation.obligation.kind == "join" {
@@ -2096,8 +2098,7 @@ fn obligation_outputs(
                     .map(|cause| serde_json::to_value(cause).expect("recording causes serialize"))
                     .and_then(|cause| cause.as_str().map(str::to_owned)),
                 basis: "observed".to_owned(),
-                witness: (!obligation.witness.is_empty() || expose_empty_channel_witness)
-                    .then(|| serde_json::json!(obligation.witness)),
+                witness,
                 violations: obligation.violations,
                 awaiting: obligation.awaiting,
             }
