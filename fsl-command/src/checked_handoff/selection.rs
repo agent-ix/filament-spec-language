@@ -458,6 +458,18 @@ impl Selection {
             });
         }
         let mut compensation_rows = Vec::new();
+        // Timed protocol clocks are checked but carry no wire binding row.
+        let protocol_binding = |name: &str, clock_name: &str| {
+            request
+                .temporal_selections
+                .iter()
+                .find(|selection| selection.clause == name)
+                .filter(|selection| !matches!(selection.clock, ClockConfiguration::Timed { .. }))
+                .map(|selection| BindingRow {
+                    clock_name: text(clock_name),
+                    clock: selection.clock.clone(),
+                })
+        };
         for protocol in graph.protocols() {
             let keys = graph.protocol_node_keys(&protocol.name);
             for (index, template) in protocol.obligations.compensations.iter().enumerate() {
@@ -466,14 +478,7 @@ impl Selection {
                     .ok_or_else(|| Error::Unnameable {
                         what: format!("compensation node of {}", template.name),
                     })?;
-                let binding = request
-                    .temporal_selections
-                    .iter()
-                    .find(|selection| selection.clause == template.name)
-                    .map(|selection| BindingRow {
-                        clock_name: text(&template.clock),
-                        clock: selection.clock.clone(),
-                    });
+                let binding = protocol_binding(&template.name, &template.clock);
                 compensation_rows.push(CompensationRow {
                     node: id(key, "compensation id")?,
                     name: text(&template.name),
@@ -509,14 +514,7 @@ impl Selection {
                     });
                 }
                 let name = format!("await {}::{}", protocol.name, awaited.name);
-                let binding = request
-                    .temporal_selections
-                    .iter()
-                    .find(|selection| selection.clause == name)
-                    .map(|selection| BindingRow {
-                        clock_name: awaited.clock.clone(),
-                        clock: selection.clock.clone(),
-                    });
+                let binding = protocol_binding(&name, &awaited.clock);
                 await_rows.push(AwaitRow {
                     node: id(key, "Await node id")?,
                     name,

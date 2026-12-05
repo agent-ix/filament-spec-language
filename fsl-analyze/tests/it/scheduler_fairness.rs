@@ -1040,10 +1040,10 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             "temporal Live using t0 over (k: M::Cell) clock \"model-time\" \
              on origin {{ fair weak each Pay::{name}; eventually holds(k.v = 0) }}\n"
         );
-        let body = contracts("self.v = 0")
+        let protocol_body = contracts("self.v = 0")
             + crate::protocol_compensation::REFUND
-            + &protocol("Pay", &templates, &run, "d")
-            + &claim;
+            + &protocol("Pay", &templates, &run, "d");
+        let body = protocol_body.clone() + &claim;
         let model = single_object_document();
         let packages = package_input([model.as_slice()]).expect("the fixture model admits");
         let checked = package_over(
@@ -1118,23 +1118,12 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             .map(|(fairness, _)| fairness.clone())
             .collect();
         assert_eq!(actual, expected, "{name}: typed source/package targets");
-        let documents = Documents {
-            packages: package_input([single_object_document().as_slice()])
-                .expect("the fixture model admits"),
-            snapshots: Default::default(),
-        };
+        let runtime_checked = package_with(&compensation_fairness_profiles(), &protocol_body);
+        let documents = Documents::new();
         let evaluator = source_clause.evaluator_view();
         crate::package_protocol_forms::with_routes(
-            &checked,
-            || {
-                let mut route = subject(&checked, &documents, Vec::new(), "Pay", "c");
-                route
-                    .model
-                    .simulation
-                    .universes
-                    .retain(|universe| universe.population == crate::fill::key("cells"));
-                route
-            },
+            &runtime_checked,
+            || subject(&runtime_checked, &documents, Vec::new(), "Pay", "c"),
             "Pay",
             |source, package, _| {
                 let source_fairness = sc_system(source)
