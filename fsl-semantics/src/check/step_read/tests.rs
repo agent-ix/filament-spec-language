@@ -243,3 +243,53 @@ fn a_required_clause_that_reads_its_protocol_is_a_definition_cycle() {
     );
     assert_eq!(refusals(&drain), Vec::new());
 }
+
+/// A clause `name` that captures `Option<Delivery>` as `d` and the message of
+/// `Snd` as `o`, then asserts `body`.
+fn with_captures(name: &str, body: &str) -> String {
+    format!(
+        "{}temporal {name} using t over (c: M::Node) on origin {{\n\
+         capture d: Option<filament::protocol::Delivery> = filament::protocol::delivery(P::Rcv);\n\
+         capture o: Option<filament::protocol::Message> = filament::protocol::message(P::Snd);\n\
+         always holds({body}) }}\n",
+        protocol("P", "")
+    )
+}
+
+/// FSpec FR-828-AC-6 and FSL FR-894-AC-6: an identity is compared with an
+/// identity of the same kind, `Option` kept, and with `none`.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn identities_of_one_kind_compare_with_equality() {
+    for body in [
+        "filament::protocol::delivery(P::Rcv) = d",
+        "filament::protocol::delivery(P::Rcv) != d",
+        "filament::protocol::message(P::Snd) = o",
+        "filament::protocol::delivery(P::Rcv) = none",
+        "filament::protocol::delivery(P::Rcv) != none",
+        "present(d) and filament::protocol::delivery(P::Rcv) = d",
+    ] {
+        assert_eq!(refusals(&with_captures("Eq", body)), Vec::new(), "{body}");
+    }
+}
+
+/// FSpec FR-828 "Comparisons": identities of two kinds, or an identity and a
+/// value that is not one, are not comparable; no order and no member apply.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn identities_of_different_kinds_or_a_non_identity_refuse() {
+    for body in [
+        "filament::protocol::delivery(P::Rcv) = o",
+        "filament::protocol::message(P::Snd) = d",
+        "filament::protocol::message(P::Snd) = filament::protocol::delivery(P::Rcv)",
+        "filament::protocol::delivery(P::Rcv) = true",
+        "filament::protocol::delivery(P::Rcv) = 1",
+        "present(d) = filament::protocol::delivery(P::Rcv)",
+    ] {
+        let found = refusals(&with_captures("Bad", body));
+        assert!(
+            found.iter().any(|(code, _)| code == "ill_typed"),
+            "{body}: {found:?}"
+        );
+    }
+}
