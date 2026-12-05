@@ -1015,6 +1015,13 @@ mod tests {
             ModelCheckLimit::MaxWalkSteps,
             ModelCheckLimit::MaxWitnessSet,
             ModelCheckLimit::MaxRelationTuples,
+            ModelCheckLimit::ProtocolMaxMessages,
+            ModelCheckLimit::CompensationMaxDefinitions,
+            ModelCheckLimit::CompensationMaxRegistrations,
+            ModelCheckLimit::CompensationMaxOrderNodes,
+            ModelCheckLimit::CompensationMaxOrderEdges,
+            ModelCheckLimit::CompensationMaxAttempts,
+            ModelCheckLimit::CompensationMaxIdentityBytes,
             ModelCheckLimit::MaxWindowValues,
             ModelCheckLimit::ScheduleMaxDemandPoints,
             ModelCheckLimit::I2InputBytes,
@@ -1053,6 +1060,7 @@ mod tests {
                 LimitKind::ValueOccurrences,
                 LimitKind::WorkUnits,
                 LimitKind::ResultUnits,
+                LimitKind::LiveOccurrences,
             ]
             .map(|counter| ModelCheckLimit::EvaluationMeter { counter }),
         );
