@@ -743,9 +743,7 @@ mod tests {
                 }
                 LimitKind::WorkUnits => ("work_units", "accounting.work_units"),
                 LimitKind::ResultUnits => ("result_units", "accounting.result_units"),
-                LimitKind::ProjectionBytes => {
-                    ("projection_bytes", "accounting.projection_bytes")
-                }
+                LimitKind::ProjectionBytes => ("projection_bytes", "accounting.projection_bytes"),
                 LimitKind::LiveOccurrences => ("live_occurrences", "evaluation.live_occurrences"),
             },
             ModelCheckLimit::MaxCandidates => ("max_candidates", "expansion.max_candidates"),
@@ -790,6 +788,30 @@ mod tests {
             ModelCheckLimit::ProtocolMaxMessages => {
                 ("max_messages", "temporal.limits.max_messages")
             }
+            ModelCheckLimit::CompensationMaxDefinitions => (
+                "max_compensation_definitions",
+                "conformance.max_compensation_definitions",
+            ),
+            ModelCheckLimit::CompensationMaxRegistrations => (
+                "max_compensation_registrations",
+                "conformance.max_compensation_registrations",
+            ),
+            ModelCheckLimit::CompensationMaxOrderNodes => (
+                "max_compensation_order_nodes",
+                "conformance.max_compensation_order_nodes",
+            ),
+            ModelCheckLimit::CompensationMaxOrderEdges => (
+                "max_compensation_order_edges",
+                "conformance.max_compensation_order_edges",
+            ),
+            ModelCheckLimit::CompensationMaxAttempts => (
+                "max_compensation_attempts",
+                "conformance.max_compensation_attempts",
+            ),
+            ModelCheckLimit::CompensationMaxIdentityBytes => (
+                "max_compensation_identity_bytes",
+                "conformance.max_compensation_identity_bytes",
+            ),
             ModelCheckLimit::MaxWindowValues => ("max_window_values", "monitor.max_window_values"),
             ModelCheckLimit::Statistical(budget) => match budget {
                 StatisticalLimit::MaxSamples => ("max_samples", "statistical.max_samples"),
@@ -838,6 +860,12 @@ mod tests {
     /// Every limit, one instance per variant, meter and statistical budget.
     fn every_limit() -> Vec<ModelCheckLimit> {
         let mut all = vec![
+            ModelCheckLimit::CompensationMaxDefinitions,
+            ModelCheckLimit::CompensationMaxRegistrations,
+            ModelCheckLimit::CompensationMaxOrderNodes,
+            ModelCheckLimit::CompensationMaxOrderEdges,
+            ModelCheckLimit::CompensationMaxAttempts,
+            ModelCheckLimit::CompensationMaxIdentityBytes,
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
             ModelCheckLimit::MaxAutomatonStates,
