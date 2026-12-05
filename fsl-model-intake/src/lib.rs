@@ -163,7 +163,7 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     }
 }
 
-#[implements("FR-260-AC-2")]
+#[implements("FR-260-AC-2", "FR-056-AC-19")]
 fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
     let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
     let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
@@ -180,15 +180,38 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
         ))
     })?;
     let envelope = agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), parsed)]);
-    let diagnostics = agent_ix_semantic_ir::decide(&envelope)
+
+    let diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
         .diagnostics
         .into_iter()
-        .collect::<Vec<_>>();
-    if diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
-    {
-        return Err(fcd_validation_refusal(&diagnostics));
+        .filter(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
+        .collect();
+    if !diagnostics.is_empty() {
+        let refusals: Vec<_> = diagnostics
+            .iter()
+            .map(|diagnostic| fcd_refusal(&parsed, diagnostic))
+            .collect();
+        let mut refusal = fcd_validation_refusal(&diagnostics);
+        refusal.code = refusals[0].code;
+        refusal.cause = refusals[0].cause.clone();
+        refusal.detail = format!(
+            "FCD validation refused package:\n{}",
+            diagnostics
+                .iter()
+                .zip(&refusals)
+                .map(|(diagnostic, refusal)| format!(
+                    "{} at {} (owner {}): {} [{} / {}]",
+                    diagnostic.code,
+                    diagnostic.pointer,
+                    diagnostic.owner,
+                    diagnostic.message,
+                    refusal.code.as_str(),
+                    refusal.cause.as_str()
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        return Err(refusal);
     }
     let agent_ix_semantic_ir::json::Json::Object(members) = &envelope else {
         unreachable!("the validation envelope is an object")
@@ -281,6 +304,134 @@ fn located_span(
     (artifact, span)
 }
 
+#[implements("FR-056-AC-19")]
+fn fcd_refusal(
+    document: &agent_ix_semantic_ir::json::Json,
+    diagnostic: &agent_ix_semantic_ir::diag::Located,
+) -> ModelRefusal {
+    use fsl_semantics::model::refusal::MemberPath;
+
+    let package = document
+        .get("package")
+        .and_then(|package| package.get("identity"))
+        .and_then(agent_ix_semantic_ir::json::Json::as_str)
+        .unwrap_or("unknown-package")
+        .to_owned();
+    let tokens = diagnostic
+        .pointer
+        .strip_prefix("/ir/")
+        .map(|pointer| {
+            pointer
+                .split('/')
+                .map(|token| token.replace("~1", "/").replace("~0", "~"))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let (node, reference, origin) = fcd_diagnostic_context(document, &tokens);
+    let location = document_location(&tokens);
+    let member = MemberPath::from_document_location(&location);
+    let unresolved_reference = matches!(
+        diagnostic.code,
+        "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
+            | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
+            | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
+    );
+
+    let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
+        (
+            fsl_foundation::Code::InvalidModelBinding,
+            ModelRefusalCause::ConflictingBinding {
+                key: filament_checked::key::DeclarationKey {
+                    package,
+                    node: node.unwrap_or_else(|| diagnostic.owner.clone()),
+                },
+                member: Some(member),
+            },
+        )
+    } else if unresolved_reference {
+        (
+            fsl_foundation::Code::MissingDeclaration,
+            ModelRefusalCause::IntakeMissingDeclaration {
+                node: node.unwrap_or_else(|| diagnostic.owner.clone()),
+                reference: reference.unwrap_or_else(|| diagnostic.message.clone()),
+                origin: origin.unwrap_or(serde_json::Value::Null),
+                path: diagnostic
+                    .pointer
+                    .strip_prefix("/ir")
+                    .unwrap_or(&diagnostic.pointer)
+                    .parse()
+                    .unwrap_or_else(|_| fsl_foundation::diagnostic::JsonPointer::root()),
+                member,
+            },
+        )
+    } else {
+        (
+            fsl_foundation::Code::InvalidModelBinding,
+            ModelRefusalCause::MalformedDeclaration,
+        )
+    };
+
+    ModelRefusal {
+        code,
+        cause,
+        detail: format!(
+            "{} at {}: {}",
+            diagnostic.code, diagnostic.pointer, diagnostic.message
+        ),
+    }
+}
+
+fn fcd_diagnostic_context(
+    document: &agent_ix_semantic_ir::json::Json,
+    tokens: &[String],
+) -> (Option<String>, Option<String>, Option<serde_json::Value>) {
+    use agent_ix_semantic_ir::json::Json;
+
+    let node = (0..tokens.len()).rev().find_map(|length| {
+        value_at_tokens(document, &tokens[..length])
+            .filter(|candidate| candidate.get("identity").is_some())
+    });
+    let identity = node
+        .and_then(|node| node.get("identity"))
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    let reference = value_at_tokens(document, tokens)
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    let origin = node
+        .and_then(|node| node.get("origin"))
+        .and_then(|origin| value_from_json(origin).ok());
+    (identity, reference, origin)
+}
+
+fn value_at_tokens<'a>(
+    root: &'a agent_ix_semantic_ir::json::Json,
+    tokens: &[String],
+) -> Option<&'a agent_ix_semantic_ir::json::Json> {
+    use agent_ix_semantic_ir::json::Json;
+
+    tokens.iter().try_fold(root, |value, token| match value {
+        Json::Object(_) => value.get(token),
+        Json::Array(items) => items.get(token.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+fn document_location(tokens: &[String]) -> String {
+    let mut location = String::from("$");
+    for token in tokens {
+        if token.bytes().all(|byte| byte.is_ascii_digit()) {
+            location.push('[');
+            location.push_str(token);
+            location.push(']');
+        } else {
+            location.push('.');
+            location.push_str(token);
+        }
+    }
+    location
+}
+
 #[implements("FR-260-AC-5")]
 fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json::Value, String> {
     use agent_ix_semantic_ir::json::Json;
@@ -335,7 +486,8 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<serde_json
 
 #[cfg(test)]
 mod conversion_tests {
-    use super::value_from_json;
+    use super::{fcd_refusal, value_from_json};
+    use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
 
     fn parsed(text: &str) -> agent_ix_semantic_ir::json::Json {
@@ -347,6 +499,66 @@ mod conversion_tests {
             },
         )
         .expect("the fixture is valid JSON")
+    }
+
+    #[trace("FR-056-AC-19")]
+    #[test]
+    fn unresolved_fcd_reference_keeps_the_fr_154_missing_declaration_mapping() {
+        let document = parsed(
+            r#"{"package":{"identity":"test/package"},"units":[{"identity":"ix://test/package/Unit","target":"ix://test/package/Missing","origin":{"generated":{"generatorIdentity":"ix://test/generator","generatorVersion":"1.0.0","inputIdentities":[]}}}]}"#,
+        );
+        let diagnostic = agent_ix_semantic_ir::diag::Located {
+            pointer: "/ir/units/0/target".to_owned(),
+            code: "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF",
+            severity: agent_ix_semantic_ir::diag::Severity::Error,
+            message: "the unit target is absent".to_owned(),
+            owner: "ix://test/package/Unit".to_owned(),
+            blocking: true,
+            locus: None,
+        };
+
+        let refusal = fcd_refusal(&document, &diagnostic);
+
+        assert_eq!(refusal.code, fsl_foundation::Code::MissingDeclaration);
+        assert!(matches!(
+            refusal.cause,
+            ModelRefusalCause::IntakeMissingDeclaration {
+                ref node,
+                ref reference,
+                ref path,
+                ..
+            } if node == "ix://test/package/Unit"
+                && reference == "ix://test/package/Missing"
+                && path.as_str() == "/units/0/target"
+        ));
+    }
+
+    #[trace("FR-056-AC-19")]
+    #[test]
+    fn duplicate_fcd_identity_keeps_the_fr_512_conflicting_binding_mapping() {
+        let document = parsed(
+            r#"{"package":{"identity":"test/package"},"types":[{"identity":"ix://test/package/Widget"},{"identity":"ix://test/package/Widget"}]}"#,
+        );
+        let diagnostic = agent_ix_semantic_ir::diag::Located {
+            pointer: "/ir/types/1/identity".to_owned(),
+            code: "agent-ix.semantic-ir.DUPLICATE_IDENTITY",
+            severity: agent_ix_semantic_ir::diag::Severity::Error,
+            message: "the identity is already declared".to_owned(),
+            owner: "ix://test/package/Widget".to_owned(),
+            blocking: true,
+            locus: None,
+        };
+
+        let refusal = fcd_refusal(&document, &diagnostic);
+
+        assert_eq!(refusal.code, fsl_foundation::Code::InvalidModelBinding);
+        assert!(matches!(
+            refusal.cause,
+            ModelRefusalCause::ConflictingBinding {
+                key,
+                member: Some(_)
+            } if key.package == "test/package" && key.node == "ix://test/package/Widget"
+        ));
     }
 
     #[trace("TC-730", "FR-260-AC-5")]
