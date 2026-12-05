@@ -37,9 +37,9 @@ use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use crate::simulation::protocol::StepReads;
 use crate::simulation::StateKey;
 use crate::temporal::{AtomReading, CaptureReading};
-use crate::simulation::protocol::StepReads;
 use crate::value::{
     evaluate_state_predicate_at_absent_key_with_reference_bindings,
     evaluate_state_predicate_with_reference_bindings,

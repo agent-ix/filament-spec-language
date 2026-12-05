@@ -105,15 +105,15 @@ use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
     ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
-use fsl_eval::simulation::protocol::{
-    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace,
-    MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
-    UnboundCapacity, WeakAccessShape,
-};
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
+use fsl_eval::simulation::protocol::{
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
+    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
+    UnboundCapacity, WeakAccessShape,
+};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,

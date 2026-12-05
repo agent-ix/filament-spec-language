@@ -1815,30 +1815,51 @@ impl TemporalClauseNode {
     /// aggregate expressions, guard and capture initializers hold every one.
     #[implements("FR-205-AC-17")]
     pub fn step_reads(&self) -> ClauseStepReads {
-        let mut roots: Vec<CheckedNode<'_>> = Vec::new();
-        roots.extend(self.conditions.values().map(|(body, _)| body.root()));
-        for aggregate in self.aggregates.values() {
-            roots.extend(
-                [&aggregate.value, &aggregate.filter, &aggregate.predicate]
-                    .into_iter()
-                    .flatten()
-                    .map(|(body, _)| body.root()),
-            );
-            roots.push(aggregate.threshold.0.root());
-        }
-        roots.extend(self.guard.iter().map(|(body, _)| body.root()));
-        roots.extend(self.captures.iter().map(|(body, _)| body.root()));
+        // Every field is named so that a new expression root fails to
+        // compile here until it is walked or set aside.
+        let Self {
+            clause: _,
+            identity: _,
+            claim: _,
+            over: _,
+            formula_nodes: _,
+            conditions,
+            aggregates,
+            guard,
+            captures,
+        } = self;
+        let aggregate_bodies = aggregates.values().flat_map(|aggregate| {
+            let CheckedAggregateConditions {
+                value,
+                filter,
+                predicate,
+                threshold,
+            } = aggregate;
+            [
+                value.as_ref(),
+                filter.as_ref(),
+                predicate.as_ref(),
+                Some(threshold),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|(body, _)| body)
+        });
         let mut reads = ClauseStepReads::default();
-        for root in roots {
-            for node in root.descendants() {
-                if let NodeKind::StepRead { field, node, .. } = node.kind() {
-                    let set = match field {
-                        filament_checked::node::StepIdentityField::Message => &mut reads.message,
-                        filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
-                        filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
-                    };
-                    set.insert(ProtocolNodeId(node.index()));
-                }
+        for body in conditions
+            .values()
+            .map(|(body, _)| body)
+            .chain(aggregate_bodies)
+            .chain(guard.iter().map(|(body, _)| body))
+            .chain(captures.iter().map(|(body, _)| body))
+        {
+            for read in body.evaluator_view().step_reads() {
+                let set = match read.field {
+                    filament_checked::node::StepIdentityField::Message => &mut reads.message,
+                    filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
+                    filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
+                };
+                set.insert(ProtocolNodeId(read.node.index()));
             }
         }
         reads

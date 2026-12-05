@@ -16,11 +16,11 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject, ProtocolSubjectData};
-use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::simulation::model::{
     ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimulationRequest,
     ModelSystem, PackageModelInput, PopulationUniverse,
 };
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
 use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
