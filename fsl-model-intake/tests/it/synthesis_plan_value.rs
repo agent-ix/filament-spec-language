@@ -4,11 +4,12 @@
 //! plan length that is not a non-negative integer range, and refuses a read
 //! of a member the plan value does not have.
 
+use crate::{reward_evaluator, TEST_PACKAGE_NAME};
 use filament_exact::ValueType;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_model_intake::package_input_from_sources;
 use fsl_semantics::check::{CheckedSynthesis, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input_from_sources;
 use ix_trace_rs::trace;
 
 const SHOP: &str = "language \"ix:native\" edition \"1-draft\";
@@ -120,7 +121,7 @@ fn check_under(
     .map_err(|refusal| format!("{refusal:?}"))?;
     let mut declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
-        crate::TEST_PACKAGE_NAME.to_owned(),
+        TEST_PACKAGE_NAME.to_owned(),
         built,
         models,
         Vec::new(),
@@ -133,7 +134,7 @@ fn check_under(
         .check(
             CheckMode::Linked,
             limits,
-            &crate::reward_evaluator::ZeroRewardEvaluator,
+            &reward_evaluator::ZeroRewardEvaluator,
         )
         .map_err(|refusals| format!("{refusals:?}"))?;
     Ok(graph
@@ -340,7 +341,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         let refusals = match declarations.check(
             CheckMode::Linked,
             CheckingLimits::default(),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
+            &reward_evaluator::ZeroRewardEvaluator,
         ) {
             Err(refusals) => refusals,
             Ok(_) => panic!("a presence-only arguments collision must refuse"),
@@ -511,7 +512,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
-                &crate::reward_evaluator::ZeroRewardEvaluator,
+                &reward_evaluator::ZeroRewardEvaluator,
             )
             .expect_err("the individual Option/optional form remains explicitly staged");
         assert!(

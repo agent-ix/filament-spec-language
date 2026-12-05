@@ -108,7 +108,7 @@ fn compile_parts(
     .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
         &cancel,
     )
@@ -481,7 +481,7 @@ fn compile_two_units(
     let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies)?;
     let models = fsl_replay::spine::select_units(
         &admitted,
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
         limits.source,
         &cancel,
@@ -556,7 +556,7 @@ fn compile_with_library(library: &str) -> Result<(), Box<CompileRefusal>> {
     .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
         &cancel,
     )

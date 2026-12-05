@@ -1641,7 +1641,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
     let claim = &world.package.graph().task_sets().claims()[0];
     let occurrence = claim.occurrence().expect("the claim has an occurrence");
     let request = world.request();
-    let refused = fsl_replay::replay_model_trace(
+    let refused = crate::model_intake_support::replay_model_trace(
         crate::model_settle_support::request(
             &world.package,
             &[],
@@ -1755,7 +1755,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
                 &world.unit,
             )
         };
-        let source = fsl_replay::replay_model_trace(
+        let source = crate::model_intake_support::replay_model_trace(
             wire(),
             &subject,
             &envelope,
@@ -1765,7 +1765,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
         );
         let mut package_wire = wire();
         package_wire.byte_provision.clear();
-        let package = fsl_replay::replay_model_trace_from_package(
+        let package = crate::model_intake_support::replay_model_trace_from_package(
             package_wire,
             fsl_replay::HandoffSupply {
                 dependencies: &[],

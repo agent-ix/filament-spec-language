@@ -20,8 +20,8 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
         .expect("the actual source checks");
     let emission = emit_checked(&package).expect("the actual package emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the actual model input");
+    let models =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
     let read = crate::checked_v2::read_evaluation_emission(
         &package,
         &emission,
@@ -35,7 +35,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
     let mut evidence = emission.evidence.clone();
     for (identity, document) in &models {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .expect("authentic model evidence");
     }
     for dependency in read.admitted().direct_dependencies() {
@@ -424,8 +424,8 @@ fn composition_view_projection_preserves_the_cumulative_native_budget() {
     let package = world.checked("interface", CASE_ONE_MEMBERS);
     let emission = emit_checked(&package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("the actual model input");
+    let models =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
     let read = crate::checked_v2::read_evaluation_emission(
         &package,
         &emission,
@@ -672,8 +672,7 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
     let package = compile_with(&source, &[&producer, &consumer]).expect("the actual source checks");
     let emission = emit_checked(&package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).expect("model input");
+    let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
     let read = crate::checked_v2::read_evaluation_emission(
         &package,
         &emission,
@@ -740,8 +739,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     );
     let emission = emit_checked(&dependency.package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
-    let models =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).expect("model input");
+    let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
     let read = crate::checked_v2::read_evaluation_emission(
         &dependency.package,
         &emission,

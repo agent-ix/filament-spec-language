@@ -9,7 +9,6 @@
 //! item, so it stops compiling if the facade needs one. The ten
 //! non-constructible cases are `compile_fail` doctests on `CallReplayContext`.
 
-
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
         "fixture",
@@ -66,7 +65,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
         invocation_ref("source"),

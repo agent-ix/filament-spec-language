@@ -642,12 +642,11 @@ impl Selection {
         node_counts.insert(text("protocol/compensation"), compensations as u64);
         let mut models = Vec::with_capacity(compiled.models.len());
         for (index, model) in compiled.models.iter().enumerate() {
-            let input =
-                fsl_semantics::model::intake::package_input([model.as_slice()]).map_err(|_| {
-                    Error::Unnameable {
-                        what: format!("identity of models/{index}.json"),
-                    }
-                })?;
+            let input = fsl_model_intake::package_input([model.as_slice()]).map_err(|_| {
+                Error::Unnameable {
+                    what: format!("identity of models/{index}.json"),
+                }
+            })?;
             let identity = input
                 .keys()
                 .next()

@@ -32,7 +32,7 @@ fn a_refused_read_carries_the_readers_code_cause_and_pointer() {
         &package,
         &emission,
         library(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
         crate::SourceWitnessSupplier::new(&emission),

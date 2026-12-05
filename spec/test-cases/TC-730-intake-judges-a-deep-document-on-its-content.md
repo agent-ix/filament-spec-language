@@ -26,14 +26,12 @@ Run every step on a thread spawned with a 512 KiB stack unless the step says oth
    member the semantic-IR schema does not admit.
 2. Admit every corpus package FR-056's tests admit.
 3. Read a package document holding `"\udc00"` in a string through
-   `PackageDocument::parse`, intake's one read. FR-154 admission takes
+   `fsl_model_intake::parse_document`, the adapter's one read. FR-154 admission takes
    such bytes raw (FR-056) and does not reach this refusal.
-4. Build both derived views of a reader tree nested 100,000 deep, as arrays
-   and as objects, and drop the `serde_json` view. Drop a
-   `PackageDocument` holding a 100,000-deep `serde_json` view. Run a view
-   build whose leaf conversion fails after a 100,000-deep sibling has
-   finished. Build a shallow document's views and compare them with what
-   `serde_json` reads and with the expected `Json`.
+4. Convert an FCD reader tree nested 100,000 deep, as arrays and as objects,
+   to the neutral Value on a 512 KiB stack. Drop the neutral
+   `ModelPackageDocument` on the same stack. For a shallow document, compare
+   the Value with the equivalent `serde_json` parse.
 
 Tag the tests `#[trace("TC-730", "FR-260-AC-1")]`, `#[trace("TC-730", "FR-260-AC-2")]`, `#[trace("TC-730", "FR-260-AC-5")]`.
 

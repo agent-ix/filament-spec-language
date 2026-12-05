@@ -1536,6 +1536,7 @@ impl<'a> PackageFiniteReplay<'a> {
                     )?;
                     fsl_replay::replay_protocol_trace_from_package(
                         wire,
+                        self.binding.packages,
                         self.supply,
                         &trace,
                         &envelope,

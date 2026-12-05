@@ -44,7 +44,7 @@ use fsl_semantics::check::{
     SemanticCheckRefusal, TemporalCause,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -237,7 +237,7 @@ impl Chatter {
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
-        replay_protocol_trace(
+        crate::model_intake_support::replay_protocol_trace(
             request(
                 &self.checked,
                 &[],
@@ -556,7 +556,7 @@ fn a_safety_verdict_is_the_same_with_and_without_the_scheduler() {
 pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
     let document = document();
     let text = unit_text(body);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "counter"),

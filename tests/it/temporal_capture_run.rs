@@ -477,7 +477,7 @@ fn guarded_routes(level: i64, stopped: bool) -> Vec<Value> {
 /// Compile once, then run the checked package with no source provision.
 fn package_run(
     unit: &fsl_replay::spine::ParseRequest<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     trace: &fsl_replay::spine::TraceInput,
     over: Option<&fsl_replay::spine::OverObject>,
@@ -655,7 +655,7 @@ fn the_canonical_false_guard_capture_example_is_inactive() {
     let source = &input["request"]["program"]["source"];
     let bytes = read(&source["file"]);
     let model = read(&input["request"]["models"][0]["source"]["file"]);
-    let packages = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
     let stop = read(&input["request"]["clause"]["observations"]["stop"]);
     let document: Value = serde_json::from_slice(&stop).unwrap();
     let label = fsl_semantics::model::observation::DocumentRef {

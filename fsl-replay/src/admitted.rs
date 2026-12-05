@@ -27,6 +27,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedTypeNode, CompositeForm};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
 
@@ -767,9 +768,9 @@ fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
 /// does not compile, [`AdmittedRefusal::Resource`] for a stage limit reached
 /// or an S1 limit above the reader limit, and [`AdmittedRefusal::Fault`] for
 /// a broken FSL invariant.
-pub fn compile_admitted<'a>(
+pub fn compile_admitted(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
@@ -785,9 +786,9 @@ pub fn compile_admitted<'a>(
 }
 
 /// [`compile_admitted`] with explicit per-declaration temporal clock selections.
-pub fn compile_admitted_with_temporal_selections<'a>(
+pub fn compile_admitted_with_temporal_selections(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     limits: StageLimits,

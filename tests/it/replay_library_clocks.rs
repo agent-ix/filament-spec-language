@@ -104,7 +104,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
         fsl_replay::CallSiteUnit::new(name, "unit.native", PROGRAM.as_bytes()),
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &selected,
@@ -174,8 +174,12 @@ fn clock_selection_cause(refusal: &CompileRefusal) -> Option<ClockSelectionCause
 }
 
 fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: &str) {
-    let refusal = replay(request(package, program), ReplayLimits::default())
-        .expect_err("the recorded clocks do not serve the library");
+    let refusal = replay(
+        request(package, program),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        ReplayLimits::default(),
+    )
+    .expect_err("the recorded clocks do not serve the library");
     let (refusal, actual_pointer) = match refusal {
         ReplayRefusal::Recompile { refusal, pointer } => (refusal, pointer),
         other => panic!("a compile refusal: {other:?}"),
@@ -204,8 +208,12 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
         json!([{"clock_name": "lib-ms",
             "clock": {"kind": "timestamped_event", "timestamp_unit": "ms"}}])
     );
-    let result = replay(request(&package, PROGRAM), ReplayLimits::default())
-        .expect("the library recompiles under the recorded clock");
+    let result = replay(
+        request(&package, PROGRAM),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        ReplayLimits::default(),
+    )
+    .expect("the library recompiles under the recorded clock");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");
     };

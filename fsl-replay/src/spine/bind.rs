@@ -68,9 +68,9 @@ pub fn admission_evidence(
     emit: fsl_package::EmitLimits,
 ) -> Result<CheckedPackageEvidence, Box<RunRefusal>> {
     let mut evidence = emitted.evidence().clone();
-    for (identity, document) in models.packages() {
+    for (identity, document) in models.packages().iter() {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .map_err(|_| fault("domain-package-documents-do-not-conflict"))?;
     }
     fsl_package::supply_closure(

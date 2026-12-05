@@ -1,0 +1,42 @@
+[package]
+name = "fsl-model-intake"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "FCD-backed package intake adapter for FSL model semantics."
+
+[dependencies]
+agent-ix-extraction-frontend = { workspace = true }
+agent-ix-semantic-ir = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-foundation = { path = "../fsl-foundation" }
+filament-exact = { workspace = true }
+filament-canonical = { workspace = true }
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
+thiserror = "2.0.20"
+
+[dev-dependencies]
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+fsl-cst = { path = "../fsl-cst" }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "identity_golden_vectors"
+path = "tests/identity_golden_vectors.rs"
+
+[features]
+test-support = []
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

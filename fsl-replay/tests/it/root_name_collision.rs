@@ -97,7 +97,7 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         fsl_package::emit_checked(&checked, EmitLimits::fixture()).expect("the unit emits");
     let admitted: CheckedPackageV2 = fsl_package::admit_checked_package(
         emission.package().bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         read_limits(),
     )
     .expect("the emission admits");
@@ -271,6 +271,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
     };
     replay_model_graph_from_package(
         wire,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         HandoffSupply {
             dependencies,
             identities: &root.identity_bytes,
@@ -373,7 +374,7 @@ fn compile(
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
@@ -472,7 +473,7 @@ fn an_unsupplied_selection_of_the_root_name_is_a_missing_selection() {
     let bytes = serde_json::to_vec(&wire).expect("the edited package serializes");
     let refusal = fsl_package::admit_checked_package(
         &bytes,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         read_limits(),
     )
     .expect_err("an unsupplied selection refuses");
@@ -533,7 +534,7 @@ fn read(
         .collect();
     fsl_package::admit_checked_package_with_dependencies(
         bytes,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         read_limits(),
     )

@@ -300,7 +300,7 @@ impl World {
                 let (node, occurrence) = protocol_anchor(&self.checked, "R");
                 let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.body)
                     .into_bytes();
-                replay_protocol_trace(
+                crate::model_intake_support::replay_protocol_trace(
                     request(
                         &self.checked,
                         &[],
@@ -348,7 +348,7 @@ impl World {
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
-        replay_protocol_trace(
+        crate::model_intake_support::replay_protocol_trace(
             request(
                 &self.checked,
                 &[],
@@ -3140,9 +3140,8 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         let mut state: Json = serde_json::from_slice(&engine.decode(key).expect("base64url"))
             .expect("a canonical key");
         state["queues"]["entries"] = Json::from(vec![Json::from(0)]);
-        post["prefix"][last]["post_state"]["key"] = Json::from(
-            engine.encode(serde_json::to_vec(&state).expect("the key writes")),
-        );
+        post["prefix"][last]["post_state"]["key"] =
+            Json::from(engine.encode(serde_json::to_vec(&state).expect("the key writes")));
     }
     refused(post, &format!("/prefix/{last}/post_state"));
     let mut step = written.clone();

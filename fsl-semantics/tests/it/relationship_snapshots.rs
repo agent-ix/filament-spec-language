@@ -21,7 +21,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::OperationEffect;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmissionRecord, AdmittedObservations, AnchorKind,
     ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
@@ -409,13 +409,13 @@ fn set_instances(document: &mut Value, relationship: &str, instances: Vec<Value>
 
 struct Admission {
     graph: CheckedGraph,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 fn checked(variant: &Variant) -> Admission {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = package(variant);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = crate::package_input([document.as_slice()]).unwrap();
     let clauses = if variant.clauses {
         "pre RehomePre using v on M::Pump::rehome { true }\n\
          post RehomePost using v on M::Pump::rehome { true }\n"

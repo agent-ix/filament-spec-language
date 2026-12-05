@@ -354,9 +354,8 @@ function e3 using v(s: State, g: Integer): State pure { s }\n";
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let record_document =
         serde_json::to_vec(&child_composite::fixture::document()).expect("real record domain");
-    let packages =
-        fsl_semantics::model::intake::package_input([document, record_document.as_slice()])
-            .expect("both actual domain packages");
+    let packages = fsl_model_intake::package_input([document, record_document.as_slice()])
+        .expect("both actual domain packages");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.model.complete/v1\";\n\

@@ -66,7 +66,7 @@ fn a_complete_v1_program_compiles_through_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -285,8 +285,7 @@ fn compile_accepts_a_multi_unit_program_array() {
         })
         .collect();
     let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let models =
         fsl_replay::spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
             .unwrap()
@@ -725,7 +724,7 @@ fn a_complete_v1_request_with_a_domain_package_locks_its_model_selection() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap(),
+        &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -889,7 +888,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         geometry_identity(),
         "geometry.native",
         &library,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the supplied library retains its formatted checked identity");
@@ -915,7 +914,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
     )
     .unwrap();
@@ -1003,8 +1002,7 @@ fn refinement_internals_compile_matches_the_spine_composition() {
             .collect();
         let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
         let packages =
-            fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice))
-                .unwrap();
+            fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
         let models = fsl_replay::spine::select_units(
             &admitted,
             &packages,

@@ -4,7 +4,7 @@
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, OutcomeDocument, SourceIdentity};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -12,7 +12,7 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.model.complete/v1\";\n\
     model M = \"acme/orders\";\n";
 
-fn check(text: &str, packages: &PackageInput) -> spine::FrontEndFailure {
+fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
     let source = SourceIdentity::new("test", "refused-model");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -42,7 +42,7 @@ fn check(text: &str, packages: &PackageInput) -> spine::FrontEndFailure {
     .expect_err("the unit refuses")
 }
 
-fn package(operations: usize, duplicate_identity: bool) -> PackageInput {
+fn package(operations: usize, duplicate_identity: bool) -> ModelPackageInput {
     let mut document: Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/spine-model.semantic-ir.json"
     ))
@@ -66,10 +66,16 @@ fn package(operations: usize, duplicate_identity: bool) -> PackageInput {
             "frame": {"modifies": [], "creates": [], "deletes": []}
         })
     }).collect());
-    PackageInput::from([(
-        "acme/orders".to_owned(),
-        serde_json::to_vec(&document).unwrap(),
-    )])
+    let source_bytes = serde_json::to_vec(&document).unwrap();
+    let mut packages = ModelPackageInput::new();
+    packages
+        .insert(
+            "acme/orders".to_owned(),
+            ModelPackageDocument::from_value(document),
+            source_bytes.len() as u64,
+        )
+        .expect("one package document is supplied");
+    packages
 }
 
 fn outcome(failure: spine::FrontEndFailure) -> (Box<CompileRefusal>, Value) {
@@ -100,12 +106,24 @@ fn a_refused_model_lists_every_violation() {
     for count in [3, 1] {
         let mut packages = package(3, false);
         if count == 1 {
-            let bytes = std::sync::Arc::make_mut(packages.get_mut("acme/orders").unwrap());
-            let mut document: Value = serde_json::from_slice(bytes).unwrap();
+            let mut document = packages
+                .get("acme/orders")
+                .expect("the package exists")
+                .tree()
+                .clone();
             for index in [1, 2] {
                 document["types"][0]["operations"][index]["params"][1]["name"] = "other".into();
             }
-            *bytes = serde_json::to_vec(&document).unwrap();
+            let bytes = serde_json::to_vec(&document).unwrap();
+            let mut updated = ModelPackageInput::new();
+            updated
+                .insert(
+                    "acme/orders".to_owned(),
+                    ModelPackageDocument::from_value(document),
+                    u64::try_from(bytes.len()).expect("fixture size fits u64"),
+                )
+                .expect("one package identity remains unique");
+            packages = updated;
         }
         let (refusal, value) = outcome(check(UNIT, &packages));
         let CompileRefusal::Intake {
@@ -173,7 +191,7 @@ fn assembly_errors_each_have_an_entry_and_message_line() {
         type First = MissingFirst;\ntype Second = MissingSecond;\n";
     let (refusal, value) = outcome(check(
         text,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
     ));
     let CompileRefusal::Assembly {
         refusal: assembly, ..

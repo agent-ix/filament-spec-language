@@ -6,9 +6,9 @@
 use fsl_command::command::{self, CheckInputs};
 use fsl_forms::cst::{self, CompleteCause, CompleteCode};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::compile_model_unit;
 use fsl_replay::Operation;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{compile_model_unit, package_input, package_input_from_sources};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -29,6 +29,19 @@ const GHOST: &str = "language \"ix:native\" edition \"1-draft\";
 domain \"example/shop\";
 object Order { relationship next: Ghost [0, 1]; }
 ";
+
+fn package_document_bytes(
+    packages: &fsl_model_intake::ModelPackageInput,
+    identity: &str,
+) -> Vec<u8> {
+    serde_json::to_vec(
+        packages
+            .get(identity)
+            .expect("the package input contains the selected identity")
+            .tree(),
+    )
+    .expect("the neutral package value serializes")
+}
 
 #[test]
 #[trace("FR-081-AC-1", "FR-081-AC-3", "FR-081-AC-6", "FR-710-AC-7")]
@@ -61,10 +74,12 @@ fn original_effective_identity_reaches_native_requests() {
         fsl_cst::Limits::default().source_bytes,
     )
     .unwrap();
-    let packages = package_input_from_sources([("example/identity", &model_source)]).unwrap();
+    let packages =
+        fsl_model_intake::package_input_from_sources([("example/identity", &model_source)])
+            .unwrap();
     std::fs::write(
         directory.path().join("model.json"),
-        packages["example/identity"].as_slice(),
+        package_document_bytes(&packages, "example/identity"),
     )
     .unwrap();
     let document_entry = json!([{"format": "semantic-ir/2.0.0", "source": source("model.json")}]);
@@ -220,9 +235,12 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
             fsl_cst::Limits::default().source_bytes,
         )
         .unwrap();
-        let packages = package_input_from_sources([("test/plant", &model_source)]).unwrap();
-        let document = &packages["test/plant"];
-        let wire: Value = serde_json::from_slice(document).unwrap();
+        let packages =
+            fsl_model_intake::package_input_from_sources([("test/plant", &model_source)]).unwrap();
+        let wire = packages
+            .get("test/plant")
+            .expect("the model unit was admitted")
+            .tree();
         let node = |name: &str| {
             wire["types"]
                 .as_array()
@@ -460,7 +478,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
             cst::Limits::default(),
         )
         .unwrap();
-        let errors = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        let errors = fsl_model_intake::compile_model_unit_with_causes(
             &parsed,
             ModelNormalizationLimits::default(),
         )
@@ -520,7 +538,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 cst::Limits::default(),
             )
             .unwrap();
-            let errors = fsl_semantics::model::intake::compile_model_unit_with_causes(
+            let errors = fsl_model_intake::compile_model_unit_with_causes(
                 &parsed,
                 ModelNormalizationLimits::default(),
             )
@@ -722,9 +740,14 @@ fn write_route_request(directory: &Path, name: &str, format: &str, request: Valu
 }
 
 fn format_cases(directory: &Path) -> [(String, String, &'static str); 2] {
-    let compiled = package_input([SHOP.as_bytes()]).expect("the model unit compiles");
+    let compiled =
+        fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model unit compiles");
     let json_path = directory.join("model.semantic-ir.json");
-    std::fs::write(&json_path, compiled["example/shop"].as_slice()).unwrap();
+    std::fs::write(
+        &json_path,
+        package_document_bytes(&compiled, "example/shop"),
+    )
+    .unwrap();
     let native_path = directory.join("model.native");
     std::fs::write(&native_path, SHOP).unwrap();
     [
@@ -773,16 +796,16 @@ fn assert_selected_model_format_refusal(
 #[test]
 #[trace("TC-2998", "FR-710-AC-6")]
 fn a_package_input_compiles_a_model_unit_under_its_domain_identity() {
-    let packages = package_input([SHOP.as_bytes()]).expect("a model unit is a package input");
-    assert!(
-        packages.contains_key("example/shop"),
-        "{:?}",
-        packages.keys()
-    );
-    let document: Value =
-        serde_json::from_slice(&packages["example/shop"]).expect("the compiled document");
+    let packages = fsl_model_intake::package_input([SHOP.as_bytes()])
+        .expect("a model unit is a package input");
+    assert!(packages.get("example/shop").is_some(), "{packages:?}");
+    let document = packages
+        .get("example/shop")
+        .expect("the compiled document")
+        .tree();
     assert_eq!(document["contractVersion"], "2.0.0", "{document}");
-    let conflict = package_input([SHOP.as_bytes(), packages["example/shop"].as_slice()])
+    let document_bytes = package_document_bytes(&packages, "example/shop");
+    let conflict = fsl_model_intake::package_input([SHOP.as_bytes(), document_bytes.as_slice()])
         .expect_err("a model unit and its document collide");
     assert!(
         format!("{conflict:?}").contains("ConflictingPackage"),
@@ -813,7 +836,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the model source metadata is admitted");
-    let document = package_input_from_sources([("example/shop", &model_source)])
+    let document = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
         .expect("the source compiles to its Semantic IR document")["example/shop"]
         .clone();
     std::fs::write(
@@ -947,9 +970,11 @@ fn check_takes_a_model_unit_as_a_selection_and_as_its_source() {
     let checked = check_document(&command::check_outcome(&rule, &inputs));
     assert_eq!(checked["category"], "success", "{checked}");
     assert_eq!(checked["last_stage"], "S4", "{checked}");
-    let document = package_input([SHOP.as_bytes()]).expect("the compiled document");
+    let document =
+        fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the compiled document");
+    let document_bytes = package_document_bytes(&document, "example/shop");
     let document_path = directory.path().join("shop.semantic-ir.json");
-    std::fs::write(&document_path, document["example/shop"].as_slice()).unwrap();
+    std::fs::write(&document_path, document_bytes).unwrap();
     let document_inputs = CheckInputs {
         models: vec![("example/shop".to_owned(), document_path)],
         ..CheckInputs::default()
@@ -1094,10 +1119,10 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         r#"{"contract_version":"filament.checked-package/v2"}"#,
     )
     .unwrap();
-    let package = package_input([SHOP.as_bytes()]).expect("the model compiles");
-    let document = &package["example/shop"];
-    std::fs::write(directory.path().join("first.json"), document.as_slice()).unwrap();
-    std::fs::write(directory.path().join("second.json"), document.as_slice()).unwrap();
+    let package = fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model compiles");
+    let document = package_document_bytes(&package, "example/shop");
+    std::fs::write(directory.path().join("first.json"), &document).unwrap();
+    std::fs::write(directory.path().join("second.json"), &document).unwrap();
     let request = json!({
         "package": {"directory": "handoff"},
         "models": [

@@ -135,8 +135,7 @@ struct Fixture {
 
 fn fixture_over(text: &str) -> Fixture {
     let domain = document();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\
@@ -1529,7 +1528,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         &root,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,

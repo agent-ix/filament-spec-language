@@ -148,7 +148,7 @@ pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spin
         PACKAGE_NAME.to_owned(),
         "generated.native",
         input.source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,

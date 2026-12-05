@@ -22,7 +22,7 @@ use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, FormulaNode, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -71,7 +71,7 @@ fn declarations_over(
 ) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -216,7 +216,7 @@ fn linked_ledger_clause(trace: &str) -> (CheckedPackage, fsl_semantics::check::C
         "hyper Linked using inf over behaviours (v: M::ConfigVersion) forall trace a of M forall trace b of M {{ always holds((let r = v.parent in present(r) and deref(value(r)).versionNumber = 1) @ {trace}) }}\n"
     );
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1079,7 +1079,7 @@ fn admit_invocation(
     result: Option<serde_json::Value>,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let model = json!({
         "identity": fixture::PACKAGE,
     });

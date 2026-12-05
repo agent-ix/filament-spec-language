@@ -546,8 +546,7 @@ mod tests {
         let mut evidence = CheckedPackageEvidence::new();
         let checked = if model {
             let document = serde_json::to_vec(&model_fixture::document()).unwrap();
-            let packages =
-                fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+            let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
             let text = format!(
                 "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n{body}",
                 model_fixture::PACKAGE

@@ -102,7 +102,7 @@ fn checked_package(source_text: &str) -> CheckedPackage {
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source");
-    let empty_domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let empty_domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let unit_models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
@@ -147,7 +147,7 @@ fn i2_reads_the_thousand_nested_expression_package_at_its_exact_byte_bound() {
         .as_array()
         .expect("semantic graph nodes")
         .len();
-    let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
@@ -224,7 +224,7 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
         .count();
     assert_eq!(variant_count, 2_000);
 
-    let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
@@ -282,7 +282,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
         .as_array()
         .expect("semantic graph nodes")
         .len();
-    let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
@@ -355,7 +355,7 @@ fn extends_chain_rows(
 #[test]
 fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     let emit = EmitLimits::new(1 << 32);
-    let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
@@ -508,7 +508,7 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
         "the final ordered collection value is carried in the checked artifact"
     );
 
-    let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");

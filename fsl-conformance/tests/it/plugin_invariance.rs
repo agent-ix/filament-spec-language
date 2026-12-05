@@ -216,7 +216,7 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
             &BackendId::new(PLUGIN),
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
-                packages: &fsl_semantics::model::intake::PackageInput::default(),
+                packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(
                     &package,

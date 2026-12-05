@@ -104,7 +104,7 @@ fn model_compile(
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let document = document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = {layer:?};\nmodel M = {PACKAGE_IDENTITY:?};\n\

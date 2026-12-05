@@ -13,7 +13,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     declared_type_universe_for, write_environment_document, AdmissionFailure,
 };
@@ -282,7 +282,7 @@ pub enum ObjectReferenceError {
 /// // No model is selected, so no model declares `Node`.
 /// let refusal = object_reference_witness(
 ///     &[],
-///     &fsl_semantics::model::intake::PackageInput::new(),
+///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     limits,
 ///     &node,
 ///     "a",
@@ -297,7 +297,7 @@ pub enum ObjectReferenceError {
 /// not re-resolve.
 pub fn object_reference_witness(
     model_selections: &[DomainPackageRef],
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     type_identity: &DeclarationKey,
     key: &str,

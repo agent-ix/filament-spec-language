@@ -4,12 +4,12 @@
 
 use ix_trace_rs::trace;
 
-use fsl_semantics::model::intake::{admit, package_input};
+use fsl_semantics::model::intake::admit;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 
 /// Admit `raw`: refused with the refusal, or `None` when `raw` admits.
 fn refusal_of(raw: &str) -> Option<ModelRefusal> {
-    let packages = package_input([raw.as_bytes()]).map_err(Some);
+    let packages = crate::package_input([raw.as_bytes()]).map_err(Some);
     let packages = match packages {
         Ok(packages) => packages,
         Err(refusal) => return refusal,

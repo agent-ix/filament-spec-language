@@ -55,19 +55,9 @@ a hand-written stack in each walk.
 4. **Kani-verified.** Moved to `agent-ix/filament-walk` (FR-356 Behavior 4).
 5. **Iterative only in the core.** No walk in the qualified core SHALL grow
    or switch the native stack, and no crate in the core SHALL depend on
-   `stacker` or on `fsl-walk-grow`, directly or through a feature.
-6. **One `maybe_grow` wrapper outside the core.** Outside the core, a walk
-   whose conversion to the toolkit is awkward MAY recurse natively through
-   the `maybe_grow` wrapper. The wrapper SHALL be the only item of the crate
-   `fsl-walk-grow`, a std-only FSL crate outside the qualified core (ADR-011
-   §6.1 layer WG) that depends only on `stacker`. It grows the stack on
-   demand, and is a plain call of its closure under `cfg(kani)`. It has no
-   `no_std` build, since no `no_std` crate may depend on it. It is not a
-   shared leaf: only FSL's crates outside the core depend on it, and
-   `filament-walk` stays `#![no_std]` with no features. No other code SHALL
-   call `stacker`.
-   Each call site of the wrapper SHALL have a test that drives a 100,000-deep
-   recursion through it on a thread with a 512 KiB stack.
+   `stacker`, directly or through a feature.
+6. **No stack-growth wrapper.** FSL SHALL NOT ship a stack-growth wrapper.
+   Walks outside the qualified core use iterative traversal too.
 7. **Deep tests on every public core entry point.** Each public entry point
    of the qualified core SHALL have a test that runs a 100,000-deep input
    through it on a thread with a 512 KiB stack, under limits raised to fit
@@ -146,9 +136,6 @@ a hand-written stack in each walk.
     - the liveness components in `model_check/liveness/component.rs`: cost
       grows about N^3 in the fair operations, and with the pre-iterative code
       swapped in no depth up to 1,200 overflowed (1,200 took 355 s).
-
-    The call-site half of AC-6 is not a walk and has nothing to test:
-    `maybe_grow` has no call site outside `fsl-walk-grow`.
 
     The `fsl-eval` read routes `navigated` and `located` and the
     `post_targets` guard `always_defined` have source-backed tests through
@@ -238,8 +225,7 @@ a hand-written stack in each walk.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-356-AC-1 | arch-lint's direction check admits an IR, RT or CG edge to `filament-walk`, sourced from `agent-ix/filament-walk`, and refuses one to any `fsl-*` crate other than CG's normal edges to `fsl-replay` and `fsl-package` (FB-05). The crate's own `no_std` build, features and dependency tree are AC-1 of `agent-ix/filament-walk` FR-356. | Test (`tools/arch-lint`: `tc_arch_lint_metadata_009`, `tc_arch_lint_direction_004`) |
-| FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. The certificate checker half includes `check_refinement_smt_proof`, closure, component, zone and hybrid certificates, and the prove path has a source-backed provider fixture, each at 100,000 levels (Behavior 10). | Test (TC-902) |
-| FR-356-AC-6 | `fsl-walk-grow`'s `maybe_grow` called on a 100,000-deep native recursion completes on a thread with a 512 KiB stack, and is a plain call of its closure under `cfg(kani)`. Each call site of `maybe_grow` outside the core has a test driving a 100,000-deep recursion through it on a thread with a 512 KiB stack (there is none today), and no code outside `maybe_grow` calls `stacker`. | Test (TC-902) |
+| FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker`, either in its own `cargo tree` or in the resolved workspace build. The certificate checker half includes `check_refinement_smt_proof`, closure, component, zone and hybrid certificates, and the prove path has a source-backed provider fixture, each at 100,000 levels (Behavior 10). | Test (TC-902) |
 | FR-356-AC-7 | The deep-input fuzz target generates sources nested from 1 to 100,000 levels deep and drives each through the S1 parser and the S3 checker. A run of 10,000 inputs ends with every input returning a result or a stated limit outcome, and no panic, abort or stack overflow. | Test (TC-903) |
 | FR-356-AC-8 | `fsl_foundation::walk::drop_children` and `drop_owned` drop a value whose nesting is 1,000,000 deep, on a thread with a 512 KiB stack, and drop every nested value exactly once; `drop_owned` keeps a link another owner still holds. The type form of `fsl-forms` (children in a `Vec`) drops through `drop_children` at that depth on the same stack. The recursive owned types of `fsl-semantics` drop on the same stack at the depth their test states: `ConvexPart`, `QuantifiedFamily`, `PartDraft`, `Written`, `Known`, `HybridTerm` and `HybridFormula` at 100,000 levels; the other types (the cause enums, `StateGraphCause`, `CheckedPredicate`, `Statement`, `MemberTerm`, `ModelIndex` and `PopulationBinding`) at 1,000,000 levels. Each drops through `drop_children` (children by value, in a `Box` or in a `Vec`) or `drop_owned` (children in an `Arc`: `ModelIndex`), or, for the refusal cause enums, carries the `Edge<T>` edge whose `Drop` drains its payload from a heap stack. | Test (TC-902) |
 | FR-356-AC-9 | Each route FR-356 Behavior 10 lists has a test that runs a deep input through its public entry point on a thread with a 512 KiB stack, under limits raised to fit, and returns its result after its walk has descended the whole input, at the depth Behavior 10 states for it: 100,000 for monitor generation, the exact finite-horizon decision, the recording check, the statistical idle-clock route and the SMT certificate checker (AC-5's certificate half); 1,000 links for the analysis request, 200 for the statistical window, 400 for the operation-contract simulation and 200 strong-fairness levels for the zone-check liveness numbering. A route whose cost is super-linear in a dependency of the walk or in the route's own algorithm, and not in the walk this Block converts, may use a lower depth that the test states together with where that cost lies, provided the depth is past what the recursive code survives on the same stack: the test, run on the parent commit of the change that made the walk iterative, overflows that stack at that depth, or, where the test states it, the same test on current code with the recursive bodies swapped back in does (the statistical window and the zone-check liveness numbering). A limit outcome is not a pass. | Test (TC-902) |
@@ -251,8 +237,7 @@ a hand-written stack in each walk.
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a
 fuzz input nested deeper than either cap ends in that cap's limit outcome,
-so it does not yet reach the walks past it. The call-site half of AC-6 is
-vacuous, since `maybe_grow` has no call site outside `fsl-walk-grow`.
+so it does not yet reach the walks past it.
 
 The five fsl-eval walks previously excluded from AC-11 now have recursive
 oracle comparisons and small-stack tests, with the public-route limitation

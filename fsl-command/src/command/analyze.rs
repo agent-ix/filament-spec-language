@@ -1278,7 +1278,7 @@ pub(super) fn admit_generate_inputs(
                 })
                 .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
             let profile_limits = fsl_semantics::library::bundle::PackageLimits::default();
-            let parsed_program = if fsl_semantics::model::intake::is_model_unit_source(
+            let parsed_program = if fsl_model_intake::is_model_unit_source(
                 input.source.source().text().as_bytes(),
             ) {
                 None
@@ -2067,7 +2067,7 @@ pub(super) struct RoutedItems {
 #[implements("FR-620-AC-18")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package::TemporalClockSelection],
     catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
@@ -2417,11 +2417,10 @@ fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) ->
     matches!(
         hyper.form(),
         Some(HyperForm::Universal | HyperForm::ProjectionAligned)
+    ) && matches!(
+        hyper.profile(),
+        TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
     )
-        && matches!(
-            hyper.profile(),
-            TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
-        )
 }
 
 /// A package-route refusal that only says the admitted forms do not cover the
@@ -2462,7 +2461,7 @@ enum AdmittedAttempt<R> {
 #[allow(clippy::too_many_arguments)]
 fn settle_over_admitted_package<R>(
     package: &fsl_package::CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     selections: &[fsl_package::TemporalClockSelection],
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
@@ -2552,7 +2551,7 @@ fn settle_over_admitted_package<R>(
 #[implements("FR-940-AC-65")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package::TemporalClockSelection],
     catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
@@ -2879,7 +2878,7 @@ struct AdmittedHandoff {
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     /// The request's domain packages, bound to the package's model
     /// selections.
-    supplied: fsl_semantics::model::intake::PackageInput,
+    supplied: fsl_semantics::model::intake::ModelPackageInput,
     /// The admitted package's bytes, which replay reads (FR-850).
     package_bytes: Vec<u8>,
     /// The handoff's identity file bytes, which replay reads.

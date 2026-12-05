@@ -2025,7 +2025,7 @@ mod tests {
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("registry", "pkg-a"),
             crate::CallSiteUnit::new("fixture", "unit.native", source),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &crate::DependencyInput::default(),
             &crate::RequestClocks::default(),
             &QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),

@@ -8,7 +8,7 @@ use fsl_package::{
     emit_checked_with_temporal_selections_and_cancel, CheckedPackage, Emission, EmitRefusal,
     TemporalClockSelection, UseEmissionBudget,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::temporal::TemporalAuthentication;
 use crate::spine::SpineLimits;
@@ -83,7 +83,7 @@ pub enum PackagesStage {
 pub fn authenticate_emission(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
-    domain_packages: &PackageInput,
+    domain_packages: &ModelPackageInput,
     limits: &SpineLimits,
     cancel: &Cancel,
 ) -> Result<PackageAuthentication, AuthenticationFailure> {
@@ -128,11 +128,11 @@ pub fn authenticate_emission(
         )),
     })?;
     let mut evidence = emission.evidence().clone();
-    for (identity, document) in domain_packages {
+    for (identity, document) in domain_packages.iter() {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             // Never happens: the emission evidence holds no domain package
-            // document and `PackageInput` keeps one document per identity.
+            // document and `ModelPackageInput` keeps one document per identity.
             .map_err(|_| {
                 AuthenticationFailure::Fault(InternalFault::new(
                     "FR-050",

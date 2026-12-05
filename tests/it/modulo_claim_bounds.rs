@@ -9,7 +9,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
-    replay, run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
+    run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
     ObjectEnvironment, ReplayLimits, ReplayResult, TerminalRecord, TerminalValue, Value, Verdict,
     WitnessValue,
@@ -127,7 +127,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("the model is admitted");
@@ -381,7 +381,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             "fixture".to_owned(),
             "modulo.native",
             SOURCE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
             invocation_ref("source"),
@@ -490,7 +490,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             wire.replay_target.occurrence_key.as_ref(),
             Some(member.occurrence())
         );
-        let replayed = replay(wire, ReplayLimits::default());
+        let replayed = crate::support::replay_with_model_input(wire, ReplayLimits::default());
         let ReplayResult::Input(result) = replayed.as_ref().expect("request replays") else {
             panic!("input replay")
         };

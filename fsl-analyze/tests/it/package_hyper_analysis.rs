@@ -32,8 +32,7 @@ fn universal_parity(bound: u64, expected: &str) {
     }
     let (members, bytes) = package_selection(&ws, &request_members(Some(items)));
     let model = std::fs::read(ws.path("model.json")).expect("domain fixture");
-    let models =
-        fsl_semantics::model::intake::package_input([model.as_slice()]).expect("domain admits");
+    let models = fsl_model_intake::package_input([model.as_slice()]).expect("domain admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, limits).expect("package admits");
@@ -360,7 +359,7 @@ fn a_single_existential_package_hyper_claim_with_object_parameter_is_unsupported
 fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     clause: &fsl_semantics::check::CheckedHyperClause,
     holds: bool,
     tight: Option<&fsl_semantics::check::CheckedHyperClause>,

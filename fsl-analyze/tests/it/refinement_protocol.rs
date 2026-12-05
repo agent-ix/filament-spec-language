@@ -1440,7 +1440,9 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             ),
     );
     let mut package_provision = world.package_provision().clone();
-    package_provision.extend(documents.packages.clone());
+    package_provision
+        .append(documents.packages.clone())
+        .expect("the package provisions have unique identities");
     let checked = crate::litmus::protocol_package_with_provisions(
         &body,
         package_provision,
@@ -1461,7 +1463,9 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     let mut snapshots = world.snapshot_provision().clone();
     snapshots.extend(documents.snapshots.clone());
     let mut package_provision = world.package_provision().clone();
-    package_provision.extend(documents.packages.clone());
+    package_provision
+        .append(documents.packages.clone())
+        .expect("the package provisions have unique identities");
     let concrete_request = fsl_eval::simulation::model::ModelSimulationRequest {
         emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&checked),

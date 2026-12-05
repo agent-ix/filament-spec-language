@@ -8,7 +8,7 @@
 //! `(core crate, dependency)` pair. A dependency offends when it is
 //!
 //! - an FSL workspace member outside the core (the root crate, `fsl-analyze`,
-//!   `fsl-walk-grow`, `fsl-bench`, the tools), or a named FSL crate above
+//!   `fsl-bench`, the tools), or a named FSL crate above
 //!   the core ([`FSL_ABOVE_CORE`]: `fsl-inspect`, `fsl-jit`);
 //! - a driver crate ([`DRIVER`]);
 //! - a CG or RT crate ([`crate::graph::classify`]). An IR crate is not: FSL

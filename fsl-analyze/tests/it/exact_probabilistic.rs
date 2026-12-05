@@ -2480,7 +2480,10 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
 
     let mut extra = key.clone();
     extra.as_array_mut().unwrap().push(serde_json::json!(0));
-    extra.as_array_mut().unwrap().push(serde_json::json!("extra"));
+    extra
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("extra"));
     reject(
         "unknown/extra key member",
         serde_json::to_vec(&extra).unwrap(),
@@ -3575,7 +3578,12 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
 /// FR-1041-AC-3 (TC-2110 step 3): a fair minimum uses the exact values
 /// s=0/u=0/g=1/f=0. The refutation witness chooses `drift` into u's fair
 /// loop, while replay rejects a forged wait-only cycle at s.
-#[trace("FSpec-TC-2110", "FR-1041-AC-3", "FSpec-FR-411-AC-10", "FSpec-FR-412-AC-13")]
+#[trace(
+    "FSpec-TC-2110",
+    "FR-1041-AC-3",
+    "FSpec-FR-411-AC-10",
+    "FSpec-FR-412-AC-13"
+)]
 #[test]
 fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -5271,9 +5279,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
     let claim = eventual.claim("WithinTwo");
     let identity = claim_identity(claim).expect("claim identity");
     let checked = |document: &serde_json::Value| {
-        eventual
-            .checker()
-            .check_document(
+        eventual.checker().check_document(
             eventual.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(document).expect("canonical document bytes"),
@@ -6814,7 +6820,9 @@ fn a_consumed_key_budget_refuses_at_the_same_reservation() {
         assert!(
             matches!(
                 refused,
-                Err(fsl_analyze::exact_probabilistic::BudgetedProductError::Key(_))
+                Err(fsl_analyze::exact_probabilistic::BudgetedProductError::Key(
+                    _
+                ))
             ),
             "limit {limit} refuses with no product"
         );
@@ -6859,7 +6867,10 @@ fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
             })
         };
         handle.set(cancel.clone()).ok();
-        let result = build_product(world.request("NoFault", ModelCheckLimits::default()), &cancel);
+        let result = build_product(
+            world.request("NoFault", ModelCheckLimits::default()),
+            &cancel,
+        );
         assert!(
             matches!(
                 result,

@@ -27,7 +27,7 @@ fn compile(source: &str) -> fsl_replay::AdmittedCompilation {
             path: "units.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

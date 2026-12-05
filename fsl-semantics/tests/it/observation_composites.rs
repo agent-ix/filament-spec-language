@@ -107,7 +107,7 @@ impl Case {
             model_operation["returns"] = json!({"typeRef": "ix://filament/native/Integer", "multiplicity": multiplicity, "nullable": false});
         }
         let document = config_version_document(model_operation, vec![], vec![], json!([]));
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+        let packages = crate::package_input([document.as_slice()]).unwrap();
         let body = if self.pre_call {
             "pre Holds using v on Config::ConfigVersion::probe { true }"
         } else {

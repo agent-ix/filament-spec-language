@@ -56,8 +56,8 @@ fn checked() -> CheckedUnit {
         bytes: library,
     }])
     .expect("the library is supplied once");
-    let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
-        .expect("the model is admitted");
+    let packages =
+        fsl_model_intake::package_input([model.as_slice()]).expect("the model is admitted");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("a", "unit");

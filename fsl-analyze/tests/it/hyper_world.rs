@@ -54,7 +54,7 @@ use fsl_semantics::check::{
     PackageDeclarations,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use serde_json::{json, Value as Json};
@@ -343,7 +343,7 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "hyper"),
@@ -463,7 +463,7 @@ pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     pub(crate) clause: CheckedHyperClause,
     pub(crate) evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
     pub(crate) max_candidates: u64,
@@ -817,7 +817,7 @@ impl World {
             package,
             clause,
             evaluator_clause,
-            packages: package_input(documents.iter().copied()).unwrap(),
+            packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
             snapshots,
             initial,
             max_candidates: 1_000_000,

@@ -6,9 +6,10 @@
 
 use super::frame_replay::{packet, request, unit_for, wire, Unit};
 use super::*;
+use crate::ReplayRequestWire;
 use crate::{
-    replay_frame, ClaimedChange, DisagreementCause, FrameCounterexample, FrameOperation,
-    FrameReplayResult, ReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
+    ClaimedChange, DisagreementCause, FrameCounterexample, FrameOperation, FrameReplayResult,
+    ReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
 };
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
@@ -16,6 +17,15 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{FrameChange, LinkDifference, SelectedObject};
+
+fn replay_frame(
+    wire: ReplayRequestWire,
+    envelope: &WitnessEnvelope<FrameCounterexample>,
+    limits: crate::ReplayLimits,
+) -> Result<FrameReplayResult, crate::ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_frame(wire, &packages, envelope, limits)
+}
 
 const PACKAGE: &str = "test/orders";
 const HOUSING: &str = "relationship/Pump-housing-Tank";

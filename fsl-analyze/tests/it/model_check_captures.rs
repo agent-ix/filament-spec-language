@@ -511,7 +511,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         stutter_closure: false,
     };
     let replay = |payload: TemporalCounterexample| {
-        replay_model_trace(
+        crate::model_intake_support::replay_model_trace(
             request(
                 &world.package,
                 &[],

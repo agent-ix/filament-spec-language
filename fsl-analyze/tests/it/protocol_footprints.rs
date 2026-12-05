@@ -345,7 +345,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     }
     let domain = serde_json::to_vec(&domain).expect("domain serializes");
     let mut documents = Documents {
-        packages: fsl_semantics::model::intake::package_input([domain.as_slice()])
+        packages: fsl_model_intake::package_input([domain.as_slice()])
             .expect("checked domain package"),
         snapshots: BTreeMap::new(),
     };

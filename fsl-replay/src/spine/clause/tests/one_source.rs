@@ -59,7 +59,7 @@ fn produce_under(
     >,
 ) {
     let document = config_version_domain_document_with_operations(Vec::new());
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

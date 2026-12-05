@@ -56,7 +56,7 @@ fn a_long_admitted_record_chain_compiles() {
             path: "chain.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         stages,
         ReplayLimits::default().with_input_bytes(bytes),

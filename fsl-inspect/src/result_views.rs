@@ -437,7 +437,7 @@ mod tests {
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("tests", "inspect"),
             fsl_replay::CallSiteUnit::new(String::from("fixture"), "inspect.native", source),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::DependencyInput::default(),
             &fsl_replay::RequestClocks::default(),
             &function,

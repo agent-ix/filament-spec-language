@@ -73,7 +73,7 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
         fsl_package::emit_checked(&checked, EmitLimits::fixture()).expect("the declarations emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::default(),
         read_limits(),
     )
     .expect("the emitted declarations admit");

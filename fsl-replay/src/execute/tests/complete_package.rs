@@ -7,7 +7,7 @@ use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLi
 fn emitted() -> fsl_package::Emission {
     let compiled = spine(
         &proved(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     fsl_package::emit_checked(&compiled.package, fsl_package::EmitLimits::fixture())
         .expect("genuine checked source emits")

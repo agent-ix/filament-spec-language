@@ -3,7 +3,7 @@
 //! the same 100,000-deep JSON tree on small and ordinary thread stacks.
 
 use fsl_foundation::IntakeLimits;
-use fsl_semantics::model::intake::PackageDocument;
+use fsl_semantics::model::intake::ModelPackageDocument;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -30,9 +30,9 @@ fn on_stack<T: Send + 'static>(stack_size: usize, run: impl FnOnce() -> T + Send
 }
 
 /// Read the same bytes on a thread with a caller-selected stack.
-fn read_package_document(stack_size: usize, bytes: Vec<u8>) -> PackageDocument {
+fn read_package_document(stack_size: usize, bytes: Vec<u8>) -> ModelPackageDocument {
     on_stack(stack_size, move || {
-        PackageDocument::parse(&bytes, IntakeLimits::default().with_input_bytes(u64::MAX))
+        fsl_model_intake::parse_document(&bytes, IntakeLimits::default().with_input_bytes(u64::MAX))
             .expect("the nested package JSON is read")
     })
 }
@@ -59,7 +59,7 @@ fn assert_json_trees_equal(left: &Value, right: &Value) {
 }
 
 /// Confirm the package identity and every level of the nested payload.
-fn assert_document_shape(document: &PackageDocument) {
+fn assert_document_shape(document: &ModelPackageDocument) {
     let tree = document.tree();
     assert_eq!(tree["package"]["identity"], "acme/orders");
     assert_eq!(tree["package"]["version"], "1");
@@ -94,7 +94,7 @@ fn a_100_000_deep_package_document_reads_equally_on_small_and_large_stacks() {
 #[test]
 fn malformed_package_json_reports_its_offset_without_a_limit_payload() {
     let bytes = b"{\"package\":";
-    let refusal = PackageDocument::parse(bytes, IntakeLimits::default())
+    let refusal = fsl_model_intake::parse_document(bytes, IntakeLimits::default())
         .expect_err("an incomplete JSON object is malformed");
 
     assert_eq!(
