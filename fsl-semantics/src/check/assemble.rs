@@ -3590,7 +3590,7 @@ fn check_names(
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
                 // FSpec FR-828: a reserved step identity type is admitted only as a
                 // temporal clause's capture type, which this walk does not visit.
-                _ if super::step_read::IdentityKind::named(&name.name).is_some() => {
+                _ if super::step_read::identity_named(&name.name).is_some() => {
                     errors.push(AssemblyError {
                         cause: AssemblyCause::IllFormedBounds(
                             TypeFormFault::StepIdentityOutsideCapture,

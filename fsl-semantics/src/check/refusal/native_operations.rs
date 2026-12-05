@@ -351,6 +351,7 @@ CheckCause::UnresolvedUnitName{name name_left name_right (leaf),packages package
 CheckCause::MissingSegment{name name_left name_right (leaf),offset offset_left offset_right (leaf),span span_left span_right (leaf),},
 CheckCause::AmbiguousName{name name_left name_right (leaf),loci loci_left loci_right (leaf),},
 CheckCause::PopulationFormNotChecked{what what_left what_right (leaf),},
+CheckCause::StepReadTargetKind{node_kind node_kind_left node_kind_right (leaf),},
 CheckCause::MalformedUuidLiteral{argument argument_left argument_right (leaf),},
 CheckCause::MalformedBytesLiteral{argument argument_left argument_right (leaf),},
 CheckCause::MalformedJsonObjectLiteral{argument argument_left argument_right (leaf),},

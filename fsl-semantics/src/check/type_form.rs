@@ -419,10 +419,10 @@ fn named_type(
             Err(fault(form, TypeFormFault::AmbiguousName(name.name.clone())))
         };
     }
-    if let Some(kind) = crate::check::step_read::IdentityKind::named(&name.name) {
+    if let Some(kind) = crate::check::step_read::identity_named(&name.name) {
         return names
             .step_identity_package()
-            .and_then(|package| kind.value_type(package))
+            .and_then(|package| crate::check::step_read::identity_value_type(kind, package))
             .ok_or_else(|| fault(form, TypeFormFault::StepIdentityOutsideCapture));
     }
     let native = native_scalar_named(&name.name);

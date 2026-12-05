@@ -96,6 +96,33 @@ pub enum StepReads {
     Explicit(CycleReads),
 }
 
+impl StepReads {
+    /// Whether the item reads at least one step identity. The one predicate
+    /// the engine asks: a source clause that holds no read reports an empty
+    /// `Source`, which reads nothing (FSpec FR-828).
+    #[must_use]
+    pub fn reads_any(&self) -> bool {
+        match self {
+            Self::Unread => false,
+            Self::Source(reads) => {
+                !(reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty())
+            }
+            Self::Package {
+                message,
+                delivery,
+                effect,
+                ..
+            } => !(message.is_empty() && delivery.is_empty() && effect.is_empty()),
+            Self::Unknown => true,
+            Self::Explicit(reads) => {
+                !reads.message.is_empty()
+                    || !reads.delivery.is_empty()
+                    || !matches!(&reads.effect, EffectReads::Nodes(nodes) if nodes.is_empty())
+            }
+        }
+    }
+}
+
 type MessageLabels = BTreeMap<MessageOccurrence, MessageOccurrence>;
 type DeliveryLabels = BTreeMap<(MessageOccurrence, u64), u64>;
 type NextOrdinals = BTreeMap<(String, ThreadPath), (u64, u64)>;
