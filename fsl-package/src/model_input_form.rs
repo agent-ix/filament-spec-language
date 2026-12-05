@@ -338,6 +338,16 @@ fn transition_is_covered(
             {
                 covered = true;
             }
+            if matches!(&row.target, filament_contract_model::RefinementStepTarget::Operation {
+                operation: filament_contract_model::RefinementKey::Local(operation), ..
+            } if operation == anchor)
+                && refinement.objects().iter().any(|row| {
+                    matches!(&row.abstract_type,
+                    filament_contract_model::RefinementKey::Local(owner) if owner == context)
+                })
+            {
+                covered = true;
+            }
         }
     }
     if !covered {
@@ -509,6 +519,14 @@ fn transition_is_covered(
                     CheckedTerm::Aggregate { members, .. } => {
                         transition_items(budget, members.len())?;
                         operands.extend(members.iter());
+                    }
+                    CheckedTerm::Application {
+                        operator,
+                        arguments,
+                        ..
+                    } if *operator != ApplicationOperator::Pre => {
+                        transition_items(budget, arguments.len())?;
+                        operands.extend(arguments.iter());
                     }
                     _ => {}
                 }
