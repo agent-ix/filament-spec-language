@@ -1416,7 +1416,7 @@ fn admit_fixed_point(
         .filter(|slot| slot.role == SlotRole::ComponentGuarantee)
         .try_fold(
             BTreeMap::<String, Vec<BTreeSet<u64>>>::new(),
-            |mut sources, slot| {
+            |mut sources, slot| -> Result<_, RequestRefusal> {
                 let SlotKey::Item(key) = &slot.key else {
                     return Err(Fault::invalid("/item/node".to_owned()).into());
                 };
