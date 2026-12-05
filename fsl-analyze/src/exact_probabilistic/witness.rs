@@ -28,6 +28,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::convert::Infallible;
 use std::rc::Rc;
 
 use filament_exact::{Identifier, Integer, Rational, Value};
@@ -66,13 +67,15 @@ pub enum WitnessScope {
 /// One step of a produced path.
 #[derive(Clone, Debug)]
 pub struct ProducedStep {
-    /// The action taken: the whole `FreeDelays` action on a merged step,
-    /// otherwise the edge's choice.
+    /// The action taken: the whole `FreeDelays` action on a merged
+    /// `FreeDelays` step, otherwise the choice of the step's first edge.
     pub action: ProductAction,
-    /// The drawn random values; none on a merged step.
+    /// The drawn random values; none on a merged `FreeDelays` step. Any other
+    /// merged step carries the draw its edges share.
     pub draw: Option<Vec<Value>>,
-    /// The step's exact probability, merged over the action's rows on a
-    /// `FreeDelays` step.
+    /// The step's exact probability: summed over the action's rows on a
+    /// `FreeDelays` step, and over the tied orders of a due episode on any
+    /// other merged step.
     pub probability: Rational,
     /// Exact time elapsed on this edge in the subject's declared time unit.
     pub elapsed: Rational,
@@ -351,17 +354,41 @@ pub fn witness_scheduler(
         .collect())
 }
 
-/// The steps `action` takes from `state`, with positive probability: a
-/// `FreeDelays` action's row-choice edges merged by post-state and rewards;
-/// every edge of a DTMC state; otherwise the action's edges. `None` when the
-/// action is not offered at the state or its steps do not sum to 1.
+/// The steps `action` takes from `state`, with positive probability. Edges
+/// that are one observable step merge into one [`ProducedStep`] with their
+/// probabilities summed exactly: a `FreeDelays` action's row-choice edges
+/// merge by post-state, elapsed time and rewards; every other action's edges
+/// (every edge of a DTMC state) merge when they run the same operation with
+/// the same draw and choice to the same post-state, elapsed time and rewards,
+/// as the order-tied edges of a due episode do. `None` when the action is not
+/// offered at the state or its steps do not sum to 1.
+#[implements("FR-204-AC-38")]
 pub fn action_steps(
     product: &ProbProduct,
     state: ProbStateId,
     action: &ProductAction,
 ) -> Option<Vec<ProducedStep>> {
+    match action_steps_charged(product, state, action, &mut || Ok::<(), Infallible>(())) {
+        Ok(steps) => steps,
+        Err(never) => match never {},
+    }
+}
+
+/// [`action_steps`] that calls `charge` once per edge it reads and once per
+/// merge candidate it compares, and stops at the first error `charge` returns.
+/// Merge candidates are the steps already produced for the same post-state, so
+/// the comparisons are bounded by the edges that share a post-state.
+#[implements("FR-204-AC-38")]
+pub(crate) fn action_steps_charged<E>(
+    product: &ProbProduct,
+    state: ProbStateId,
+    action: &ProductAction,
+    charge: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Option<Vec<ProducedStep>>, E> {
     let edges = product.outgoing(state);
     let mut steps: Vec<ProducedStep> = Vec::new();
+    // The indices into `steps` of each post-state's steps.
+    let mut by_post: BTreeMap<ProbStateId, Vec<usize>> = BTreeMap::new();
     if let ProductAction::FreeDelays(rows) = action {
         for row in rows {
             let mut offered = false;
@@ -369,32 +396,41 @@ pub fn action_steps(
                 matches!(&edge.choice, ProductAction::FreeDelays(body)
                     if matches!(body.as_slice(), [only] if only == row))
             }) {
+                charge()?;
                 offered = true;
-                let merged = steps.iter_mut().find(|step| {
-                    step.to == edge.to
-                        && step.elapsed == edge.elapsed
-                        && same_rewards(&step.rewards, &edge.rewards)
-                });
+                let mut merged = None;
+                for &index in by_post.get(&edge.to).map_or(&[][..], Vec::as_slice) {
+                    charge()?;
+                    let step = &steps[index];
+                    if step.elapsed == edge.elapsed && same_rewards(&step.rewards, &edge.rewards) {
+                        merged = Some(index);
+                        break;
+                    }
+                }
                 match merged {
-                    Some(step) => {
+                    Some(index) => {
+                        let step = &mut steps[index];
                         step.probability = step.probability.add(&edge.probability);
                         if edges.get(step.edge).is_some_and(|own| own.action.is_none()) {
                             step.edge = position;
                         }
                     }
-                    None => steps.push(ProducedStep {
-                        action: action.clone(),
-                        draw: None,
-                        probability: edge.probability.clone(),
-                        elapsed: edge.elapsed.clone(),
-                        to: edge.to,
-                        edge: position,
-                        rewards: edge.rewards.clone(),
-                    }),
+                    None => {
+                        by_post.entry(edge.to).or_default().push(steps.len());
+                        steps.push(ProducedStep {
+                            action: action.clone(),
+                            draw: None,
+                            probability: edge.probability.clone(),
+                            elapsed: edge.elapsed.clone(),
+                            to: edge.to,
+                            edge: position,
+                            rewards: edge.rewards.clone(),
+                        });
+                    }
                 }
             }
             if !offered {
-                return None;
+                return Ok(None);
             }
         }
     } else {
@@ -404,15 +440,18 @@ pub fn action_steps(
             .enumerate()
             .filter(|(_, edge)| dtmc || same_action(&edge.choice, action))
         {
+            charge()?;
             // Edges that run the same operation with the same draw to the same
             // post-state, elapsed time and rewards are one observable step. A
             // due episode of tied identities keeps one edge per order of the
             // identities after the first, and a witness path cannot tell those
             // apart, so they take one step carrying their summed probability.
-            let merged = steps.iter_mut().find(|step| {
+            let mut merged = None;
+            for &index in by_post.get(&edge.to).map_or(&[][..], Vec::as_slice) {
+                charge()?;
+                let step = &steps[index];
                 let own = &edges[step.edge];
-                step.to == edge.to
-                    && step.elapsed == edge.elapsed
+                if step.elapsed == edge.elapsed
                     && same_rewards(&step.rewards, &edge.rewards)
                     && own.action.is_some()
                     && own.action == edge.action
@@ -422,18 +461,28 @@ pub fn action_steps(
                         (None, None) => true,
                         _ => false,
                     }
-            });
+                {
+                    merged = Some(index);
+                    break;
+                }
+            }
             match merged {
-                Some(step) => step.probability = step.probability.add(&edge.probability),
-                None => steps.push(ProducedStep {
-                    action: edge.choice.clone(),
-                    draw: edge.draw.clone(),
-                    probability: edge.probability.clone(),
-                    elapsed: edge.elapsed.clone(),
-                    to: edge.to,
-                    edge: position,
-                    rewards: edge.rewards.clone(),
-                }),
+                Some(index) => {
+                    let step = &mut steps[index];
+                    step.probability = step.probability.add(&edge.probability);
+                }
+                None => {
+                    by_post.entry(edge.to).or_default().push(steps.len());
+                    steps.push(ProducedStep {
+                        action: edge.choice.clone(),
+                        draw: edge.draw.clone(),
+                        probability: edge.probability.clone(),
+                        elapsed: edge.elapsed.clone(),
+                        to: edge.to,
+                        edge: position,
+                        rewards: edge.rewards.clone(),
+                    });
+                }
             }
         }
     }
@@ -441,10 +490,10 @@ pub fn action_steps(
         .iter()
         .fold(rational(0), |sum, step| sum.add(&step.probability));
     if mass != rational(1) {
-        return None;
+        return Ok(None);
     }
     steps.retain(|step| step.probability > rational(0));
-    Some(steps)
+    Ok(Some(steps))
 }
 
 /// One step of a partial path: which step of its source state's induced
@@ -686,8 +735,9 @@ fn induce(
         } else {
             let action = policy_action(product, state, policy)
                 .ok_or(WitnessError::NoChoice { state: index })?;
-            let steps = action_steps(product, state, &action)
-                .ok_or(WitnessError::MalformedAction { state: index })?;
+            let steps =
+                action_steps_charged(product, state, &action, &mut || control(WitnessWork::Visit))?
+                    .ok_or(WitnessError::MalformedAction { state: index })?;
             (action, steps)
         };
         queue
@@ -1395,6 +1445,96 @@ mod tests {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         }
+    }
+
+    fn tick(name: &str) -> ProductAction {
+        ProductAction::Identity(fsl_eval::simulation::model::ScheduledIdentity {
+            operation: format!("\"{name}\""),
+            receiver: filament_exact::ObjectReference::new(
+                crate::test_ids::universe_id([1]),
+                crate::test_ids::effective_id([2]),
+                filament_exact::ObjectId::new("n").expect("a key"),
+            ),
+            arguments: Vec::new(),
+        })
+    }
+
+    fn fraction(numerator: i64, denominator: i64) -> Rational {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    }
+
+    fn tied_edge(draw: Option<i64>, to: usize, probability: Rational) -> ProbEdge {
+        let choice = tick("tick");
+        ProbEdge {
+            from: ProbStateId(0),
+            action: match &choice {
+                ProductAction::Identity(identity) => Some(identity.clone()),
+                _ => None,
+            },
+            choice,
+            draw: draw.map(|draw| vec![Value::Integer(Integer::from(draw))]),
+            to: ProbStateId(to),
+            probability,
+            elapsed: rational(0),
+            rewards: Vec::new(),
+        }
+    }
+
+    /// Five edges of one operation from state 0: two undrawn edges to state 1
+    /// of 1/4 each, one undrawn edge to state 2 of 1/4, and two edges drawing
+    /// 7 to state 1 of 1/8 each. The undrawn pair and the drawn pair are each
+    /// one observable step; a different post-state or draw stays apart.
+    fn tied_product() -> ProbProduct {
+        let mut product = terminal_product();
+        product.kind = ProductKind::Mdp;
+        product.edges = vec![
+            tied_edge(None, 1, fraction(1, 4)),
+            tied_edge(None, 1, fraction(1, 4)),
+            tied_edge(None, 2, fraction(1, 4)),
+            tied_edge(Some(7), 1, fraction(1, 8)),
+            tied_edge(Some(7), 1, fraction(1, 8)),
+        ];
+        product
+    }
+
+    #[trace("TC-639", "FR-204-AC-38")]
+    #[test]
+    fn action_steps_sum_tied_edges_and_keep_other_draws_and_post_states_apart() {
+        let product = tied_product();
+        let steps = action_steps(&product, ProbStateId(0), &tick("tick"))
+            .expect("an offered action whose steps sum to 1");
+        let shape: Vec<_> = steps
+            .iter()
+            .map(|step| (step.to.index(), step.draw.is_some(), step.edge))
+            .collect();
+        assert_eq!(shape, [(1, false, 0), (2, false, 2), (1, true, 3)]);
+        let sums: Vec<_> = steps.iter().map(|step| step.probability.clone()).collect();
+        assert_eq!(sums, [fraction(1, 2), fraction(1, 4), fraction(1, 4)]);
+        assert!(action_steps(&product, ProbStateId(0), &tick("other")).is_none());
+    }
+
+    #[trace("TC-639", "FR-204-AC-38")]
+    #[test]
+    fn action_steps_charge_each_edge_and_only_comparisons_within_a_post_state() {
+        let product = tied_product();
+        let mut charges = 0_usize;
+        let steps = action_steps_charged(&product, ProbStateId(0), &tick("tick"), &mut || {
+            charges += 1;
+            Ok::<(), ()>(())
+        })
+        .expect("the charge never fails")
+        .expect("an offered action");
+        assert_eq!(steps.len(), 3);
+        // Five edges, and one comparison for each of: edge 1 (against step 0),
+        // edge 3 (against step 0, the draw differs), edge 4 (against step 0,
+        // then the drawn step); edge 2 reaches a post-state of its own.
+        assert_eq!(charges, 5 + 1 + 1 + 2);
+        let mut allowed = 3_usize;
+        let refused = action_steps_charged(&product, ProbStateId(0), &tick("tick"), &mut || {
+            allowed = allowed.checked_sub(1).ok_or("exhausted")?;
+            Ok(())
+        });
+        assert_eq!(refused.err(), Some("exhausted"));
     }
 
     #[trace("TC-637", "FR-202-AC-22")]
