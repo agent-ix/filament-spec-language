@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ix_trace_rs::implements;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{Execution, Failure, Inputs, Partition};
@@ -179,8 +179,12 @@ fn attach(request: Attachment) -> Value {
             "generated-by" if edge.from.kind == "evidence" && edge.to.kind == "run" => {
                 generated.insert(from);
             }
-            "supports" => supported.entry(to).or_default().insert(from),
-            "decides" => decided.entry(to).or_default().insert(from),
+            "supports" => {
+                supported.entry(to).or_default().insert(from);
+            }
+            "decides" => {
+                decided.entry(to).or_default().insert(from);
+            }
             _ => {}
         }
     }
@@ -214,7 +218,7 @@ fn attach(request: Attachment) -> Value {
     json!({"format":"evidence-attachment-result/1","claims":claims})
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Transform {
     identity: String,
@@ -222,7 +226,7 @@ struct Transform {
     options: serde_json::Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Revision {
     id: String,
@@ -236,14 +240,14 @@ struct Revision {
     redacted: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Assignment {
     name: String,
     value: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Lineage {
     format: String,
@@ -339,11 +343,13 @@ fn lineage(request: Lineage) -> Value {
     json!({"format":"counterexample-lineage-result/1","claim":request.claim,"revisions":ids,"limitations":limitations,"replay_qualified":replay_qualified})
 }
 
-fn parse_input<T: for<'de> Deserialize<'de>>(inputs: &Inputs<'_>) -> Result<(&str, T), Failure> {
+fn parse_input<'a, T: for<'de> Deserialize<'de>>(
+    inputs: &'a Inputs<'a>,
+) -> Result<(&'a str, T), Failure> {
     let (file, bytes) = inputs.one(InputKind::Input)?;
-    let value = fsl_command::unique_json::read(bytes)
+    let _ = fsl_command::unique_json::read(bytes)
         .map_err(|message| Failure::decode(&file.path, message))?;
-    let request = serde_json::from_value(value)
+    let request = serde_json::from_slice(bytes)
         .map_err(|error| Failure::decode(&file.path, error.to_string()))?;
     Ok((&file.path, request))
 }
@@ -400,6 +406,7 @@ fn view_refusal(cause: &'static str, member: &'static str, value: Value) -> Exec
     }
 }
 
+#[implements("FSpec-FR-304-AC-4")]
 fn source_regions(emission: &fsl_package::Emission, node: &filament_exact::NodeKey) -> Value {
     Value::Array(
         emission
@@ -408,11 +415,20 @@ fn source_regions(emission: &fsl_package::Emission, node: &filament_exact::NodeK
             .map(|(occurrence, regions)| {
                 json!({
                     "occurrence":occurrence.to_string(),
-                    "regions":regions.iter().filter_map(|region| serde_json::to_value(region).ok()).collect::<Vec<_>>(),
+                    "regions":regions.iter().map(region_value).collect::<Vec<_>>(),
                 })
             })
             .collect(),
     )
+}
+
+fn region_value(region: &fsl_foundation::source::provenance::SourceRegion) -> Value {
+    json!({
+        "source_authority":region.source().authority(),
+        "source_identity":region.source().identity(),
+        "start":region.start(),
+        "end":region.end(),
+    })
 }
 
 fn render_refusal(cause: fsl_inspect::RenderCause) -> Execution {
@@ -589,9 +605,9 @@ fn view_subject_refusal(subject: Value) -> Execution {
 #[implements("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5", "FSpec-FR-304-AC-6")]
 pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let (request_file, request_bytes) = inputs.one(InputKind::Input)?;
-    let request_value = fsl_command::unique_json::read(request_bytes)
+    let _ = fsl_command::unique_json::read(request_bytes)
         .map_err(|message| Failure::decode(&request_file.path, message))?;
-    let request: ViewRequest = serde_json::from_value(request_value.clone())
+    let request: ViewRequest = serde_json::from_slice(request_bytes)
         .map_err(|error| Failure::decode(&request_file.path, error.to_string()))?;
     if request.format != "view-request/1" {
         return Err(Failure::decode(
@@ -671,11 +687,11 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         limits.source,
         &cancel,
     )
-    .map_err(|error| Failure::decode(&source.path, error.to_string()))?;
+    .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
     let packages = fsl_semantics::model::intake::package_input(inputs.models())
-        .map_err(|error| Failure::decode("/input/files", error.to_string()))?;
+        .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
     let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, &cancel)
-        .map_err(|error| Failure::decode("/input/files", error.to_string()))?;
+        .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
     let checked = fsl_replay::spine::check(
         parsed.value(),
         "qualification".to_owned(),
@@ -684,9 +700,9 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         limits,
         &cancel,
     )
-    .map_err(|error| Failure::decode(&source.path, error.to_string()))?;
+    .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
     let emitted = fsl_replay::spine::package(checked.value(), limits.package, &cancel)
-        .map_err(|error| Failure::decode(&source.path, error.to_string()))?
+        .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?
         .into_value();
     if request.package != json!("qualification") {
         return Ok(view_subject_refusal(request.package));
@@ -694,7 +710,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let sources = fsl_inspect::RenderSources::from_sources(emitted.sources().iter().cloned())
         .with_source_map(Arc::new(emitted.emission().source_map().clone()));
     let mut regions = serde_json::Map::new();
-    let (mut view, omitted) = match request.view.as_str() {
+    let (view, omitted) = match request.view.as_str() {
         "package" => {
             if request.subject != request.package {
                 return Ok(view_subject_refusal(request.subject));
@@ -710,7 +726,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
                 Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
                     return Ok(inspect_refusal(cause));
                 }
-                Err(error) => return Err(Failure::decode("/subject", error.to_string())),
+                Err(error) => return Err(Failure::decode("/subject", format!("{error:?}"))),
             };
             let omitted = bound_package_view(&mut view, request.bound);
             if let fsl_inspect::View::Package(package) = &view {
@@ -753,7 +769,9 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
                             }
                             return Ok(inspect_refusal(cause));
                         }
-                        Err(error) => return Err(Failure::decode("/subject", error.to_string())),
+                        Err(error) => {
+                            return Err(Failure::decode("/subject", format!("{error:?}")))
+                        }
                     };
                     let omitted = bound_node_view(&mut view, request.bound);
                     if let fsl_inspect::View::Node(node_view) = &view {
@@ -761,7 +779,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
                             node.key().to_string(),
                             Value::Array(node_view.occurrences.iter().map(|occurrence| json!({
                                 "occurrence":occurrence.key.to_string(),
-                                "regions":occurrence.regions.iter().filter_map(|region| serde_json::to_value(region).ok()).collect::<Vec<_>>(),
+                                "regions":occurrence.regions.iter().map(region_value).collect::<Vec<_>>(),
                             })).collect()),
                         );
                     }
@@ -777,7 +795,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
                         Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
                             Ok(inspect_refusal(cause))
                         }
-                        Err(error) => Err(Failure::decode("/subject", error.to_string())),
+                        Err(error) => Err(Failure::decode("/subject", format!("{error:?}"))),
                         Ok(_) => unreachable!("no retained graph was supplied"),
                     };
                 }
@@ -804,8 +822,9 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
             return Ok(render_refusal(cause));
         }
-        Err(error) => return Err(Failure::decode("/bound", error.to_string())),
-    };
+        Err(error) => return Err(Failure::decode("/bound", format!("{error:?}"))),
+    }
+    .into_value();
     let bytes = rendered.bytes().to_vec();
     Ok(Execution {
         actual: fsl_command::unique_json::Deep::new(json!({
@@ -846,7 +865,7 @@ mod tests {
         bound: u64,
         profile: &str,
     ) -> Result<super::super::Execution, super::super::Failure> {
-        const SOURCE: &[u8] = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ntype Digit = Int[0, 9];\nfunction first using v(x: Digit): Digit pure { x }\nfunction second using v(x: Digit): Digit pure { x }\n";
+        const SOURCE: &[u8] = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ntype Digit = Int[0, 9];\nfunction calculate using v(x: Digit): Digit pure { x }\nfunction evaluate using v(x: Digit): Digit pure { x }\n";
         let input_file = super::super::InputFile {
             kind: super::super::InputKind::Input,
             path: "inputs/view.json".to_owned(),
@@ -879,6 +898,7 @@ mod tests {
             "format":"evidence-attachment/1",
             "nodes":[
                 {"kind":"claim","name":"c1"},
+                {"kind":"claim","name":"r1"},
                 {"kind":"evidence","name":"e1"},
                 {"kind":"run","name":"r1"},
                 {"kind":"decision","name":"d1"}
@@ -977,7 +997,7 @@ mod tests {
         assert!(result.actual["rendered"]
             .as_str()
             .unwrap()
-            .contains("first"));
+            .contains("calculate"));
         assert!(!result.actual["regions"].as_object().unwrap().is_empty());
     }
 
@@ -991,7 +1011,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|node| node["declaration"] == json!(["first"]))
+            .find(|node| node["declaration"] == json!(["calculate"]))
             .unwrap()["key"]
             .clone();
         let node = run_view("node", node_key.clone(), "json", 100).unwrap();
@@ -1000,7 +1020,7 @@ mod tests {
         assert_eq!(rendered["view"]["kind"], "node");
         assert_eq!(
             rendered["view"]["data"]["node"]["declaration"],
-            json!(["first"])
+            json!(["calculate"])
         );
 
         let unsupported = run_view("node", node_key, "dot", 100).unwrap();
@@ -1122,7 +1142,7 @@ mod tests {
         assert!(result.actual["rendered"]
             .as_str()
             .unwrap()
-            .contains("Digit"));
+            .contains("calculate"));
         let bounded_view: Value =
             serde_json::from_str(result.actual["rendered"].as_str().unwrap()).unwrap();
         for member in [

@@ -129,7 +129,7 @@ fn guard_witness_alternatives(corpus: &mut Value) -> usize {
     guarded
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct Failure {
     code: &'static str,
     cause: Option<&'static str>,
@@ -171,6 +171,7 @@ impl Failure {
     }
 }
 
+#[derive(Debug)]
 pub(super) enum Partition {
     Result,
     Unsupported,
@@ -178,6 +179,7 @@ pub(super) enum Partition {
     ToolFailure,
 }
 
+#[derive(Debug)]
 pub(super) struct Execution {
     pub(super) actual: Deep,
     pub(super) bytes: Option<Vec<u8>>,
