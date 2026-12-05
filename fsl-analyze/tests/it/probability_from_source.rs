@@ -3151,7 +3151,9 @@ fn probabilistic_on_each_state_limit_settles_incomplete_naming_the_limit() {
 #[trace("TC-3209", "FR-201-AC-80", "FR-875-AC-8")]
 #[test]
 fn probabilistic_on_each_out_of_profile_form_is_unsupported_with_no_cause() {
-    for (name, scheduler) in [("fairness", "every scheduler fair weak Msg::send_a")] {
+    {
+        let name = "fairness";
+        let scheduler = "every scheduler fair weak Msg::send_a";
         let claim = format!(
             "probabilistic E using inf on M under {scheduler} \
              on each (k: M::Msg) when (not k.delivered) \
