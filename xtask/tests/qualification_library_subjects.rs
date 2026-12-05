@@ -66,14 +66,20 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         use fsl_semantics::check::Capability;
-        if matches!(item.kind, Capability::LocalProjection | Capability::Realizability) {
+        if matches!(
+            item.kind,
+            Capability::LocalProjection | Capability::Realizability
+        ) {
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("protocol vector selects a known native analysis backend");
             };
             let [candidate] = set.candidates() else {
                 panic!("protocol vector selects exactly one native analysis candidate");
             };
-            return (fsl_route::routing::Disposition::Supported(candidate.clone()), None);
+            return (
+                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                None,
+            );
         }
         (fsl_route::routing::Disposition::InvalidRequest, None)
     }
@@ -523,10 +529,17 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
     ] {
         for class in classes {
             let id = format!("{capability}-{class}");
-            let row = report["capabilities"].as_array().unwrap().iter()
-                .find(|row| row["capability_id"] == capability).expect("capability row");
+            let row = report["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["capability_id"] == capability)
+                .expect("capability row");
             assert_eq!(row["vector_counts"][class]["executed"], 1, "{id}: {row}");
-            assert_eq!(row["vector_counts"][class]["outcomes"]["passed"], 1, "{id}: {row}");
+            assert_eq!(
+                row["vector_counts"][class]["outcomes"]["passed"], 1,
+                "{id}: {row}"
+            );
             assert_eq!(
                 vector_outcome(&report, capability, &id),
                 "passed",
@@ -546,11 +559,7 @@ fn protocol_and_recovery_oracle_mutations_fail_comparison() {
             "/expected/value/counterexample_kind",
             json!("projection"),
         ),
-        (
-            "V1-TOOL-003",
-            "/expected/value/recovered",
-            json!(false),
-        ),
+        ("V1-TOOL-003", "/expected/value/recovered", json!(false)),
         (
             "V1-TOOL-003",
             "/expected/value/recovery_loci_valid",
@@ -643,17 +652,36 @@ fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
 fn protocol_analysis_subject_requires_host_before_input_io() {
     let (fspec, corpus) = published_corpus();
     let value = read_corpus(corpus.path());
-    let vector = value["vectors"].as_array().unwrap().iter()
-        .find(|vector| vector["id"] == "V1-PROT-027-positive").expect("published vector");
-    let source = vector["input"]["files"].as_array().unwrap().iter()
-        .find(|file| file["kind"] == "source").expect("source input");
+    let vector = value["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "V1-PROT-027-positive")
+        .expect("published vector");
+    let source = vector["input"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["kind"] == "source")
+        .expect("source input");
     fs::remove_file(corpus.path().join(source["path"].as_str().unwrap())).unwrap();
-    let result = xtask::qualification::execute_with_fspec(fspec.path(), &[
-        OsString::from("--corpus"), corpus.path().as_os_str().to_owned(),
-        OsString::from("--capability"), OsString::from("V1-PROT-027"),
-    ]);
-    assert!(matches!(result, Err(xtask::error::Error::QualificationHostRefusal {
-        cause: xtask::error::QualificationCause::MissingAnalysisHost,
-        locus: xtask::error::QualificationLocus::AnalysisHost,
-    })), "missing host must refuse before the removed source is read");
+    let result = xtask::qualification::execute_with_fspec(
+        fspec.path(),
+        &[
+            OsString::from("--corpus"),
+            corpus.path().as_os_str().to_owned(),
+            OsString::from("--capability"),
+            OsString::from("V1-PROT-027"),
+        ],
+    );
+    assert!(
+        matches!(
+            result,
+            Err(xtask::error::Error::QualificationHostRefusal {
+                cause: xtask::error::QualificationCause::MissingAnalysisHost,
+                locus: xtask::error::QualificationLocus::AnalysisHost,
+            })
+        ),
+        "missing host must refuse before the removed source is read"
+    );
 }
