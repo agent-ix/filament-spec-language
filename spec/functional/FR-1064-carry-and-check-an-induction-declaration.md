@@ -99,6 +99,9 @@ Let `T` be the type of the property predicate's one parameter.
 - The property SHALL name a `predicate` with exactly one parameter.
 - The declaration SHALL carry exactly one `base`, one `step` and one `order`
   member, in any order.
+- An induction name SHALL be unique in its package. S3 SHALL refuse a repeated
+  induction name as `conflicting_declaration`/`duplicate-declaration` at the
+  repeated name.
 - `base` SHALL name a `predicate` with one parameter of type `T`. It selects
   the minimal elements of `T`: the property is obliged at each element it
   holds of.
@@ -134,6 +137,7 @@ Let `T` be the type of the property predicate's one parameter.
 | FR-1064-AC-6 | A property, base, step or order name that resolves to no function refuses `missing_declaration`/`missing-name` at that name; a base, step or property name that resolves to a function that is not a `predicate` refuses `invalid_model_binding`/`malformed-declaration` at that name. | Test (TC-3304) |
 | FR-1064-AC-7 | An `order` function whose result is not an integer type (a `Boolean` predicate, a text-valued function) refuses `invalid_model_binding`/`malformed-declaration`, naming the order as not well-founded, at the order name. | Test (TC-3304) |
 | FR-1064-AC-8 | A property with other than one parameter, a base or order whose parameter list is not one parameter of the property's type, or a step whose parameter list is not two parameters of the property's type, refuses `invalid_model_binding`/`malformed-declaration` naming the member whose shape is wrong, at its name. | Test (TC-3304) |
+| FR-1064-AC-9 | Two induction declarations in one package with the same name refuse `conflicting_declaration`/`duplicate-declaration` at the repeated name. | Test (TC-3304) |
 
 ## Dependencies
 

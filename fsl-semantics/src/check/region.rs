@@ -472,7 +472,16 @@ impl DeclarationRegions {
                     }
                 }
                 super::abstraction::AbstractionRefusal::Induction(induction) => {
-                    region(&self.source, self.embedding.as_deref(), induction.span())
+                    let source = match &refusal.location.origin {
+                        Origin::TypeDeclaration { name } => {
+                            self.source_owners.get(name).unwrap_or(&self.source)
+                        }
+                        _ => &self.source,
+                    };
+                    let embedding = (source == &self.source)
+                        .then_some(self.embedding.as_deref())
+                        .flatten();
+                    region(source, embedding, induction.span())
                 }
                 super::abstraction::AbstractionRefusal::Composition(composition) => {
                     match composition.span() {

@@ -53,6 +53,15 @@ pub enum InductionRefusal {
         /// The span of the second member.
         second: Span,
     },
+    /// Two package declarations use the same induction name.
+    DuplicateName {
+        /// The repeated induction name.
+        name: String,
+        /// The first declaration's name span.
+        first: Span,
+        /// The repeated declaration's name span.
+        second: Span,
+    },
     /// A name that resolves to no function of the unit.
     MissingName {
         /// What the name was written for.
@@ -97,6 +106,7 @@ impl InductionRefusal {
     pub fn code(&self) -> Code {
         match self {
             Self::MissingName { .. } => Code::MissingDeclaration,
+            Self::DuplicateName { .. } => Code::ConflictingDeclaration,
             Self::MissingMember { .. }
             | Self::DuplicateMember { .. }
             | Self::NotPredicate { .. }
@@ -109,6 +119,7 @@ impl InductionRefusal {
     pub fn cause(&self) -> &'static str {
         match self {
             Self::MissingName { .. } => "missing-name",
+            Self::DuplicateName { .. } => "duplicate-declaration",
             Self::MissingMember { .. }
             | Self::DuplicateMember { .. }
             | Self::NotPredicate { .. }
@@ -125,7 +136,7 @@ impl InductionRefusal {
             | Self::NotPredicate { span, .. }
             | Self::OrderNotWellFounded { span, .. }
             | Self::Shape { span, .. } => *span,
-            Self::DuplicateMember { second, .. } => *second,
+            Self::DuplicateMember { second, .. } | Self::DuplicateName { second, .. } => *second,
         }
     }
 }
@@ -218,7 +229,19 @@ impl FslCheckedGraph {
     ) -> Result<Vec<CheckedInduction>, Vec<(usize, InductionRefusal)>> {
         let mut checked = Vec::new();
         let mut refusals = Vec::new();
+        let mut names = std::collections::BTreeMap::new();
         for (index, form) in self.induction_forms.iter().enumerate() {
+            if let Some(first) = names.insert(form.name.name.clone(), form.name.span) {
+                refusals.push((
+                    index,
+                    InductionRefusal::DuplicateName {
+                        name: form.name.name.clone(),
+                        first,
+                        second: form.name.span,
+                    },
+                ));
+                continue;
+            }
             match self.check_induction(form) {
                 Ok(induction) => checked.push(induction),
                 Err(refusal) => refusals.push((index, refusal)),
