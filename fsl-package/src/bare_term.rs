@@ -611,8 +611,8 @@ impl<'p> BarePackage<'p> {
             let owners = self.protocol_branch_owners(&branch_targets, work)?;
             for (parallel, branch, fairness_kind, granularity) in pending_protocols {
                 let (protocol, parallel_id, branches) =
-                    owners.get(&parallel).ok_or_else(malformed)?;
-                if !branches.contains(&branch) {
+                    owners.get(parallel).ok_or_else(malformed)?;
+                if !branches.contains(branch.as_ref()) {
                     return Err(malformed().into());
                 }
                 protocols.push((
@@ -624,7 +624,7 @@ impl<'p> BarePackage<'p> {
                         protocol: protocol.clone(),
                         target: CheckedProtocolTarget::Branch {
                             parallel: *parallel_id,
-                            branch,
+                            branch: branch.to_string(),
                         },
                         granularity: match granularity {
                             CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
