@@ -790,7 +790,6 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             &envelope(payload),
             None,
             ReplayLimits::default(),
-            &filament_exact::Cancel::new(),
         )
     };
     assert!(matches!(
@@ -2664,7 +2663,6 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 &envelope,
                 None,
                 fsl_replay::ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
             )
         };
         assert!(matches!(
@@ -2792,7 +2790,6 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             &envelope,
             None,
             fsl_replay::ReplayLimits::default(),
-            &filament_exact::Cancel::new(),
         );
         let directory = ws.path(crate::analyze_cli_support::HANDOFF);
         let identities = std::fs::read(directory.join("identities.json")).expect("identity rows");
@@ -2812,7 +2809,6 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             &envelope,
             None,
             fsl_replay::ReplayLimits::default(),
-            &filament_exact::Cancel::new(),
         );
         for (route, replayed) in [("source", from_source), ("package", from_package)] {
             let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {
