@@ -277,6 +277,7 @@ impl<'a, 'p> Context<'a, 'p> {
         &self,
         evaluation: filament_eval::Evaluation,
         slot: &filament_contract_model::CheckedUseLocationSlot,
+        meter: &mut Meter,
     ) -> Result<ClauseDisposition, PackageSelectionNotRead> {
         let selected = (|| {
             let Some(location) = &evaluation.location else {
@@ -307,6 +308,7 @@ impl<'a, 'p> Context<'a, 'p> {
             evaluation,
             |_| region.clone(),
             self.sources,
+            meter,
         ) {
             Ok(outcome) => Ok(ClauseDisposition::Evaluate(outcome)),
             Err(mut refusal) => {
@@ -442,6 +444,7 @@ impl<'a, 'p> Context<'a, 'p> {
     pub fn refused(
         &self,
         evaluation: filament_eval::Evaluation,
+        meter: &mut Meter,
     ) -> Result<ClauseDisposition, PackageSelectionNotRead> {
         let mut selected = None;
         if let Some(location) = &evaluation.location {
@@ -472,6 +475,7 @@ impl<'a, 'p> Context<'a, 'p> {
                                     evaluation,
                                     |_| None,
                                     &[],
+                                    meter,
                                 )
                                 .ok();
                         }
@@ -484,6 +488,7 @@ impl<'a, 'p> Context<'a, 'p> {
             evaluation,
             |_| selected.clone(),
             self.sources,
+            meter,
         ) {
             Ok(outcome) => Ok(ClauseDisposition::Evaluate(outcome)),
             Err(mut refusal) => {
@@ -562,7 +567,7 @@ impl<'a, 'p> Context<'a, 'p> {
             return match stop {
                 HoldsStop::Refused { at, evaluation } => Ok(WindowRun {
                     refused_at: Some(at.index()),
-                    ..WindowRun::stopped(self.refused(evaluation)?)
+                    ..WindowRun::stopped(self.refused(evaluation, meter)?)
                 }),
                 HoldsStop::RefusedUse {
                     at,
@@ -570,7 +575,7 @@ impl<'a, 'p> Context<'a, 'p> {
                     slot,
                 } => Ok(WindowRun {
                     refused_at: Some(at.index()),
-                    ..WindowRun::stopped(self.refused_at_slot(evaluation, &slot)?)
+                    ..WindowRun::stopped(self.refused_at_slot(evaluation, &slot, meter)?)
                 }),
                 HoldsStop::Failed(failure) => {
                     Ok(WindowRun::stopped(super::package_call_disposition(failure)))
@@ -926,7 +931,7 @@ pub(super) fn run(
                 Some(HoldsStop::RefusedUse {
                     evaluation, slot, ..
                 }) => {
-                    disposition = context.refused_at_slot(evaluation, &slot)?;
+                    disposition = context.refused_at_slot(evaluation, &slot, meter)?;
                     counterexample = None;
                     None
                 }

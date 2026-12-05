@@ -2003,7 +2003,7 @@ fn provider_run(engines: &Engines, package: &CheckedPackage, key: &OccurrenceKey
             &fsl_foundation::BackendId::new(SMT),
             fsl_analyze::provider::ProviderItemInput {
                 package,
-                packages: &fsl_semantics::model::intake::PackageInput::default(),
+                packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: key,
                 routed: fsl_analyze::provider::routed_item(
                     package,
@@ -2041,7 +2041,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
             &backend,
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
-                packages: &fsl_semantics::model::intake::PackageInput::default(),
+                packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(
                     &package,
@@ -2177,7 +2177,7 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
             &backend,
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
-                packages: &fsl_semantics::model::intake::PackageInput::default(),
+                packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(
                     &package,
@@ -2448,7 +2448,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
             &fsl_foundation::BackendId::new(SMT),
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
-                packages: &fsl_semantics::model::intake::PackageInput::default(),
+                packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(
                     &package,

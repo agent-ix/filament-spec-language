@@ -17,7 +17,7 @@ use fsl_replay::spine::{
     RunRefusal, SpineLimits,
 };
 use fsl_semantics::library::bundle::DefinitionCatalog;
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 #[path = "../../examples/config-version/spine_unit.rs"]
@@ -34,13 +34,14 @@ const CALL_LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 4096,
     work_units: 10_000,
     result_units: 16_384,
+    projection_bytes: 16_384,
 };
 
 struct Seed {
     name: &'static str,
     function: &'static str,
     bytes: Vec<u8>,
-    documents: PackageInput,
+    documents: ModelPackageInput,
 }
 
 type JoinedCall = Result<Result<CallOutcome, Box<RunRefusal>>, NativeJoinFailure>;
@@ -176,8 +177,8 @@ fn compile_seed(
     documents: &[&[u8]],
     function: &'static str,
 ) -> Result<Seed, String> {
-    let documents =
-        package_input(documents.iter().copied()).map_err(|error| format!("{name}: {error:?}"))?;
+    let documents = fsl_model_intake::package_input(documents.iter().copied())
+        .map_err(|error| format!("{name}: {error:?}"))?;
     let source_identity = SourceIdentity::new("fsl-bench", name);
     let cancel = Cancel::new();
     let limits = SpineLimits::default();

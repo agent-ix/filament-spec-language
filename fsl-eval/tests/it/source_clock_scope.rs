@@ -14,7 +14,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::identity::{
     DeclarationScope, PlaceIdentity, PlaceTemplate,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::trace;
@@ -33,6 +33,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -50,8 +51,8 @@ fn identity() -> DocumentRef {
     }
 }
 
-fn checked() -> (CheckedPackage, PackageInput) {
-    let packages = PackageInput::new();
+fn checked() -> (CheckedPackage, ModelPackageInput) {
+    let packages = ModelPackageInput::new();
     let graph = World::check_unit(
         UNIT,
         &UnitSource {

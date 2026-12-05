@@ -27,6 +27,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 const U1: &str = "00112233-4455-6677-8899-aabbccddeeff";

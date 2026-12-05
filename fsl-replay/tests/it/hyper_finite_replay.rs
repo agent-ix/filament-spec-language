@@ -14,7 +14,7 @@ use fsl_replay::{
     DependencyInput, FiniteHyperReplayFailure, FiniteHyperReplayRequest, ReplayRefusal,
     RequestClocks, SourceIdentity, SubjectBinding,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -24,7 +24,7 @@ const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
 
 struct Native {
     checked: spine::CheckedUnit,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     documents: DocumentProvision,
     reference: DocumentRef,
     cancel: Cancel,
@@ -51,7 +51,7 @@ impl Native {
         )
         .expect("the authored native finite clause parses")
         .into_value();
-        let packages = PackageInput::new();
+        let packages = ModelPackageInput::new();
         let models = spine::select(&parsed, &packages, limits.model, &cancel)
             .expect("the native record domain needs no fabricated model subject")
             .into_value();

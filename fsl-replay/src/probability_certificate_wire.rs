@@ -7,6 +7,7 @@ use crate::{
     ReplayLimits, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire,
 };
 use filament_exact::Cancel;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 /// The result of checking a probability certificate supplied at the wire boundary.
@@ -43,6 +44,7 @@ pub enum ProbabilityCertificateWireError {
 #[implements("FR-201-AC-85", "FR-201-AC-86")]
 pub fn check_probability_certificate(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     certificate: &[u8],
     replay_limits: ReplayLimits,
@@ -58,6 +60,7 @@ pub fn check_probability_certificate(
             package: request.package().bytes(),
             package_name: Some(request.package_name()),
             provision: request.byte_provision(),
+            packages,
             item: &item,
             initial: subject.initial.clone(),
             universes: subject.universes.clone(),

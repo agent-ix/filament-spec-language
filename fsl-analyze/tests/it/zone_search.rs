@@ -2142,3 +2142,42 @@ fn the_trap_search_is_charged_to_the_zone_budget() {
         other => panic!("expected a stop, got {other:?}"),
     }
 }
+
+/// FR-337-AC-12 (QSL-4251): EN-6 keeps no capture lanes, so a clause whose
+/// `holds` condition reads a capture is refused before any state is read.
+#[trace("TC-1267", "FR-337-AC-12")]
+#[test]
+fn a_capture_read_is_refused_by_the_zone_route() {
+    let world = rpc_claim(
+        5,
+        INFINITE,
+        "temporal Echo using inf over (c: M::Call) clock \"model-steps\" on origin \
+         { capture l: Boolean = c.late; always holds(c.late = l) }\n",
+    );
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("letters");
+    let refused = check_timed_model(
+        ZoneCheckRequest {
+            subject: &timed,
+            item: ZoneCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            obligation: ItemObligation {
+                subject: SUBJECT,
+                kind: ObligationKind::Authored(claim_occurrence(&world)),
+                reductions: fsl_route::reductions::ObligationReductions::default(),
+            },
+            limits: ZoneCheckLimits::default(),
+            reductions: &Reductions::default(),
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(refused, Err(ZoneCheckRefusal::UnsupportedForm)),
+        "{:?}",
+        refused.map(|_| ())
+    );
+}

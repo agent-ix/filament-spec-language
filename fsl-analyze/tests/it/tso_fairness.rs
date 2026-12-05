@@ -260,7 +260,7 @@ impl Unit {
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject(selection);
-        replay_protocol_trace(
+        crate::model_intake_support::replay_protocol_trace(
             request(
                 &self.checked,
                 &[],
@@ -878,7 +878,7 @@ fn refusal_of(fairness: &str) -> fsl_semantics::check::SemanticCheckRefusal {
     let body = contracts() + &protocol("SB", &spin_run()) + &claim;
     let document = document();
     let text = unit_text(&body);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "litmus"),
@@ -1100,7 +1100,17 @@ static UNDEFINED_AT_ONE: UndefinedAtOne = UndefinedAtOne;
 #[test]
 fn a_protocol_clauses_undefined_evaluation_replays() {
     use fsl_replay::{DisagreementCause, ModelTraceSettlement, ModelTraceValue, UndefinedLocus};
-    let unit = Unit::new(&spin_run(), SETTLES, &UNDEFINED_AT_ONE);
+    let claim = SETTLES.replace("k.r1 = 1", "undefined_at_one(k.r1)");
+    let body = contracts()
+        + "function undefined_at_one using v(n: Integer): Boolean pure { 1 mod (1 - n) = 1 }\n"
+        + &protocol("SB", &spin_run())
+        + &claim;
+    let unit = Unit {
+        checked: crate::litmus::package_kernel(&body),
+        documents: Documents::new(),
+        body,
+        letters: &UNDEFINED_AT_ONE,
+    };
     let outcome = unit.check(&[], None).expect("the subject checks");
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");

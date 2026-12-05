@@ -115,7 +115,7 @@ fn emitted_type<'a>(document: &'a serde_json::Value, form: &str) -> &'a serde_js
 
 /// A ConfigVersion unit used by the published population type vectors.
 fn config_graph(declaration: &str) -> CheckedGraph {
-    let packages = fsl_semantics::model::intake::package_input([
+    let packages = fsl_model_intake::package_input([
         crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("the ConfigVersion model package loads");

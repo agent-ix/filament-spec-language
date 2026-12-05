@@ -506,6 +506,8 @@ pub enum RuleStop {
     Cancelled(CancelCause),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// Meter denied bytes while retaining semantic-incomplete projection fields.
+    MeterIncomplete(filament_exact::Incomplete),
 }
 
 /// A running exact objective value, including its family's admitted payload.
@@ -921,6 +923,8 @@ pub enum PlanStopCause {
     },
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// The evaluation meter denied a funded semantic-incomplete projection.
+    MeterIncomplete(filament_exact::Incomplete),
 }
 
 impl PlanStopCause {
@@ -1249,6 +1253,7 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
         RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(cause),
+        RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
     }
 }
 
@@ -2575,6 +2580,7 @@ pub(crate) fn accounting_limit(system: &ModelSystem<'_>, kind: LimitKind) -> u64
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         // A session high-water limit with no request setting.
         LimitKind::LiveOccurrences => u64::MAX,
     }

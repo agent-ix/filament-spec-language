@@ -145,6 +145,16 @@ fn case_budget(request: &ContractRequest<'_>) -> u64 {
         .get()
 }
 
+#[implements("FR-621-AC-37")]
+fn case_accounting(
+    index: RequestIndex,
+    budget: u64,
+) -> Result<ItemAccounting, fsl_replay::outcome::accounting::AccountingError> {
+    let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result)?;
+    accounting.set_limit(ModelCheckLimit::ContractCheckMaxCases.as_str(), budget)?;
+    Ok(accounting)
+}
+
 /// Decide `request` (FSpec FR-483, FR-485).
 ///
 /// # Errors
@@ -564,11 +574,12 @@ pub fn contract_item<'a>(
 /// The generated relation contract claim settled from its package-owned input.
 /// The admitted input guarantees a binding, so the existing claim refusal is
 /// decided before the source-backed checker opens any model systems.
-#[implements("FR-940-AC-53")]
+#[implements("FR-940-AC-53", "FR-621-AC-37")]
 pub(crate) fn package_step_relation_item<'a>(
     index: RequestIndex,
     claim: OccurrenceKey,
     selection: Result<ContractClaim, ContractSelection>,
+    max_cases: Option<NonZeroU64>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new(
         index,
@@ -587,7 +598,11 @@ pub(crate) fn package_step_relation_item<'a>(
                     return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
                 }
             };
-            match refusal(&selected) {
+            let accounting = case_accounting(
+                index,
+                max_cases.unwrap_or(manifest::DEFAULT_MAX_CASES).get(),
+            );
+            let report = match refusal(&selected) {
                 Some(reason) => EngineReport::Contract(Box::new(ContractReport::Unsupported(
                     selected.form(),
                     reason,
@@ -595,7 +610,8 @@ pub(crate) fn package_step_relation_item<'a>(
                 None => EngineReport::Refused(Refusal::Failed(
                     InternalFault::new("analyze", "package-step-relation-is-bound").catalog_code(),
                 )),
-            }
+            };
+            report.with_accounting(accounting)
         },
     )
     .claimed(claim)
@@ -656,14 +672,7 @@ pub(crate) fn package_simulation_item<'a>(
 #[implements("FR-286-AC-31")]
 #[implements("FR-621-AC-37")]
 fn check_item(index: RequestIndex, request: ContractRequest<'_>, cancel: &Cancel) -> EngineReport {
-    let accounting =
-        ItemAccounting::new(index, AccountingSettlement::Result).and_then(|mut record| {
-            record.set_limit(
-                ModelCheckLimit::ContractCheckMaxCases.as_str(),
-                case_budget(&request),
-            )?;
-            Ok(record)
-        });
+    let accounting = case_accounting(index, case_budget(&request));
     let outcome = check_contract(request, cancel);
     let accounting = accounting.and_then(|mut record| {
         let reached = match &outcome {

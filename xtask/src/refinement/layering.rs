@@ -545,8 +545,7 @@ pub fn package_name_of(identity: &SourceIdentity) -> String {
 /// Run one source through FR-278's parse, select, check and package stages.
 pub fn compile_unit(input: &UnitInput) -> Compilation {
     let cancellation = Cancel::new();
-    let Ok(packages) =
-        fsl_semantics::model::intake::package_input(input.packages.iter().map(Vec::as_slice))
+    let Ok(packages) = fsl_model_intake::package_input(input.packages.iter().map(Vec::as_slice))
     else {
         return Compilation::classified(RefinementClass::ToolFailure, Vec::new());
     };

@@ -9,7 +9,7 @@ use fsl_analyze::analyze::{
     SourceProvision, SubjectBinding,
 };
 use fsl_foundation::diagnostic::{Code, StageFailure};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, universe, Documents, CONTRACT};
@@ -24,7 +24,7 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
     let checked = package(&document, CONTRACT);
     let mut documents = Documents::new(document);
     let initial = vec![documents.start("c0", &[("c", 0)])];
-    let supplied = PackageInput::new();
+    let supplied = ModelPackageInput::new();
     let request = AnalyzeRequest {
         binding: SubjectBinding {
             packages: &supplied,
@@ -112,7 +112,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
         );
         let mut documents = Documents::new(document);
         let initial = vec![documents.start("c0", &[("c", 0)])];
-        let supplied = PackageInput::new();
+        let supplied = ModelPackageInput::new();
         let engines = Engines::fsl().expect("the built-in engines register");
         let mut registry = fsl_route::Registry::new();
         for descriptor in engines.registrations() {
@@ -212,7 +212,7 @@ fn the_document_graph_of_a_package_the_reader_refuses_is_the_readers_refusal() {
     let checked = package(&document, CONTRACT);
     let refusal = fsl_analyze::analyze::DocumentGraphs::of_package(
         &checked,
-        &PackageInput::new(),
+        &ModelPackageInput::new(),
         AnalyzeLimits::published(DeadlineSupply::Unbounded).emit,
         AnalyzeLimits::published(DeadlineSupply::Unbounded).read,
     )

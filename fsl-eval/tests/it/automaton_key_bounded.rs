@@ -596,6 +596,7 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
             match counter {
                 LimitKind::WorkUnits => limits.work_units = limit,
                 LimitKind::ResultUnits => limits.result_units = limit,
+                LimitKind::ProjectionBytes => limits.projection_bytes = limit,
                 _ => unreachable!(),
             }
             let result = policy.encode(&contexts, &[state], &mut Meter::new(limits));
@@ -617,6 +618,7 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
         let mut meter = Meter::new(ScalarLimits {
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
             ..SCALAR_LIMITS_UNLIMITED
         })
         .with_cancel(cancel);
@@ -939,6 +941,7 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
                     match counter {
                         LimitKind::WorkUnits => limits.work_units = limit,
                         LimitKind::ResultUnits => limits.result_units = limit,
+                        LimitKind::ProjectionBytes => limits.projection_bytes = limit,
                         _ => unreachable!(),
                     }
                     let result = run(&mut Meter::new(limits));

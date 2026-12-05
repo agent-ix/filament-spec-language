@@ -224,7 +224,7 @@ impl Case {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let unit = unit_text_with(PROTOCOL_PROFILE, &self.body).into_bytes();
         let (node, _) = protocol_anchor(&self.checked, protocol);
-        replay_protocol_trace_with_temporal_selections(
+        crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
             request(
                 &self.checked,
                 selections,
@@ -684,9 +684,8 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         .into_bytes();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone(), second.clone()]);
     let mut documents = Documents::new();
-    documents.packages =
-        fsl_semantics::model::intake::package_input([first.as_slice(), second.as_slice()])
-            .expect("both model aliases admit");
+    documents.packages = fsl_model_intake::package_input([first.as_slice(), second.as_slice()])
+        .expect("both model aliases admit");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
         body,
@@ -762,7 +761,7 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     let first = document();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
     let mut documents = Documents::new();
-    documents.packages = fsl_semantics::model::intake::package_input([first.as_slice()])
+    documents.packages = fsl_model_intake::package_input([first.as_slice()])
         .expect("the model admits once and both aliases select it");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {

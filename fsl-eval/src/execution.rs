@@ -62,8 +62,9 @@
 //! execution has one evaluator and two callers. An expression entry takes a
 //! checked expression, its parameter values and its `ObjectEnvironment`.
 //!
-//! `ExecuteLimits` has no `Default`, because `ScalarLimits` has none: the
-//! caller states `accounting` (FR-277 Inputs).
+//! `ExecuteLimits` has no `Default`, because the caller states the prepare
+//! and evaluator-session bounds. The caller supplies the live `Meter` to
+//! `execute` separately.
 //!
 //! ```compile_fail,E0063
 //! use fsl_eval::execution::ExecuteLimits;
@@ -81,15 +82,13 @@
 //! }
 //! ```
 //!
-//! The control states `accounting` explicitly:
+//! The control supplies the live meter explicitly:
 //!
 //! ```
 //! use fsl_eval::execution::{ExecuteLimits, PrepareLimits};
 //! use filament_eval::SessionLimits;
-//! use filament_exact::ScalarLimits;
-//! fn limits(accounting: ScalarLimits) -> ExecuteLimits {
+//! fn limits() -> ExecuteLimits {
 //!     ExecuteLimits {
-//!         accounting,
 //!         prepare: PrepareLimits::default(),
 //!         session: SessionLimits::default(),
 //!     }
@@ -107,7 +106,7 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
     SessionLimits, UnsupportedCause, UnsupportedEntry,
 };
-use filament_exact::{Cancel, CancelCause, NodeKey, ScalarLimits, Value};
+use filament_exact::{Cancel, CancelCause, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_foundation::diagnostic::LimitExceeded;
@@ -380,8 +379,6 @@ pub enum PrepareFailure {
 /// The limits one `call` runs under.
 #[derive(Clone, Copy, Debug)]
 pub struct CallLimits {
-    /// The `filament.value.accounting/v1` limits.
-    pub accounting: ScalarLimits,
     /// The evaluator session's live-occurrence bound (NFR-130).
     pub session: SessionLimits,
 }
@@ -404,6 +401,7 @@ pub trait PreparedEntries {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
@@ -418,7 +416,7 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        accounting: &ScalarLimits,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
 
@@ -432,6 +430,7 @@ pub trait PreparedEntries {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
+        _meter: &mut filament_exact::Meter,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Fault(InternalFault::new(
@@ -630,19 +629,19 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
         let evaluation = crate::value::call_checked_package_with_session_limits(
             self.package,
             function,
             arguments.to_vec(),
             environment,
-            &mut meter,
+            meter,
             run,
             limits.session,
         );
@@ -656,14 +655,13 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        accounting: &ScalarLimits,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let mut meter = filament_exact::Meter::new(*accounting).with_cancel(cancel.clone());
-        let evaluated = self.package.evaluate_clause(clause, input, &mut meter);
+        let evaluated = self.package.evaluate_clause(clause, input, meter);
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
         }
@@ -677,12 +675,12 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
         let evaluation = self
             .package
             .evaluate_execute_expression_with_session_limits(
@@ -690,7 +688,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
                 arguments.to_vec(),
                 environment,
                 limits.session,
-                &mut meter,
+                meter,
             );
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
@@ -745,13 +743,10 @@ pub struct ExecuteRequest {
     pub backend: ExecutionBackendChoice,
 }
 
-/// FR-279: the limits `execute` runs under. It has no `Default`, because
-/// `ScalarLimits` has none: the caller states `accounting` and its session
-/// bound.
+/// FR-279: preparation and session limits `execute` runs under. The caller
+/// supplies the cumulative live accounting Meter separately.
 #[derive(Clone, Copy, Debug)]
 pub struct ExecuteLimits {
-    /// The accounting limits the run charges under.
-    pub accounting: ScalarLimits,
     /// The one `PrepareLimits` that applies to whichever backend is chosen.
     pub prepare: PrepareLimits,
     /// The evaluator session's live-occurrence bound (NFR-130).
@@ -773,6 +768,7 @@ pub fn execute(
     request: &ExecuteRequest,
     backends: &SuppliedBackends<'_>,
     limits: &ExecuteLimits,
+    meter: &mut filament_exact::Meter,
     run: &mut SuppliedRun,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
@@ -813,14 +809,14 @@ pub fn execute(
             arguments,
             environment,
             &CallLimits {
-                accounting: limits.accounting,
                 session: limits.session,
             },
+            meter,
             run,
             cancel,
         ),
         ExecuteSelection::Clause { clause, input } => {
-            prepared.evaluate(clause, input, &limits.accounting, cancel)
+            prepared.evaluate(clause, input, meter, cancel)
         }
         ExecuteSelection::Expression {
             expression,
@@ -831,9 +827,9 @@ pub fn execute(
             arguments,
             environment,
             &CallLimits {
-                accounting: limits.accounting,
                 session: limits.session,
             },
+            meter,
             cancel,
         ),
     }

@@ -6,91 +6,18 @@
 //! it. The checker derives that position per edge from the edge's transition
 //! and its own checked package (FSpec FR-828-AC-3): the protocol is found in the
 //! checker's package by name, a control is found by its declared path in that
-//! package's own control table, and each identity is encoded by this module.
-//! It calls no producer function and reads no producer-resolved table; the
-//! identity bytes only have to agree with themselves, since the checker
-//! reads both sides of every comparison at its own positions.
+//! package's own control table. The native identity types supply their one
+//! canonical encoding, so re-derived capture vectors use the same wire
+//! spelling as the certificate. Control and activation facts are resolved
+//! independently, without a producer-resolved table.
 
-use filament_canonical::{to_vec, Encode, Limits, Sink, Writer};
+use filament_canonical::{to_vec, Limits};
 use filament_checked::node::StepIdentityField;
-use fsl_eval::simulation::protocol::{
-    BusinessEffectOccurrence, DeliveryIdentity, MessageOccurrence, ProtocolTransition, StepKind,
-};
+use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use fsl_semantics::model::object_environment::StepPosition;
 use ix_trace_rs::implements;
 
 use super::subject::SubjectPackage;
-
-/// The tag and members of one occurrence identity, written as an array.
-struct Occurrence<'a, P: Encode> {
-    tag: &'static str,
-    instance: u64,
-    node: &'a str,
-    path: &'a P,
-    ordinal: u64,
-    /// The delivery index, for a delivery identity.
-    index: Option<u64>,
-}
-
-impl<P: Encode> Encode for Occurrence<'_, P> {
-    fn encode_into<S: Sink + ?Sized>(
-        &self,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), filament_canonical::Error> {
-        writer.begin_array()?;
-        writer.string(self.tag)?;
-        writer.string(&self.instance.to_string())?;
-        writer.string(self.node)?;
-        self.path.encode_into(writer)?;
-        writer.string(&self.ordinal.to_string())?;
-        if let Some(index) = self.index {
-            writer.string(&index.to_string())?;
-        }
-        writer.end_array()
-    }
-}
-
-fn message_bytes(
-    message: &MessageOccurrence,
-    limits: Limits,
-    index: Option<u64>,
-) -> Option<Vec<u8>> {
-    to_vec(
-        &Occurrence {
-            tag: if index.is_some() {
-                "delivery"
-            } else {
-                "message"
-            },
-            instance: message.instance(),
-            node: message.node(),
-            path: message.path(),
-            ordinal: message.ordinal(),
-            index,
-        },
-        limits,
-    )
-    .ok()
-}
-
-fn delivery_bytes(delivery: &DeliveryIdentity, limits: Limits) -> Option<Vec<u8>> {
-    message_bytes(delivery.message(), limits, Some(delivery.index()))
-}
-
-fn effect_bytes(effect: &BusinessEffectOccurrence, limits: Limits) -> Option<Vec<u8>> {
-    to_vec(
-        &Occurrence {
-            tag: "effect",
-            instance: effect.instance(),
-            node: effect.node(),
-            path: effect.path(),
-            ordinal: effect.ordinal(),
-            index: None,
-        },
-        limits,
-    )
-    .ok()
-}
 
 /// The position the step into a state gives an identity read of the protocol
 /// `protocol` in the checker's own `package`: the identities `step` carries,
@@ -100,6 +27,7 @@ fn effect_bytes(effect: &BusinessEffectOccurrence, limits: Limits) -> Option<Vec
 /// or a node or identity does not resolve: the read then refuses rather than
 /// reading `none`.
 #[implements("FSpec-FR-828-AC-3")]
+#[implements("FR-338-AC-27")]
 pub(crate) fn step_position(
     package: &SubjectPackage<'_>,
     protocol: &str,
@@ -115,10 +43,21 @@ pub(crate) fn step_position(
         .iter()
         .position(|checked| checked.name == protocol)?;
     let checked = &graph.protocols()[index];
-    let position = StepPosition::none(index);
+    let mut position = StepPosition::none(index);
     let Some(step) = step else {
         return Some(position);
     };
+    let instance = match step.kind() {
+        StepKind::Activate => step.started_instance(),
+        _ => step.thread().map(|thread| thread.instance),
+    };
+    if let Some(instance) = instance {
+        position = position.in_instance(
+            instance,
+            step.kind() == StepKind::Finish,
+            step.kind() == StepKind::Activate,
+        );
+    }
     let limits = Limits::new(identity_bytes);
     let node = |text: &str| {
         checked
@@ -133,7 +72,7 @@ pub(crate) fn step_position(
             Some(effect) => Some(position.carrying(
                 StepIdentityField::Effect,
                 node(effect.node())?,
-                effect_bytes(effect, limits)?,
+                to_vec(effect, limits).ok()?,
             )),
             None => Some(position),
         },
@@ -141,7 +80,7 @@ pub(crate) fn step_position(
             Some(message) => Some(position.carrying(
                 StepIdentityField::Message,
                 node(step.node()?)?,
-                message_bytes(message, limits, None)?,
+                to_vec(message, limits).ok()?,
             )),
             None => Some(position),
         },
@@ -153,12 +92,12 @@ pub(crate) fn step_position(
                     .carrying(
                         StepIdentityField::Message,
                         at,
-                        message_bytes(delivery.message(), limits, None)?,
+                        to_vec(delivery.message(), limits).ok()?,
                     )
                     .carrying(
                         StepIdentityField::Delivery,
                         at,
-                        delivery_bytes(delivery, limits)?,
+                        to_vec(delivery, limits).ok()?,
                     ),
             )
         }

@@ -511,7 +511,7 @@ fn checked(body: &str) -> workflow::CheckedUnit {
     .into_value();
     let models = workflow::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &Cancel::new(),
     )

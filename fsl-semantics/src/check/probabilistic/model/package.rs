@@ -563,6 +563,7 @@ fn unchecked_value_of(literal: &PackageLiteral, ty: &ValueType) -> Option<Value>
                 result_units: length
                     .saturating_mul(64)
                     .saturating_add(LITERAL_INTEGER_BITS),
+                projection_bytes: length,
             });
             Some(Value::Text(
                 admit_text(&payload, text_type, &mut meter).completed()?,

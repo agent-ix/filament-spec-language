@@ -17,7 +17,7 @@ use fsl_semantics::model::accounting::{
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::ValueTypeRef;
-use fsl_semantics::model::intake::{admit_unit, package_input, UnitIntakeCause};
+use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
 use fsl_semantics::model::normalize::{EffectiveParameterType, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -211,7 +211,7 @@ struct Run {
     outcome: Result<(), Vec<SemanticCheckRefusal>>,
 }
 
-fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) -> u64 {
+fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> u64 {
     let built = parse_and_build(unit);
     admit_unit(
         &built.selections().models,
@@ -231,7 +231,7 @@ fn run(document: &[u8], body: &str, extra: Option<u64>) -> Run {
 
 fn run_unit(
     unit: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     extra: Option<u64>,
 ) -> Run {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -672,7 +672,7 @@ pub(super) fn cross_selection_refinement_decoy(row: usize) {
         .unwrap()
         .replace(PACKAGE, "example/other")
         .into_bytes();
-    let packages = package_input([bytes.as_slice(), decoy.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice(), decoy.as_slice()]).unwrap();
     let proof = if numeric {
         format!("self.{proof_field} <= 5")
     } else {
@@ -1269,7 +1269,7 @@ fn reference_covariance_uses_the_complete_model_without_a_writer_obligation() {
 
 // ------------------------------------------------------------------ C06 / C07
 
-fn two_model_unit(reverse: bool) -> (String, fsl_semantics::model::intake::PackageInput) {
+fn two_model_unit(reverse: bool) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let bytes = document(|_| {
         vec![
             object(
@@ -1291,7 +1291,7 @@ fn two_model_unit(reverse: bool) -> (String, fsl_semantics::model::intake::Packa
         .expect("fixture JSON")
         .replace(PACKAGE, "example/other")
         .into_bytes();
-    let input = package_input([bytes.as_slice(), second.as_slice()]).unwrap();
+    let input = crate::package_input([bytes.as_slice(), second.as_slice()]).unwrap();
     let mut declarations = [
         format!("model Z = {PACKAGE:?};"),
         String::from("model A = \"example/other\";"),

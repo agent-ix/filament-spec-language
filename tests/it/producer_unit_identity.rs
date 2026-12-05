@@ -57,7 +57,7 @@ fn compile_with_limits(
             path: "producer-unit-identity.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &fsl_replay::spine::DependencyInput::default(),
         limits,
         ReplayLimits::default(),
@@ -127,6 +127,7 @@ fn meter() -> Meter {
         value_occurrences: 1024,
         work_units: 100_000,
         result_units: 100_000,
+        projection_bytes: 100_000,
     })
 }
 

@@ -15,7 +15,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{CheckCause, NodeTag, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -31,7 +31,7 @@ fn assemble_as(alias: &str, declarations: &str) -> PackageDeclarations {
 fn assemble_document(document: &Value, alias: &str, declarations: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -591,7 +591,7 @@ fn admit_order_usage(
     edit: impl FnOnce(String) -> String,
 ) -> Result<AdmissionUsage, AdmissionFailure> {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = crate::package_input([document.as_slice()]).unwrap();
     let graph = check("function noop using v(): Boolean pure { true }").expect("the unit checks");
     let label = DocumentRef {
         authority: "test".to_owned(),

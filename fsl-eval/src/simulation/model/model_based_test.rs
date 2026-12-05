@@ -572,7 +572,7 @@ pub struct ModelBasedTestRequest<'a> {
 #[derive(Clone)]
 pub struct ModelBasedTestSubject<'a> {
     /// Selected domain packages.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Snapshot documents.
     pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
     /// Initial snapshots.
@@ -1357,6 +1357,7 @@ fn scalar_limit(limits: &filament_exact::ScalarLimits, kind: filament_exact::Lim
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         LimitKind::LiveOccurrences => u64::MAX,
     }
 }

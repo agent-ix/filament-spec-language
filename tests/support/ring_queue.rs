@@ -20,7 +20,7 @@ use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
@@ -420,7 +420,7 @@ pub struct Checked {
     /// The checked graph.
     pub graph: CheckedGraph,
     /// The domain packages, by declared identity.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 /// The unit holding `body` over both models, checked, or its refusals.
@@ -454,10 +454,18 @@ pub fn check_models_with_profiles(
     profiles: &str,
     body: &str,
 ) -> Result<Checked, Vec<Refused>> {
-    let mut packages = PackageInput::new();
+    let mut packages = ModelPackageInput::new();
     let mut selections = String::new();
     for (alias, identity, bytes) in [("Q", QUEUE, queue), concrete] {
-        let single = package_input([bytes]).unwrap();
+        let value = serde_json::from_slice(bytes).expect("the fixture model is JSON");
+        let mut single = ModelPackageInput::new();
+        single
+            .insert(
+                identity.to_owned(),
+                fsl_semantics::model::intake::ModelPackageDocument::from_value(value),
+                u64::try_from(bytes.len()).expect("fixture size fits u64"),
+            )
+            .expect("fixture identity is unique");
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
         packages
             .append(single)

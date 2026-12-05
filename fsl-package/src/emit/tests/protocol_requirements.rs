@@ -872,7 +872,7 @@ fn a_requirement_with_a_protocol_profile_emits_a_protocol_node() {
 /// The refusals of `clauses` checked over [`model`] with `profiles`.
 fn refusals_of(profiles: &str, clauses: &str) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
     let document = model();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{profiles}\

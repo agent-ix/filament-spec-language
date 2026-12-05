@@ -56,7 +56,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
         record W { c: Clock; }\n\
         record Wrapper { w: W; }\n\
         object Order { nested: Wrapper; }\n";
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let declarations = assemble_with_models(source.as_bytes(), &packages)
         .expect("the source clock place assembles");
@@ -274,8 +274,8 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
     sequence["multiplicity"] = json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
     fields.push(sequence);
     let document = serde_json::to_vec(&document).expect("JSON");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("actual Model input");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("actual Model input");
     let source_only = "language \"ix:native\" edition \"1-draft\";\n\
          profile T = \"filament.temporal.complete/v1\";\n\
          dimension Time; unit ms : Time = rational(1, 1);\n\
@@ -284,7 +284,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
          union U { armed(Clock), idle }\n\
          object Order { pair: Pair; u: U; }\n\
          time Order dense unit ms;\n";
-    let source_packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let source_packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("actual source-only input");
     // QSL-2768 separately owns convergence of two time-source declarations.
     // Each route/path oracle here uses its own complete admitted package.
@@ -318,12 +318,9 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let source_table = graph.clock_declaration_table().clone();
         let emission = emit_checked(&CheckedPackage::link(graph)).expect("source emits");
         let mut evidence = super::read_evidence(&emission);
-        for document in packages.values() {
+        for (identity, document) in packages.iter() {
             evidence
-                .insert_domain_package_document(
-                    package_identity(document),
-                    document.as_ref().clone(),
-                )
+                .insert_domain_package_document(identity.clone(), document.to_json_bytes())
                 .expect("the actual selected Model document is supplied once");
         }
         let admitted = read_checked_package_v2(
@@ -437,7 +434,7 @@ fn steps(path: &Value) -> Vec<Vec<(String, String)>> {
 #[test]
 fn a_clock_collection_emits_one_template_place() {
     let document = clocked_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -576,7 +573,7 @@ fn a_clock_collection_emits_one_template_place() {
 /// The emitted package over `document` with no further unit text, read back
 /// through I2 into its typed timed models.
 fn read_back(document: &[u8]) -> Result<Vec<CheckedTimedModel>, String> {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -688,8 +685,7 @@ fn clock_reference_field_package() -> (CheckedPackage, Vec<u8>) {
         .expect("frame")
         .push(json!("ix://example/config-version/ConfigVersion/r"));
     let document = wire_bytes(&document).expect("JSON");
-    let packages =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).expect("input");
+    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("input");
     let unit = clocked_unit(
         "post Point using v on Config::ConfigVersion::attemptUpdate { self.r = ref(self.x) }\n\
         invariant Read using v on Config::ConfigVersion at current { present(self.optional) implies value(self.optional) = self.r }\n\
@@ -891,7 +887,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         }));
     }
     let wire_document = crate::emit::tests::wire_bytes(&document).expect("wire document");
-    let packages = fsl_semantics::model::intake::package_input([wire_document.as_slice()])
+    let packages = fsl_model_intake::package_input([wire_document.as_slice()])
         .expect("tuple and union package input");
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1087,7 +1083,7 @@ pub(super) fn vector_document() -> Vec<u8> {
 
 /// [`read_back`] of the unit with `body` after [`clocked_unit`]'s text.
 fn read_back_with(document: &[u8], body: &str) -> Result<Vec<CheckedTimedModel>, String> {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let graph = assemble_with_models(clocked_unit(body).as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -1161,7 +1157,7 @@ fn urgency_declarations_emit_and_read_back() {
 #[test]
 fn an_urgency_predicate_is_a_located_expression_node() {
     let document = clocked_document_with(false);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let body = "urgent Prompt Config::ConfigVersion::attemptUpdate;\n\
                 urgent Busy when { self.versionNumber > 0 };\n";
     let unit = clocked_unit(body);
@@ -1325,7 +1321,7 @@ pub(super) fn assert_element_presence(wire: &Value, predicate: &Value) {
 
 /// The emitted wire of [`clocked_unit`] over `document` with `body`.
 fn emitted(document: &[u8], body: &str) -> (String, Value) {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = clocked_unit(body);
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1486,7 +1482,7 @@ pub(super) fn assemble_units_with_models(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    let packages = fsl_semantics::model::intake::package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
@@ -1618,7 +1614,7 @@ fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
 #[test]
 fn a_timed_predicate_population_is_the_one_shared_reference_node() {
     let document = clocked_document_with(false);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let body = "time invariant HasCalls when { \
                 forall(c in Config::config_history : c.versionNumber > 0) } { self.x <= 1 ms }\n\
                 urgent CallsExist when { exists(c in Config::config_history : c.versionNumber > 0) };\n\
@@ -1699,7 +1695,7 @@ fn a_timed_predicate_population_is_the_one_shared_reference_node() {
 /// `Order`, each under `time <name> dense unit ms`, with `body` after them.
 fn two_time_package(body: &str) -> (Vec<u8>, String, CheckedPackage) {
     let document = clocked_document_with(false);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = clocked_unit(&format!(
         "object Order {{ n: Integer; operation step() modifies self.n; }}\n\
          time Order dense unit ms;\n{body}"

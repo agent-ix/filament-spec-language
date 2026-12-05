@@ -14,7 +14,7 @@ pub struct NativeFenceRequest<'a> {
     /// Original immutable Markdown document with explicit source labels.
     pub original: &'a Source,
     /// Domain packages available to each fence.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Libraries available to each fence.
     pub dependencies: &'a DependencyInput,
     /// Optional extension catalog used to parse each native body.

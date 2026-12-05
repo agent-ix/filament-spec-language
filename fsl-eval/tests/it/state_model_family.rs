@@ -104,7 +104,7 @@ pub(crate) fn view() -> EffectiveView {
 
 fn view_over(wobble: bool) -> EffectiveView {
     let bytes = model_document_over(wobble);
-    let document = fsl_semantics::model::intake::PackageDocument::parse(
+    let document = fsl_model_intake::parse_document(
         &bytes,
         fsl_foundation::IntakeLimits::default()
             .with_input_bytes(u64::MAX)
@@ -266,7 +266,7 @@ pub(crate) fn simulation_package_over(
     wobble: bool,
 ) -> (
     fsl_package::CheckedPackage,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let (declarations, _, _) = declarations_over(body, guard, wobble);
     let graph = declarations
@@ -279,7 +279,7 @@ pub(crate) fn simulation_package_over(
     let document = model_document_over(wobble);
     (
         fsl_package::CheckedPackage::link(graph),
-        fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap(),
+        fsl_model_intake::package_input([document.as_slice()]).unwrap(),
     )
 }
 
@@ -1239,7 +1239,7 @@ fn observations_for(
         Provisions,
     };
     let model_bytes = model_document();
-    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()]).unwrap();
     let clause = graph
         .state_clause(name)
         .unwrap_or_else(|| panic!("the graph declares {name}"));

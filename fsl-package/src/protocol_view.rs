@@ -320,6 +320,46 @@ pub struct ProtocolExecutionView<'p> {
     pub controls: Vec<ProtocolControlView<'p>>,
 }
 
+/// Compensation declarations in their authored order, from admitted metadata.
+/// The order defines the template indices carried by checked fairness targets.
+///
+/// # Errors
+/// Returns a view refusal if a listed template or its declaration provenance
+/// is absent. Source files are not read.
+#[implements("FR-212-AC-3", "FR-940-AC-74")]
+pub fn compensation_declarations<'p>(
+    package: &'p CheckedPackageV2,
+    view: &ProtocolExecutionView<'_>,
+) -> Result<Vec<&'p CheckedSemanticNodeV2>, ViewRefusal> {
+    let mut declarations = Vec::with_capacity(view.protocol.compensations().len());
+    for id in view.protocol.compensations() {
+        let node = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| &node.node_id == *id)
+            .ok_or_else(|| missing(id, "compensations"))?;
+        let region = package
+            .source_map()
+            .iter()
+            .filter(|entry| {
+                &entry.node_id == *id
+                    && entry.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+            })
+            .flat_map(|entry| &entry.regions)
+            .min_by(|left, right| {
+                (&left.source, left.start, left.end).cmp(&(&right.source, right.start, right.end))
+            })
+            .ok_or_else(|| missing(id, "declaration provenance"))?;
+        declarations.push((
+            (&region.source, region.start, region.end, &node.node_id),
+            node,
+        ));
+    }
+    declarations.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(declarations.into_iter().map(|(_, node)| node).collect())
+}
+
 /// The package-native `finish` obligation used by protocol execution.
 #[derive(Clone, Debug)]
 pub struct ProtocolFinishView<'p> {

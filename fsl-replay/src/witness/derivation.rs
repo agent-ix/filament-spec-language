@@ -14,6 +14,7 @@ use filament_exact::{Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::source::{CheckedNode, CheckedStateClause};
 use fsl_semantics::CheckedGraph;
 
@@ -109,10 +110,11 @@ impl DerivationRefusal {
 /// [`crate::replay_state_clause`] through `prepare_state_clause`.
 pub fn derive_state_clause_witness(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let prepared = prepare_state_clause(wire, envelope, replay_limits)?;
+    let prepared = prepare_state_clause(wire, packages, envelope, replay_limits)?;
     let range_violations = prepared
         .check
         .observations

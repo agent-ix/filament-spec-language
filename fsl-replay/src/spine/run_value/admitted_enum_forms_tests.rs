@@ -9,8 +9,7 @@ use filament_contract_model::{
 use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
 
 fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWorld)) {
-    let packages =
-        fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let text = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nenum Status { READY, DONE }\nordered enum Level { LOW, MID, HIGH }\ntuple Pair(Status, Option<Level>);\nfunction status using v(s: Status): Status pure { s }\nfunction level using v(l: Level): Level pure { l }\nfunction pair using v(p: Pair): Pair pure { p }\n";
     let compiled = crate::spine::compose(
         fsl_foundation::SourceIdentity::new("test", "admitted-enum-forms"),
@@ -21,9 +20,11 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         crate::spine::SpineLimits::default(),
     )
     .expect("the actual source checks");
-    let emission =
-        fsl_package::emit_checked(&compiled.package, fsl_package::EmitLimits::new(16_777_216))
-            .unwrap();
+    let emission = fsl_package::emit_checked_for_fixture(
+        &compiled.package,
+        fsl_package::EmitLimits::new(16_777_216),
+    )
+    .unwrap();
     let wire: Json = serde_json::from_slice(emission.package().bytes()).unwrap();
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {

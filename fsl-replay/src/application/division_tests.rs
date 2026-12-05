@@ -31,7 +31,7 @@ fn selection(role: DefinitionRole) -> AdmittedIntegerDivision {
 fn compile(source: &str, law: &AdmittedIntegerDivision) -> CompiledPackage {
     compile_package_with_integer_division(
         unit(source),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         law,
         StageLimits::default(),
@@ -51,6 +51,7 @@ fn meter() -> Meter {
         value_occurrences: 10000,
         work_units: 100000,
         result_units: 10000,
+        projection_bytes: 10000,
     })
 }
 
@@ -84,7 +85,7 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
         let compiled = compile(&source, &law);
         let acquired = acquire_checked_closure_with_integer_division(
             unit(&source),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             &law,
             StageLimits::default(),
@@ -170,7 +171,7 @@ fn missing_division_selection_stays_typed_and_modulo_needs_no_selection() {
     );
     let refusal = compile_package(
         unit(&source),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -182,7 +183,7 @@ fn missing_division_selection_stays_typed_and_modulo_needs_no_selection() {
         let source = format!("{HEADER}function q using v(a: Int[-9,9], b: Int[1,4]): Integer pure {{ {expression} }}\n");
         compile_package(
             unit(&source),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
@@ -301,7 +302,7 @@ fn independent_reader_refuses_an_emitted_law_binding_not_selected_by_the_package
 fn compile_without_law(source: &str) -> Result<CompiledPackage, crate::ReplayRefusal> {
     compile_package(
         unit(source),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -319,7 +320,7 @@ fn a_header_law_agrees_with_or_refuses_a_caller_supplied_law() {
     compile(&headed, &selection(DefinitionRole::IntegerDivisionFloor));
     let refusal = compile_package_with_integer_division(
         unit(&headed),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &selection(DefinitionRole::IntegerDivisionTruncating),
         StageLimits::default(),
@@ -395,11 +396,11 @@ fn emit_and_read_back(body: &str, law: Option<&AdmittedIntegerDivision>) -> serd
          profile v = \"filament.model.complete/v1\";\n\
          model Config = \"example/config-version\";\n{body}\n"
     );
-    let packages = [CONFIG_VERSION];
+    let packages = fsl_model_intake::package_input([CONFIG_VERSION]).unwrap();
     let compiled = match law {
         Some(law) => compile_package_with_integer_division(
             unit(&source),
-            packages,
+            &packages,
             &DependencyInput::default(),
             law,
             StageLimits::default(),
@@ -407,7 +408,7 @@ fn emit_and_read_back(body: &str, law: Option<&AdmittedIntegerDivision>) -> serd
         ),
         None => compile_package(
             unit(&source),
-            packages,
+            &packages,
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),

@@ -53,7 +53,7 @@ fn checked(
     unit: &str,
 ) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let document = document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -65,7 +65,7 @@ fn checked(
 
 fn prepared(unit: &str) -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
     let document = document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner =

@@ -1018,6 +1018,7 @@ fn row_13_result_units_complete_at_one_and_stop_at_retain_at_zero() {
         &environment,
         ScalarLimits {
             result_units: 1,
+            projection_bytes: 1,
             ..UNLIMITED
         },
     );
@@ -1027,6 +1028,7 @@ fn row_13_result_units_complete_at_one_and_stop_at_retain_at_zero() {
         &environment,
         ScalarLimits {
             result_units: 0,
+            projection_bytes: 0,
             ..UNLIMITED
         },
     );

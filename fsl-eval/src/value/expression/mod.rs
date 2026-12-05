@@ -277,7 +277,33 @@ pub fn evaluate_reward_in_graph(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct S6aRewardEvaluator;
 
+#[implements("FR-090-AC-27")]
+fn reward_incomplete_failure(
+    cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
+    meter: &mut Meter,
+) -> fsl_semantics::RewardEvaluationFailure {
+    let catalog = cause.catalog_code();
+    let mut failure = fsl_semantics::RewardEvaluationFailure {
+        diagnostic_code: fsl_foundation::diagnostic::Code::StageLimitExceeded,
+        catalog,
+        fields: Vec::new(),
+        semantic_incomplete: None,
+        meter_incomplete: None,
+    };
+    match crate::semantic_incomplete::snapshot(cause, meter) {
+        Ok(snapshot) => failure.semantic_incomplete = Some(Box::new(snapshot)),
+        Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
+            failure.meter_incomplete = Some(Box::new(incomplete));
+        }
+        Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
+            failure.fields.push(("requested", requested.to_string()));
+        }
+    }
+    failure
+}
+
 impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
+    #[implements("FR-090-AC-27")]
     fn evaluate(
         &self,
         graph: &fsl_semantics::CheckedGraph,
@@ -299,6 +325,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                 catalog,
                 fields: fields.into_iter().collect(),
                 semantic_incomplete: None,
+                meter_incomplete: None,
             }
         }
 
@@ -382,15 +409,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                 ))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                let mut failure = failure(
-                    Code::StageLimitExceeded,
-                    cause.catalog_code(),
-                    cause.catalog_fields().unwrap_or_default(),
-                );
-                failure.semantic_incomplete = Some(Box::new(crate::semantic_incomplete::snapshot(
-                    cause.as_ref(),
-                )));
-                Err(failure)
+                Err(reward_incomplete_failure(cause.as_ref(), meter))
             }
             #[cfg(seam_probe)]
             FamilyOutcome::__SeamProbe => unreachable!("probe outcome is not constructed"),
@@ -570,7 +589,7 @@ pub fn evaluate_model_relation_transitions(
         post_components,
         meter,
     )?;
-    settle_model_relation_evaluation(evaluation)
+    settle_model_relation_evaluation(evaluation, meter)
 }
 
 #[ix_trace_rs::string_edge]
@@ -641,6 +660,7 @@ pub(crate) fn bind_model_relation_transitions(
 #[implements("FR-1040-AC-13", "FR-262-AC-14")]
 pub(crate) fn settle_model_relation_evaluation(
     evaluation: Evaluation,
+    meter: &mut Meter,
 ) -> Result<ModelRelationEvaluation, InternalFault> {
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => {
@@ -682,8 +702,10 @@ pub(crate) fn settle_model_relation_evaluation(
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::FamilyIncomplete(
-                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                crate::simulation::model::ClauseOutcome::from_incomplete_cause(
+                    cause.as_ref(),
+                    meter,
+                    evaluation.location.clone(),
                 ),
             ))
         }
@@ -4260,14 +4282,61 @@ mod union_admission;
 mod tests {
     use super::*;
     use filament_eval::{EvalOutcome, FamilyOutcome};
-    use filament_exact::Integer;
+    use filament_exact::{Integer, LimitKind, Meter, ScalarLimits};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::declaration::EnvironmentFailure;
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
     use ix_trace_rs::trace;
+
+    #[derive(Debug)]
+    struct FieldCause;
+
+    impl IncompleteCoded for FieldCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "missing-required-artifact")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[test]
+    fn reward_snapshot_preserves_funded_fields() {
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
+        let failure = reward_incomplete_failure(&FieldCause, &mut meter);
+        assert_eq!(
+            failure.semantic_incomplete.as_ref().unwrap().fields,
+            Some([("member".to_owned(), "sender".to_owned())].into())
+        );
+        assert!(failure.meter_incomplete.is_none());
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[test]
+    fn reward_snapshot_exhaustion_preserves_typed_meter_incomplete() {
+        let mut meter = Meter::new(ScalarLimits {
+            projection_bytes: 0,
+            ..crate::test_support::scalar_limits()
+        });
+        let failure = reward_incomplete_failure(&FieldCause, &mut meter);
+        let incomplete = failure.meter_incomplete.as_ref().unwrap();
+        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
+        assert_eq!(incomplete.limit, 0);
+        assert!(failure.semantic_incomplete.is_none());
+    }
 
     /// FR-285-AC-3 (TC-769 step 3): `CallFailure::Input` exits 20 and
     /// `CallFailure::Fault` 30.

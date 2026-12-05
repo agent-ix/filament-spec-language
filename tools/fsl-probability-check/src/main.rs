@@ -12,6 +12,7 @@ use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::shared_wire::{ProbabilisticBound, RationalObject};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SourceComponent};
@@ -23,7 +24,6 @@ use fsl_replay::{
     ProbabilitySourceRequest, ProbabilitySubjectInput,
 };
 use fsl_semantics::check::{Bound, ProbForm};
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -109,6 +109,9 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let named = request.source.as_ref().map(|source| {
         DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()))
     });
+    let model_packages =
+        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
+            .map_err(|error| error.to_string())?;
     let provision = ByteProvision::admit(
         request.byte_provision,
         request.documents,
@@ -187,6 +190,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
                     expected_source: &expected,
                     package_name: &package_name,
                     provision: &provision,
+                    packages: &model_packages,
                     item: &item,
                     initial,
                     universes,
@@ -203,6 +207,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
                 package: &package,
                 package_name: request.package_name.as_deref(),
                 provision: &provision,
+                packages: &model_packages,
                 item: &item,
                 initial,
                 universes,
@@ -321,7 +326,7 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         spine::parse_with_context(&source_input, spine_limits.source, cancel, &parser_context)
             .map_err(|error| format!("source parse refused: {error:?}"))?
             .into_value();
-    let packages = package_input(document_bytes.iter().filter_map(|bytes| {
+    let packages = fsl_model_intake::package_input(document_bytes.iter().filter_map(|bytes| {
         fsl_semantics::model::observation::document_reference(bytes)
             .is_none()
             .then_some(bytes.as_slice())

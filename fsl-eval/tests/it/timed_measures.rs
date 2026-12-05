@@ -45,6 +45,7 @@ fn meter() -> Meter {
         value_occurrences: 4096,
         work_units: 4096,
         result_units: 4096,
+        projection_bytes: 4096,
     })
 }
 

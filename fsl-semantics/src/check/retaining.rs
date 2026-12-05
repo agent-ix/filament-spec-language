@@ -5947,11 +5947,18 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                     std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
                 }
             }
+            let capture_parameters = lowered
+                .parameters
+                .iter()
+                .skip(1 + usize::from(checked.trigger().is_some()))
+                .cloned()
+                .collect();
             Ok(TemporalClauseNode {
                 clause: checked,
                 identity: temporal_key,
                 claim,
                 over: lowered.over,
+                capture_parameters,
                 formula_nodes: lowered.formula_nodes,
                 guard: conditions
                     .guard

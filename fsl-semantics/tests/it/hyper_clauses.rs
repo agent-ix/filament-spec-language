@@ -19,7 +19,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -111,12 +111,12 @@ fn assemble_under(
     declarations: &str,
 ) -> (String, PackageDeclarations) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let mut packages = PackageInput::new();
+    let mut packages = ModelPackageInput::new();
     let mut selections = String::new();
     for alias in aliases {
         let (identity, document) = model(alias);
-        let input = package_input([document.as_slice()]).unwrap();
-        assert_eq!(input.len(), 1, "one document");
+        let input = crate::package_input([document.as_slice()]).unwrap();
+        assert_eq!(input.iter().count(), 1, "one document");
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
         packages
             .append(input)

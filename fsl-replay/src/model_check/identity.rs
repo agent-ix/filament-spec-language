@@ -46,6 +46,7 @@ pub fn node_occurrence(node: &TemporalClauseNode) -> OccurrenceKey {
 pub struct ClauseIdentity {
     occurrence: OccurrenceKey,
     over: Option<NodeKey>,
+    captures: Vec<Option<NodeKey>>,
 }
 
 impl ClauseIdentity {
@@ -57,6 +58,11 @@ impl ClauseIdentity {
     /// The `over` parameter's checked node.
     pub fn over(&self) -> Option<NodeKey> {
         self.over.clone()
+    }
+
+    /// The actual reachable capture parameter identities, in source order.
+    pub fn captures(&self) -> &[Option<NodeKey>] {
+        &self.captures
     }
 
     /// FR-940: the identity of the package-form `clause` in the admitted
@@ -98,6 +104,7 @@ impl ClauseIdentity {
         Ok(Self {
             occurrence: root.occurrence().clone(),
             over: root.over().cloned(),
+            captures: root.captures().to_vec(),
         })
     }
 
@@ -118,7 +125,7 @@ impl ClauseIdentity {
     /// or `cancel` stopped the emission.
     pub fn resolve(
         package: &CheckedPackage,
-        domain_packages: &fsl_semantics::model::intake::PackageInput,
+        domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedTemporalClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
@@ -194,6 +201,12 @@ impl ClauseIdentity {
             return Ok(Self {
                 occurrence: triple,
                 over: Some(node.over()),
+                captures: node
+                    .capture_parameters()
+                    .iter()
+                    .cloned()
+                    .map(Some)
+                    .collect(),
             });
         }
         let read = read()?;
@@ -202,6 +215,12 @@ impl ClauseIdentity {
                 return Ok(Self {
                     occurrence: triple,
                     over: identity.over().cloned(),
+                    captures: node
+                        .capture_parameters()
+                        .iter()
+                        .cloned()
+                        .map(Some)
+                        .collect(),
                 })
             }
             RootLookup::Admitted(package) => resolve_clause_root(package, &triple)?,
@@ -209,6 +228,7 @@ impl ClauseIdentity {
         Ok(Self {
             occurrence: root.occurrence().clone(),
             over: root.over().cloned(),
+            captures: root.captures().to_vec(),
         })
     }
 }
@@ -293,7 +313,7 @@ fn read_for_run<'a>(
 #[implements("FR-621-AC-31")]
 fn read_back<'a>(
     package: &CheckedPackage,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
@@ -388,7 +408,7 @@ impl StateGraphIdentity {
     /// triple; or `cancel` stopped the emission.
     pub fn resolve(
         package: &CheckedPackage,
-        domain_packages: &fsl_semantics::model::intake::PackageInput,
+        domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         claim: &CheckedStateGraphClaim,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
@@ -488,7 +508,7 @@ impl HyperIdentity {
     /// the clause's claim root, or when `cancel` stops emission.
     pub fn resolve(
         package: &CheckedPackage,
-        domain_packages: &fsl_semantics::model::intake::PackageInput,
+        domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
         clause: &CheckedHyperClause,
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,

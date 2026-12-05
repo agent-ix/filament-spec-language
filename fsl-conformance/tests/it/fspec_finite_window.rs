@@ -20,7 +20,7 @@ use fsl_replay::spine::{
     TimestampedWindow, TraceBinding, TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, ObservationLimits};
 use ix_trace_rs::trace;
 use serde::Deserialize;
@@ -43,6 +43,7 @@ const ACCOUNTING: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 #[derive(Debug, Deserialize)]
@@ -253,7 +254,7 @@ struct Scenario {
 
 struct Compiled {
     unit: spine::CheckedUnit,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     sources: Vec<Source>,
     selections: Vec<TemporalClockSelection>,
 }
@@ -305,7 +306,7 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
             )
         })
         .collect::<Vec<_>>();
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .map_err(|error| format!("{id}: packages: {error:?}"))?;
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .map_err(|error| format!("{id}: select: {error:?}"))?

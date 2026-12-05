@@ -65,7 +65,7 @@ fn kind_error(
 #[trace("FR-650-AC-3", "FR-650-AC-10")]
 fn malformed_deep_enum_and_quantity_members_keep_delayed_kind_refusals() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
-        let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let compiled = crate::spine::compose(
             fsl_foundation::SourceIdentity::new("test", "malformed-native-members"), "members.native",
             b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nenum Color { RED, GREEN }\ndimension Time;\nunit s : Time = rational(1, 1);\nfunction color using v(c: Color): Color pure { c }\nfunction amount using v(q: Quantity<s>): Quantity<s> pure { q }\n",

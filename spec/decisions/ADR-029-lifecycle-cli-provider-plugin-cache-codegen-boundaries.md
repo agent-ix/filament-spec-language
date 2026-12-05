@@ -215,8 +215,7 @@ certificates are outside the core. An `analyze` `proved` is `certified`
 only once its in-core checker accepts the certificate. The core's crates are:
 
 - in FSL: the `core = true` packages in [the layering policy](../architecture/layering.toml);
-  `fsl-replay` holds the certificate checkers and the `maybe_grow` wrapper
-  `fsl-walk-grow` is outside the core;
+  `fsl-replay` holds the certificate checkers;
 - the exact-value kernel `filament-exact` and the semantic-value leaf
   `filament-semantic-value`, each in its own repository (`agent-ix/filament-exact`,
   `agent-ix/filament-semantic-value`), which the core's FSL crates depend on;

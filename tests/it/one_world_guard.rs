@@ -23,7 +23,7 @@ const ANALYZE_SHAPES: &str =
     "fsl-analyze core-shape World with its own extras, `#[path]`-shared across binaries; merge is QSL-4213";
 /// The reason of the Worlds built around `Documents`.
 const DOCUMENTS: &str =
-    "built around `Documents`, not PackageInput/DocumentProvision; QSL-4213 decides";
+    "built around `Documents`, not ModelPackageInput/DocumentProvision; QSL-4213 decides";
 
 /// Every file that defines `struct World`, with the reason it is not the
 /// shared `fsl-eval` World.

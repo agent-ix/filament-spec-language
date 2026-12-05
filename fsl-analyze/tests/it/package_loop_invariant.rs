@@ -231,6 +231,7 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         });
         let evaluated = checked
             .evaluate_protocol_slot(&proof.invariant, vec![], &objects, &mut meter)

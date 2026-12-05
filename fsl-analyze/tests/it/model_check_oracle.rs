@@ -140,7 +140,7 @@ mod catalogue_verdicts {
         node: filament_exact::NodeKey,
         occurrence: filament_semantic_value::provenance::OccurrenceKey,
     ) -> fsl_replay::ModelTraceReplayResult {
-        fsl_replay::replay_model_trace(
+        crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
                 selections,

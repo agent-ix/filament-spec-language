@@ -40,7 +40,7 @@ fn check(
     limits: SpineLimits,
     cancel: &Cancel,
 ) -> Result<CheckedUnit, FrontEndFailure> {
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("empty domain provision");
     let models = spine::select(parsed, &packages, limits.model, &Cancel::new())
         .expect("a pure-value source needs no model")

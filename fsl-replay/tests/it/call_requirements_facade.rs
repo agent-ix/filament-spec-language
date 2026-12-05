@@ -8,7 +8,6 @@
 //! FR-395-AC-2 and FR-075-AC-17 (the items) are in the root crate's
 //! `tests/it/call_requirements_items.rs`.
 
-
 use filament_exact::Cancel;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::spine::{self, default_accounting, ParseRequest};
@@ -75,7 +74,7 @@ fn with_requirements(
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::PackageInput::new(),
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call,
@@ -112,7 +111,7 @@ fn record_keys(source: &str) -> Vec<OccurrenceKey> {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -244,7 +243,7 @@ fn package_name_and_outcome_equal_run() {
             "fixture".to_owned(),
             "unit.native",
             source.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,

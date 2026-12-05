@@ -33,7 +33,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
@@ -221,7 +221,7 @@ pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     document: Vec<u8>,
     source: Vec<u8>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: Vec<DocumentRef>,
 }
@@ -262,7 +262,7 @@ impl World {
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = model.document();
-        let packages = package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n{profiles}\
@@ -403,7 +403,7 @@ impl World {
         }
     }
 
-    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.packages
     }
 
@@ -601,9 +601,14 @@ impl World {
             },
             stutter_closure: false,
         };
+        let packages = fsl_model_intake::package_input_from_documents(
+            wire.documents.iter().map(Vec::as_slice),
+        )
+        .expect("model documents admit");
         let ReplayResult::ModelGraph(replayed) =
             fsl_replay::replay_model_graph_with_temporal_selections(
                 wire,
+                &packages,
                 &subject,
                 &temporal_clock_selections,
                 limits,

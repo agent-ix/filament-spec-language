@@ -1535,9 +1535,17 @@ pub(crate) fn instance_stop(
         NoClaimInstances::NoInstance => {
             InstanceStop::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
         }
-        NoClaimInstances::NotSimulated(
-            NotSimulated::RequiresBound(_) | NotSimulated::UnboundCapacity(_),
-        ) => InstanceStop::Refused(Refusal::RequiresBound),
+        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(bound))
+            if !bound.capacities.is_empty() =>
+        {
+            InstanceStop::Refused(Refusal::UnboundProtocolCapacity(bound.capacities))
+        }
+        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
+            InstanceStop::Refused(Refusal::RequiresBound)
+        }
+        NoClaimInstances::NotSimulated(NotSimulated::UnboundCapacity(capacities)) => {
+            InstanceStop::Refused(Refusal::UnboundProtocolCapacity(capacities))
+        }
         NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
             InstanceStop::Refused(conflicting_identity(&conflict))
         }
@@ -1643,6 +1651,7 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FSpec-FR-785-AC-2")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
@@ -1685,8 +1694,12 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             }
             admission(failure)
         }
-        ModelCheckRefusal::RequiresBound(_) | ModelCheckRefusal::UnboundCapacity(_) => {
-            Refusal::RequiresBound
+        ModelCheckRefusal::RequiresBound(bound) if !bound.capacities.is_empty() => {
+            Refusal::UnboundProtocolCapacity(bound.capacities.clone())
+        }
+        ModelCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
+        ModelCheckRefusal::UnboundCapacity(capacities) => {
+            Refusal::UnboundProtocolCapacity(capacities.clone())
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
@@ -1735,6 +1748,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         // they do not claim those settlements are required by FR-281.
         ModelCheckRefusal::CaptureRead { .. }
         | ModelCheckRefusal::StepReadInstanceScope { .. }
+        | ModelCheckRefusal::StepReadNoPosition { .. }
         | ModelCheckRefusal::FormNotDecided { form: None }
         | ModelCheckRefusal::Hyper(
             HyperRefusal::ConstraintUndefined { .. } | HyperRefusal::FormNotDecided { form: None },

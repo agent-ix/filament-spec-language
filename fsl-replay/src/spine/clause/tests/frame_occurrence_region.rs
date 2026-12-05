@@ -7,7 +7,7 @@ use super::*;
 
 const REFERENCE: &str = "Config::ConfigVersion::attemptUpdate";
 
-fn compile(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) -> ComposedUnit {
+fn compile(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> ComposedUnit {
     compose(
         source(),
         "frame-occurrence-region.native",
@@ -176,22 +176,31 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
     let [(_, _, frame_location)] = located[..] else {
         panic!("one generated frame occurrence: {located:?}");
     };
-    fsl_package::emit_package(
-        &base.package,
-        |location| graph.region(location),
-        fsl_package::EmitLimits::fixture(),
-    )
-    .expect("every occurrence placed emits");
-    let refusal = fsl_package::emit_package(
-        &base.package,
-        |location| {
-            (location != frame_location)
-                .then(|| graph.region(location))
-                .flatten()
-        },
-        fsl_package::EmitLimits::fixture(),
-    )
-    .expect_err("the unplaced frame occurrence refuses");
+    let mut operation = base
+        .package
+        .original_source_operation()
+        .expect("the fixture retains its original source operation");
+    operation
+        .emit_package(
+            |location| graph.region(location),
+            fsl_package::EmitLimits::fixture(),
+        )
+        .expect("every occurrence placed emits");
+    drop(operation);
+    let mut operation = base
+        .package
+        .original_source_operation()
+        .expect("the fixture retains its original source operation");
+    let refusal = operation
+        .emit_package(
+            |location| {
+                (location != frame_location)
+                    .then(|| graph.region(location))
+                    .flatten()
+            },
+            fsl_package::EmitLimits::fixture(),
+        )
+        .expect_err("the unplaced frame occurrence refuses");
     assert!(
         matches!(
             &refusal,

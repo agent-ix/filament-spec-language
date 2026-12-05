@@ -27,10 +27,31 @@ use filament_semantic_value::declaration::ObjectTypeDeclaration;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::intake::{admit_unit, package_input, UnitIntakeCause};
+use fsl_semantics::model::intake::{
+    admit_unit, ModelPackageDocument, ModelPackageInput, UnitIntakeCause,
+};
 use fsl_semantics::model::operation::OperationDeclaration;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+fn package_input<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {
+    let mut packages = ModelPackageInput::new();
+    for bytes in documents {
+        let value: Value = serde_json::from_slice(bytes).expect("the fixture is JSON");
+        let identity = value["package"]["identity"]
+            .as_str()
+            .expect("the fixture declares its package identity")
+            .to_owned();
+        packages
+            .insert(
+                identity,
+                ModelPackageDocument::from_value(value),
+                bytes.len() as u64,
+            )
+            .expect("fixture package identities are unique");
+    }
+    packages
+}
 /// The original tc464_step5_a_non_reference_parameter_requires_no_population input, before observation construction.
 pub fn tc464_flag_source() -> (Vec<u8>, String) {
     let flag = operation(
@@ -888,8 +909,10 @@ fn frame_key_of(owner: &str, name: &str) -> DeclarationKey {
 /// The unit text selecting `document` as model alias `Config`, plus its
 /// package input map (`model::intake::unit::package_input`'s own digest
 /// keying).
-pub(super) fn config_unit(document: &[u8]) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let packages = package_input([document]).unwrap();
+pub(super) fn config_unit(
+    document: &[u8],
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let packages = package_input([document]);
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -904,7 +927,7 @@ pub(super) fn config_unit(document: &[u8]) -> (String, fsl_semantics::model::int
 pub(super) fn config_unit_with_body(
     document: &[u8],
     body: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     config_unit_with_profiles(document, "", body)
 }
 
@@ -914,8 +937,8 @@ pub(super) fn config_unit_with_profiles(
     document: &[u8],
     profiles: &str,
     body: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let packages = package_input([document]).unwrap();
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let packages = package_input([document]);
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1010,7 +1033,7 @@ pub(super) fn try_assemble_units(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    let packages = package_input(documents.iter().copied()).expect("every package admits");
+    let packages = package_input(documents.iter().copied());
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())

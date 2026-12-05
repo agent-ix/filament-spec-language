@@ -26,6 +26,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 const SOURCE: &str = "\
@@ -215,6 +216,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
             value_occurrences: 1,
             work_units: 3,
             result_units: 1,
+            projection_bytes: 1,
         })
     };
     let mut first_meter = conversion_meter();

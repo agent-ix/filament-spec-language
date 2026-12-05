@@ -68,7 +68,7 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        [],
+        &Default::default(),
         dependencies,
         limits(),
         ReplayLimits::default(),
@@ -311,7 +311,7 @@ fn emitted_union_rows_carry_the_admitted_composites_sealed_members_and_payloads(
     let text = format!("{HEADER}{UNIT}");
     let admitted = admit(&text, &DependencyInput::default());
     let rows = with_spine_package(&text, |package| {
-        fsl_package::emit_checked(package, fsl_package::EmitLimits::fixture())
+        fsl_package::emit_checked_for_fixture(package, fsl_package::EmitLimits::fixture())
             .expect("the package emits")
             .selected_source_union_rows()
             .to_vec()
@@ -453,7 +453,7 @@ fn a_dependencys_composite_is_foreign() {
             path: &points.path,
             bytes: &points.bytes,
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         limits(),
         ReplayLimits::default(),

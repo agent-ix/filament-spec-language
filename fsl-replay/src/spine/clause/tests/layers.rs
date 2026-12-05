@@ -29,9 +29,9 @@ const PREDICATE: &str = "predicate Id using v(b: Boolean): Boolean { b }\n";
 fn unit(
     profiles: &[(&str, &str)],
     declarations: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = domain_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let headers: String = profiles
         .iter()
         .map(|(alias, identity)| format!("profile {alias} = \"{identity}\";\n"))

@@ -25,6 +25,7 @@ const UNLIMITED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn int(value: i64) -> Value {
@@ -706,7 +707,7 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         .iter()
         .map(|path| std::fs::read(path).expect("the recipe's model"))
         .collect::<Vec<_>>();
-    let packages = fsl_semantics::model::intake::package_input(models.iter().map(Vec::as_slice))
+    let packages = fsl_model_intake::package_input(models.iter().map(Vec::as_slice))
         .expect("the selected model");
     let dependencies = DependencyInput::new(
         request

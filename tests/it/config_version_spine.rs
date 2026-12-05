@@ -331,7 +331,7 @@ fn rename_identity(value: &mut Value, old: &str, new: &str) {
 
 fn emitted_model_bytes(document: &Value) -> Vec<u8> {
     let input = serde_json::to_vec(document).expect("the model fixture is JSON");
-    let packages = fsl_semantics::model::intake::package_input([input.as_slice()])
+    let packages = fsl_model_intake::package_input([input.as_slice()])
         .expect("the mutated domain package is keyed by its declared identity");
     crate::support::front_end::emitted(
         spine::unit_identity(),
@@ -908,6 +908,7 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
             value_occurrences: 8,
             work_units: 9,
             result_units: 10,
+            projection_bytes: 10,
         }
     );
 
@@ -1738,7 +1739,7 @@ fn tc_469_step_6_the_emitted_package_admits_via_i04() {
         spine::unit_identity(),
         "spine-unit.native",
         unit.as_bytes(),
-        &fsl_semantics::model::intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap(),
+        &fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the FR-108 unit compiles");

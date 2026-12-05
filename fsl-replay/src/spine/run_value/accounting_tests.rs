@@ -9,7 +9,7 @@ use fsl_eval::execution::{
 };
 use fsl_package::ReferenceCatalog;
 use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_current_snapshot, DocumentRef, ObservationLimits};
 use serde_json::json;
@@ -22,7 +22,7 @@ struct Fixture {
 }
 
 fn fixture(work: Option<u64>) -> Fixture {
-    let packages = package_input([domain::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let mut limits = crate::spine::SpineLimits::default();
     if let Some(work) = work {
         limits.model.work_units = work;
@@ -128,8 +128,8 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         },
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
     };
+    let accounting = crate::spine::default_accounting(1_000_000);
     let execution = ExecuteLimits {
-        accounting: crate::spine::default_accounting(1_000_000),
         prepare: PrepareLimits::default(),
         session: filament_eval::SessionLimits::default(),
     };
@@ -139,6 +139,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &request,
         &SuppliedBackends::default(),
         &execution,
+        &mut filament_exact::Meter::new(accounting),
         &mut execution_only,
         &cancel,
     )
@@ -154,6 +155,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &request,
         &SuppliedBackends::default(),
         &execution,
+        &mut filament_exact::Meter::new(accounting),
         &mut execution_only,
         &cancel,
     )
@@ -179,6 +181,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &request,
         &SuppliedBackends::default(),
         &execution,
+        &mut filament_exact::Meter::new(accounting),
         &mut combined,
         &cancel,
     )
@@ -259,7 +262,7 @@ fn review_fix_legacy_certificate_reference_roundtrip() {
 /// Review FND-003: zero conversion allowance stops before collection staging.
 #[test]
 fn review_fix_canonical_staging_admits_conversion_before_allocation() {
-    let packages = PackageInput::new();
+    let packages = ModelPackageInput::new();
     let compiled = crate::spine::compose(fsl_foundation::SourceIdentity::new("test", "conversion-before-copy"),
         "conversion.native", b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function keep using v(flag: Boolean, x: Sequence<Integer>[0, 50000]): Sequence<Integer>[0, 50000] pure { x }",
         &packages, &crate::spine::DependencyInput::default(), crate::spine::SpineLimits::default()).unwrap();

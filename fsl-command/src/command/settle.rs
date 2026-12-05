@@ -181,7 +181,7 @@ pub(super) fn settle_call(
     checked: &fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,
     selection: &Requirements,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: AnalyzeLimits,
     settle: &Settle<'_>,
@@ -230,7 +230,7 @@ pub(super) fn settle_call(
 fn admitted_read<'p>(
     checked: &'p fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
@@ -248,7 +248,7 @@ fn admitted_read<'p>(
 pub(super) fn admitted_read_of<'p>(
     package: &'p fsl_package::CheckedPackage,
     selections: &[fsl_package::TemporalClockSelection],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
@@ -279,7 +279,7 @@ pub(super) fn admitted_read_of<'p>(
 struct AdmittedCall<'a> {
     members: &'a fsl_replay::CallRequirements,
     read: &'a fsl_package::AdmittedPackageRead<'a>,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
     limits: AnalyzeLimits,
     certification: CertificationPolicy,
@@ -444,7 +444,7 @@ fn settle_source_call(
     members: &fsl_replay::CallRequirements,
     selection: &Requirements,
     original: &Requirements,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
     settle: &Settle<'_>,
     certification: CertificationPolicy,
@@ -537,7 +537,7 @@ fn index_segments(claim: &serde_json::Value) -> Vec<(usize, &serde_json::Value)>
 #[implements("FR-621-AC-31", "FR-960-AC-5")]
 fn resolve_held_claims<'a>(
     checked: &fsl_replay::spine::CheckedUnit,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     (emit, read): (fsl_package::EmitLimits, fsl_package::V2ReadLimits),
     selections: &[fsl_package::TemporalClockSelection],
     selection: &'a Requirements,

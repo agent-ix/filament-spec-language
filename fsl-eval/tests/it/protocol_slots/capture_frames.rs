@@ -56,7 +56,7 @@ fn package_of(source: &str) -> Result<CheckedPackage, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
+    let package_input = fsl_model_intake::package_input([model.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("protocol-slots", "unit.native"),

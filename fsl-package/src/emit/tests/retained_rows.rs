@@ -558,7 +558,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         function e3 using v(s: State, g: Integer): State pure { s }\n\
         body updateBody using v on Config::ConfigVersion::attemptUpdate() { true }\n";
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = super::clock_places::clocked_unit(body).replace(
         "profile t = \"filament.temporal.complete/v1\";\n",
         "profile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";\n",

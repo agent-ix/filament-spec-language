@@ -338,8 +338,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
     }
     let jobs = jobs.to_string().into_bytes();
     let packages =
-        fsl_semantics::model::intake::package_input([config.as_slice(), jobs.as_slice()])
-            .expect("both packages admit");
+        crate::package_input([config.as_slice(), jobs.as_slice()]).expect("both packages admit");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1423,7 +1422,7 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
     use filament_exact::Cancel;
     use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_units_with_cancel, package_input};
+    use fsl_semantics::model::intake::admit_units_with_cancel;
 
     let unit = |identity: &str, declarations: &str| {
         let source = format!(
@@ -1450,7 +1449,8 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
         rpc("time Config dense unit ms;")
     );
     let units = vec![unit("a", "type Pad = Integer;"), unit("b", &declarations)];
-    let packages = package_input([rpc_document(&["x"]).as_slice()]).expect("the package admits");
+    let packages =
+        crate::package_input([rpc_document(&["x"]).as_slice()]).expect("the package admits");
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
@@ -1502,7 +1502,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
     use filament_exact::Cancel;
     use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_units_with_cancel, package_input};
+    use fsl_semantics::model::intake::admit_units_with_cancel;
 
     const CLOCKLESS: &str = "example/clockless-config-version";
     let unit = |identity: &str, declarations: &str| {
@@ -1538,7 +1538,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
         .expect("the document is UTF-8")
         .replace("ix://filament/native/Clock", "ix://filament/native/Boolean")
         .replace(PACKAGE, CLOCKLESS);
-    let packages = package_input([rpc_document(&["x"]).as_slice(), clockless.as_bytes()])
+    let packages = crate::package_input([rpc_document(&["x"]).as_slice(), clockless.as_bytes()])
         .expect("both packages admit");
     let selections: Vec<_> = units
         .iter()

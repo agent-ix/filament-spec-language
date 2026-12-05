@@ -3799,6 +3799,9 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             Some("filament.op.tuple.project") => {
                 self.tuple_projection(id, operation, arguments, context, locals)
             }
+            Some("filament.op.step_identity.project") => {
+                self.step_identity_projection(id, operation, arguments, context, locals)
+            }
             Some(name) if is_equality_identity(name) => {
                 self.equality(id, identity, arguments, context, locals)
             }
@@ -4087,6 +4090,40 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             (binder, None) => Ok(binder),
             _ => Err(fault("reader-expression-binder-is-admitted").into()),
         }
+    }
+
+    /// Project a reader-admitted Delivery component with its typed member.
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
+    fn step_identity_projection(
+        &mut self,
+        id: &CheckedNodeId,
+        operation: &filament_contract_model::CheckedApplicationOperation,
+        arguments: &[CheckedTerm],
+        context: Context,
+        locals: &BTreeMap<CheckedNodeId, usize>,
+    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
+        use filament_checked::node::StepIdentityMember;
+        let admitted = operation
+            .read()
+            .map_err(|_| fault("reader-step-identity-projection-is-admitted"))?;
+        let Some(filament_contract_model::CheckedOperationMember::StepIdentityComponent { name }) =
+            admitted.member
+        else {
+            return Err(fault("reader-step-identity-projection-has-component").into());
+        };
+        let member = match name.as_ref() {
+            "index" => StepIdentityMember::Index,
+            "message" => StepIdentityMember::Message,
+            _ => return Err(fault("reader-step-identity-projection-component-is-admitted").into()),
+        };
+        let [argument] = arguments else {
+            return Err(fault("reader-step-identity-projection-has-one-operand").into());
+        };
+        let operand = self.project_argument(id, argument, context, locals)?;
+        Ok((
+            NodeKind::StepIdentityProject { operand, member },
+            vec![operand],
+        ))
     }
 
     /// Project the reader-admitted tuple position with its original declaration.
@@ -5716,6 +5753,7 @@ fn literal_value(
                 value_occurrences: u64::MAX,
                 work_units: u64::MAX,
                 result_units: u64::MAX,
+                projection_bytes: u64::MAX,
             });
             Value::Text(admit_text(&payload, text_type, &mut meter).completed()?)
         }
@@ -6286,7 +6324,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             "origin": {"generated": {"generatorIdentity": "ix://acme/orders/widgets", "generatorVersion": "1.0.0", "inputIdentities": ["ix://acme/orders/widgets"]}},
         }]);
         let model = crate::emit::tests::wire_bytes(&model).unwrap();
-        let packages = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
         let text = "language \"ix:native\" edition \"1-draft\";\n\
                     profile v = \"filament.model.complete/v1\";\n\
                     profile t = \"filament.temporal.event-position.false-extension/v1\";\n\

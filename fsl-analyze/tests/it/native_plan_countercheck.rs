@@ -44,7 +44,7 @@ fn checked() -> CheckedPackage {
     .expect("same real plan source parses");
     assert!(parsed.is_admissible());
     let unit = fsl_forms::build_unit(&parsed).expect("same source forms");
-    let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+    let packages = fsl_model_intake::package_input([include_bytes!(
         "../../../fsl-package/tests/fixtures/verification-plan-model.semantic-ir.json"
     )
     .as_slice()])
@@ -147,7 +147,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     let bytes = fsl_package::verification_plan::write_verification_plan(&plans[0])
         .expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
-    let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+    let packages = fsl_model_intake::package_input([include_bytes!(
         "../../../fsl-package/tests/fixtures/verification-plan-model.semantic-ir.json"
     )
     .as_slice()])
@@ -252,7 +252,7 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let package = checked();
-            let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+            let packages = fsl_model_intake::package_input([include_bytes!(
                 "../../../fsl-package/tests/fixtures/verification-plan-model.semantic-ir.json"
             )
             .as_slice()])

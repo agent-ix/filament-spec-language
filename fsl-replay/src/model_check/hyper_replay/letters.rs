@@ -216,6 +216,7 @@ impl ReplayLetters<'_, '_, '_> {
     /// state that is no state of its component's system is
     /// [`AtomStop::Unobservable`].
     #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
+    #[implements("FR-487-AC-13")]
     pub(crate) fn atom(
         &self,
         atom: FormulaNodeId,
@@ -268,9 +269,7 @@ impl ReplayLetters<'_, '_, '_> {
             atom,
             slots,
             &environments,
-            // Package reference-literal support is admitted by the package
-            // route itself; only the source route reads these bindings.
-            matches!(self.package, SubjectPackage::Source { .. }).then_some(bindings.as_slice()),
+            Some(bindings.as_slice()),
             meter,
             self.cancel,
         )
@@ -278,7 +277,7 @@ impl ReplayLetters<'_, '_, '_> {
             CallFailure::Fault(internal) => AtomStop::Fault(internal),
             _ => broken("the-evaluation-is-admitted"),
         })?;
-        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
             Verdict::True => Ok(AtomReading::True),
             Verdict::False => Ok(AtomReading::False),
             Verdict::Undecided(outcome) => {
@@ -319,7 +318,8 @@ mod tests {
     use fsl_eval::simulation::TransitionSystem;
     use fsl_package::EmitLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{package_input, PackageInput};
+    use fsl_model_intake::package_input;
+    use fsl_semantics::model::intake::ModelPackageInput;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
     use ix_trace_rs::trace;
     use serde_json::{json, Value as Json};
@@ -353,7 +353,7 @@ mod tests {
     /// One system's inputs: the domain packages, the snapshot listing the
     /// given objects and the population the objects live in.
     struct Inputs {
-        packages: PackageInput,
+        packages: ModelPackageInput,
         provisions: DocumentProvision,
         selected: DocumentRef,
         population: filament_checked::key::DeclarationKey,

@@ -93,7 +93,7 @@ fn three_bindings(version_field: &str) -> Vec<AuthoredBinding> {
 fn linked() -> (Vec<u8>, CheckedPackage) {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

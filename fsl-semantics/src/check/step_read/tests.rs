@@ -125,6 +125,38 @@ fn the_three_reads_and_an_identity_capture_check() {
     assert_eq!(refusals(&unit), Vec::new());
 }
 
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn delivery_components_have_integer_and_message_types() {
+    let unit = format!(
+        "{}{}",
+        protocol("P", ""),
+        temporal(
+            "Components",
+            "always holds(let d = filament::protocol::delivery(P::Rcv) in \
+         let m = filament::protocol::message(P::Rcv) in \
+         if present(d) and present(m) then \
+         value(d).index + 1 >= 1 and value(d).message = value(m) \
+         else true)"
+        )
+    );
+    assert_eq!(refusals(&unit), Vec::new());
+}
+
+#[trace("FSpec-FR-828-AC-9")]
+#[test]
+fn identity_components_refuse_wrong_members_and_operand_kinds() {
+    for expression in [
+        "value(filament::protocol::delivery(P::Rcv)).ordinal = 0",
+        "value(filament::protocol::delivery(P::Rcv)).message.ordinal = 0",
+        "value(filament::protocol::message(P::Snd)).index = 0",
+        "value(filament::protocol::effect(P::Paid)).message = value(filament::protocol::message(P::Snd))",
+    ] {
+        let unit = format!("{}{}", protocol("P", ""), temporal("Bad", &format!("always holds({expression})")));
+        refused_with(&unit, "ill_typed", "operator-ineligible");
+    }
+}
+
 /// FSpec FR-828-AC-2: the refusals of a read at the call, its argument and a
 /// function body, and of an ordering over identities, with no package. An
 /// import-only protocol name and a read in a state clause or protocol check

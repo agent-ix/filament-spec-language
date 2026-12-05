@@ -242,7 +242,7 @@ impl DeepInput {
         .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &cancel,
         )?

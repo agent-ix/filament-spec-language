@@ -39,7 +39,7 @@ use fsl_replay::{
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -197,7 +197,7 @@ pub(crate) struct Clause<'c> {
 pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     pub(crate) clauses: Vec<CheckedTemporalClause>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: Vec<DocumentRef>,
     /// The universe of `counters`; `None` gives the subject no universe.
@@ -241,7 +241,7 @@ impl World {
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(shape);
-        let packages = package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let has_undefined_mod = clauses
             .iter()
             .any(|clause| clause.formula.contains("6 mod (2 - x.v)"));
@@ -757,8 +757,12 @@ pub(crate) fn replay_unit_result(
         ReplayLimits::default(),
     )
     .expect("a complete packet reconstructs");
-    replay_model_trace_with_temporal_selections(
+    let packages =
+        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+            .expect("model documents admit");
+    fsl_replay::replay_model_trace_with_temporal_selections(
         wire,
+        &packages,
         subject,
         &envelope,
         None,

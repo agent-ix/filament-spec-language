@@ -9,6 +9,15 @@ use crate::{ProfileSelection, TracePosition};
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
+fn replay_value_parity_with_input(
+    wire: crate::ReplayRequestWire,
+    claim: crate::ValueClaim,
+    limits: crate::ReplayLimits,
+) -> crate::ValueParityReport {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_value_parity(wire, &packages, claim, limits)
+}
+
 fn argument(parameter: NodeKey, position: usize, semantic_type: NodeKey) -> ValueParityArgument {
     ValueParityArgument {
         parameter,
@@ -33,7 +42,7 @@ fn site(source: &str, function: &str) -> crate::CallSite<crate::FunctionSite> {
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::DependencyInput::default(),
         &crate::RequestClocks::default(),
         &name(&[function]),
@@ -45,7 +54,10 @@ fn site(source: &str, function: &str) -> crate::CallSite<crate::FunctionSite> {
 /// (FR-484 "Retained claim inputs"), binding `value` to its first parameter.
 fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWire {
     let located = site(source, function);
-    let compiled = spine(source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let mut wire = request(
         source.as_bytes(),
         &compiled,
@@ -67,7 +79,10 @@ fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWi
 }
 
 fn function_node(source: &str, function: &str) -> NodeKey {
-    let compiled = spine(source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     compiled
         .package
         .graph()
@@ -83,7 +98,10 @@ fn function_node(source: &str, function: &str) -> NodeKey {
 #[test]
 fn tc_1252_call_site_mints_the_identity_of_a_value_function_only() {
     let source = unit();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let semantic = compiled.package.graph().semantic_graph();
     for function in ["inc", "add"] {
         let located = site(&source, function).site;
@@ -125,7 +143,8 @@ fn tc_1252_a_request_from_the_retained_inputs_replays_and_carries_them() {
     for (generated, kind) in [(4, "agrees"), (5, "diverged")] {
         let wire = retained_request(&source, "inc", 3);
         let claim = value_claim(integer(generated));
-        let report = replay_value_parity(wire.clone(), claim.clone(), ReplayLimits::default());
+        let report =
+            replay_value_parity_with_input(wire.clone(), claim.clone(), ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind);
         let held = report.claim();
         assert_eq!(
@@ -211,7 +230,10 @@ fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
 #[test]
 fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let source = unit();
-    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
+    let compiled = spine(
+        &source,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    );
     let inc_node = (function_node(&source, "inc")).clone();
     // `inc`'s `x + 1` application: an `expression` occurrence found by its
     // region text (a record-less occurrence still counts).
@@ -490,7 +512,7 @@ fn tc_1252_a_profile_selection_refuses_before_the_recompile() {
         make_unrecompilable(&mut wire);
         let claim = value_claim(integer(generated));
         let sent = crate::ValueIdentity::sent(&wire, &claim);
-        let report = replay_value_parity(wire, claim, ReplayLimits::default());
+        let report = replay_value_parity_with_input(wire, claim, ReplayLimits::default());
         let refusal = refusal_of(&report);
         let ReplayRefusal::UnusedProfileSelections { selections } = refusal else {
             panic!("expected UnusedProfileSelections: {:?}", report.result());

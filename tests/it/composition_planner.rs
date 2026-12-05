@@ -85,8 +85,7 @@ struct Dependency {
 fn dependency(identity: &str, clauses: &str) -> Dependency {
     let unit = format!("{MODEL_HEADER}{clauses}");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models =
-        fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -165,7 +164,7 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let no_models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("an empty model package input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,

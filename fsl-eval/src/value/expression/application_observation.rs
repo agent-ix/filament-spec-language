@@ -238,6 +238,7 @@ mod tests {
             value_occurrences: 100,
             work_units: 1000,
             result_units: 1000,
+            projection_bytes: 1000,
         };
         let mut meter = Meter::new(limits);
         let mut capture = OperationCapture::new(ApplicationObservationOptions {

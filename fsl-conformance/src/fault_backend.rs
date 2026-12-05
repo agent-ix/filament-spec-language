@@ -50,6 +50,7 @@ impl PreparedEntries for FaultInjectingPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
+        _meter: &mut filament_exact::Meter,
         _run: &mut filament_semantic_value::supplied_stop::SuppliedRun,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -60,7 +61,7 @@ impl PreparedEntries for FaultInjectingPrepared {
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
-        _accounting: &ScalarLimits,
+        _meter: &mut filament_exact::Meter,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())
@@ -72,6 +73,7 @@ impl PreparedEntries for FaultInjectingPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
+        _meter: &mut filament_exact::Meter,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())

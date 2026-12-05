@@ -239,7 +239,7 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         max: 3,
         link: false,
     });
-    let domain = fsl_semantics::model::intake::package_input([domain_bytes.as_slice()])
+    let domain = fsl_model_intake::package_input([domain_bytes.as_slice()])
         .expect("the model domain admits");
     fsl_package::admit_checked_package(
         emitted_bytes,
@@ -1089,7 +1089,7 @@ fn a_constraint_reports_real_violations_and_never_proves_past_its_boundary() {
 #[trace("TC-539")]
 #[test]
 fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
-    let world = count(&[infinite("always holds(x.v <= 3)")]);
+    let world = count(&[infinite("always holds(odd_value(x.v))")]);
     let undefined_at_two = || vec![atom(|v| (v != 2).then_some(true))];
     let outcome = run(&world, Some(0), undefined_at_two(), constraint("Odd"));
     let payload = violation(&outcome).clone();

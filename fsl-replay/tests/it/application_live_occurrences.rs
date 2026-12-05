@@ -100,7 +100,7 @@ fn key(source: &str, name: &str) -> fsl_replay::NodeKey {
         &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), PATH, source.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &selection,
@@ -122,7 +122,7 @@ fn fixture(c_has_three_arguments: bool) -> Fixture {
             path: PATH,
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
@@ -155,6 +155,7 @@ fn meter() -> Meter {
         value_occurrences: large,
         work_units: 100_000,
         result_units: large,
+        projection_bytes: large,
     })
 }
 

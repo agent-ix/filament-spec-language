@@ -816,6 +816,7 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::Seq { .. }
         | NodeKind::Case { .. } => false,
         NodeKind::TupleProject { .. }
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Index { .. }
         | NodeKind::BytesLength(_)
         | NodeKind::BytesConcat(..) => false,

@@ -1694,20 +1694,10 @@ fn state_machine_context_runs_pre_post_and_checks_post_frame() {
 #[trace("TC-1051", "FR-106-AC-48")]
 fn value_invariants_admits_a_current_snapshot() {
     let directory = tempfile::tempdir().unwrap();
-    spine::write(directory.path(), Case::Healthy).unwrap();
-    spine::write(directory.path(), Case::Unchanged).unwrap();
-    add_value_invariant(directory.path());
-    add_context_fixture(directory.path());
-    let output = request(
-        directory.path(),
-        "items",
-        json!({"observations": {"current": "spine-snapshot.json",
-            "i": "spine-invocation.json", "pre": "spine-pre-snapshot.json",
-            "post": "spine-post-snapshot.json"}, "selections": [
-            {"value_invariants": {"snapshot": "current", "invocation": "i"}}]}),
-    );
+    let output = crate::value_invariants_run::invocation_selection(directory.path(), 7, false);
     let document = items_document(&output);
-    assert_ne!(document["category"], "refusal", "{document}");
+    assert_eq!(output.status.code(), Some(10), "{output:?}");
+    assert_eq!(document["category"], "violation", "{document}");
 }
 
 /// FR-651-AC-1 and FR-652-AC-3: calls and value invariants use the same

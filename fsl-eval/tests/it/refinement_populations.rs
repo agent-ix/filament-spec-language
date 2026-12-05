@@ -43,6 +43,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// The index of each `Queue` field row, in `all_rows` order.
@@ -61,7 +62,7 @@ fn integer(value: i64) -> Value {
 
 struct World {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 impl World {

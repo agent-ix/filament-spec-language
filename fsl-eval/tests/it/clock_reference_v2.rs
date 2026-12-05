@@ -39,6 +39,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// FR-829-AC-9: Rust hash identity for a foreign clock reference is its place
@@ -641,7 +642,7 @@ fn owner(environment: &ObjectEnvironment, name: &str) -> ObjectReference {
 
 fn capture(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
     index: usize,
     name: &str,
@@ -712,7 +713,7 @@ fn assert_producer_clause(
     package: &CheckedPackage,
     evaluator: &impl CheckedPackageEvaluation,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
     first_matches: bool,
 ) {
@@ -2711,7 +2712,7 @@ fn source_record(catalog: CatalogCode, field: &str, target: &str) -> AdmissionRe
 }
 
 fn source_model(
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     package: &CheckedPackage,
 ) -> StateModel {
     StateModel::new(
@@ -2727,7 +2728,7 @@ fn source_model(
 /// population that an initial state refuses.
 fn observe<'p>(
     package: &'p CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'p>> {
     package.evaluation_view().admit_protocol_observation(

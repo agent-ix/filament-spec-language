@@ -120,9 +120,11 @@ impl ReferenceBindings {
     }
 
     /// Extend the model's decisions with the admitted literals of one package clause.
+    #[implements("FR-487-AC-13", "FR-1000-AC-10")]
     pub(super) fn with_literals(
         &self,
         literals: Vec<(EffectiveId, Vec<u8>)>,
+        barred: BTreeSet<ReferenceLiteralKey>,
         model: &StateModel,
         types: &TypeEnvironment,
         populations: &[StatePopulation],
@@ -139,7 +141,7 @@ impl ReferenceBindings {
         let mut extended = self.merged();
         extended.extend(resolve_literals(
             literals,
-            &BTreeSet::new(),
+            &barred,
             model,
             types,
             populations,

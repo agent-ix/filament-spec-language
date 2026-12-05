@@ -309,6 +309,7 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
                 catalog: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
                 fields: vec![("what", "reward outside literal rational fragment".into())],
                 semantic_incomplete: None,
+                meter_incomplete: None,
             }),
         }
     }

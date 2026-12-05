@@ -25,7 +25,7 @@ use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
 use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use ix_trace_rs::implements;
 
@@ -41,7 +41,7 @@ use crate::model_check::item::{CheckItem, InvariantClause, ItemRefusal, ModelChe
 #[derive(Clone)]
 pub struct SubjectBinding<'a> {
     /// FR-056's domain package input.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The snapshot documents selected by `initial`.
     pub snapshots: &'a DocumentProvision,
     /// Initial states selected from `snapshots`, in request order.

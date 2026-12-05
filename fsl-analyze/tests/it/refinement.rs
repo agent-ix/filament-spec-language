@@ -17,6 +17,7 @@ mod graph_world;
 mod hyper_world;
 mod letters;
 mod litmus;
+mod model_intake_support;
 mod model_settle_support;
 mod partial_order;
 mod por_world;

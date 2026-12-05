@@ -18,7 +18,7 @@ fn makefile() -> String {
 }
 
 #[test]
-#[ignore = "qualify joins CI_CHECKS once the published corpus qualifies under the Driver host (see the PR body)"]
+#[ignore = "QSL-4293: qualify joins CI_CHECKS after the published corpus qualifies under the Driver host"]
 fn ci_checks_include_qualify() {
     let makefile = makefile();
     let checks = makefile

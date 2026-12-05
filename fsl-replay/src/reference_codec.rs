@@ -2469,14 +2469,16 @@ mod tests {
         use filament_semantic_value::model_transition::ModelTransition;
         use fsl_eval::execution::{PrepareLimits, SuppliedBackends};
         use fsl_package::ReferenceCatalog;
-        use fsl_semantics::model::intake::{package_input, SelectedModels};
+        use fsl_semantics::model::intake::SelectedModels;
         use fsl_semantics::model::observation::{
             admit_current_snapshot, DocumentRef, ObservationLimits,
         };
         use serde_json::json;
         use std::collections::BTreeMap;
 
-        let packages = package_input([reference_fixture::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+        let packages =
+            fsl_model_intake::package_input([reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .unwrap();
         let source = fsl_foundation::SourceIdentity::new("test", "checked-call-reference");
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
@@ -2743,7 +2745,7 @@ mod tests {
         use fsl_semantics::library::LibraryName;
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::dispatch::GeneralizationClosure;
-        use fsl_semantics::model::intake::{admit_unit, package_input};
+        use fsl_semantics::model::intake::admit_unit;
         use fsl_semantics::model::normalize::EffectiveView;
         use fsl_semantics::model::object_environment::ObjectEnvironment;
         use fsl_semantics::model::observation::{
@@ -2800,8 +2802,8 @@ mod tests {
         second["origin"]["generated"]["inputIdentities"] = json!([other_population]);
         document["populations"].as_array_mut().unwrap().push(second);
         let bytes = serde_json::to_vec(&document).unwrap();
-        let packages =
-            package_input([bytes.as_slice()]).expect("real ConfigVersion model admission");
+        let packages = fsl_model_intake::package_input([bytes.as_slice()])
+            .expect("real ConfigVersion model admission");
         let source =
             fsl_foundation::SourceIdentity::new("test", "reference-catalog-config-version");
         let text = format!(
@@ -2876,7 +2878,7 @@ mod tests {
         };
         fn request<'a>(
             input: ModelCheckInput<'a>,
-            packages: &'a fsl_semantics::model::intake::PackageInput,
+            packages: &'a fsl_semantics::model::intake::ModelPackageInput,
             snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
             initial: DocumentRef,
             universes: Vec<PopulationUniverse>,
@@ -2904,7 +2906,7 @@ mod tests {
             universes(),
         ))
         .expect("actual source model system");
-        let emission = fsl_package::emit_checked(checked, EmitLimits::new(16_777_216))
+        let emission = fsl_package::emit_checked_for_fixture(checked, EmitLimits::new(16_777_216))
             .expect("genuine source emission");
         let read = fsl_package::read_evaluation_emission(
             checked,
@@ -3428,14 +3430,15 @@ mod tests {
     }
 
     pub(super) fn with_carrier_codec(check: impl FnOnce(&super::ReferenceCodec<'_, '_, '_>)) {
-        use fsl_semantics::model::intake::package_input;
+        use fsl_model_intake::package_input;
         use fsl_semantics::model::observation::{
             admit_current_snapshot, DocumentRef, ObservationLimits,
         };
         use serde_json::json;
 
-        let packages = package_input([super::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-            .expect("fixture model package");
+        let packages =
+            fsl_model_intake::package_input([super::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .expect("fixture model package");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
             super::reference_fixture::PACKAGE_IDENTITY
@@ -3847,8 +3850,7 @@ mod tests {
         };
         use serde_json::json;
 
-        let packages =
-            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
         let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nobject Base { population bases; }\nobject Derived extends Base {}\nfunction keep using v(x: Derived): Derived pure { x }\n";
         let compile = |text: &str| {
             crate::spine::compose_in_mode(
@@ -3904,7 +3906,7 @@ mod tests {
         )]);
         fn request<'a>(
             input: ModelCheckInput<'a>,
-            packages: &'a fsl_semantics::model::intake::PackageInput,
+            packages: &'a fsl_semantics::model::intake::ModelPackageInput,
             snapshots: &'a DocumentProvision,
             initial: Vec<DocumentRef>,
             universes: Vec<PopulationUniverse>,
@@ -4022,7 +4024,8 @@ mod tests {
             Err(ReferenceCatalogError::Denied(_))
         ));
 
-        let emission = fsl_package::emit_checked(checked, EmitLimits::new(16_777_216)).unwrap();
+        let emission =
+            fsl_package::emit_checked_for_fixture(checked, EmitLimits::new(16_777_216)).unwrap();
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,

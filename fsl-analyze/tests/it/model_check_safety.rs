@@ -798,7 +798,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let replay = |key: &str| {
         let mut payload = payload.clone();
         payload.over_binding = Some(bound(key));
-        let refused = replay_model_trace_with_temporal_selections(
+        let refused = crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
                 &world.package,
                 &[],
@@ -1900,7 +1900,6 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             json!({"value": {"integer": "0"}, "held": {"absent": {}}}),
         ),
     ];
-    let source = World::new(holding_counter(), CONTRACT, BOUNDED, &clauses, &start);
     let built = World::with_edited_graph(
         holding_counter(),
         CONTRACT,
@@ -2007,29 +2006,15 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
 
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
-    let subject = ModelTraceSubject {
-        timed: None,
-        initial: source.initial.clone(),
-        universes: crate::counter::universe(&keys),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        stutter_closure: false,
-    };
+    let replay_request = built.subject(&keys, UNLIMITED).simulation;
+    let replay_subject = fsl_replay::checked_subject(&replay_request, Vec::new())
+        .expect("the edited native subject admits");
     let replay = |payload: TemporalCounterexample| {
-        replay_model_trace_with_temporal_selections(
-            request(
-                &source.package,
-                &selections,
-                source.domain.document.as_slice(),
-                source.snapshot_bytes(),
-                &source.unit,
-            ),
-            &subject,
+        fsl_replay::replay_checked_source_model_trace(
+            &replay_subject,
             &envelope_at(payload, identity.clone(), occurrence.clone()),
-            None,
-            &selections,
-            ReplayLimits::default(),
+            false,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &filament_exact::Cancel::new(),
         )
         .expect("replays")

@@ -51,7 +51,11 @@ fn model() -> Value {
     })
 }
 
-fn invocation_selection(directory: &Path, current_amount: i64, select_pre: bool) -> Output {
+pub(crate) fn invocation_selection(
+    directory: &Path,
+    current_amount: i64,
+    select_pre: bool,
+) -> Output {
     std::fs::write(
         directory.join("model.semantic-ir.json"),
         model().to_string(),

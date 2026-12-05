@@ -165,7 +165,7 @@ pub(super) fn lower_package(
     profiles: &str,
     clauses: &str,
 ) -> Lowered {
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{profiles}\

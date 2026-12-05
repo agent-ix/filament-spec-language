@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckMode;
 /// The package of `unit_body`, emitted over the FR-360 model `M` and read back.
 fn emitted(unit_body: &str) -> Value {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -187,7 +187,7 @@ fn a_let_binds_an_option_value_under_its_presence_guard() {
 #[test]
 fn an_unguarded_let_of_an_option_value_refuses_unproved_presence() {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

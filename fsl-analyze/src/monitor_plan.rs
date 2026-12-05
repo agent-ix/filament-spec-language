@@ -574,7 +574,7 @@ mod tests {
             panic!("the unit compiles: {:?}", spine::refusal_or_fault(failure))
         }
         let document = dispatch_document();
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\

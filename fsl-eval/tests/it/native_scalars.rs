@@ -33,6 +33,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn try_package(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -400,13 +401,14 @@ fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
 /// `entry` over `arguments` on the source route and on the package route over
 /// the strictly admitted emitted bytes, as the debug form of each result.
 fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, String) {
+    use fsl_model_intake::package_input;
     use fsl_semantics::library::LibraryName;
-    use fsl_semantics::model::intake::package_input;
     let package = package(functions);
     let source = debug_of(&run(&package, entry, arguments.to_vec()));
     let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
         .expect("the checked package emits its native literals");
-    let no_models = package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+    let no_models =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,

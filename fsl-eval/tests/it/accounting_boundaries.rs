@@ -43,6 +43,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 const COUNTERS: [LimitKind; 10] = [
@@ -185,6 +186,7 @@ fn only(kind: LimitKind, bound: u64) -> ScalarLimits {
         LimitKind::ValueOccurrences => limits.value_occurrences = bound,
         LimitKind::WorkUnits => limits.work_units = bound,
         LimitKind::ResultUnits => limits.result_units = bound,
+        LimitKind::ProjectionBytes => limits.projection_bytes = bound,
         // The session-level limit is not a ScalarLimits field.
         LimitKind::LiveOccurrences => {}
     }
@@ -784,6 +786,7 @@ fn a_checked_constant_completes_with_every_counter_at_zero() {
         value_occurrences: 0,
         work_units: 0,
         result_units: 0,
+        projection_bytes: 0,
     };
     let mut meter = Meter::new(zero);
     let evaluation = package

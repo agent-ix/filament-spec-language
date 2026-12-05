@@ -24,7 +24,7 @@ use fsl_semantics::library::bundle::{
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{admit, package_input, read_records, PackageInput};
+use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput};
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
@@ -487,14 +487,14 @@ fn declared_packages<'a>(
 ) -> BTreeMap<String, BTreeSet<Vec<u8>>> {
     let mut declared = BTreeMap::<String, BTreeSet<Vec<u8>>>::new();
     for bytes in documents {
-        let Ok(one) = package_input([bytes]) else {
+        let Ok(one) = fsl_model_intake::package_input([bytes]) else {
             continue;
         };
-        for (identity, document) in one {
+        for (identity, document) in &one {
             declared
-                .entry(identity)
+                .entry(identity.clone())
                 .or_default()
-                .insert(document.as_ref().clone());
+                .insert(document.to_json_bytes());
         }
     }
     declared
@@ -503,30 +503,67 @@ fn declared_packages<'a>(
 /// Keys each domain package among `documents` by the identity it declares. An
 /// identity that two different documents declare is supplied by neither, so a
 /// source selecting it is refused whatever order the documents are read in.
-fn pool_of<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> PackageInput {
-    declared_packages(documents)
+fn pool_of<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {
+    let unique = declared_packages(documents)
         .into_iter()
         .filter_map(|(identity, mut documents)| {
             let document = documents.pop_first()?;
             documents.is_empty().then_some((identity, document))
         })
-        .collect()
+        .map(|(_, document)| document)
+        .collect::<Vec<_>>();
+    fsl_model_intake::package_input(unique.iter().map(Vec::as_slice))
+        .expect("the unique declared packages parse")
 }
 
 /// The pooled packages, with each of `documents` supplied under the identity
 /// it declares.
-fn pool_with(documents: &[&[u8]]) -> PackageInput {
+fn pool_with(documents: &[&[u8]]) -> ModelPackageInput {
     let mut pool = model_pool().clone();
     for bytes in documents {
-        pool.extend(package_input([*bytes]).expect("a case's domain package reads"));
+        let replacement =
+            fsl_model_intake::package_input([*bytes]).expect("a case's domain package reads");
+        let identity = replacement
+            .iter()
+            .next()
+            .expect("a domain package input has its declared identity")
+            .0
+            .clone();
+        pool = replace_package(&pool, &identity, replacement);
     }
     pool
+}
+
+fn replace_package(
+    input: &ModelPackageInput,
+    identity: &str,
+    replacement: ModelPackageInput,
+) -> ModelPackageInput {
+    let mut without_identity = ModelPackageInput::new();
+    for (existing, package) in input.iter() {
+        if existing != identity {
+            without_identity
+                .insert_shared(
+                    existing.clone(),
+                    std::sync::Arc::clone(package),
+                    input.source_bytes(existing).unwrap_or_default(),
+                )
+                .expect("existing package identities are unique");
+        }
+    }
+    without_identity
+        .append(replacement)
+        .expect("the replacement contains one new package identity");
+    without_identity
 }
 
 /// The inputs a swept `source` is compiled against: the pooled packages with
 /// each identity the source names supplied by one of its `declared` documents,
 /// one input for every such combination.
-fn inputs_for(source: &str, declared: &BTreeMap<String, BTreeSet<Vec<u8>>>) -> Vec<PackageInput> {
+fn inputs_for(
+    source: &str,
+    declared: &BTreeMap<String, BTreeSet<Vec<u8>>>,
+) -> Vec<ModelPackageInput> {
     declared
         .iter()
         .filter(|(identity, _)| source.contains(&format!("\"{identity}\"")))
@@ -537,9 +574,10 @@ fn inputs_for(source: &str, declared: &BTreeMap<String, BTreeSet<Vec<u8>>>) -> V
                     .iter()
                     .flat_map(|input| {
                         documents.iter().map(|document| {
-                            let mut input = input.clone();
-                            input.insert(identity.clone(), std::sync::Arc::new(document.clone()));
-                            input
+                            let replacement =
+                                fsl_model_intake::package_input([document.as_slice()])
+                                    .expect("the selected package parses");
+                            replace_package(input, identity, replacement)
                         })
                     })
                     .collect()
@@ -550,8 +588,8 @@ fn inputs_for(source: &str, declared: &BTreeMap<String, BTreeSet<Vec<u8>>>) -> V
 /// The domain packages a case or probe may select by identity alone: the
 /// conformance packages, the example packages and the test fixtures. A source
 /// that selects none of them is unaffected.
-fn model_pool() -> &'static PackageInput {
-    static POOL: std::sync::OnceLock<PackageInput> = std::sync::OnceLock::new();
+fn model_pool() -> &'static ModelPackageInput {
+    static POOL: std::sync::OnceLock<ModelPackageInput> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let documents: Vec<Vec<u8>> = checked_in_files(
             &["fsl-conformance/cases", "examples", "tests/fixtures"],
@@ -650,7 +688,11 @@ fn request_clocks(clocks: &[(&str, Clock)]) -> RequestClocks {
 /// Compiles and reads a source over the domain packages `inputs` through the
 /// public front end and the strict reader; every refusal is returned, never
 /// raised.
-fn try_compile_and_read(name: &str, source: &str, inputs: &PackageInput) -> Result<Value, Refusal> {
+fn try_compile_and_read(
+    name: &str,
+    source: &str,
+    inputs: &ModelPackageInput,
+) -> Result<Value, Refusal> {
     try_compile_supplied(name, source, inputs, Supplies::NOTHING)
 }
 
@@ -659,7 +701,7 @@ fn try_compile_and_read(name: &str, source: &str, inputs: &PackageInput) -> Resu
 fn try_compile_supplied(
     name: &str,
     source: &str,
-    inputs: &PackageInput,
+    inputs: &ModelPackageInput,
     supplies: Supplies,
 ) -> Result<Value, Refusal> {
     try_compile_supplied_inspecting(name, source, inputs, supplies, |_, bytes| {
@@ -672,7 +714,7 @@ fn try_compile_supplied(
 fn try_compile_supplied_inspecting(
     name: &str,
     source: &str,
-    inputs: &PackageInput,
+    inputs: &ModelPackageInput,
     supplies: Supplies,
     inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
 ) -> Result<Value, Refusal> {
@@ -769,7 +811,7 @@ fn try_compile_supplied_inspecting(
 fn try_compile_plan_root(
     name: &str,
     source: &str,
-    inputs: &PackageInput,
+    inputs: &ModelPackageInput,
     clause: &str,
     target: &MonitorTarget,
     inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
@@ -806,7 +848,7 @@ fn try_compile_plan_root(
         evidence
             .insert_domain_package_document(
                 identity.as_str(),
-                document.as_ref().clone().into_boxed_slice(),
+                document.to_json_bytes().into_boxed_slice(),
             )
             .map_err(|error| Refusal::new("select", error))?;
     }
@@ -1634,7 +1676,8 @@ fn model_unit_produced_forms() -> &'static BTreeSet<String> {
     static FORMS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     FORMS.get_or_init(|| {
         let source = include_str!("../../cases/catalog-source/model-forms-domain.native");
-        let packages = package_input([source.as_bytes()]).expect("the model unit compiles");
+        let packages =
+            fsl_model_intake::package_input([source.as_bytes()]).expect("the model unit compiles");
         let (_, document) = admit(
             "catalog/model-forms",
             &packages,
@@ -2297,11 +2340,16 @@ fn an_identity_two_documents_declare_is_not_pooled() {
     for alone in [plain, related] {
         let pool = pool_of([alone, alone]);
         assert_eq!(pool.keys().collect::<Vec<_>>(), ["acme/orders"]);
-        assert_eq!(pool["acme/orders"].as_slice(), alone);
+        let supplied = pool
+            .get("acme/orders")
+            .expect("the repeated package is supplied")
+            .tree();
+        let original: Value = serde_json::from_slice(alone).expect("the source is JSON");
+        assert_eq!(supplied, &original);
     }
-    assert!(pool_of([plain, related]).is_empty());
-    assert!(pool_of([related, plain, plain]).is_empty());
-    assert!(!model_pool().contains_key("acme/orders"));
+    assert!(pool_of([plain, related]).keys().next().is_none());
+    assert!(pool_of([related, plain, plain]).keys().next().is_none());
+    assert!(model_pool().get("acme/orders").is_none());
 }
 
 /// The named unproduced owners are all listed with their keys.

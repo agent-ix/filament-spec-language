@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_semantics::model::intake::package_input;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, ObservationLimits, SelectedAnchor, SelectedObject,
     SnapshotValue,
@@ -71,7 +71,7 @@ pub struct ClauseEvaluationRequest {
     /// The unit's source bytes.
     pub bytes: Vec<u8>,
     /// The domain package documents the unit selects, as supplied.
-    pub packages: Vec<Vec<u8>>,
+    pub packages: ModelPackageInput,
     /// The unit's dependency input.
     pub dependencies: DependencyInput,
     /// The authored state clause's declared name.
@@ -243,17 +243,6 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
             self_object,
             parameters,
         },
-    };
-    let packages = match package_input(packages.iter().map(Vec::as_slice)) {
-        Ok(packages) => packages,
-        Err(refusal) => {
-            return coded(
-                ClauseRunStage::Compile,
-                refusal.code.category(),
-                refusal.code.as_str(),
-                "",
-            );
-        }
     };
     let run = ClauseRunRequest {
         clocks: Default::default(),
@@ -505,7 +494,7 @@ mod tests {
                     bytes: source.to_vec(),
                 },
                 package_name: "fixture".to_owned(),
-                packages: package_input([include_bytes!(
+                packages: fsl_model_intake::package_input([include_bytes!(
                     "../../examples/config-version/model.semantic-ir.json"
                 )
                 .as_slice()])

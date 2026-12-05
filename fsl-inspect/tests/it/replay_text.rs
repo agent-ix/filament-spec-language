@@ -49,6 +49,7 @@ fn a_replay_outcome_renders_one_result_line_per_entry() {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         },
     );
     let document = OutcomeDocument::from_replay(&Ok(ReplayResult::Input(arm)));

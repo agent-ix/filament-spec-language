@@ -32,7 +32,7 @@ fn admit(
             path: "unit.native",
             bytes,
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),

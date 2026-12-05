@@ -20,7 +20,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::BehaviourValuations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 
@@ -33,7 +33,7 @@ pub(in crate::command) struct PackageRun<'a> {
     /// Explicit caller sources for any refused condition's source rendering.
     pub(in crate::command) sources: &'a [fsl_foundation::Source],
     /// The domain package documents the request supplied.
-    pub(in crate::command) packages: &'a PackageInput,
+    pub(in crate::command) packages: &'a ModelPackageInput,
     /// The limits admission re-normalizes them under.
     pub(in crate::command) model_limits: ModelNormalizationLimits,
     /// The bytes of the `initial` snapshot file.
