@@ -2067,6 +2067,7 @@ pub(crate) fn recording_output(
 #[implements("FR-990-AC-7")]
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 #[implements("FR-990-AC-15")]
+#[implements("FSpec-FR-059-AC-8")]
 fn obligation_outputs(
     obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
@@ -2075,6 +2076,7 @@ fn obligation_outputs(
     obligations
         .into_iter()
         .map(|mut obligation| {
+            let expose_empty_channel_witness = obligation.obligation.kind == "channel-premise";
             if obligation.obligation.kind == "causal-edge" {
                 obligation.obligation.kind = "causal-order".to_owned();
             } else if obligation.obligation.kind == "join" {
@@ -2094,7 +2096,7 @@ fn obligation_outputs(
                     .map(|cause| serde_json::to_value(cause).expect("recording causes serialize"))
                     .and_then(|cause| cause.as_str().map(str::to_owned)),
                 basis: "observed".to_owned(),
-                witness: (!obligation.witness.is_empty())
+                witness: (!obligation.witness.is_empty() || expose_empty_channel_witness)
                     .then(|| serde_json::json!(obligation.witness)),
                 violations: obligation.violations,
                 awaiting: obligation.awaiting,

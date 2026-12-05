@@ -311,7 +311,7 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
 /// `limit-reached` cause, before any obligation entries are published.
 #[trace("FSpec-FR-059-AC-11", "FR-636-AC-12", "FR-895-AC-47")]
 #[test]
-fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
+fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() {
     let base = crate::protocol_compensation::pay("true");
     let second_definition =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
