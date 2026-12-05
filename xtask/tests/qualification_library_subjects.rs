@@ -488,3 +488,130 @@ fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() 
     assert_eq!(vector["outcome"], "tool-failure", "{vector}");
     assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
 }
+
+#[test]
+#[trace("FR-350-AC-43", "FR-350-AC-66", "FR-350-AC-67", "FR-350-AC-68")]
+fn protocol_and_cst_vectors_execute_against_independent_oracles() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(
+        fspec.path(),
+        corpus.path(),
+        &["V1-PROT-027", "V1-PROT-028", "V1-TOOL-003"],
+    );
+    for capability in ["V1-PROT-027", "V1-PROT-028", "V1-TOOL-003"] {
+        assert_eq!(
+            capability_outcome(&report, capability),
+            "passed",
+            "{capability}: {report}"
+        );
+    }
+    for (capability, classes) in [
+        ("V1-PROT-027", &["positive", "refusal", "incomplete"][..]),
+        ("V1-PROT-028", &["positive", "refusal", "incomplete"][..]),
+        ("V1-TOOL-003", &["positive", "refusal"][..]),
+    ] {
+        for class in classes {
+            let id = format!("{capability}-{class}");
+            assert_eq!(
+                vector_outcome(&report, capability, &id),
+                "passed",
+                "{id}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-66", "FR-350-AC-67", "FR-350-AC-68")]
+fn protocol_and_recovery_oracle_mutations_fail_comparison() {
+    for (capability, pointer, replacement) in [
+        ("V1-PROT-027", "/expected/value/trace_position", json!("0")),
+        (
+            "V1-PROT-028",
+            "/expected/value/counterexample_kind",
+            json!("projection"),
+        ),
+        (
+            "V1-TOOL-003",
+            "/expected/value/recoveries/0/start",
+            json!(0),
+        ),
+    ] {
+        let (fspec, corpus) = published_corpus();
+        let mut value = read_corpus(corpus.path());
+        let id = format!("{capability}-refusal");
+        only_vector(&mut value, &id);
+        *value["vectors"][0]
+            .pointer_mut(pointer)
+            .expect("authored mutation member") = replacement;
+        write_corpus(corpus.path(), &value);
+        let report = qualify(fspec.path(), corpus.path(), &[capability]);
+        assert_eq!(
+            vector_outcome(&report, capability, &id),
+            "failed",
+            "{id}: {report}"
+        );
+        assert_eq!(
+            capability_outcome(&report, capability),
+            "failed",
+            "{id}: {report}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-66", "FR-350-AC-67")]
+fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
+    for defect in [
+        "two-items",
+        "wrong-kind",
+        "unlisted-model",
+        "duplicate-request",
+    ] {
+        let (fspec, corpus) = published_corpus();
+        let mut value = read_corpus(corpus.path());
+        let id = "V1-PROT-027-positive";
+        only_vector(&mut value, id);
+        let files = value["vectors"][0]["input"]["files"]
+            .as_array_mut()
+            .unwrap();
+        let request_file = files
+            .iter()
+            .find(|file| file["path"].as_str().unwrap().ends_with("-analyze.json"))
+            .expect("authored request")
+            .clone();
+        let request_path = corpus.path().join(request_file["path"].as_str().unwrap());
+        let mut request: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
+        match defect {
+            "two-items" => {
+                let second = request["request"]["items"][0].clone();
+                request["request"]["items"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(second);
+            }
+            "wrong-kind" => request["request"]["items"][0]["kind"] = json!("deadlock-freedom"),
+            "unlisted-model" => files.retain(|file| file["kind"] != "model"),
+            "duplicate-request" => {
+                let mut duplicate = request_file.clone();
+                duplicate["path"] = json!("inputs/duplicate-protocol-analyze.json");
+                fs::write(
+                    corpus.path().join("inputs/duplicate-protocol-analyze.json"),
+                    serde_json::to_vec(&request).unwrap(),
+                )
+                .unwrap();
+                files.push(duplicate);
+            }
+            _ => unreachable!(),
+        }
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        write_corpus(corpus.path(), &value);
+        let report = qualify(fspec.path(), corpus.path(), &["V1-PROT-027"]);
+        let vector = vector_report(&report, "V1-PROT-027", id);
+        assert_eq!(vector["outcome"], "tool-failure", "{defect}: {vector}");
+        assert_eq!(
+            vector["actual"]["cause"], "corpus-decode",
+            "{defect}: {vector}"
+        );
+    }
+}

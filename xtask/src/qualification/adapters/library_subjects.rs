@@ -21,6 +21,8 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "attach-evidence"),
     (ConsumerType::Tool, "lineage"),
     (ConsumerType::Tool, "view"),
+    (ConsumerType::Tool, "protocol-analysis"),
+    (ConsumerType::Tool, "parse-cst"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -46,6 +48,7 @@ pub(super) fn execute(
     overrides: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
     schemas: &super::Schemas,
+    limits: &fsl_replay::CallerLimits,
 ) -> Option<Result<Execution, Failure>> {
     if !claims(consumer, operation) {
         return None;
@@ -64,6 +67,10 @@ pub(super) fn execute(
         }
         (ConsumerType::Tool, "lineage") => super::decided_contracts::counterexample_lineage(inputs),
         (ConsumerType::Tool, "view") => super::decided_contracts::view(inputs),
+        (ConsumerType::Tool, "protocol-analysis") => {
+            super::protocol_analysis::execute(inputs, overrides, analysis)
+        }
+        (ConsumerType::Tool, "parse-cst") => super::parse_cst::execute(inputs, limits.spine.source),
         _ => return None,
     })
 }
@@ -193,4 +200,52 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
         bytes: Some(encoded),
         partition: Partition::Result,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-350-AC-43")]
+    fn claimed_pairs_are_unique_and_have_dispatch_arms() {
+        let inputs = Inputs {
+            files: Vec::new(),
+            unreadable_bytes: Vec::new(),
+        };
+        let schemas = super::super::Schemas::new(
+            &crate::published_fspec::directory("proposals/").path(),
+            &serde_json::from_slice(
+                filament_specification::published_file(
+                    "proposals/conformance-corpus-v1/fixtures/complete-v1.json",
+                )
+                .expect("published corpus"),
+            )
+            .expect("corpus JSON"),
+        )
+        .expect("schemas");
+        let mut seen = std::collections::BTreeSet::new();
+        for &(consumer, operation) in CLAIMED {
+            assert!(
+                seen.insert((format!("{consumer:?}"), operation)),
+                "duplicate {consumer:?}/{operation}"
+            );
+            let operation =
+                serde_json::from_value(serde_json::json!(operation)).expect("operation");
+            assert!(
+                execute(
+                    &inputs,
+                    consumer,
+                    &operation,
+                    &[],
+                    None,
+                    &schemas,
+                    &fsl_replay::CallerLimits::default()
+                )
+                .is_some(),
+                "claimed pair has an arm"
+            );
+        }
+    }
 }

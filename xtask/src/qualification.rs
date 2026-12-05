@@ -880,6 +880,8 @@ fn require_analysis_host(
                         vector.subject.consumer_type,
                         ConsumerType::Runtime | ConsumerType::Tool
                     )
+                    || (vector.subject.consumer_type == ConsumerType::Tool
+                        && vector.subject.operation.as_str() == "protocol-analysis")
                     || (vector.subject.consumer_type == ConsumerType::Runtime
                         && vector.subject.operation == Operation::Run
                         && adapters::requires_specialized_host(vector, &prepared.corpus_root)))
