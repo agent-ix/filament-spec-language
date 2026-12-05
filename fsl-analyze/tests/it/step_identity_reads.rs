@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-828 over a protocol subject in EN-1: a clause that reads a step
-//! identity reads the step into each position (FR-828-AC-3). The refusal
+//! FSpec FR-828 over a protocol subject in EN-1. These are reader-level value
+//! tests: the test-local letters call `StepPosition::identity` for the read at
+//! each position the check visits, and the values they see are asserted
+//! (FR-828-AC-3, value half). They do not evaluate
+//! `filament::protocol::message(..)` or `delivery(..)` through the production
+//! letters: whole-clause presence coverage is pending the follow-up ticket
+//! QSL-4291, so AC-3 is covered in part here. The refusal
 //! tests of the earlier design (a `StepRead` refusal with causes for another
 //! protocol, spill, liveness, `on each` and a model subject) have no
 //! counterpart on main, where the read is not refused by the checker, and are
@@ -18,7 +23,7 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::protocol::{StepReads, ThreadPath};
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use fsl_semantics::model::object_environment::StepPosition;
@@ -142,7 +147,6 @@ impl ModelLetters for Reading {
 /// FR-828 "Visibility": a claim that holds a step read sees every step; one
 /// that reads none keeps its bounded anchor set. Fails if the steps of a
 /// step-reading claim are left invisible to partial-order reduction.
-#[trace("FR-894")]
 #[test]
 fn a_step_reading_claim_sees_every_protocol_step() {
     let case = case();
@@ -161,6 +165,9 @@ fn a_step_reading_claim_sees_every_protocol_step() {
 /// How a read turns a position into the identity bytes of one read. The
 /// faithful reader is the evaluator's own `StepPosition::identity`; a mutant
 /// is a faulty reader the value assertions must reject.
+/// The three reads at one position: `message(Tx)`, `message(Rx)`, `delivery(Rx)`.
+type Row = [Option<Vec<u8>>; 3];
+
 type Reader = Box<dyn Fn(&StepPosition, StepIdentityField, usize) -> Option<Vec<u8>> + Send + Sync>;
 
 fn faithful() -> Reader {
@@ -181,7 +188,7 @@ struct Recorder {
     nodes: [usize; 2],
     read: Reader,
     position: std::sync::Mutex<Option<StepPosition>>,
-    seen: std::sync::Mutex<BTreeSet<[Option<Vec<u8>>; 3]>>,
+    seen: std::sync::Mutex<Vec<Row>>,
 }
 
 impl Recorder {
@@ -194,8 +201,8 @@ impl Recorder {
         }
     }
 
-    /// Every row the check reads, one row per visited position.
-    fn rows(&self) -> BTreeSet<[Option<Vec<u8>>; 3]> {
+    /// Every row the check reads, one per position read, in the order read.
+    fn rows(&self) -> Vec<Row> {
         self.seen.lock().unwrap().clone()
     }
 }
@@ -235,7 +242,7 @@ impl ModelLetters for Recorder {
                 .as_ref()
                 .and_then(|position| (self.read)(position, field, node))
         };
-        self.seen.lock().unwrap().insert([
+        self.seen.lock().unwrap().push([
             bytes(StepIdentityField::Message, self.nodes[0]),
             bytes(StepIdentityField::Message, self.nodes[1]),
             bytes(StepIdentityField::Delivery, self.nodes[1]),
@@ -246,20 +253,15 @@ impl ModelLetters for Recorder {
 
 /// A message occurrence, encoded through the canonical writer by this test
 /// and not through the evaluator's `Enc` tree: the expected bytes do not come
-/// from the code under test. The thread path is the type's own encoding.
+/// from the code under test. The root thread path is written by hand as well.
 struct Occurrence {
     node: &'static str,
-    path: ThreadPath,
     ordinal: u64,
 }
 
 impl Occurrence {
     fn root(node: &'static str, ordinal: u64) -> Self {
-        Self {
-            node,
-            path: ThreadPath::root(0),
-            ordinal,
-        }
+        Self { node, ordinal }
     }
 
     fn bytes(&self) -> Vec<u8> {
@@ -282,7 +284,17 @@ impl Encode for Occurrence {
         writer.name("node")?;
         writer.string(self.node)?;
         writer.name("path")?;
-        self.path.encode_into(writer)?;
+        // The root path of instance 0, written by hand and not through
+        // `ThreadPath::encode_into`: a thread-path object with no steps.
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("thread-path")?;
+        writer.name("instance")?;
+        writer.string("0")?;
+        writer.name("steps")?;
+        writer.begin_array()?;
+        writer.end_array()?;
+        writer.end_object()?;
         writer.name("ordinal")?;
         writer.string(&self.ordinal.to_string())?;
         writer.end_object()
@@ -305,9 +317,19 @@ impl Encode for Copy<'_> {
     }
 }
 
-/// The value assertions of FSpec FR-828-AC-3 over the rows `Recorder` saw
-/// along send, duplicate, receive; the reason it fails, when it does.
-fn judge(rows: &BTreeSet<[Option<Vec<u8>>; 3]>) -> Result<(), String> {
+/// The value assertions of FSpec FR-828-AC-3 over the rows `Recorder` saw,
+/// in the order the check read them; the reason it fails, when it does.
+///
+/// The letters see a position's reads but not the step's label, so a row is
+/// told apart by its value and by where it falls in the read order: the first
+/// row is position 0 (all `none`); the send row, `Tx`'s message alone, is
+/// read exactly once and before every receive row; every other position that
+/// follows the send (the duplicate, and the steps that follow it) reads all
+/// three `none`, so a message that stays readable after its step adds a send
+/// row and removes a `none` row; each receive row carries the sent message and
+/// the delivery of the copy received, index 0 on two paths (with and without
+/// the duplicate) and index 1 on the one after the duplicate.
+fn judge(rows: &[Row]) -> Result<(), String> {
     let sent = Occurrence::root("Main/Tx", 0);
     let message = sent.bytes();
     let show = || {
@@ -318,22 +340,45 @@ fn judge(rows: &BTreeSet<[Option<Vec<u8>>; 3]>) -> Result<(), String> {
                 .collect::<Vec<_>>()
         )
     };
-    let mut expected = vec![[None, None, None], [Some(message.clone()), None, None]];
-    for index in [0, 1] {
-        expected.push([None, Some(message.clone()), Some(sent.delivery(index))]);
+    let none: Row = [None, None, None];
+    let send: Row = [Some(message.clone()), None, None];
+    let receive = |index| -> Row { [None, Some(message.clone()), Some(sent.delivery(index))] };
+    let at = |row: &Row| rows.iter().position(|seen| seen == row);
+    let count = |row: &Row| rows.iter().filter(|seen| *seen == row).count();
+    let fail = |what: &str| Err(format!("{what}: {}", show()));
+    if rows.first() != Some(&none) {
+        return fail("position 0 does not read none");
     }
-    for row in &expected {
-        if !rows.contains(row) {
-            return Err(format!("missing {row:?}: {}", show()));
-        }
+    if count(&send) != 1 {
+        return fail("the send row is not read exactly once");
     }
-    if rows.len() != expected.len() {
-        return Err(format!("an unexpected read: {}", show()));
+    let after_send = at(&send).expect("counted once");
+    if rows[..after_send].iter().any(|row| *row != none) {
+        return fail("a read before the send is not none");
+    }
+    let duplicate_and_after = rows[after_send + 1..].iter().filter(|row| **row == none);
+    if duplicate_and_after.count() < 2 {
+        return fail("the duplicate position and its successors do not all read none");
+    }
+    if count(&receive(0)) != 2 || count(&receive(1)) != 1 {
+        return fail("the receive rows are not delivery 0 twice and delivery 1 once");
+    }
+    if rows
+        .iter()
+        .any(|row| *row != none && *row != send && *row != receive(0) && *row != receive(1))
+    {
+        return fail("an unexpected read");
+    }
+    if [receive(0), receive(1)]
+        .iter()
+        .any(|row| at(row) < Some(after_send))
+    {
+        return fail("a receive is read before the send");
     }
     Ok(())
 }
 
-fn record(read: Reader) -> BTreeSet<[Option<Vec<u8>>; 3]> {
+fn record(read: Reader) -> Vec<Row> {
     let case = case();
     let letters = Recorder::new(real_case, "Tx", "Rx", read);
     run(&case, &letters).expect("the check runs");
@@ -360,6 +405,9 @@ fn a_read_that_returns_the_payload_drops_the_index_or_loses_the_node_is_rejected
     use StepIdentityField::{Delivery, Message};
     let mutants: Vec<(&str, Reader)> = vec![
         (
+            // The fixture exposes no payload to a reader: a `StepPosition` carries
+            // identity bytes only, so the literal is the canonical encoding of a
+            // payload `true`, not a value taken from the run.
             "payload instead of identity",
             Box::new(|position, field, node| {
                 position.identity(field, node).map(|_| b"true".to_vec())
@@ -382,6 +430,25 @@ fn a_read_that_returns_the_payload_drops_the_index_or_loses_the_node_is_rejected
                     _ => bytes.to_vec(),
                 })
             }),
+        ),
+        (
+            // A message that stays readable after its step: the reader
+            // remembers the last identity it saw and returns it where the
+            // position carries none.
+            "sticky message after its step",
+            {
+                let last = std::sync::Mutex::new(std::collections::BTreeMap::new());
+                Box::new(move |position, field, node| {
+                    let mut last = last.lock().unwrap();
+                    match position.identity(field, node) {
+                        Some(bytes) => {
+                            last.insert((field, node), bytes.to_vec());
+                            Some(bytes.to_vec())
+                        }
+                        None => last.get(&(field, node)).cloned(),
+                    }
+                })
+            },
         ),
         (
             "node match dropped",
@@ -434,10 +501,14 @@ fn send_ordinals(read: Reader) -> BTreeSet<String> {
         .collect()
 }
 
-/// FSpec FR-828-AC-3 (ordinal): each occurrence of a send node reads its own
+/// FSpec FR-828 (ordinal): each occurrence of a send node reads its own
 /// ordinal, 0 then 1; a read whose ordinal does not advance per occurrence
 /// reads only 0, and the assertion rejects it.
-#[trace("FSpec-FR-828-AC-3")]
+/// No FSpec criterion covers the ordinal of a read message advancing per
+/// occurrence: FR-828-AC-3 fixes ordinal 0 and FR-828-AC-5 is about effect
+/// ordinals. The test is tagged to the requirement and the gap is reported on
+/// QSL-4265.
+#[trace("FSpec-FR-828")]
 #[test]
 fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
     assert_eq!(
