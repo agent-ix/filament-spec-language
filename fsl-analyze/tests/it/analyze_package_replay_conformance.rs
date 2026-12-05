@@ -691,7 +691,13 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
 /// FR-895, FR-896, FR-850-AC-2: a supplied non-empty recording is checked in
 /// replay mode against its closure premises, and the package settles it
 /// exactly as the source does.
-#[trace("TC-2410", "FR-850-AC-2")]
+#[trace(
+    "TC-2410",
+    "FR-850-AC-2",
+    "FR-990-AC-12",
+    "FR-990-AC-14",
+    "FSpec-FR-059-AC-7"
+)]
 #[test]
 fn a_conformance_recording_settles_as_the_source_route() {
     let recording = recording_document("Flow");
@@ -704,6 +710,30 @@ fn a_conformance_recording_settles_as_the_source_route() {
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_eq!(source.item(0)["global"]["complete"], true);
     assert_equal(&source, &package);
+    // FR-990-AC-12: both the communication and the Message-edge `causal-order`
+    // rows of Placed -> Got remain, with their witnesses, and the package
+    // publishes the same rows as the source. Rows are matched by identity, not
+    // by their position in the published array.
+    let causal = |run: &Run| {
+        let item = run.item(0);
+        let mut rows: Vec<_> = item["obligations"]
+            .as_array()
+            .expect("recording obligations")
+            .iter()
+            .filter(|row| row["obligation"]["kind"] == "causal-order")
+            .filter(|row| row["obligation"]["node"] == "Flow::Main::Placed -> Flow::Main::Got")
+            .cloned()
+            .collect();
+        rows.sort_by_key(ToString::to_string);
+        rows
+    };
+    let from_source = causal(&source);
+    assert_eq!(from_source.len(), 2, "{}", source.document());
+    assert!(
+        from_source.iter().all(|row| !row["witness"].is_null()),
+        "{from_source:?}"
+    );
+    assert_eq!(causal(&package), from_source);
 }
 
 /// FR-205-AC-1: source and checked-package global conformance derive

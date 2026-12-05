@@ -1504,6 +1504,44 @@ fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
     );
 }
 
+/// Whether `value` ends with the call `name`..`)`, whose parentheses balance
+/// at the value's last character, so no adapter follows the call.
+fn ends_with_call(value: &str, name: &str) -> bool {
+    let Some(start) = value.find(name) else {
+        return false;
+    };
+    let mut depth = 0_usize;
+    for (offset, character) in value[start + name.len() - 1..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return start + name.len() - 1 + offset + 1 == value.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// FR-255-AC-57: the call matcher of the site lint refuses a call followed by
+/// an adapter that could empty the map.
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_stage_limits_site_lint_refuses_a_call_with_a_trailing_adapter() {
+    let name = ".replay_stage_limits_with_zone_certificate(";
+    assert!(ends_with_call(
+        "read.limits.replay_stage_limits_with_zone_certificate(c.is_some())",
+        name
+    ));
+    assert!(!ends_with_call(
+        "read.limits.replay_stage_limits_with_zone_certificate(c).into_iter().filter(|_| false).collect()",
+        name
+    ));
+}
+
 /// FR-255-AC-57 at every site that builds a replay request: each
 /// `stage_limits` member of a replay request in these files is built by
 /// `replay_stage_limits()` of the run's limits, never an empty or default
@@ -1532,11 +1570,11 @@ fn every_replay_request_site_carries_the_runs_stage_limits() {
             }
             let value = value.trim_end_matches(',');
             // The run's helper, or its zone-certificate form, which extends
-            // the same `replay_stage_limits()` map with the check bounds.
+            // the same `replay_stage_limits()` map with the check bounds. The
+            // call must end the value: nothing may follow its closing paren.
             assert!(
                 value.ends_with(".replay_stage_limits()")
-                    || (value.contains(".replay_stage_limits_with_zone_certificate(")
-                        && value.ends_with(')')),
+                    || ends_with_call(value, ".replay_stage_limits_with_zone_certificate("),
                 "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
             );
         }
