@@ -4072,7 +4072,7 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
     let frame_id = fsl_package::checked_node_id_of(&frame_key);
     let fault_reason = "fault injection (test): forced encoding failure at the frame node";
 
-    let refusal = fsl_package::emit_checked_with_fault(
+    let refusal = fsl_package::emit_checked_with_fault_for_fixture(
         &compiled.package,
         |id| {
             if *id == frame_id {
@@ -5172,7 +5172,7 @@ fn s4_state_package_reads_back_through_i2() {
     let (_, packages) = config_version_unit_and_packages();
     let first = config_version_compiled();
 
-    let emission = fsl_package::emit_checked(&first.package, EmitLimits::fixture())
+    let emission = fsl_package::emit_checked_for_fixture(&first.package, EmitLimits::fixture())
         .unwrap_or_else(|refusal| panic!("emission refused: {refusal:?}"));
     let library = LibraryName::new("fixture".to_owned()).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();

@@ -8,7 +8,7 @@ use fsl_cst::HostCause;
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_package::{emit_checked, read_import_view};
+use fsl_package::read_import_view;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -39,7 +39,8 @@ fn view_of(
     identity: &str,
 ) -> Result<fsl_semantics::library::ImportView, Box<fsl_package::ImportViewRefusal>> {
     let emission =
-        emit_checked(package, fsl_package::EmitLimits::fixture()).expect("the package emits");
+        fsl_package::emit_checked_for_fixture(package, fsl_package::EmitLimits::fixture())
+            .expect("the package emits");
     read_import_view(
         package,
         &emission,

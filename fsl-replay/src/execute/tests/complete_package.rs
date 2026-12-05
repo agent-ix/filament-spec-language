@@ -9,7 +9,7 @@ fn emitted() -> fsl_package::Emission {
         &proved(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    fsl_package::emit_checked(&compiled.package, fsl_package::EmitLimits::fixture())
+    fsl_package::emit_checked_for_fixture(&compiled.package, fsl_package::EmitLimits::fixture())
         .expect("genuine checked source emits")
 }
 

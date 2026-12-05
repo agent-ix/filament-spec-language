@@ -304,7 +304,7 @@ pub use filament_contract_model::{
 // `Cargo.toml`), so a dependent crate's own tests can reach it while it
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
-pub use emit::{checked_node_id_of, emit_checked_with_fault};
+pub use emit::{checked_node_id_of, emit_checked_with_fault, emit_checked_with_fault_for_fixture};
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 pub use emit::{
     emit_checked_with_probe,
@@ -561,6 +561,8 @@ mod package_admission;
 mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use emit::emit_checked_with_protocol_results_for_fixture;
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use emit::{emit_checked_for_fixture, emit_checked_with_temporal_selections_for_fixture};
 #[cfg(feature = "std")]
