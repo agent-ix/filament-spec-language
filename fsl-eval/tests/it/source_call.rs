@@ -343,7 +343,6 @@ fn no_std_call(
         backend: ExecutionBackendChoice::Interpreter,
     };
     let limits = ExecuteLimits {
-        accounting,
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
@@ -352,6 +351,7 @@ fn no_std_call(
         &request,
         &SuppliedBackends::default(),
         &limits,
+        &mut filament_exact::Meter::new(accounting).with_cancel(cancel.clone()),
         run,
         cancel,
     )

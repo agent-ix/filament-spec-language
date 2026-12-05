@@ -926,7 +926,6 @@ fn an_empty_and_mis_shaped_variant_type_reports_both() {
     assert_malformed(&found[1], "Tier", "TypeDefinition.variants");
 }
 
-#[cfg(feature = "test-support")]
 /// The effective view normalization completes for `document`.
 fn view_of(document: &Value) -> EffectiveView {
     let package = read(document).expect("the variant types are read");
