@@ -180,12 +180,11 @@ fn r24_a_divergence_part_forged_for_a_time_locked_state_is_rejected_witness_fail
 #[test]
 fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_state() {
     use crate::task_product_certificate::{
-        forged_deadline_miss_certificate, rejected, verdict, world_for,
+        correctness_limits, forged_deadline_miss_certificate, rejected, verdict, world_for,
     };
     use crate::task_product_producer::budget;
     use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop};
     use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
-    use fsl_replay::CertificateCheckLimits;
     let world = world_for(
         "O",
         &["q"],
@@ -193,12 +192,7 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
          schedulable OFp on O under fixed_priority;\n",
     );
     let certificate = forged_deadline_miss_certificate(&world, "OFp");
-    let (rule, _) = rejected(verdict(
-        &world,
-        "OFp",
-        &certificate,
-        CertificateCheckLimits::default(),
-    ));
+    let (rule, _) = rejected(verdict(&world, "OFp", &certificate, correctness_limits()));
     assert_eq!(rule, CertificateRule::BadState);
     // Analysis does not settle it proved: the symbolic pass stops at the miss
     // and no certificate is built.

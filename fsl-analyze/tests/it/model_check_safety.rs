@@ -1900,7 +1900,6 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             json!({"value": {"integer": "0"}, "held": {"absent": {}}}),
         ),
     ];
-    let source = World::new(holding_counter(), CONTRACT, BOUNDED, &clauses, &start);
     let built = World::with_edited_graph(
         holding_counter(),
         CONTRACT,
@@ -2007,29 +2006,15 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
 
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
-    let subject = ModelTraceSubject {
-        timed: None,
-        initial: source.initial.clone(),
-        universes: crate::counter::universe(&keys),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        stutter_closure: false,
-    };
+    let replay_request = built.subject(&keys, UNLIMITED).simulation;
+    let replay_subject = fsl_replay::checked_subject(&replay_request, selections.clone())
+        .expect("the edited native subject admits");
     let replay = |payload: TemporalCounterexample| {
-        replay_model_trace_with_temporal_selections(
-            request(
-                &built.package,
-                &selections,
-                source.domain.document.as_slice(),
-                source.snapshot_bytes(),
-                &source.unit,
-            ),
-            &subject,
+        fsl_replay::replay_checked_source_model_trace(
+            &replay_subject,
             &envelope_at(payload, identity.clone(), occurrence.clone()),
-            None,
-            &selections,
-            ReplayLimits::default(),
+            false,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &filament_exact::Cancel::new(),
         )
         .expect("replays")

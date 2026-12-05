@@ -1418,7 +1418,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         "{outcome:?}"
     );
     let record = never.settle(item, &outcome, None);
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.instance_bound,
         Some(StatedInstanceBound {
