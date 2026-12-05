@@ -378,6 +378,7 @@ impl ModelCheckLimit {
     /// The limit's name, snake_case per FR-255-AC-12
     /// (`^[a-z][a-z0-9_]*$`): the FR-331 member name for a model-check limit,
     /// or the FR-315 solver and encoding setting name.
+    #[implements("FSpec-FR-059-AC-11")]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MaxStates => "max_states",
@@ -477,9 +478,10 @@ impl ModelCheckLimit {
         }
     }
 
-    /// The request setting name that raises this limit: `model_check.*`,
+    /// The request setting name for this limit: `model_check.*`,
     /// `expansion.max_candidates`, solver/encoding settings, `accounting.*`,
     /// `hybrid.max_solver_steps`, `statistical.*`, `exact_prob.*`, or `identity.input_bytes`.
+    #[implements("FSpec-FR-059-AC-11")]
     pub fn setting(self) -> &'static str {
         match self {
             Self::MaxStates => "model_check.max_states",

@@ -989,6 +989,7 @@ fn assess_admitted_input(
 /// Refuse before constructing assessment entries when an FR-059 compensation
 /// scope exceeds one of its request limits.
 #[implements("FR-059-AC-11")]
+#[implements("FR-636-AC-12")]
 fn check_recording_compensation_limits(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
@@ -2822,6 +2823,7 @@ fn await_window_obligations(
 #[implements("FR-990-AC-13")]
 #[implements("FR-895-AC-47", "FR-895-AC-48", "FR-895-AC-49", "FR-895-AC-50")]
 #[implements("FR-990-AC-15")]
+#[implements("FSpec-FR-059-AC-10")]
 fn compensation_registration_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3175,6 +3177,7 @@ fn requirement_obligations(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-26")]
+#[implements("FSpec-FR-059-AC-14")]
 fn channel_premise_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,

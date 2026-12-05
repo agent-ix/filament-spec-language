@@ -306,6 +306,153 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
     }
 }
 
+/// FSpec FR-059-AC-11 / FR-636-AC-12: each recording compensation limit
+/// admits its exact observed scope and stops one below it with the named
+/// `limit-reached` cause, before any obligation entries are published.
+#[trace("FSpec-FR-059-AC-11", "FR-636-AC-12", "FR-895-AC-47")]
+#[test]
+fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
+    let base = crate::protocol_compensation::pay("true");
+    let second_definition =
+        crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
+            .replace("compensate Refund", "compensate Refund2");
+    let body = base.replace(
+        "protocol Pay",
+        &format!("{second_definition}\nprotocol Pay"),
+    );
+    let checked = crate::litmus::package_called("analysis-unit", &body);
+    let protocol = checked
+        .graph()
+        .protocol("Pay")
+        .expect("checked Pay protocol");
+    let definitions =
+        u64::try_from(protocol.obligations.compensations.len()).expect("definition count fits u64");
+    let order_nodes = u64::try_from(protocol.controls.controls.len()).expect("node count fits u64");
+    let order_edges = u64::try_from(protocol.edges.len()).expect("edge count fits u64");
+
+    let effect = |business_effect: &str, registration: &str| {
+        json!({"kind":"effect", "node":"Pay::Main::Paid", "role":"w",
+            "instance":"instance-1", "keys":{
+                "business_effect":business_effect, "attempt":"operation-1",
+                "registration":registration
+            }, "occurrence":{"path":[],"ordinal":0}})
+    };
+    let attempt = |identity: &str, retry_of: Option<&str>| {
+        let mut keys = json!({"compensation_attempt":identity,"registration":"r-1"});
+        if let Some(retry_of) = retry_of {
+            keys["retry_of"] = json!(retry_of);
+        }
+        json!({"kind":"compensation-attempt", "node":"Pay::Main::Paid", "role":"w",
+            "instance":"instance-1", "keys":keys, "outcome":"successful"})
+    };
+    let observations = json!([
+        effect("business-1", "r-1"),
+        effect("business-2", "r-2"),
+        attempt("ca-1", None),
+        attempt("ca-2", Some("ca-1"))
+    ]);
+    let mut identity_bytes = 0usize;
+    for observation in observations.as_array().expect("observations") {
+        identity_bytes = identity_bytes.max(
+            serde_json::to_vec(&observation["instance"])
+                .expect("instance identity serializes")
+                .len(),
+        );
+        for value in observation["keys"]
+            .as_object()
+            .expect("observation keys")
+            .values()
+        {
+            identity_bytes = identity_bytes.max(
+                serde_json::to_vec(value)
+                    .expect("runtime key serializes")
+                    .len(),
+            );
+        }
+    }
+    let identity_bytes = u64::try_from(identity_bytes).expect("identity size fits u64");
+    let recording = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "observations":observations, "local_order":{"w":[0,1,2,3]},
+        "correlations":[], "closure":{"state":"open","premises":[]}
+    });
+    let entry = json!({"file":"recording.json","identity":recording_identity()});
+    let scopes = [
+        ("max_compensation_definitions", definitions),
+        ("max_compensation_registrations", 2),
+        ("max_compensation_order_nodes", order_nodes),
+        ("max_compensation_order_edges", order_edges),
+        ("max_compensation_attempts", 2),
+        ("max_compensation_identity_bytes", identity_bytes),
+    ];
+    assert!(order_nodes > 1 && order_edges > 1 && definitions > 1);
+
+    let make_item = |name: &str, ceiling: u64, assessment: &str| {
+        let limits = serde_json::Map::from_iter([(name.to_owned(), json!(ceiling))]);
+        json!({"claim":"Pay", "kind":"global-conformance",
+            "recording":recording_identity(), "assessment":assessment,
+            "temporal":{"limits":limits}})
+    };
+    let mut items = Vec::new();
+    for (name, ceiling) in scopes {
+        items.push(make_item(name, ceiling, "batch"));
+    }
+    for (name, ceiling) in scopes {
+        items.push(make_item(name, ceiling, "incremental"));
+    }
+    for (name, ceiling) in scopes {
+        items.push(make_item(name, ceiling - 1, "batch"));
+    }
+
+    let mut documents = crate::fill::Documents::new();
+    documents.start("start", &[("c", 0)]);
+    let snapshots: Vec<Vec<u8>> = documents.snapshots.into_values().collect();
+    let ws = Workspace::new("replay-compensation-limits");
+    ws.write("recording.json", recording.to_string().as_bytes());
+    let run = analyze(&request_over(
+        &ws,
+        &crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &body),
+        &crate::fill::document(),
+        &snapshots,
+        json!({"items":items, "clocks":{"c":{"kind":"timed","unit":"s"}},
+            "documents":documents_with(snapshots.len(), entry)}),
+    ));
+
+    for (index, (name, ceiling)) in scopes.iter().enumerate() {
+        let batch = run.item(index);
+        let incremental = run.item(index + scopes.len());
+        assert_ne!(label(&batch), "incomplete", "exact {name} ceiling: {batch}");
+        let prefixes = incremental["prefixes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("incremental {name} prefixes: {incremental}"));
+        assert_eq!(
+            prefixes.last().expect("final prefix")["obligations"],
+            batch["obligations"],
+            "incremental/batch {name}: {incremental}"
+        );
+
+        let over = run.item(index + 2 * scopes.len());
+        assert_eq!(label(&over), "incomplete", "one over {name}: {over}");
+        let cause = &over["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{name}: {over}");
+        assert_eq!(cause["limit"], name, "{name}: {over}");
+        assert_eq!(cause["value"], *ceiling, "{name}: {over}");
+        assert_eq!(
+            cause["setting"],
+            format!("conformance.{name}"),
+            "{name}: {over}"
+        );
+        assert!(
+            over["obligations"].as_array().is_none_or(|entries| {
+                entries
+                    .iter()
+                    .all(|entry| entry["obligation"]["kind"] != "compensation")
+            }),
+            "limit refusal publishes no compensation entry: {over}"
+        );
+    }
+}
+
 /// A closed recording of the `Tell` protocol: `Placed`, `Got`, `Note`,
 /// `Heard`, the `yes` case and `Done`, with `Seller`'s local order
 /// `seller_order` over those indices and `observations` listing them in

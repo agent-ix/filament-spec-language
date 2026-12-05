@@ -922,6 +922,7 @@ count_members! {
     read_max_solver_time => "temporal.limits.max_solver_time",
 }
 
+#[implements("FR-636-AC-12")]
 fn compensation_count<'de, D: serde::Deserializer<'de>>(
     decoder: D,
     member: &str,
@@ -1112,6 +1113,7 @@ impl TemporalLimitsSelection {
     }
 
     /// Whether any recording-only compensation limit was supplied.
+    #[implements("FR-636-AC-12")]
     fn sets_recording_compensation_limits(&self) -> bool {
         self.max_compensation_definitions.is_some()
             || self.max_compensation_registrations.is_some()
@@ -1423,6 +1425,7 @@ impl ItemSelection {
             })
     }
 
+    #[implements("FR-636-AC-12")]
     fn unrouted_members(&self, options_negotiated: bool) -> bool {
         let temporal = self.temporal.as_ref();
         let protocol_analysis = matches!(
@@ -3869,6 +3872,7 @@ fn temporal_item(
 /// limit it sets over the published default, with no fairness, which the
 /// claim's clause resolves.
 #[implements("FR-1048-AC-5")]
+#[implements("FR-636-AC-12")]
 fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
     let mut item = TemporalItem {
         item_kind: selection
