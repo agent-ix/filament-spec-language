@@ -5082,7 +5082,7 @@ fn step_identity_carrier_type(
     let CheckedTerm::StepIdentityType { kind } = leaf.body else {
         return Ok(None);
     };
-    let identity = fsl_semantics::source::step_identity_value_type(kind, index.admitted.name())
+    let identity = fsl_semantics::source::step_identity_value_type(kind, &leaf.node_id.package)
         .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
     Ok(Some(wrap_layers(identity, layers)))
 }

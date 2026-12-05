@@ -599,7 +599,7 @@ impl BarePackage<'_> {
                 continue;
             };
             let declaration =
-                fsl_semantics::source::step_identity_declaration(kind, package.name())
+                fsl_semantics::source::step_identity_declaration(kind, &node.node_id.package)
                     .ok_or_else(|| fault("canonical-step-identity-declaration-is-available"))?;
             composites.insert(declaration.key(), declaration);
         }
