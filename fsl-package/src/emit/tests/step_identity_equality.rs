@@ -135,9 +135,10 @@ fn an_identity_equality_emits_reads_back_and_is_admitted() {
 fn delivery_components_emit_and_read_back_with_typed_members() {
     let clause = r#"
 temporal Components using T over (view: M::OrderView) clock "model-steps" on origin {
-  always[0,3] holds(if present(filament::protocol::delivery(OrderFlow::Received)) and present(filament::protocol::message(OrderFlow::Received)) then
-    value(filament::protocol::delivery(OrderFlow::Received)).index + 1 >= 1 and
-    value(filament::protocol::delivery(OrderFlow::Received)).message = value(filament::protocol::message(OrderFlow::Received))
+  always[0,3] holds(let d = filament::protocol::delivery(OrderFlow::Received) in
+    let m = filament::protocol::message(OrderFlow::Received) in
+    if present(d) and present(m) then
+    value(d).index + 1 >= 1 and value(d).message = value(m)
     else true)
 }
 "#;

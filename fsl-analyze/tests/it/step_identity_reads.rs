@@ -601,12 +601,12 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
 fn a_real_clause_projects_delivery_index_and_message() {
     let clause = |index| {
         format!(
-        "always[0,2] holds(if present(filament::protocol::delivery(Chat::Rx)) and \
-         present(filament::protocol::message(Chat::Rx)) then \
-         value(filament::protocol::delivery(Chat::Rx)).index = {index} and \
-         value(filament::protocol::delivery(Chat::Rx)).message = value(filament::protocol::message(Chat::Rx)) \
+            "always[0,2] holds(let d = filament::protocol::delivery(Chat::Rx) in \
+         let m = filament::protocol::message(Chat::Rx) in \
+         if present(d) and present(m) then \
+         value(d).index = {index} and value(d).message = value(m) \
          else true)"
-    )
+        )
     };
     assert!(
         holds(&clause(0)),

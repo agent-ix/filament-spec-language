@@ -128,11 +128,18 @@ fn the_three_reads_and_an_identity_capture_check() {
 #[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
 #[test]
 fn delivery_components_have_integer_and_message_types() {
-    let unit = format!("{}{}", protocol("P", ""), temporal("Components",
-        "always holds(if present(filament::protocol::delivery(P::Rcv)) then \
-         value(filament::protocol::delivery(P::Rcv)).index + 1 >= 1 and \
-         value(filament::protocol::delivery(P::Rcv)).message = value(filament::protocol::delivery(P::Rcv)).message \
-         else true)"));
+    let unit = format!(
+        "{}{}",
+        protocol("P", ""),
+        temporal(
+            "Components",
+            "always holds(let d = filament::protocol::delivery(P::Rcv) in \
+         let m = filament::protocol::message(P::Rcv) in \
+         if present(d) and present(m) then \
+         value(d).index + 1 >= 1 and value(d).message = value(m) \
+         else true)"
+        )
+    );
     assert_eq!(refusals(&unit), Vec::new());
 }
 
