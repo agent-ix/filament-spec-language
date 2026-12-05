@@ -530,6 +530,18 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     )]))
                 }),
         ),
+        RunCause::AnalyzeComposition(refusal) => (
+            types::Stage::Request,
+            match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
+                    types::Details::Object(serde_json::Map::from_iter([(
+                        "path".to_owned(),
+                        Value::String(refusal.pointer()),
+                    )]))
+                }
+                _ => types::Details::Empty {},
+            },
+        ),
         RunCause::PackageReadLimit { limit, pointer, .. } => (
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
@@ -662,6 +674,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
+                    Some(refusal.cause())
+                }
+                _ => None,
+            },
             RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {

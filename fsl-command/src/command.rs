@@ -1984,16 +1984,22 @@ impl RunError {
             | RunCause::TemporalCorrection(_)
             | RunCause::ItemsFault => OutcomeDocument::new(operation, None, self.category())
                 .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    match &self.cause {
-                        RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
-                        RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
-                        RunCause::AnalyzeEmission(cause) => cause.cause(),
+                match &self.cause {
+                    RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
+                    RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
+                    RunCause::AnalyzeEmission(cause) => cause.cause(),
+                    RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
+                        fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
+                            refusal,
+                        ) => Some(refusal.cause()),
                         _ => None,
                     },
-                    self.cause.code().as_str(),
-                    None,
-                    self.outcome_message(),
-                )]),
+                    _ => None,
+                },
+                self.cause.code().as_str(),
+                None,
+                self.outcome_message(),
+            )]),
             RunCause::AnalyzeMemory { .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
