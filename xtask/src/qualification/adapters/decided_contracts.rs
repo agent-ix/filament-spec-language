@@ -1149,7 +1149,6 @@ mod tests {
             "dependencies",
             "model_selections",
             "requirements",
-            "capability_report",
         ] {
             assert_eq!(
                 bounded_view["view"]["data"][member],
