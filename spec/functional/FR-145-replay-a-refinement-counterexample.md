@@ -96,8 +96,8 @@ count.
   evidence. It SHALL preserve an already observed first cause without polling
   again. Requested or deadline cancellation returns the existing typed
   `ReplayRefusal::Cancelled` and no mapped trace, reproduced witness or partial
-  result. Neither fresh cancellation handles nor replacement budgets are
-  constructed by this handoff. Existing non-cancellation refusals keep their
+  result. A stop returned by the handoff carries the cause of the original
+  handle and the first denial of the original budgets. Existing non-cancellation refusals keep their
   order.
 
 - The executor SHALL recompile and check the concrete package by FR-098's

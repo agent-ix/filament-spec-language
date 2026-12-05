@@ -189,7 +189,8 @@ member of its own.
   cancellation handle. An already observed denial SHALL preserve its first
   cause without another poll. Requested and deadline cancellation SHALL return
   the existing typed `ReplayRefusal::Cancelled` with that cause and no partial
-  result. Replay SHALL NOT construct a replacement handle or convert
+  result. The cause returned SHALL be the original handle's first observed
+  cause, never one of a handle replay created. Replay SHALL NOT convert
   cancellation to `NoValue`, `ReplayParity`, a graph fault or a reproduced
   witness. Existing semantic refusal order otherwise remains unchanged.
 

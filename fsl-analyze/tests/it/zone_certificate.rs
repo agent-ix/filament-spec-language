@@ -98,8 +98,8 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
 }
 
 /// A node zone the writer stored without closing it is a forged member: the
-/// checker refuses it as malformed at its node, whatever the claim. No
-/// criterion yet specifies this rejection, so the test carries no tag.
+/// checker refuses it as malformed at its node, whatever the claim.
+#[trace("FR-245-AC-14")]
 #[test]
 fn a_node_zone_that_is_not_its_own_closure_is_malformed_at_its_node() {
     let (world, certificate) = no_late_reply();
@@ -120,6 +120,7 @@ fn a_node_zone_that_is_not_its_own_closure_is_malformed_at_its_node() {
 /// another item is still refused as that item's stale obligation, and with
 /// `max_certificate_edges` or `max_certificate_bytes` 1 it still stops at
 /// that limit, not as malformed.
+#[trace("FR-245-AC-14")]
 #[test]
 fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
     let (world, certificate) = no_late_reply();
@@ -181,6 +182,7 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
 
 /// The edge budget counts edges only: an honest certificate is accepted with
 /// `max_certificate_edges` set to exactly its edge count.
+#[trace("FR-245-AC-15")]
 #[test]
 fn an_honest_certificate_is_accepted_at_exactly_its_edge_budget() {
     let (world, certificate) = no_late_reply();

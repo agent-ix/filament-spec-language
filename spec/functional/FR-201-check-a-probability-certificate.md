@@ -1163,12 +1163,16 @@ action transport, second reward expression or new unit algebra is added.
   evaluate every relevant semantic transition and typed draw BEFORE
   coalescing, preserving operation/receiver/non-random-argument identity.
   Missing R contributes zero; admitted costs are defined, finite and
-  nonnegative integers or quantities. At every non-B state s check
-  `V(s) = sum_e p(e) * (r_R(e) + V(to(e)))` under the actual single
-  workload distribution. Include the cost on the step entering B exactly
-  once, and no cost on a step leaving B. Values SHALL be nonnegative exact
-  rationals without an upper bound of 1; they are expressed in the checked
-  comparison unit, not probabilities.
+  nonnegative integers or quantities. At every non-B state s with a finite value
+  row check `V(s) = sum_e p(e) * (r_R(e) + V(to(e)))`, where p is the state's
+  one probability distribution: the workload distribution, or, for a claim
+  with no workload, the single distribution of the checked original graph.
+  A state with a positive-infinity marker has no Bellman equation; its
+  marker is checked independently, and a finite row has no positive-probability
+  successor that carries a marker. Include the cost on the step entering B exactly
+  once, and no cost on a step leaving B. Finite values SHALL be nonnegative
+  exact rationals without an upper bound of 1; they are expressed in the
+  checked comparison unit, not probabilities.
 - Finite value rows and independently checked positive-infinity markers
   SHALL together cover exactly the stopped graph, without overlap. Natural-number
   ranks SHALL retain the existing graph-wide coverage in canonical complete-key

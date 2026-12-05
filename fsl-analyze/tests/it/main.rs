@@ -48,6 +48,7 @@ mod hyper_projected;
 mod hyper_projected_support;
 mod hyper_spill;
 mod hyper_support;
+mod hyper_identity_limit;
 mod hyper_world;
 mod letters;
 mod litmus;

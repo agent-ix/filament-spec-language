@@ -93,7 +93,7 @@ FR-191-AC-5).
 
 An `open` population can refute an actual violating prefix under FSpec
 FR-739. It cannot prove the clause: when its supplied traces contain no
-decisive refutation, its result remains `inconclusive`. This population
+decisive refutation, its result remains `inconclusive`. A refutation is decisive over the supplied traces: an existential completion is decided false when the body is false for every supplied trace (including when none is supplied), even in an `open` population; a trace that is not supplied is not a candidate. A completion with an incomplete tuple and no true one is not decided false. This population
 contract governs the open/closed distinction in FSpec FR-191's general
 finite-domain reading.
 

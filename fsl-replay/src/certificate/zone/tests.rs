@@ -844,6 +844,7 @@ fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
 /// its own shortest-path closure: the hand-closed matrix is, the same matrix
 /// with the implied bound `x2 - x0 <= 5` missing or loosened to `9` is not,
 /// and neither is a matrix of the wrong cell count.
+#[trace("FR-245-AC-14")]
 #[test]
 fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
     let honest = Zone::<Integer>::from_matrix(3, closed_three_clock_matrix()).expect("3 x 3");
