@@ -514,25 +514,11 @@ fn timed_document_has_no_component_member() {
     let mut doc = document(&settle(&world, "Deadline"));
     doc["components"] = json!([]);
     assert!(!accepted(&world, "Deadline", &doc));
-    // Retx's random parameter is checked but not yet emitted by this S4
-    // profile; use a deterministic timed package to test that the certificate
-    // profile itself is not part of package source.
-    let emission_world = timed_world::world(
-        &timed_world::document(&["x"], &[("send", &["late", "x"])]),
-        PROFILES,
-        &format!(
-            "{}\
-             pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
-             post Sent using v on M::Call::send {{ self.late = true and self.x = 0 ms }}\n\
-             time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n",
-            timed_world::DENSE,
-        ),
-    );
     let emission = fsl_package::emit_checked_for_fixture(
-        &emission_world.package,
+        &world.package,
         fsl_package::EmitLimits::fixture(),
     )
-    .expect("S4 emits the deterministic timed unit");
+    .expect("S4 emits the Retx unit");
     let text = String::from_utf8_lossy(emission.package().bytes()).into_owned();
     assert!(!text.contains("timed-product/v1"));
 }
