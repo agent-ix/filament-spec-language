@@ -143,6 +143,7 @@ fn recording_result(
     package: &super::recording_input::Input<'_>,
     selected_protocol: &str,
     subject: Option<&fsl_eval::model_subject::ProtocolSubject<'_>>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     recording_identity: Option<&fsl_semantics::model::observation::DocumentRef>,
     recording: &[u8],
     population: Option<serde_json::Value>,
@@ -199,7 +200,7 @@ fn recording_result(
             },
             None => None,
         };
-        let capacities = subject.map_or(&[][..], |subject| subject.capacities.as_slice());
+        let capacities = subject.map_or(capacities, |subject| subject.capacities.as_slice());
         let assessment = match super::recording::assess_selected_recording(
             package,
             selected_protocol,
@@ -403,6 +404,7 @@ pub(crate) fn global_recording_item<'a>(
     index: fsl_foundation::RequestIndex,
     package: &'a fsl_package::CheckedPackage,
     selected_protocol: String,
+    capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
     recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
     recording: Option<&'a [u8]>,
@@ -415,6 +417,7 @@ pub(crate) fn global_recording_item<'a>(
         index,
         super::recording_input::Input::Source(package),
         selected_protocol,
+        capacities,
         subject,
         recording_identity,
         recording,
@@ -445,6 +448,7 @@ pub(crate) fn package_global_recording_item<'a>(
         index,
         super::recording_input::Input::Package(Box::new(request.input)),
         request.selected_protocol,
+        Vec::new(),
         None,
         request.recording_identity,
         request.recording,
@@ -648,6 +652,7 @@ fn global_recording_item_in<'a>(
     index: fsl_foundation::RequestIndex,
     package: super::recording_input::Input<'a>,
     selected_protocol: String,
+    capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
     recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
     recording: Option<&'a [u8]>,
@@ -668,6 +673,7 @@ fn global_recording_item_in<'a>(
                 &package,
                 &selected_protocol,
                 subject.as_ref(),
+                &capacities,
                 recording_identity.as_ref(),
                 recording,
                 population,

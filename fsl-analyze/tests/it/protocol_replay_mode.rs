@@ -317,8 +317,8 @@ fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
             .replace("compensate Refund", "compensate Refund2");
     let body = base.replace(
-        "protocol Pay",
-        &format!("{second_definition}\nprotocol Pay"),
+        "compensate Refund for Main::Paid",
+        &format!("{second_definition}\ncompensate Refund for Main::Paid"),
     );
     let checked = crate::litmus::package_called("analysis-unit", &body);
     let protocol = checked
