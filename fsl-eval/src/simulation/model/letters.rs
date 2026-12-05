@@ -115,7 +115,7 @@ pub struct PreparedClauseLetters<'s, 'a> {
     /// Base package bindings extended with literals from this separately
     /// checked temporal clause.
     reference_bindings: std::borrow::Cow<'s, super::reference_bindings::ReferenceBindings>,
-    first_capture_read: Option<usize>,
+    capture_reads: Vec<usize>,
     parameter: &'s EffectiveId,
     /// The declaration key of the parameter's object type.
     type_key: &'s DeclarationKey,
@@ -320,7 +320,7 @@ impl<'a> ModelSystem<'a> {
             identity: IdentityLimits::default(),
             system: self,
             node: ClauseSource::Source(node),
-            first_capture_read: None,
+            capture_reads: Vec::new(),
             reference_bindings,
             parameter,
             type_key,
@@ -468,19 +468,19 @@ impl<'a> ModelSystem<'a> {
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?,
             (ClauseSource::Source(_), None) => self.reference_bindings.clone(),
         };
-        let first_capture_read = match node {
-            ClauseSource::Source(_) => None,
+        let capture_reads = match node {
+            ClauseSource::Source(_) => Vec::new(),
             ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
                 .evaluator()
-                .package_captured_read(&clause.evaluator_view(), key)?,
-            ClauseSource::Package { .. } => None,
+                .package_captured_reads(&clause.evaluator_view(), key)?,
+            ClauseSource::Package { .. } => Vec::new(),
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
             PreparedClauseLetters {
                 identity,
                 system: self,
                 node,
-                first_capture_read,
+                capture_reads,
                 reference_bindings: std::borrow::Cow::Owned(reference_bindings),
                 parameter,
                 type_key,
@@ -854,6 +854,67 @@ impl ClauseLetters<'_, '_> {
 }
 
 impl ClauseLetters<'_, '_> {
+    /// The canonical key of one captured value. A step identity is a record
+    /// of native byte sequences the model value encoding has no typed form
+    /// for (FSpec FR-828), so records and byte sequences are framed here,
+    /// options by their presence; every other value has the model's canonical
+    /// value key (`value_key`).
+    fn capture_key_into(
+        &self,
+        value: &Value,
+        key: &mut Vec<u8>,
+        dead: bool,
+    ) -> Result<(), AtomStop> {
+        match value {
+            Value::Bytes(bytes) => {
+                key.push(b'b');
+                key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                key.extend_from_slice(bytes);
+            }
+            Value::Composite(record) => {
+                if dead {
+                    // A removed instance's identity is read as `none`; only
+                    // its presence is kept.
+                    key.push(b'c');
+                    return Ok(());
+                }
+                let declaration = format!("{:?}", record.declaration());
+                key.push(b'c');
+                key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
+                key.extend_from_slice(declaration.as_bytes());
+                for slot in record.slots() {
+                    match slot {
+                        filament_exact::FieldValue::Present(inner) => {
+                            key.push(b'p');
+                            self.capture_key_into(inner, key, dead)?;
+                        }
+                        _ => key.push(b'a'),
+                    }
+                }
+            }
+            Value::Option(option) => match option.payload() {
+                Some(inner) => {
+                    key.push(b's');
+                    self.capture_key_into(inner, key, dead)?;
+                }
+                None => key.push(b'n'),
+            },
+            other => {
+                key.push(b'v');
+                let typed = self
+                    .preparation
+                    .system
+                    .value_key(other)
+                    .map_err(|_| fault("a-capture-value-has-a-canonical-key"))?;
+                key.extend_from_slice(&(typed.len() as u64).to_le_bytes());
+                key.extend(typed);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ClauseLetters<'_, '_> {
     /// The reference of the parameter's type under `instance`'s key, which no
     /// object of the state need hold.
     ///
@@ -1162,11 +1223,55 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     }
 
     #[implements("FR-337-AC-12")]
-    fn captured_read(&self) -> Option<usize> {
+    fn captured_reads(&self) -> Vec<usize> {
         match self.preparation.node {
-            ClauseSource::Source(node) => node.captured_read(),
-            ClauseSource::Package { .. } => self.preparation.first_capture_read,
+            ClauseSource::Source(node) => node.captured_reads(),
+            ClauseSource::Package { .. } => self.preparation.capture_reads.clone(),
         }
+    }
+
+    #[implements("FR-337-AC-12")]
+    fn captured_read(&self) -> Option<usize> {
+        self.captured_reads().into_iter().min()
+    }
+
+    fn capture_values(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        meter: &mut Meter,
+    ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
+        self.captures_with_values(instance, state, meter)
+    }
+
+    fn atom_under(
+        &self,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        captures: &[Value],
+        meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        self.atom_with_captures(atom, instance, state, captures, meter)
+    }
+
+    fn capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
+        let mut key = Vec::new();
+        self.capture_key_into(value, &mut key, false)?;
+        Ok(key)
+    }
+
+    fn capture_dead_key(&self, index: usize, value: &Value) -> Result<Vec<u8>, AtomStop> {
+        // Only a capture the conditions read solely as an `=`/`!=` operand
+        // against a step identity read is dead (FR-338 "Dead captures");
+        // the package route keeps every capture live.
+        let dead = match self.preparation.node {
+            ClauseSource::Source(node) => node.dead_capture_reads().contains(&index),
+            ClauseSource::Package { .. } => false,
+        };
+        let mut key = Vec::new();
+        self.capture_key_into(value, &mut key, dead)?;
+        Ok(key)
     }
 
     #[implements("FR-337-AC-14")]

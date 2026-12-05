@@ -260,7 +260,7 @@ pub(super) fn check<'a>(
         let claim = claim_bindings(&system, &clause.over().1)?;
         let empty = claim.empty();
         let instances = claim.into_instances();
-        refuse_capture_read(request.item)?;
+        refuse_capture_read(request.item, false)?;
         let bindings: Vec<Binding> = if symmetric {
             reduce::instance_groups(Some(&instances), &group)
                 .into_iter()
@@ -456,7 +456,7 @@ where
             applied: None,
         })
         .collect();
-    refuse_capture_read(item)?;
+    refuse_capture_read(item, false)?;
     decide_bindings(
         system,
         Bound {

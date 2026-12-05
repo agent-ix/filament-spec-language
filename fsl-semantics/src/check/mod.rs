@@ -1956,16 +1956,72 @@ impl TemporalClauseNode {
     /// local at slot `first + j` is a read of capture `j`; the locals a
     /// condition binds itself follow them.
     pub fn captured_read(&self) -> Option<usize> {
+        self.captured_reads().into_iter().next()
+    }
+
+    /// Every capture a `holds` condition of the clause reads, ascending and
+    /// each once (QSL-4251): the capture vector keyed for the clause holds
+    /// exactly these.
+    pub fn captured_reads(&self) -> Vec<usize> {
         let first = 1 + usize::from(self.clause.trigger().is_some());
         let count = self.clause.captures().len();
-        self.conditions
+        let reads: std::collections::BTreeSet<usize> = self
+            .conditions
             .values()
             .flat_map(|(body, _)| body.root().descendants())
             .filter_map(|node| match node.kind() {
                 NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
                 _ => None,
             })
-            .min()
+            .collect();
+        reads.into_iter().collect()
+    }
+
+    /// The captures among [`Self::captured_reads`] that are DEAD once the
+    /// protocol instance an obligation is bound to is removed (FR-338 "Dead
+    /// captures"): every read of the capture is a direct operand of an `=` or
+    /// `!=` whose other operand reads a step identity and no capture. Every
+    /// read of the obligation is then `none`, so no comparison can depend on
+    /// the captured value. A capture compared with another capture, or used in
+    /// any other way, is not dead (a `some(..)` or `project` operand is
+    /// conservatively not dead too).
+    pub fn dead_capture_reads(&self) -> Vec<usize> {
+        let first = 1 + usize::from(self.clause.trigger().is_some());
+        let count = self.clause.captures().len();
+        let capture = |kind: &NodeKind<ir::NodeId>| match kind {
+            NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
+            _ => None,
+        };
+        let mut total = vec![0_usize; count];
+        let mut shielded = vec![0_usize; count];
+        for (body, _) in self.conditions.values() {
+            for node in body.root().descendants() {
+                if let Some(index) = capture(node.kind()) {
+                    total[index] += 1;
+                }
+                if let NodeKind::Equality(_, _, left, right) = node.kind() {
+                    for (operand, other) in [(*left, *right), (*right, *left)] {
+                        let other = node.at(other);
+                        let reads_step = other
+                            .descendants()
+                            .iter()
+                            .any(|inner| matches!(inner.kind(), NodeKind::StepRead { .. }));
+                        let reads_capture = other
+                            .descendants()
+                            .iter()
+                            .any(|inner| capture(inner.kind()).is_some());
+                        if let Some(index) = capture(node.at(operand).kind()) {
+                            if reads_step && !reads_capture {
+                                shielded[index] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (0..count)
+            .filter(|index| total[*index] > 0 && total[*index] == shielded[*index])
+            .collect()
     }
 
     /// The declaration identities of the populations the clause's `holds`

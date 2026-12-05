@@ -17,6 +17,12 @@ impl StateId {
         Self(index)
     }
 
+    /// A handle a caller interned, naming a set of automaton states it keeps
+    /// itself (QSL-4251): never a state of an automaton.
+    pub const fn interned(index: usize) -> Self {
+        Self(index)
+    }
+
     /// The state's index.
     pub const fn index(self) -> usize {
         self.0

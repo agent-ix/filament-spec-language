@@ -3085,11 +3085,13 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
     );
 }
 
-/// A step read over an `activation on each` subject is
-/// refused with a typed error until instance-scoped obligations exist.
-#[trace("TC-650")]
+/// FSpec FR-828-AC-8: a step read over an `activation on each` subject is
+/// read per obligation instance by the safety engine (QSL-4251), so the run
+/// is no longer refused as instance-scoped; the liveness refusal is
+/// `step_identity_reads::a_liveness_step_read_over_an_on_each_protocol_is_refused`.
+#[trace("TC-650", "FSpec-FR-828-AC-8")]
 #[test]
-fn a_step_read_over_an_on_each_subject_is_refused() {
+fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
     let unit = contracts("self.v = 0")
         + &protocol("Charge", "", CHARGE_RUN, "d")
             .replace("on origin {", "on each (x: M::Cell) when (true) {");
@@ -3120,13 +3122,20 @@ fn a_step_read_over_an_on_each_subject_is_refused() {
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let refused = fsl_analyze::model_check::check_protocol(request, &Cancel::new());
+    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        .expect("a step read over an on-each subject is read per instance");
+    // The read of a tautology over the `on each` `Charge` has no counterexample
+    // and, with one live instance allowed, settles `instance-bound-reached`:
+    // never `Violated`, never proved.
     assert!(
         matches!(
-            refused,
-            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
+            outcome,
+            ModelCheckOutcome::Undecided {
+                cause: fsl_replay::UndecidedCause::InstanceBoundReached { bound, .. },
+                ..
+            } if bound.value == 1
         ),
-        "{refused:?}"
+        "{outcome:?}"
     );
 }
 
@@ -3669,17 +3678,16 @@ fn a_step_reading_claim_sees_every_protocol_step() {
 /// Production letters of a source clause that reads no step identity, over an
 /// `activation on each` protocol: the clause is not refused
 /// `StepReadInstanceScope` (a source clause reports an empty `Source`, which
-/// reads nothing). Fails if the on-each refusal treats any non-`Unread`
+/// reads nothing), nor is a reading clause (read per instance, QSL-4251). Fails if the on-each refusal treats any non-`Unread`
 /// report as a read.
 #[trace("FSpec-FR-828-AC-8")]
 #[test]
 fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
-    let refused = |formula: &str| {
+    let run = |formula: &str| {
         let unit = contracts("self.v = 0")
             + &protocol("Charge", "", CHARGE_RUN, "d")
                 .replace("on origin {", "on each (x: M::Cell) when (true) {");
-        let case =
-            Case::new(&(unit + &claim(formula).replace("using tb over", "using t0 over")));
+        let case = Case::new(&(unit + &claim(formula).replace("using tb over", "using t0 over")));
         let model = fsl_eval::simulation::model::ModelSystem::new(
             case.subject("Charge").model.simulation.clone(),
         )
@@ -3705,13 +3713,25 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         };
-        matches!(
-            fsl_analyze::model_check::check_protocol(request, &Cancel::new()),
-            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
-        )
+        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
     };
-    assert!(!refused("always holds(k.v = 0)"));
-    assert!(refused(READ_TAUTOLOGY), "the reading clause stays refused");
+    // FSpec FR-828-AC-8 (QSL-4251): a clause that reads a step identity is
+    // read per obligation instance by the safety engine, so it is not refused
+    // `StepReadInstanceScope` either; both clauses have no counterexample and settle
+    // `instance-bound-reached` at the one live instance allowed.
+    for formula in ["always holds(k.v = 0)", READ_TAUTOLOGY] {
+        let outcome = run(formula).expect("a clause over an on-each protocol is not refused");
+        assert!(
+            matches!(
+                outcome,
+                ModelCheckOutcome::Undecided {
+                    cause: fsl_replay::UndecidedCause::InstanceBoundReached { bound, .. },
+                    ..
+                } if bound.value == 1
+            ),
+            "{formula}: {outcome:?}"
+        );
+    }
 }
 
 /// Production letters wrapped to count how often the engine fixes a protocol

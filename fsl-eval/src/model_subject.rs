@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Incomplete, Meter};
+use filament_exact::{Incomplete, Meter, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
@@ -264,6 +264,88 @@ pub trait ModelLetters {
     /// state.
     fn captured_read(&self) -> Option<usize> {
         None
+    }
+
+    /// FR-337 "Capture observation": every capture, by its index in source
+    /// order, that a `holds` condition of the clause reads. The engine keys
+    /// the clause's obligations by these captures' values (FR-338 "Capture
+    /// vectors and bound instances") when each is keyable, and refuses it
+    /// (`ModelCheckRefusal::CaptureRead`) when one is not.
+    fn captured_reads(&self) -> Vec<usize> {
+        self.captured_read().into_iter().collect()
+    }
+
+    /// FR-337 "Capture observation": [`Self::captures`], also returning the
+    /// values the captures fixed, in source order, for the obligation the
+    /// engine keys by them. The default fails closed.
+    ///
+    /// # Errors
+    ///
+    /// [`AtomStop`], as for [`Self::atom`].
+    fn capture_values(
+        &self,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _meter: &mut Meter,
+    ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "letters-of-a-captured-clause-read-their-capture-values",
+        )))
+    }
+
+    /// FR-338 "Capture vectors and bound instances": [`Self::atom`] read by
+    /// an obligation whose captures fixed `captures` (source order, the
+    /// values [`Self::capture_values`] returned). The default fails closed.
+    ///
+    /// # Errors
+    ///
+    /// [`AtomStop`], as for [`Self::atom`].
+    fn atom_under(
+        &self,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        captures: &[Value],
+        meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        if captures.is_empty() {
+            return self.atom(atom, instance, state, meter);
+        }
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "letters-of-a-captured-clause-read-atoms-under-their-captures",
+        )))
+    }
+
+    /// The canonical bytes of a captured `value` (a step identity framed by the
+    /// letters, any other value by the model's value key), which key
+    /// an obligation by the values its captures fixed (FR-338 "Capture
+    /// vectors and bound instances"). The default fails closed.
+    ///
+    /// # Errors
+    ///
+    /// [`AtomStop::Fault`] when `value` has no canonical encoding.
+    fn capture_key(&self, _value: &Value) -> Result<Vec<u8>, AtomStop> {
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "letters-of-a-captured-clause-key-their-capture-values",
+        )))
+    }
+
+    /// [`Self::capture_key`] of capture `index` of a lane whose bound instance has been
+    /// removed (FR-338-AC-27): a step identity of a removed instance is read
+    /// as `none` at every later position (FSpec FR-828), so a captured
+    /// identity is kept by its presence only and two lifetimes coalesce.
+    ///
+    /// # Errors
+    ///
+    /// [`AtomStop::Fault`] when `value` has no canonical encoding.
+    fn capture_dead_key(&self, _index: usize, _value: &Value) -> Result<Vec<u8>, AtomStop> {
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "letters-of-a-captured-clause-key-their-capture-values",
+        )))
     }
 
     /// FR-205-AC-17: the protocol step identities (FSpec FR-828) the clause
