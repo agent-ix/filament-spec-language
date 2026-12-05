@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -46,7 +47,10 @@ fn remove_vector(corpus: &Path, vector_id: &str) {
 
 /// A host with the production analyze route and no negotiation: the fixture's
 /// analyze vectors carry no claim items.
-struct Host;
+#[derive(Default)]
+struct Host {
+    specialized_runs: AtomicUsize,
+}
 
 struct Refuse;
 
@@ -97,11 +101,16 @@ impl xtask::qualify::NativeAnalysis for Host {
         _overrides: &fsl_command::command::RequestOverrides<'_>,
         _cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        self.specialized_runs.fetch_add(1, Ordering::Relaxed);
         unreachable!("no library subject selects a specialized run")
     }
 }
 
 fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
+    qualify_with_host(fspec, corpus, capabilities, &Host::default())
+}
+
+fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &Host) -> Value {
     let mut operands = vec![OsString::from("--corpus"), corpus.as_os_str().to_owned()];
     for capability in capabilities {
         operands.push("--capability".into());
@@ -120,7 +129,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
             #[cfg(not(feature = "test-support"))]
             _marker: std::marker::PhantomData,
         },
-        Some(&Host),
+        Some(host),
     )
     .expect("the corpus is valid");
     serde_json::from_str(&execution.outcome.stdout).unwrap()
@@ -144,7 +153,7 @@ fn published_tool_010_reports_its_missing_refusal_vector() {
     assert_eq!(capability["gaps"], serde_json::json!([
         {"capability":"V1-TOOL-010", "class":"refusal", "code":"missing-required-vector"}
     ]), "{report}");
-    assert_eq!(capability["outcome"], "incomplete", "{report}");
+    assert_eq!(capability["outcome"], "failed", "{report}");
 }
 
 #[test]
@@ -171,9 +180,11 @@ fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
         serde_json_canonicalizer::to_vec(&value).unwrap(),
     )
     .unwrap();
-    let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
+    let host = Host::default();
+    let report = qualify_with_host(fspec.path(), corpus.path(), &["V1-TOOL-010"], &host);
     let capability = row(&report, "V1-TOOL-010");
     assert!(capability.get("gaps").is_none(), "{report}");
+    assert_eq!(host.specialized_runs.load(Ordering::Relaxed), 0);
     assert!(
         capability["vectors"]
             .as_array()
@@ -201,6 +212,7 @@ fn a_primary_row_with_no_vectors_reports_both_class_gaps() {
 fn text_output_prints_the_gap() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
+    let host = Host::default();
     let execution = xtask::qualify::execute_with_analysis(
         &xtask::qualify::QualifyInputs {
             fspec: fspec.path().to_path_buf(),
@@ -220,7 +232,7 @@ fn text_output_prints_the_gap() {
             #[cfg(not(feature = "test-support"))]
             _marker: std::marker::PhantomData,
         },
-        Some(&Host),
+        Some(&host),
     )
     .expect("the corpus is valid");
     assert!(
