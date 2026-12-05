@@ -95,6 +95,11 @@ fn batch_with_empty_second_population(
 }
 
 const TWO: [&str; 2] = ["{\"observation\":\"s0\"}", "{\"observation\":\"s1\"}"];
+const THREE: [&str; 3] = [
+    "{\"observation\":\"s0\"}",
+    "{\"observation\":\"s1\"}",
+    "{\"observation\":\"s2\"}",
+];
 
 /// The record-0 event and the summary clause of the first snapshot alone: the
 /// pending `eventually[0,2]` over position 0, violated so far.
@@ -174,18 +179,25 @@ fn a_complete_empty_second_population_refuses_the_bound_object_at_its_position()
 /// snapshot's unrelated admission failure.
 #[test]
 #[trace("FR-350-AC-35")]
-fn an_empty_second_population_refuses_before_a_later_bad_snapshot() {
-    let document = batch_with_empty_second_population("current", "pre", "c1", &TWO, true);
-    let refusal = document["events"]
+fn a_later_bad_snapshot_is_reported_after_the_empty_population_attempt() {
+    let document = batch_with_empty_second_population("current", "pre", "c1", &THREE, true);
+    let refusals: Vec<&Value> = document["events"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|event| event["category"] == "refusal")
-        .unwrap();
-    assert_eq!(refusal["record"], 1, "{document}");
-    assert_eq!(refusal["position"], 1, "{document}");
+        .filter(|event| event["category"] == "refusal")
+        .collect();
+    assert_eq!(refusals.len(), 2, "{document}");
+    assert_eq!(refusals[0]["record"], 1, "{document}");
+    assert_eq!(refusals[0]["position"], 1, "{document}");
     assert_eq!(
-        refusal["disposition"]["diagnostics"][0]["cause"], "wrong-role-mapping",
+        refusals[0]["disposition"]["diagnostics"][0]["cause"], "wrong-role-mapping",
+        "{document}"
+    );
+    assert_eq!(refusals[1]["record"], 2, "{document}");
+    assert_eq!(refusals[1]["position"], 1, "{document}");
+    assert_eq!(
+        refusals[1]["disposition"]["diagnostics"][0]["cause"], "wrong-observation",
         "{document}"
     );
 }
@@ -226,10 +238,10 @@ fn a_later_snapshot_admission_failure_precedes_an_unbound_over_refusal() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|event| event["category"] == "refusal")
+        .find(|event| event["category"] == "refusal" && event["record"] == 1)
         .unwrap();
     assert_eq!(refusal["record"], 1, "{document}");
-    assert_eq!(refusal["position"], 1, "{document}");
+    assert_eq!(refusal["position"], 0, "{document}");
     assert_eq!(
         refusal["disposition"]["diagnostics"][0]["cause"], "wrong-observation",
         "{document}"
