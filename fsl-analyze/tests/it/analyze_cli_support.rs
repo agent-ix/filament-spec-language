@@ -417,6 +417,7 @@ pub(crate) fn request_over(
     ws.write("program.fsl", unit.as_bytes());
     ws.write("model.json", model);
     let mut request = request_members(None);
+    request["invocation"] = function_invocation();
     let documents: Vec<Value> = snapshots
         .iter()
         .enumerate()

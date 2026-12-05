@@ -240,50 +240,55 @@ fn each_claims_settle_as_the_windows_of_their_activations_decide() {
             .map(|position| run_values.get(position).copied())
             .collect()
     };
-    let mut body = String::new();
     let mut expected = Vec::new();
     for (index, (when, guard)) in guards.iter().enumerate() {
         for upper in 0_u32..=3 {
             for k in [0_u32, 1, 3] {
                 let name = format!("E{index}u{upper}k{k}");
-                body.push_str(&format!(
+                let declaration = format!(
                     "temporal {name} using t0 over(c: M::Counter) clock \"model-steps\" on each(q: M::Counter){when} {{ eventually[0,{upper}] holds(c.value = {k}) }}\n"
-                ));
+                );
                 let holds = run_values.iter().enumerate().all(|(position, value)| {
                     !guard(*value) || window(position, upper).into_iter().any(|at| at == Some(k))
                 });
-                expected.push((name, holds));
+                expected.push((name, declaration, holds));
             }
             for k in [1_u32, 3] {
                 let name = format!("A{index}u{upper}k{k}");
-                body.push_str(&format!(
+                let declaration = format!(
                     "temporal {name} using t0 over(c: M::Counter) clock \"model-steps\" on each(q: M::Counter){when} {{ always[0,{upper}] holds(c.value <= {k}) }}\n"
-                ));
+                );
                 let holds = run_values.iter().enumerate().all(|(position, value)| {
                     !guard(*value)
                         || window(position, upper)
                             .into_iter()
                             .all(|at| at.is_some_and(|at| at <= k))
                 });
-                expected.push((name, holds));
+                expected.push((name, declaration, holds));
             }
         }
     }
     let ws = OwnedWorkspace::new("qsl2714-each-grid");
-    let names: Vec<&str> = expected.iter().map(|(name, _)| name.as_str()).collect();
-    let run = analyze(&request(&ws.0, true, &body, &names));
-    for (index, (name, holds)) in expected.iter().enumerate() {
-        let item = run.item(index);
-        assert_eq!(
-            label(&item),
-            if *holds { "proved" } else { "refuted" },
-            "{name}: {item}"
-        );
-        if *holds {
+    for batch in expected.chunks(10) {
+        let body = batch
+            .iter()
+            .map(|(_, declaration, _)| declaration.as_str())
+            .collect::<String>();
+        let names: Vec<&str> = batch.iter().map(|(name, _, _)| name.as_str()).collect();
+        let run = analyze(&request(&ws.0, true, &body, &names));
+        for (index, (name, _, holds)) in batch.iter().enumerate() {
+            let item = run.item(index);
             assert_eq!(
-                item["record"]["certification"], "certified",
+                label(&item),
+                if *holds { "proved" } else { "refuted" },
                 "{name}: {item}"
             );
+            if *holds {
+                assert_eq!(
+                    item["record"]["certification"], "certified",
+                    "{name}: {item}"
+                );
+            }
         }
     }
 }
