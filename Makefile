@@ -150,9 +150,11 @@ refinement-layering:
 	cargo run --package xtask -- refinement layering-check "$$corpus"
 
 # FR-353: run complete-V1 conformance qualification against the published corpus.
+# Without CORPUS it runs the corpus the standard publishes. $(QUALIFY_FLAGS)
+# may add `--require-inventory-coverage`, which fails on an inventory capability
+# with no vector; `ci` leaves it off until STD-700..707 fill the corpus.
 qualify:
-	@test -n "$(CORPUS)" || { echo "usage: make qualify CORPUS=<dir>" >&2; exit 2; }
-	cargo run --package xtask -- qualify --corpus "$(CORPUS)"
+	cargo run --package xtask -- qualify $(if $(CORPUS),--corpus "$(CORPUS)") $(QUALIFY_FLAGS)
 
 # This standalone check needs the caller-selected orchestrating driver.
 # It is intentionally absent from ci and all conformance lanes.
