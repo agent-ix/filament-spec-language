@@ -1962,7 +1962,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         source(),
         "tc-452-f.native",
         FIXTURE_F.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -1995,7 +1995,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         source(),
         "tc-452-f.native",
         FIXTURE_F.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )

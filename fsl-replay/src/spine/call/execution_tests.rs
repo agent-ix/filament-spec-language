@@ -1418,7 +1418,7 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
             "fixture".to_owned(),
             "spine-run.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
