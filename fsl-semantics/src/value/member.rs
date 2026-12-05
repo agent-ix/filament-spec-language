@@ -159,8 +159,8 @@ pub enum Member {
         alias: Option<TypeArgumentAlias>,
     },
     /// A semantic profile's operator, named directly rather than through a
-    /// declaring node -- the only variant with no `declaration` (the schema's
-    /// own shape: `{"kind": "profile_operator", "operator": ...}`, no
+    /// declaring node (the schema's own shape:
+    /// `{"kind": "profile_operator", "operator": ...}`, no
     /// `declaration` member).
     ProfileOperator {
         /// The operator's own identifier, e.g. `"add"`.
