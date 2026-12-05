@@ -984,6 +984,7 @@ fn synthetic_field<S: ValueSink>(
     Ok(false)
 }
 
+#[implements("FR-120-AC-4")]
 pub(super) fn project_object<S: ValueSink>(
     sink: &mut S,
     model: &StateModel,
@@ -1022,6 +1023,10 @@ pub(super) fn project_object<S: ValueSink>(
             sink.name("value")?;
             match sink.field(object, &field.key)? {
                 Some(value) => project_value(sink, &value, typing, placeholder, false)?,
+                None if field.optional => tagged(sink, "option", |sink| {
+                    sink.name("value")?;
+                    sink.scalar(Scalar::Null)
+                })?,
                 None => sink.scalar(Scalar::Null)?,
             }
             sink.end_object()?;

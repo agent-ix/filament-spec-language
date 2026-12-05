@@ -929,8 +929,8 @@ fn the_state_key_is_the_simulation_state_envelope() {
         )
         .expect("UTF-8")
     };
-    // FSpec FR-181: an absent presence-optional field is a plain `null`
-    // entry; a present one is its bare encoded value.
+    // FSpec FR-181: an absent presence-optional field uses the typed option
+    // form; a present one remains its bare encoded value.
     let own = json!({"type": "reference",
         "universe": crate::support::ids::node_json(reference.universe().root_type()),
         "object_type": crate::support::ids::effective_json(reference.object_type()),
@@ -965,7 +965,11 @@ fn the_state_key_is_the_simulation_state_envelope() {
     };
     assert_ne!(bytes(0), bytes(1), "label 1 is a different key");
     let keys = [bytes(0), bytes(1), bytes(2)];
-    for (label, next) in [(0, Json::Null), (1, Json::Null), (0, own)] {
+    for (label, next) in [
+        (0, json!({"type": "option", "value": null})),
+        (1, json!({"type": "option", "value": null})),
+        (0, own),
+    ] {
         let expected = canonical(envelope(label, next));
         assert!(keys.contains(&expected), "no key equals {expected}");
     }
