@@ -29,7 +29,7 @@ Scope: FR-851-AC-1 to FR-851-AC-5.
 - Step 1: equal `Exploration`s; 301 and 101 candidates against 2001 each.
 - Step 2: 630 completes with the unlimited run's `exploration`; 629 and 300 each settle `incomplete` naming `max_candidates`.
 - Step 3: each settles `incomplete` naming `max_candidates`.
-- Step 4: `proved`, basis `exhaustive`, no limit reached, within 60 seconds.
+- Step 4: `proved`, basis `exhaustive`, no limit reached.
 - Step 5: under the first clause `set` generates 400 candidates, charges 401, records 100 `ContractUndetermined` findings for `A` (reason `precondition-false`) and has 11 successors, equal to its enumeration; the expansion charges 404, completing at 404 and stopping with `MaxCandidates` at 403. The reordered clause generates 11 candidates, charges 12 and records no finding, equal to its enumeration.
 
 Test: `fsl-analyze/tests/it/bounded_successors.rs`.
