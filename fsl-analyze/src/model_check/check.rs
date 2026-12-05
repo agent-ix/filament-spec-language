@@ -544,8 +544,8 @@ impl Item<'_> {
     fn keys_by_lanes(&self) -> bool {
         matches!(
             self,
-            Item::Clause { capture_reads, each_activated, step_reads, .. }
-                if !capture_reads.is_empty() || (*each_activated && !step_reads.is_empty())
+            Item::Clause { capture_reads, each_activated, .. }
+                if !capture_reads.is_empty() || *each_activated
         )
     }
 
@@ -1837,7 +1837,7 @@ fn check_protocol_reading(
     let certified = certified
         && !(on_each
             && matches!(request.item, ModelCheckItem::Clause { letters, .. }
-                if has_step_reads(&letters.step_reads())));
+                if letters.step_reads().reads_any()));
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1920,7 +1920,9 @@ fn check_protocol_reading(
     // `activation on each` protocol is read by one obligation lane per
     // activation (`lanes.rs`), so the safety engine refuses none of them.
     if let Item::Clause { each_activated, .. } = &mut item {
-        *each_activated = on_each;
+        *each_activated = on_each
+            && matches!(request.item, ModelCheckItem::Clause { letters, .. }
+                if letters.step_reads().reads_any());
     }
     let mut protocol_run = ProtocolRun {
         accounting,

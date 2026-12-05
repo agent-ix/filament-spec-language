@@ -194,7 +194,6 @@ where
             uncounted,
             last_read,
             each_activated,
-            step_reads,
             ..
         } = self.item
         else {
@@ -209,8 +208,18 @@ where
         }
         let reads_position = last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
-        let reads_steps = !step_reads.is_empty() || has_step_reads(&letters.step_reads());
-        let position = self.position_of(node);
+        let reads_steps = letters.step_reads().reads_any();
+        let position = if reads_steps {
+            match &node.parent {
+                Some((_, ParentStep::Stored(transition))) => {
+                    self.system.step_position(Some(transition))
+                }
+                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
+                Some((_, ParentStep::Reconstruct { .. })) => None,
+            }
+        } else {
+            None
+        };
         // FSpec FR-828: the instance a step belongs to scopes an obligation's
         // reads, over a protocol that activates `on each` only.
         let scoped = *each_activated && reads_steps;
