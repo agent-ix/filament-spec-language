@@ -492,7 +492,7 @@ fn declared_packages<'a>(
         };
         for (identity, document) in &one {
             declared
-                .entry(identity)
+                .entry(identity.clone())
                 .or_default()
                 .insert(document.to_json_bytes());
         }
@@ -523,11 +523,13 @@ fn pool_with(documents: &[&[u8]]) -> ModelPackageInput {
     for bytes in documents {
         let replacement =
             fsl_model_intake::package_input([*bytes]).expect("a case's domain package reads");
-        let (identity, _) = replacement
+        let identity = replacement
             .iter()
             .next()
-            .expect("a domain package input has its declared identity");
-        pool = replace_package(&pool, identity, replacement);
+            .expect("a domain package input has its declared identity")
+            .0
+            .clone();
+        pool = replace_package(&pool, &identity, replacement);
     }
     pool
 }
