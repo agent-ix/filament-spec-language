@@ -1213,6 +1213,32 @@ fn defective_clock_selections_are_request_refusals() {
 #[test]
 fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let mut world = world();
+    let package = world.window.unit.package();
+    assert!(
+        package
+            .graph()
+            .model_roots()
+            .any(|(selection, _)| selection.identity == "test/counter"),
+        "the strict-read refusal control must select the real counter model root"
+    );
+    let emission = fsl_package::emit_checked_with_temporal_selections_and_cancel(
+        package,
+        &world.window.selections,
+        &Cancel::new(),
+        SpineLimits::default().package.emit(),
+    )
+    .expect("the selected model emits before testing invalid registries");
+    let wire: serde_json::Value =
+        serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");
+    assert!(
+        wire["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("emitted nodes")
+            .iter()
+            .any(|node| node["semantic_form"] == "model_root"
+                && node["owner"]["identity"] == "test/counter"),
+        "the authentication emission must retain the selected counter model root"
+    );
     let refs = world.refs("p", &[0, 2, 0]);
     let trace = window(refs, &[0, 2, 5], 5, binding("model-steps"));
     let selections = world.window.selections.clone();
