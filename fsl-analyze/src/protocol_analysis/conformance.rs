@@ -2082,6 +2082,7 @@ pub(crate) fn recording_output(
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 #[implements("FR-990-AC-15")]
 #[implements("FSpec-FR-059-AC-8")]
+#[implements("FR-990-AC-16")]
 fn obligation_outputs(
     obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
