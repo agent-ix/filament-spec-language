@@ -3372,7 +3372,7 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
 
 /// The two-send Link model loses both sends with probability 1/25 under
 /// send_b and 1/100 under send_a, giving extrema 24/25 and 99/100.
-#[trace("FR-875-AC-4", "FR-196-AC-16", "FSpec-FR-407-AC-18")]
+#[trace("TC-3211", "FR-875-AC-4")]
 #[test]
 fn on_each_every_scheduler_certifies_both_conditioned_extrema() {
     for (comparison, numerator, denominator, optimization) in [
