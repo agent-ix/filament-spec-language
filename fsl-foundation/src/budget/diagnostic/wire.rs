@@ -942,7 +942,6 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
         | DiagnosticStop::KernelUndefined(_)
         | DiagnosticStop::FamilyUndefined(_)
         | DiagnosticStop::ProjectedFamilyUndefined(_)
-        | DiagnosticStop::ProjectedFamilyIncomplete { .. }
         | DiagnosticStop::NonBoolean
         | DiagnosticStop::ContextUnavailable(_) => true,
     };
@@ -1255,18 +1254,6 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 record.fields.is_empty(),
                 self.at,
             ),
-            DiagnosticStop::ProjectedFamilyIncomplete {
-                code,
-                fields: projected,
-                occurrence_index,
-                ..
-            } => serialize_family_incomplete(
-                serializer,
-                *code,
-                projected.as_ref(),
-                *occurrence_index,
-                self.at,
-            ),
         }
     }
 }
@@ -1320,7 +1307,7 @@ fn serialize_family_incomplete<S: Serializer, Where: Serialize>(
         }
     }
     if let Some(occurrence_index) = occurrence_index {
-        fields.serialize_field("occurrence_index", occurrence_index)?;
+        fields.serialize_field("occurrence_index", &occurrence_index)?;
     }
     if let Some(at) = at {
         fields.serialize_field("where", at)?;
