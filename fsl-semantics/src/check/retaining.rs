@@ -2933,14 +2933,15 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
                 &mut contract_diagnostics,
                 &mut contract_scopes,
             );
-            if let Some(refusal) = temporal_clause::condition::guard_refusal(
+            let guard = temporal_clause::condition::guard_refusal(
                 index,
                 &clause.form,
                 &condition_declarations,
                 &step_targets,
                 &mut condition_cx.reborrow(&scope),
-            ) {
-                refusals.push(refusal);
+            );
+            if !guard.is_empty() {
+                refusals.extend(guard);
                 if cancel.tripped().is_some() {
                     return Err(refusals);
                 }
