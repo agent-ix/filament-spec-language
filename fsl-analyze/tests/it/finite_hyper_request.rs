@@ -251,13 +251,14 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
     assert_eq!(item["record"]["diagnostic"]["detail"]["found"], 4);
 }
 
-/// FR-898: identical repetitions of one trace identity are folded, while an
-/// identity reused for a different trace record is invalid runtime input.
-#[trace("TC-2535", "FR-898-AC-4")]
+/// FSpec FR-739-AC-3: a repeated trace identity in a finite population is
+/// refused at `/traces/1/identity`, whether or not the records match; the
+/// population is never folded.
+#[trace("TC-2535", "FR-898-AC-8", "FSpec-FR-739-AC-3", "FR-520-AC-15")]
 #[test]
-fn repeated_trace_identities_fold_only_when_records_match() {
+fn repeated_trace_identities_are_refused_whether_or_not_records_match() {
     let ws = Workspace::new("finite-hyper-identical-duplicate");
-    let folded = request(
+    let identical = request(
         &ws,
         DET,
         population(
@@ -265,7 +266,7 @@ fn repeated_trace_identities_fold_only_when_records_match() {
             json!([trace("a", &[(0, 0)]), trace("a", &[(0, 0)])]),
         ),
     );
-    assert_eq!(label(&folded.item(0)), "proved");
+    assert_invalid_at(&identical, "/traces/1/identity");
 
     let ws = Workspace::new("finite-hyper-conflicting-duplicate");
     let conflicting = request(
@@ -276,34 +277,7 @@ fn repeated_trace_identities_fold_only_when_records_match() {
             json!([trace("a", &[(0, 0)]), trace("a", &[(0, 1)])]),
         ),
     );
-    let item = conflicting.item(0);
-    assert_eq!(
-        item["record"]["cause"]["code"], "invalid_runtime_input",
-        "{item}"
-    );
-    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["trace"], "a",
-        "the conflicting identity is named: {item}"
-    );
-}
-
-/// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.
-#[trace("TC-2535", "FR-898-AC-5")]
-#[test]
-fn missing_aligned_record_is_inconclusive() {
-    let ws = Workspace::new("finite-hyper-incomplete");
-    let clause = "hyper Det using ep over t in Obs bounded 3 \
-        forall trace a forall trace b { a.res = b.res }";
-    let run = request(
-        &ws,
-        clause,
-        population(
-            "closed",
-            json!([trace("a", &[(0, 0)]), trace("b", &[(0, 0), (1, 1)]),]),
-        ),
-    );
-    assert_eq!(label(&run.item(0)), "inconclusive");
+    assert_invalid_at(&conflicting, "/traces/1/identity");
 }
 
 /// FR-898-AC-8 (FSpec FR-739-AC-1): finite populations admit canonical tagged

@@ -795,7 +795,7 @@ fn analyze_event_position_single_existential_is_proved_or_trapped() {
 fn canon(inp: u64, res: u64) -> serde_json::Value {
     json!({
         "type": "record",
-        "name": {"node": "Obs", "package": "analyze-unit"}.to_string(),
+        "name": r#"{"node":"Obs","package":"analyze-unit"}"#,
         "fields": [
             {"name": "inp", "value": {"type": "integer", "value": inp.to_string()}},
             {"name": "res", "value": {"type": "integer", "value": res.to_string()}},
