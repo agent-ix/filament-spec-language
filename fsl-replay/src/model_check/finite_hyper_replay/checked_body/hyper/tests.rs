@@ -270,3 +270,37 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
         false,
     );
 }
+
+#[test]
+#[trace("FR-487-AC-9")]
+fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_another() {
+    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
+    let clause = clause(&unit);
+    let named = reference(&unit, &clause);
+    let other = ObjectReference::new(
+        named.universe().clone(),
+        named.object_type().clone(),
+        ObjectId::new("w").expect("nonempty key"),
+    );
+    let reads = BTreeMap::new();
+    let (context, _) = Context::bind(
+        vec![
+            HyperSlot::Absent {
+                key: named,
+                population: "first".to_owned(),
+            },
+            HyperSlot::Absent {
+                key: ObjectReference::new(
+                    other.universe().clone(),
+                    other.object_type().clone(),
+                    ObjectId::new("x").expect("nonempty key"),
+                ),
+                population: "second".to_owned(),
+            },
+        ],
+        &[],
+        &reads,
+        None,
+    );
+    assert!(context.absent(&Value::Reference(other)).is_err());
+}

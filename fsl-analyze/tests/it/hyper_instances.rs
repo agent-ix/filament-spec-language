@@ -1640,6 +1640,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                     instance: vec![(parameter.clone(), bound.key)],
                     meter: UNLIMITED,
                     max_witness_set: limits.max_witness_set,
+                    identity: limits.identity,
                     max_states: u64::try_from(limits.limits.max_states).expect("small"),
                     cancel: &Cancel::new(),
                 },

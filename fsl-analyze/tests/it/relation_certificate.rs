@@ -822,6 +822,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             instance: Vec::new(),
             meter: UNLIMITED,
             max_witness_set: fsl_replay::DEFAULT_MAX_WITNESS_SET,
+            identity: Default::default(),
             max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
                 .unwrap_or(u64::MAX),
             cancel: &cancel,

@@ -234,7 +234,6 @@ pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
     operation_identity_text, AbstractApplication, Judged, Judgement, Rejection, ResolvedStep,
 };
-pub use letters::Observed as ObservedModelState;
 pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
 pub use walk::{rows_of, Row as ModelRow};
@@ -251,7 +250,7 @@ pub use probabilistic::{
 pub use refine::{RowReading, StateObservation};
 pub use state_predicate::PredicateReading;
 pub use symbolic::{
-    ParameterValues, ResultValues, SymbolicField, SymbolicObject, SymbolicOperation,
+    ParameterValues, ResultValues, SymbolicOperation,
     SymbolicSubject,
 };
 pub use task_automaton::{

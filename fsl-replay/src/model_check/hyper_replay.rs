@@ -126,6 +126,9 @@ pub(crate) struct HyperReplay<'a, 's> {
     /// The most members one witness set may reach (FR-184) when a
     /// `WitnessExhausted` counterexample recomputes its sets.
     pub max_witness_set: u64,
+    /// The caller's effective identity limits, used for every state key the
+    /// replay re-derives.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The most closed executions one trace variable may range over (FR-126's
     /// `max_states`) when a `Closed` counterexample of an HP-3 clause
     /// recomputes the existential variables' executions.
@@ -1498,7 +1501,7 @@ fn closed_undefined(
         ) else {
             return Err(fault("an-undefined-component-is-traced"));
         };
-        let Some(key) = closed_found_key(system, aligned, execution, &found)? else {
+        let Some(key) = closed_found_key(system, replay.identity, aligned, execution, &found)? else {
             return Err(fault("an-undefined-position-is-a-state"));
         };
         state_keys.push(key);
@@ -1677,6 +1680,7 @@ fn first_closed_undefined(
 #[implements("FR-173-AC-7")]
 fn closed_found_key(
     system: &ModelSystem<'_>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     aligned: bool,
     execution: &ClosedExecution,
     found: &ClosedFound,
@@ -1709,7 +1713,7 @@ fn closed_found_key(
     system
         .state_key(
             state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            identity,
         )
         .map(|(_, key)| Some(key))
         .map_err(|_| fault("an-undefined-position-is-a-state"))

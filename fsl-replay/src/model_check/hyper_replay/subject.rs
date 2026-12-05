@@ -25,6 +25,8 @@ pub struct HyperReplayRequest<'p, 'r> {
     pub meter: ScalarLimits,
     /// Original witness-set bound.
     pub max_witness_set: u64,
+    /// The caller's effective identity limits.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// Original reachable-state bound for closed execution replay.
     pub max_states: u64,
     /// Original invocation cancellation handle.
@@ -246,6 +248,7 @@ fn read_instance<T>(
         matcher: &matcher,
         meter: request.meter,
         max_witness_set: request.max_witness_set,
+        identity: request.identity,
         max_states: request.max_states,
         cancel: request.cancel,
     })

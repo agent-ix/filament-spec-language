@@ -1005,7 +1005,7 @@ impl ModelKey {
     /// The caller owns its admission, accounting and model-state provenance.
     /// This constructor stores the supplied handle without reading a model or
     /// deriving, parsing or validating a key.
-    pub fn from_canonical_document(document: Arc<filament_canonical::Document>) -> Self {
+    pub(crate) fn from_canonical_document(document: Arc<filament_canonical::Document>) -> Self {
         Self(
             ModelKeyValue::Canonical(document),
             #[cfg(feature = "engine-probe")]

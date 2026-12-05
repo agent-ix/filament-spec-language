@@ -16,8 +16,8 @@ fn checker_normalizes_two_linear_presentations_to_the_authored_literal() {
     let second = Term::int(1)
         .times(x().minus(Term::int(-1).plus(y())))
         .unwrap();
-    assert_eq!(first.normal().text(), "(+ x (- y) 1)");
-    assert_eq!(second.normal().text(), "(+ x (- y) 1)");
+    assert_eq!(first.normal().unwrap().text(), "(+ x (- y) 1)");
+    assert_eq!(second.normal().unwrap().text(), "(+ x (- y) 1)");
     assert!(x().times(y()).is_none());
 }
 
@@ -30,7 +30,7 @@ fn checker_normalization_removes_constant_and_duplicate_boolean_operands() {
         p.clone(),
         Term::all([p.clone(), p.clone().not().not()]),
     ]);
-    assert_eq!(term.normal().text(), "p");
+    assert_eq!(term.normal().unwrap().text(), "p");
 }
 
 #[test]

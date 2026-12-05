@@ -357,11 +357,11 @@ impl From<fsl_eval::simulation::ExpansionStop> for ProductClosureRefusal {
 /// # Errors
 ///
 /// Refuses a key that has no bounded canonical encoding.
-pub fn product_state_key(key: &HyperKey) -> Result<ProductStateKey, ProductClosureRefusal> {
-    let bytes = filament_canonical::to_vec(
-        key,
-        filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
-    )
+pub fn product_state_key(
+    key: &HyperKey,
+    identity: IdentityLimits,
+) -> Result<ProductStateKey, ProductClosureRefusal> {
+    let bytes = filament_canonical::to_vec(key, filament_canonical::Limits::new(identity.input_bytes))
     .map_err(|_| ProductClosureRefusal::Recompute("product-key"))?;
     Ok(ProductStateKey(StateKey::from_canonical_bytes(bytes)))
 }
@@ -726,7 +726,7 @@ fn check(
     let mut seen = IdentityMap::default();
     for state in product.initial() {
         let state = canonical(&product, state, group.as_ref())?;
-        let key = product_state_key(&product.key(&state))?;
+        let key = product_state_key(&product.key(&state), limits.identity)?;
         if !members.contains(&key) {
             return Ok(rejected(CertificateRule::InitialMissing, key));
         }
@@ -789,7 +789,7 @@ fn check(
                 ));
             }
             let next = canonical(&product, next, group.as_ref())?;
-            let target_key = product_state_key(&product.key(&next))?;
+            let target_key = product_state_key(&product.key(&next), limits.identity)?;
             if !members.contains(&target_key) {
                 return Ok(rejected(CertificateRule::SuccessorMissing, target_key));
             }

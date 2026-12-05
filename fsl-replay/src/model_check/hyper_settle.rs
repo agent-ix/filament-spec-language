@@ -839,6 +839,7 @@ fn with_hyper_replay<T>(
         },
         instance: item.instance.to_vec(),
         max_witness_set: limits.max_witness_set,
+        identity: limits.identity,
         max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
         cancel,
     };

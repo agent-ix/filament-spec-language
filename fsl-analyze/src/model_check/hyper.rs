@@ -1165,7 +1165,7 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = run.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(&run.product.key(&state))
+                        let key = fsl_replay::product_state_key(&run.product.key(&state), self.request.limits.identity)
                             .map_err(|_| fault("hyper-product-certificate-key"))?;
                         Ok((key, state.property, member.findings.clone()))
                     })

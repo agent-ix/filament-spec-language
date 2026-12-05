@@ -246,6 +246,7 @@ impl<'a> PackageHyperSubject<'a> {
                             instance: payload.instance.clone(),
                             meter: limits.accounting,
                             max_witness_set: form.limits.max_witness_set,
+                            identity: form.limits.identity,
                             max_states: u64::try_from(form.limits.limits.max_states)
                                 .unwrap_or(u64::MAX),
                             cancel,

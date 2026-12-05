@@ -227,7 +227,7 @@ fn reconstruct(
         let (_, key) = system
             .state_key(
                 &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                limits.identity,
             )
             .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
         if !initials.contains_key(&key) {
@@ -284,13 +284,13 @@ fn reconstruct(
             let (_, target) = system
                 .state_key(
                     &next,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    limits.identity,
                 )
                 .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
             let order = filament_canonical::to_vec(
                 &labelled,
                 filament_canonical::Limits::new(
-                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+                    limits.identity.input_bytes,
                 ),
             )
             .map_err(|_| ProductClosureRefusal::Recompute("transition-key"))?;

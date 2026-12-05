@@ -1328,6 +1328,7 @@ impl World {
             instance,
             meter: UNLIMITED,
             max_witness_set: DEFAULT_MAX_WITNESS_SET,
+            identity: Default::default(),
             max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
                 .unwrap_or(u64::MAX),
             cancel,

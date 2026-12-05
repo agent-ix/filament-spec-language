@@ -101,7 +101,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
                     fsl_analyze::model_check::ProductStateId::from_index(index),
                 )
                 .expect("the retained product path replays");
-            product_state_key(&product.key(&state)).expect("a product key")
+            product_state_key(&product.key(&state), Default::default()).expect("a product key")
         })
         .collect::<Vec<_>>();
     members.sort();

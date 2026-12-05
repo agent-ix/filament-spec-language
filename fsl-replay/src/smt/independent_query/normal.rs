@@ -27,23 +27,26 @@
 //! - `mod` of two literals is SMT-LIB's Euclidean remainder, in `[0, |n|)`.
 
 use ix_trace_rs::implements;
-use std::convert::Infallible;
 
 use filament_exact::{Integer, NonZeroInteger};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
+use super::admission::fault;
 use super::script::{Comparison, Term};
+use fsl_eval::smt::SmtEncodingRefusal;
 
 impl Term {
     /// This term in FR-315's refinement-query normal form.
     ///
     /// The rewriting runs bottom up on the fold's heap stack, so a term of
     /// any depth normalizes on a small fixed native stack.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Faults when a rewrite finds fewer operands than its entry named.
     #[implements("FR-315-AC-56", "FR-315-AC-57")]
-    pub(super) fn normal(self) -> Self {
-        let Ok(normal) = fold(&mut Normalizing, self);
-        normal
+    pub(super) fn normal(self) -> Result<Self, SmtEncodingRefusal> {
+        fold(&mut Normalizing, self)
     }
 
     fn constant_value(&self) -> Option<bool> {
@@ -78,13 +81,13 @@ impl Fold for Normalizing {
     type Node = Term;
     type Frame = Rewrite;
     type Out = Term;
-    type Err = Infallible;
+    type Err = SmtEncodingRefusal;
 
     fn enter(
         &mut self,
         mut term: Term,
         kids: &mut Kids<'_, '_, Term>,
-    ) -> Result<Entered<Rewrite, Term>, Infallible> {
+    ) -> Result<Entered<Rewrite, Term>, SmtEncodingRefusal> {
         let rewrite = match &mut term {
             Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
             Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
@@ -107,38 +110,38 @@ impl Fold for Normalizing {
         Ok(Entered::Open(rewrite))
     }
 
-    fn exit(&mut self, rewrite: Rewrite, kids: &mut [Term]) -> Result<Term, Infallible> {
+    fn exit(&mut self, rewrite: Rewrite, kids: &mut [Term]) -> Result<Term, SmtEncodingRefusal> {
         // The rewrite of a variant takes exactly the sub-terms entry named.
         let next = &mut kids.iter_mut().map(Term::take);
-        let mut operand = || next.next().unwrap_or(Term::Bool(false));
+        let mut operand = || next.next().ok_or_else(|| fault("a rewrite finds each operand its entry named"));
         Ok(match rewrite {
-            Rewrite::Not => negation(operand()),
+            Rewrite::Not => negation(operand()?),
             Rewrite::And => junction(true, next),
             Rewrite::Or => junction(false, next),
             Rewrite::Implies => {
-                let left = negation(operand());
-                junction(false, [left, operand()])
+                let left = negation(operand()?);
+                junction(false, [left, operand()?])
             }
             Rewrite::Equal => {
-                let left = operand();
-                equality(left, operand())
+                let left = operand()?;
+                equality(left, operand()?)
             }
             Rewrite::Compare(op) => {
-                let left = operand();
-                comparison(op, left, operand())
+                let left = operand()?;
+                comparison(op, left, operand()?)
             }
             Rewrite::Add => linear_form(sum(next)),
             Rewrite::Subtract => {
-                let left = operand();
-                linear_form(difference(left, operand()))
+                let left = operand()?;
+                linear_form(difference(left, operand()?))
             }
-            Rewrite::Negate => linear_form(opposite(operand())),
-            Rewrite::Scale(factor) => linear_form(product(factor, operand())),
-            Rewrite::Modulo(divisor) => remainder(operand(), divisor),
+            Rewrite::Negate => linear_form(opposite(operand()?)),
+            Rewrite::Scale(factor) => linear_form(product(factor, operand()?)),
+            Rewrite::Modulo(divisor) => remainder(operand()?, divisor),
             Rewrite::If => {
-                let condition = operand();
-                let then = operand();
-                choice(condition, then, operand())
+                let condition = operand()?;
+                let then = operand()?;
+                choice(condition, then, operand()?)
             }
         })
     }
