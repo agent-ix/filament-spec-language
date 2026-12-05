@@ -1787,7 +1787,10 @@ impl<'a> ClauseState<'a> {
             }
         };
         let Advance { report, decided } = finish_advance(report, decided, meter);
-        if self.reading == Reading::Observed {
+        if matches!(
+            self.reading,
+            Reading::Observed | Reading::Snapshot | Reading::Subject
+        ) {
             if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
                 &report.disposition
             {
@@ -2644,7 +2647,16 @@ impl<'a> ClauseState<'a> {
             state.restore_snapshot(stream_text, object["stop"].as_u64(), &mut meter)?;
             if request.kind == ClauseTraceKind::Finite {
                 if !state.seen.is_empty() {
-                    state.report = Arc::new(state.snapshot_finite_report(&mut meter));
+                    let mut report = state.snapshot_finite_report(&mut meter);
+                    // A checkpoint whose original advance exhausted its
+                    // accounting limit must report that same incomplete
+                    // record after readback. Re-evaluating the snapshot can
+                    // encounter a different charge point before the saved
+                    // limit, so the persisted stop is authoritative.
+                    if let Some(incomplete) = &state.exhausted {
+                        cache_incomplete(&mut report, incomplete.clone());
+                    }
+                    state.report = Arc::new(report);
                     state.evaluated = Some((state.seen.len(), None));
                 }
                 cancelled(cancel)?;
