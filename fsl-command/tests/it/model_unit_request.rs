@@ -308,7 +308,11 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
                 .count(),
             2
         );
-        std::fs::write(directory.path().join("plant.json"), document.as_slice()).unwrap();
+        std::fs::write(
+            directory.path().join("plant.json"),
+            package_document_bytes(&packages, "test/plant"),
+        )
+        .unwrap();
         let path = compile_request(
             directory.path(),
             &[],
