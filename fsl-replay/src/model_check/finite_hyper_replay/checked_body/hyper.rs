@@ -122,7 +122,20 @@ impl<'a> Context<'a> {
         object_type: &EffectiveId,
         identity: &[u8],
     ) -> Result<Value, Halt> {
-        let component = self.component(node)?;
+        let component = node
+            .location()
+            .and_then(|location| self.reads.get(location))
+            .copied()
+            .or_else(|| {
+                // Unindexed constants use an admitted binding. Admission
+                // checks agreement across components declaring this type.
+                self.reference_bindings.and_then(|bindings| {
+                    bindings
+                        .iter()
+                        .position(|bindings| bindings.get(object_type, identity).is_some())
+                })
+            })
+            .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?;
         let binding = self
             .reference_bindings
             .and_then(|bindings| bindings.get(component).copied())
@@ -136,7 +149,11 @@ impl<'a> Context<'a> {
                 population,
                 populations,
             } => {
-                let objects = self.objects(node)?;
+                let objects = self
+                    .environments
+                    .get(component)
+                    .copied()
+                    .ok_or_else(|| fault("component-environment-resolved"))?;
                 let reference = populations.iter().find_map(|population| {
                     objects
                         .population_members(&population.node)
@@ -296,9 +313,12 @@ pub(crate) fn evaluate_hyper_atom(
             let world = package
                 .world()
                 .map_err(|failure| selection_failure(package, failure))?;
-            // Package reference-literal support is admitted by the original
-            // package route, never supplied through source-side bindings.
-            let (context, values) = Context::bind(slots, components, term.component_reads(), None);
+            let (context, values) = Context::bind(
+                slots,
+                components,
+                term.component_reads(),
+                reference_bindings,
+            );
             Driver::hyper_root(
                 World::Bare(&world),
                 BareCursor::root(term.projection()),

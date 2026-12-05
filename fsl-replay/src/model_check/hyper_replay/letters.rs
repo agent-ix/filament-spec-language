@@ -268,9 +268,7 @@ impl ReplayLetters<'_, '_, '_> {
             atom,
             slots,
             &environments,
-            // Package reference-literal support is admitted by the package
-            // route itself; only the source route reads these bindings.
-            matches!(self.package, SubjectPackage::Source { .. }).then_some(bindings.as_slice()),
+            Some(bindings.as_slice()),
             meter,
             self.cancel,
         )
