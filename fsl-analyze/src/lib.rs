@@ -21,6 +21,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 mod fault;
 
 #[cfg(test)]

@@ -28,6 +28,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 use crate::admitted_charge_points as admitted_points;
@@ -299,6 +300,7 @@ const DIV_08: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 4,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 fn div_08(member: DivisionMember, meter: &mut Meter) -> Outcome<Integer> {
@@ -354,6 +356,7 @@ fn div_08_exact_bound_succeeds_and_each_named_denial_is_atomic() {
                 member,
                 &mut Meter::new(ScalarLimits {
                     result_units: 0,
+                    projection_bytes: 0,
                     ..DIV_08
                 })
             ),
@@ -391,6 +394,7 @@ fn work_denied<T>(work: u64, point: ChargePoint) -> Outcome<T> {
 
 const DIV_10: ScalarLimits = ScalarLimits {
     result_units: 1,
+    projection_bytes: 1,
     ..DIV_08
 };
 
@@ -496,6 +500,7 @@ fn div_12_mod_domain_refusal_precedes_the_retain_charge() {
     let unit_interval = IntegerDomain::Bounded(IntegerInterval::new(big(0), big(1)).unwrap());
     let limits = ScalarLimits {
         result_units: 0,
+        projection_bytes: 0,
         ..DIV_10
     };
     let mut meter = Meter::new(limits);

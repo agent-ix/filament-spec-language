@@ -26,6 +26,8 @@ pub struct RewardEvaluationFailure {
     /// Shared semantic-incomplete details, when evaluation was incomplete for
     /// a family reason rather than a kernel meter denial.
     pub semantic_incomplete: Option<Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>>,
+    /// Meter denial while funding the semantic-incomplete projection.
+    pub meter_incomplete: Option<Box<filament_exact::Incomplete>>,
 }
 
 /// The S6a evaluator S3 uses to check a reward over its finite arguments.

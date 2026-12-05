@@ -646,6 +646,7 @@ fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let check = |held: &[Held<'_>], listed: &[(&str, &[&str])], expected: &[ModelInstance]| {
         let world = world(&[P1, P2], held);

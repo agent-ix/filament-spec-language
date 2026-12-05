@@ -862,6 +862,7 @@ impl<'a, C: Copy> NodeChildIds<'a, C> {
             | DropFirst(operand)
             | Pre(operand)
             | TupleProject { operand, .. }
+            | StepIdentityProject { operand, .. }
             | IeeeSquareRoot(_, operand) => {
                 Self::with_children([Some(*operand), None, None], NodeChildTail::Empty)
             }
@@ -1798,7 +1799,9 @@ fn try_for_each_node_child<E>(
             target: right,
             ..
         } => [*left, *right].into_iter().try_for_each(child),
-        NodeKind::TupleProject { operand, .. } => [*operand].into_iter().try_for_each(child),
+        NodeKind::TupleProject { operand, .. } | NodeKind::StepIdentityProject { operand, .. } => {
+            [*operand].into_iter().try_for_each(child)
+        }
         NodeKind::IeeeSquareRoot(_, operand) => [*operand].into_iter().try_for_each(child),
         NodeKind::IeeeFloat32Fma(_, first, second, third)
         | NodeKind::IeeeFloat64Fma(_, first, second, third) => {

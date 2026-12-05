@@ -406,13 +406,6 @@ fn run_package_resolving(
             .lock()
             .expect("conversion and execution do not unwind"),
     );
-    *usage.borrow_mut() = Some(EvaluationUsage {
-        admissions: meter.admission_count(),
-        consumed: filament_exact::LimitKind::ALL
-            .iter()
-            .map(|kind| (*kind, meter.consumed(*kind)))
-            .collect(),
-    });
     if let Some(cause) = cancel.tripped() {
         return Err(Box::new(RunRefusal::Cancelled(cause)));
     }
@@ -420,7 +413,7 @@ fn run_package_resolving(
         filament_eval::CallFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         other => convert_call_failure(other),
     })?;
-    match &evaluation.outcome {
+    let outcome = match &evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value))
             if call.canonical_values
                 || !matches!(
@@ -457,8 +450,17 @@ fn run_package_resolving(
                 }
             },
             sources,
+            &mut meter,
         ),
-    }
+    };
+    *usage.borrow_mut() = Some(EvaluationUsage {
+        admissions: meter.admission_count(),
+        consumed: filament_exact::LimitKind::ALL
+            .iter()
+            .map(|kind| (*kind, meter.consumed(*kind)))
+            .collect(),
+    });
+    outcome
 }
 
 /// The refusal the bare package's evaluation entry gives a call its function

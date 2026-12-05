@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, Incomplete, Integer, Outcome, Refusal, ScalarLimits, Undefined, Value,
-    ValueType,
+    Cancel, CancelCause, Incomplete, Integer, Meter, Outcome, Refusal, ScalarLimits, Undefined,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
 use filament_semantic_value::declaration::EnvironmentFailure;
@@ -71,6 +71,7 @@ pub fn default_accounting(work_units: u64) -> ScalarLimits {
         value_occurrences: u64::MAX,
         work_units,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     }
 }
 
@@ -1385,6 +1386,8 @@ fn run_compiled_with_emission(
         objects,
         cancel,
         |forms, arguments, objects, supplied_run| {
+            // The Call boundary owns one cumulative semantic/projection meter.
+            let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
             let evaluation = execute(
                 package,
                 &ExecuteRequest {
@@ -1397,13 +1400,13 @@ fn run_compiled_with_emission(
                 },
                 backends,
                 &ExecuteLimits {
-                    accounting: call.accounting,
                     prepare: *prepare,
                     session: SessionLimits {
                         live_occurrences: call.live_occurrences,
                         held: 0,
                     },
                 },
+                &mut meter,
                 &mut supplied_run
                     .lock()
                     .expect("conversion and execution do not unwind"),
@@ -1450,7 +1453,7 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::Refusal(refusal)) => return Err(refusal),
                     }
                 }
-                _ => convert_outcome(evaluation, package.graph(), &sources)?,
+                _ => convert_outcome(evaluation, package.graph(), &sources, &mut meter)?,
             };
             Ok(outcome)
         },
@@ -2782,8 +2785,14 @@ pub(crate) fn convert_outcome(
     evaluation: filament_eval::Evaluation,
     graph: &CheckedGraph,
     sources: &[Source],
+    meter: &mut Meter,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
-    convert_outcome_resolving(evaluation, |location| graph.region(location), sources)
+    convert_outcome_resolving(
+        evaluation,
+        |location| graph.region(location),
+        sources,
+        meter,
+    )
 }
 
 /// [`convert_outcome`] with `resolve` mapping a location to its source region:
@@ -2793,6 +2802,7 @@ pub(crate) fn convert_outcome_resolving(
     evaluation: filament_eval::Evaluation,
     resolve: impl Fn(&Location) -> Option<fsl_foundation::source::provenance::SourceRegion>,
     sources: &[Source],
+    meter: &mut Meter,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let record = fsl_eval::value::refusal_record(&evaluation, resolve);
     let filament_eval::Evaluation {
@@ -2848,9 +2858,23 @@ pub(crate) fn convert_outcome_resolving(
                 location,
             })
         }
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Ok(
-            CallOutcome::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause.as_ref())),
-        ),
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+            match fsl_eval::semantic_incomplete::snapshot(cause.as_ref(), meter) {
+                Ok(snapshot) => Ok(CallOutcome::FamilyIncomplete(snapshot)),
+                Err(fsl_eval::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
+                    Ok(CallOutcome::Incomplete(CallIncomplete {
+                        record: incomplete,
+                        location,
+                    }))
+                }
+                Err(fsl_eval::semantic_incomplete::SnapshotFailure::Allocation {
+                    requested: _,
+                }) => Err(Box::new(RunRefusal::Fault(InternalFault::new(
+                    "call",
+                    "semantic-incomplete-projection-allocation-failed",
+                )))),
+            }
+        }
         // FR-063: no arm for the probe variant under `--cfg seam_probe`
         // alone -- this crate's own seam over `FamilyOutcome` (mirroring
         // `execute::replay`'s). Do not add a catch-all to make it compile.

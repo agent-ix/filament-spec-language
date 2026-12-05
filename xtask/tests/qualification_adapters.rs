@@ -175,29 +175,33 @@ impl Fixture {
         let published = fspec.join("proposals/conformance-corpus-v1/fixtures");
         let published_corpus: Value =
             serde_json::from_slice(&fs::read(published.join("complete-v1.json")).unwrap()).unwrap();
-        let mut refusal = published_corpus["vectors"]
+        let formatter_refusal = published_corpus["vectors"]
             .as_array()
             .unwrap()
             .iter()
             .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
-            .expect("the pinned corpus has a real formatter refusal vector")
+            .expect("the pinned corpus has the formatter refusal case")
             .clone();
-        refusal["expected"]["details"]["locus"]["source"]["identity"] =
-            json!("inputs/tool-invalid.native");
-        fs::copy(
-            published.join("inputs/tool-invalid.native"),
-            corpus.join("inputs/tool-invalid.native"),
-        )
-        .unwrap();
+        for file in formatter_refusal["input"]["files"].as_array().unwrap() {
+            let path = file["path"].as_str().expect("published input path");
+            let from = published.join(path);
+            let to = corpus.join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(from, to).unwrap();
+        }
         let mut consumer_types = vec![subject];
         if subject != "tool" {
             consumer_types.push("tool");
         }
-        let value = json!({
+        let mut value = json!({
             "contract_version":"filament.conformance-corpus/v1",
-            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}, refusal],
+            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}],
             "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":consumer_types,"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
         });
+        value["vectors"]
+            .as_array_mut()
+            .unwrap()
+            .push(formatter_refusal);
         Self {
             _temp: temp,
             _fspec_temp: fspec_temp,

@@ -1151,6 +1151,7 @@ mod tests {
             value_occurrences: 1,
             work_units: 7,
             result_units: 1,
+            projection_bytes: 1,
         };
         let stop = |limit| {
             Err(RealizabilityRefusal::Stopped(ExpansionStop {

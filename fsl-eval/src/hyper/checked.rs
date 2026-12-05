@@ -89,7 +89,7 @@ impl<'s> CheckedStepMatch<'s> {
                         )))
                     }
                 };
-            match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+            match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
                 Verdict::True => {}
                 Verdict::False => return Ok(MatchReading::Fails),
                 Verdict::Undecided(outcome) => {

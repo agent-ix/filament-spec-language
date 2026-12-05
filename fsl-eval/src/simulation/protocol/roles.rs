@@ -96,13 +96,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let supply = package
                         .supply_for_slot(slot, binders, Some(&observation))
                         .map_err(|_| super::broken())?;
+                    let mut meter = self.model.fresh_meter();
                     let result = self
                         .evaluator
-                        .evaluate_package_protocol_slot(
-                            slot,
-                            &supply,
-                            &mut self.model.fresh_meter(),
-                        )
+                        .evaluate_package_protocol_slot(slot, &supply, &mut meter)
                         .map_err(|_| super::broken())?;
                     let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = result
                     else {
@@ -115,6 +112,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         outcome => match crate::simulation::model::verdict(
                             &outcome,
                             evaluation.location.as_ref(),
+                            &mut meter,
                         ) {
                             Verdict::Undecided(outcome) => {
                                 if let Some(stop) = outcome.allocation_stop() {
@@ -318,10 +316,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
-                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
+                let mut meter = self.model.fresh_meter();
+                let evaluation =
+                    self.evaluate_expression(predicate, frame, &state.model, &mut meter)?;
                 match crate::simulation::model::verdict(
                     &evaluation.outcome,
                     evaluation.location.as_ref(),
+                    &mut meter,
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,
@@ -424,10 +425,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for record in records {
             if let Some(guard) = &activation.guard {
                 let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                let evaluation = self.evaluate_expression(guard, frame, &state.model)?;
+                let mut meter = self.model.fresh_meter();
+                let evaluation =
+                    self.evaluate_expression(guard, frame, &state.model, &mut meter)?;
                 match crate::simulation::model::verdict(
                     &evaluation.outcome,
                     evaluation.location.as_ref(),
+                    &mut meter,
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,

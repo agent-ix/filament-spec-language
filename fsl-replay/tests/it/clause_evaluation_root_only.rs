@@ -40,6 +40,7 @@ fn request(bytes: &[u8]) -> ClauseEvaluationRequest {
             value_occurrences: u64::MAX,
             work_units: 1,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
     }
 }

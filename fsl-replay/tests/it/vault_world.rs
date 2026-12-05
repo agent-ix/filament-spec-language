@@ -51,6 +51,7 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// ADR-023 section 1's `NonInterference`, with `match` when asked.

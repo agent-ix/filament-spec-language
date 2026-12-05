@@ -479,15 +479,18 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
         let mut limits = system.meter_limits();
         limits.work_units = work * 2 - 1;
         let scope = WorkScope::new(limits);
-        let evaluated = system
+        let mut evaluated = system
             .evaluator()
             .evaluate_clause_set(&set, system.types, &mut || scope.meter())
             .unwrap();
         assert_eq!(evaluated.outcome, ClauseSetOutcome::Incomplete);
         assert_eq!(evaluated.results.len(), 2);
+        let entry = &mut evaluated.results[1];
+        let clause_evaluation = &entry.evaluation.evaluation;
         let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) = contracts::verdict(
-            &evaluated.results[1].evaluation.evaluation.outcome,
-            evaluated.results[1].evaluation.evaluation.location.as_ref(),
+            &clause_evaluation.outcome,
+            clause_evaluation.location.as_ref(),
+            &mut entry.meter,
         ) else {
             panic!("the second clause is unpaid")
         };
@@ -502,6 +505,7 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
                     limits.value_occurrences = first_meter.consumed(kind)
                 }
                 LimitKind::ResultUnits => limits.result_units = first_meter.consumed(kind),
+                LimitKind::ProjectionBytes => limits.projection_bytes = first_meter.consumed(kind),
                 _ => unreachable!(),
             }
         }
@@ -750,17 +754,18 @@ fn probability_candidate_then_current_clause_and_reward_share_scope_on_both_rout
             .expect("all clauses decide");
         assert_eq!(actions.len(), 2);
         assert_eq!(scope.consumed_work(), expansion);
-        let unpaid = system
+        let mut unpaid = system
             .evaluator()
             .evaluate_clause_set(&set, system.types, &mut || system.fresh_meter())
             .expect("the unpaid clause retains its typed evaluation");
         assert_eq!(unpaid.outcome, ClauseSetOutcome::Incomplete);
-        let [entry] = unpaid.results.as_slice() else {
+        let [entry] = unpaid.results.as_mut_slice() else {
             panic!("one unpaid clause")
         };
         let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) = contracts::verdict(
             &entry.evaluation.evaluation.outcome,
             entry.evaluation.evaluation.location.as_ref(),
+            &mut entry.meter,
         ) else {
             panic!("{route}: expected the original scalar stop")
         };

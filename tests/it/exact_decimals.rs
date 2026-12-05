@@ -29,6 +29,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn dec(coefficient: i64, scale: u32) -> Decimal {
@@ -226,6 +227,7 @@ const D09: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 5,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 fn d05(meter: &mut Meter) -> Outcome<DecimalResult> {
@@ -271,6 +273,7 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
     );
     let no_result = ScalarLimits {
         result_units: 0,
+        projection_bytes: 0,
         ..D09
     };
     assert!(matches!(
@@ -418,6 +421,7 @@ const D13: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 4,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-2", "FSpec-FR-140-AC-6")]
@@ -538,6 +542,7 @@ fn d16_membership_refusal_follows_rounding_and_precedes_retention() {
         value_occurrences: 1,
         work_units: 4,
         result_units: 0,
+        projection_bytes: 0,
     };
     let run = |limits| {
         let mut meter = Meter::new(limits);
@@ -586,6 +591,7 @@ fn d17_scale_expansion_uses_the_retained_representation() {
         value_occurrences: 2,
         work_units: 4,
         result_units: 1,
+        projection_bytes: 1,
     };
     let result = completed(evaluate_decimal(
         DecimalOperation::Divide(&dec(100, 2), &dec(1, 0)),
@@ -610,6 +616,7 @@ fn d18_division_expands_the_divisor_side() {
         value_occurrences: 2,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 1,
     };
     let run = |limits| {
         evaluate_decimal(
@@ -667,6 +674,7 @@ fn ordering_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64)
         value_occurrences: 2,
         work_units: 3,
         result_units: 1,
+        projection_bytes: 1,
     }
 }
 
@@ -793,6 +801,7 @@ const TIGHT: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 5,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
@@ -875,6 +884,7 @@ fn retain_limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64) -
         value_occurrences: 2,
         work_units: 4,
         result_units: 1,
+        projection_bytes: 1,
     }
 }
 

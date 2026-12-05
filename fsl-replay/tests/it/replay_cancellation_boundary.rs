@@ -71,6 +71,7 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
             value_occurrences: u64::MAX,
             work_units: u64::MAX,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
         stage_limits: BTreeMap::new(),
         supplied_limits: None,

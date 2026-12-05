@@ -1047,6 +1047,7 @@ mod tests {
             value_occurrences: large,
             work_units,
             result_units: large,
+            projection_bytes: large,
         })
     }
     fn int(value: u64) -> Value {

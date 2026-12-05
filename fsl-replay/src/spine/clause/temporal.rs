@@ -1711,8 +1711,11 @@ fn package_call_disposition(failure: filament_eval::CallFailure) -> ClauseDispos
     }
 }
 
-fn package_refused_disposition(evaluation: filament_eval::Evaluation) -> ClauseDisposition {
-    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
+fn package_refused_disposition(
+    evaluation: filament_eval::Evaluation,
+    meter: &mut Meter,
+) -> ClauseDisposition {
+    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[], meter) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
@@ -1722,13 +1725,15 @@ fn package_disposition(
     stopped: Option<HoldsStop>,
     result: Result<TemporalOutcome, TemporalRefusal>,
     inactive: bool,
+    meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         // A refused condition is the caller's: the source route's code and
         // cause, located at the package node, which has no source span.
-        (Some(HoldsStop::Refused { at, evaluation }), _) => {
-            (package_refused_disposition(evaluation), Some(at.index()))
-        }
+        (Some(HoldsStop::Refused { at, evaluation }), _) => (
+            package_refused_disposition(evaluation, meter),
+            Some(at.index()),
+        ),
         (Some(HoldsStop::Failed(failure)), _) => (package_call_disposition(failure), None),
         (
             Some(HoldsStop::RefusedUse {
@@ -1738,7 +1743,7 @@ fn package_disposition(
             }),
             _,
         ) => {
-            let original = package_refused_disposition(evaluation);
+            let original = package_refused_disposition(evaluation, meter);
             (
                 ClauseDisposition::ConsumingSlot {
                     original: Box::new(original),
@@ -2052,21 +2057,21 @@ fn evaluate_sampled(
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
         Some(HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation)?, Some(at.index()))
+            (context.refused(evaluation, &mut meter)?, Some(at.index()))
         }
         Some(HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot)?,
+            context.refused_at_slot(evaluation, &slot, &mut meter)?,
             Some(at.index()),
         ),
         Some(HoldsStop::UseAt { failure, slot }) => {
             return Err(context.use_failure_at_slot(failure, &slot))
         }
         Some(HoldsStop::Use(failure)) => return Err(context.use_failure(failure)),
-        stopped => package_disposition(stopped, observed.result, inactive),
+        stopped => package_disposition(stopped, observed.result, inactive, &mut meter),
     };
     let (disposition, counterexample) =
         with_counterexample(clause, trace, disposition, observed.undefined);
@@ -2088,6 +2093,7 @@ pub(crate) fn streamed_sample_report(
     node: &fsl_semantics::check::TemporalClauseNode,
     observed: fsl_eval::temporal::ObservedRun,
     usage: ClauseRunUsage,
+    meter: &mut Meter,
     trace: impl FnOnce() -> TraceInput,
 ) -> ClauseRunReport {
     let stopped = match (observed.stopped, &observed.result) {
@@ -2096,7 +2102,7 @@ pub(crate) fn streamed_sample_report(
     };
     let inactive = observed.inactive;
     let (disposition, refused_at) =
-        observed_disposition(stopped, observed.result, package.graph(), sources);
+        observed_disposition(stopped, observed.result, package.graph(), sources, meter);
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
     } else {
@@ -2115,6 +2121,12 @@ pub(crate) fn streamed_sample_report(
     };
     let (disposition, counterexample) =
         with_counterexample(node.clause(), &positions, disposition, observed.undefined);
+    let mut usage = usage;
+    usage.evaluation_admissions = meter.admission_count();
+    usage.evaluation_consumed = filament_exact::LimitKind::ALL
+        .iter()
+        .map(|kind| (*kind, meter.consumed(*kind)))
+        .collect();
     ClauseRunReport {
         binding: None,
         basis: match &disposition {
@@ -2715,7 +2727,7 @@ fn run_temporal_meter(
             meter,
         );
         let (disposition, refused_at) =
-            observed_disposition(timed.stopped, timed.result, graph, run.sources);
+            observed_disposition(timed.stopped, timed.result, graph, run.sources, meter);
         let disposition = if timed.inactive {
             ClauseDisposition::Temporal(TemporalVerdict::Inactive)
         } else {
@@ -3045,6 +3057,7 @@ fn run_temporal_meter(
         observed.result,
         run.package.graph(),
         run.sources,
+        meter,
     );
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
@@ -3103,10 +3116,11 @@ pub(super) fn observed_disposition(
     result: Result<fsl_eval::temporal::TemporalOutcome, TemporalRefusal>,
     graph: &CheckedGraph,
     sources: &[Source],
+    meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
-            refused_disposition(evaluation, graph, sources),
+            refused_disposition(evaluation, graph, sources, meter),
             Some(at.index()),
         ),
         (Some(HoldsStop::Failed(failure)), _) => {
@@ -3121,7 +3135,7 @@ pub(super) fn observed_disposition(
             _,
         ) => (
             ClauseDisposition::ConsumingSlot {
-                original: Box::new(refused_disposition(evaluation, graph, sources)),
+                original: Box::new(refused_disposition(evaluation, graph, sources, meter)),
                 slot,
             },
             Some(at.index()),
@@ -3166,8 +3180,9 @@ pub(super) fn refused_disposition(
     evaluation: filament_eval::Evaluation,
     graph: &CheckedGraph,
     sources: &[Source],
+    meter: &mut Meter,
 ) -> ClauseDisposition {
-    match convert_outcome(evaluation, graph, sources) {
+    match convert_outcome(evaluation, graph, sources, meter) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
@@ -3485,6 +3500,7 @@ fn run_window(
                 evaluation,
                 run.package.graph(),
                 run.sources,
+                meter,
             ))
         },
         (Some(HoldsStop::Failed(failure)), _) => {
@@ -3504,6 +3520,7 @@ fn run_window(
                     evaluation,
                     run.package.graph(),
                     run.sources,
+                    meter,
                 )),
                 slot,
             })

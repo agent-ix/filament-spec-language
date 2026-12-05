@@ -694,10 +694,12 @@ pub(crate) fn separate(
         Separation::Holds => Ok(SeparationOutcome::Holds),
         Separation::Unmet(step) => Ok(SeparationOutcome::Failed(step, SeparationReason::Unmet)),
         Separation::Stopped(step, evaluation) => {
-            stopped_reason(*evaluation, package.graph(), sources).map(|reason| match reason {
-                Some(reason) => SeparationOutcome::Failed(step, reason),
-                None => SeparationOutcome::Exhausted,
-            })
+            stopped_reason(*evaluation, package.graph(), sources, meter).map(
+                |reason| match reason {
+                    Some(reason) => SeparationOutcome::Failed(step, reason),
+                    None => SeparationOutcome::Exhausted,
+                },
+            )
         }
     }
 }
@@ -779,11 +781,12 @@ pub(crate) fn stopped_reason(
     evaluation: filament_eval::Evaluation,
     graph: &CheckedGraph,
     sources: &[Source],
+    meter: &mut Meter,
 ) -> Result<Option<SeparationReason>, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     let location = evaluation.location.clone();
     let outcome =
-        convert_outcome(evaluation, graph, sources).map_err(|refusal| match *refusal {
+        convert_outcome(evaluation, graph, sources, meter).map_err(|refusal| match *refusal {
             crate::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
             _ => fault("separation-evaluation-maps-to-an-outcome"),
         })?;

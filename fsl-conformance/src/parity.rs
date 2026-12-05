@@ -100,6 +100,7 @@ const UNMETERED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// Bounds for parity calls, unit generation and report retention.
@@ -785,7 +786,6 @@ fn compare_unit(
             }
         };
     let call_limits = CallLimits {
-        accounting: limits.accounting,
         session: Default::default(),
     };
     let environment = &unit.environment;
@@ -806,6 +806,7 @@ fn compare_unit(
                 arguments,
                 environment,
                 &call_limits,
+                limits.accounting,
                 cancel,
             );
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -958,6 +959,7 @@ fn compare_unit(
                     arguments,
                     environment,
                     &call_limits,
+                    limits.accounting,
                     cancel,
                 );
                 if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -969,6 +971,7 @@ fn compare_unit(
                     arguments,
                     environment,
                     &call_limits,
+                    limits.accounting,
                     cancel,
                 );
                 if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -980,6 +983,7 @@ fn compare_unit(
                     arguments,
                     environment,
                     &call_limits,
+                    limits.accounting,
                     cancel,
                 );
                 if matches!(second, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -1136,11 +1140,13 @@ fn call(
     arguments: &[Value],
     environment: &ObjectEnvironment,
     limits: &CallLimits,
+    accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
         .map_err(CallFailure::Supplied)?;
-    prepared.call(entry, arguments, environment, limits, &mut run, cancel)
+    let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
+    prepared.call(entry, arguments, environment, limits, &mut meter, &mut run, cancel)
 }
 
 fn evaluate_clause(
@@ -1150,7 +1156,8 @@ fn evaluate_clause(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    prepared.evaluate(clause, observations, &accounting, cancel)
+    let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
+    prepared.evaluate(clause, observations, &mut meter, cancel)
 }
 
 fn clause_arguments(observations: &AdmittedObservations) -> Vec<Value> {
@@ -2287,12 +2294,13 @@ mod generator_tests {
             arguments: &[Value],
             environment: &ObjectEnvironment,
             limits: &CallLimits,
+            meter: &mut filament_exact::Meter,
             run: &mut SuppliedRun,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
             let mut evaluation =
                 self.inner
-                    .call(entry, arguments, environment, limits, run, cancel)?;
+                    .call(entry, arguments, environment, limits, meter, run, cancel)?;
             match self.mutation {
                 KernelMutation::TypedCause => {
                     if matches!(
@@ -2313,10 +2321,10 @@ mod generator_tests {
             &self,
             clause: &QualifiedName,
             input: &AdmittedObservations,
-            accounting: &ScalarLimits,
+            meter: &mut filament_exact::Meter,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
-            self.inner.evaluate(clause, input, accounting, cancel)
+            self.inner.evaluate(clause, input, meter, cancel)
         }
 
         fn evaluate_expression(
@@ -2325,10 +2333,11 @@ mod generator_tests {
             arguments: &[Value],
             environment: &ObjectEnvironment,
             limits: &CallLimits,
+            meter: &mut filament_exact::Meter,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
             self.inner
-                .evaluate_expression(expression, arguments, environment, limits, cancel)
+                .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
         }
     }
 

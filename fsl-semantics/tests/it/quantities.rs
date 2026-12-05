@@ -45,6 +45,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 use crate::admitted_charge_points as admitted_points;
@@ -1310,6 +1311,7 @@ const U10: ScalarLimits = ScalarLimits {
     value_occurrences: 1,
     work_units: 6,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-7")]
@@ -1616,6 +1618,7 @@ fn u13_huge_power_is_incomplete_before_computing() {
         value_occurrences: 1,
         work_units: 5,
         result_units: 1,
+        projection_bytes: 1,
     };
     let exponent: Integer = "18446744073709551616".parse().unwrap();
     // `abs(n) × maxparts(2) = 2^64 × 2`.

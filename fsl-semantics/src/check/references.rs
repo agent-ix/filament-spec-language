@@ -91,6 +91,7 @@ pub(crate) fn read_object(node: CheckedNode<'_>) -> Option<EffectiveId> {
         | NodeKind::Not(_)
         | NodeKind::Field { .. }
         | NodeKind::TupleProject { .. }
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Index { .. }
         | NodeKind::History { .. }
         | NodeKind::Present(_)

@@ -2756,7 +2756,6 @@ fn interpret(
     cancel: &Cancel,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
     let limits = fsl_eval::execution::ExecuteLimits {
-        accounting,
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: Default::default(),
     };
@@ -2777,6 +2776,7 @@ fn interpret(
         },
         &fsl_eval::execution::SuppliedBackends::default(),
         &limits,
+        &mut filament_exact::Meter::new(accounting).with_cancel(cancel.clone()),
         &mut run,
         cancel,
     )

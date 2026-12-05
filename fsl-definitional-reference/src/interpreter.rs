@@ -1162,6 +1162,7 @@ pub(crate) fn node_name<Child, Literal>(kind: &NodeKind<Child, Literal>) -> &'st
         NodeKind::Field { .. } => "record field read",
         NodeKind::Attribute { .. } => "model field read",
         NodeKind::TupleProject { .. } => "tuple projection",
+        NodeKind::StepIdentityProject { .. } => "step identity projection",
         NodeKind::Index { .. } => "collection indexing",
         NodeKind::Navigate { .. } => "relationship navigation",
         NodeKind::Present(_) | NodeKind::Value(_) | NodeKind::OptionSome(_) => "optional value",

@@ -407,6 +407,7 @@ impl ModelCheckLimit {
                 LimitKind::ValueOccurrences => "value_occurrences",
                 LimitKind::WorkUnits => "work_units",
                 LimitKind::ResultUnits => "result_units",
+                LimitKind::ProjectionBytes => "projection_bytes",
                 LimitKind::LiveOccurrences => "live_occurrences",
             },
             Self::MaxCandidates => "max_candidates",
@@ -564,6 +565,7 @@ pub fn meter_bound(limits: &ScalarLimits, counter: LimitKind) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         // The live-occurrence cap is session-level and is not in ScalarLimits.
         LimitKind::LiveOccurrences => 1_048_576,
     }
@@ -741,6 +743,9 @@ mod tests {
                 }
                 LimitKind::WorkUnits => ("work_units", "accounting.work_units"),
                 LimitKind::ResultUnits => ("result_units", "accounting.result_units"),
+                LimitKind::ProjectionBytes => {
+                    ("projection_bytes", "accounting.projection_bytes")
+                }
                 LimitKind::LiveOccurrences => ("live_occurrences", "evaluation.live_occurrences"),
             },
             ModelCheckLimit::MaxCandidates => ("max_candidates", "expansion.max_candidates"),

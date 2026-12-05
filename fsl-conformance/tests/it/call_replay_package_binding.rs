@@ -45,6 +45,7 @@ fn call() -> Call {
             value_occurrences: u64::MAX,
             work_units: 1_000_000,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,

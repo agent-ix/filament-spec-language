@@ -3452,16 +3452,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         observed: &ModelSimState,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
         let observation = self.model.observation_of(observed)?;
+        let mut meter = self.model.fresh_meter();
         let evaluation = self
             .evaluator
-            .evaluate_protocol_slot(
-                body,
-                frame,
-                &observation.environment,
-                &mut self.model.fresh_meter(),
-            )
+            .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
             .map_err(|_| broken())?;
-        Ok(loop_value_outcome(evaluation.outcome))
+        loop_value_outcome(evaluation.outcome, &mut meter)
     }
 
     /// Read a checker-owned admitted proof with the live binder frame and
@@ -3491,14 +3487,15 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply(binders, Some(&observation))
             .map_err(|_| broken())?;
+        let mut meter = self.model.fresh_meter();
         let evaluated = self
             .evaluator
-            .evaluate_package_protocol_proof(proof, &supply, &mut self.model.fresh_meter())
+            .evaluate_package_protocol_proof(proof, &supply, &mut meter)
             .map_err(|_| broken())?;
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
         };
-        Ok(loop_value_outcome(evaluation.outcome))
+        loop_value_outcome(evaluation.outcome, &mut meter)
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
@@ -3508,17 +3505,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         expression: &program::Expression<'_>,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
+        meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
         match expression {
             program::Expression::Source(body) => {
                 let observation = self.model.observation_of(state)?;
                 self.evaluator
-                    .evaluate_protocol_slot(
-                        body,
-                        frame,
-                        &observation.environment,
-                        &mut self.model.fresh_meter(),
-                    )
+                    .evaluate_protocol_slot(body, frame, &observation.environment, meter)
                     .map_err(|_| broken())
             }
             program::Expression::Package { slot, binders } => {
@@ -3530,7 +3523,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .supply_for_slot(slot, values, Some(&observation))
                     .map_err(|_| broken())?;
                 match package
-                    .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+                    .evaluate_slot(slot, &supply, meter)
                     .map_err(|_| broken())?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
@@ -3561,16 +3554,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Verdict, ExpansionStop> {
+        let mut meter = self.model.fresh_meter();
         let evaluation = self
             .evaluator
-            .evaluate_protocol_slot(
-                body,
-                frame,
-                &observation.environment,
-                &mut self.model.fresh_meter(),
-            )
+            .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
             .map_err(|_| broken())?;
-        evaluation_verdict(evaluation)
+        evaluation_verdict(evaluation, &mut meter)
     }
 
     /// Evaluate a protocol expression that yields a value rather than a
@@ -3582,16 +3571,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
+        let mut meter = self.model.fresh_meter();
         let evaluation = self
             .evaluator
-            .evaluate_protocol_slot(
-                body,
-                frame,
-                &observation.environment,
-                &mut self.model.fresh_meter(),
-            )
+            .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
             .map_err(|_| broken())?;
-        value_outcome(evaluation)
+        value_outcome(evaluation, &mut meter)
     }
 
     /// Evaluate an admitted native value slot with precisely its required binders.
@@ -3608,12 +3593,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
+        let mut meter = self.model.fresh_meter();
         let result = package
-            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+            .evaluate_slot(slot, &supply, &mut meter)
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
-                value_outcome(evaluation)
+                value_outcome(evaluation, &mut meter)
             }
             crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
         }
@@ -3676,10 +3662,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
+        let mut meter = self.model.fresh_meter();
         let result = package
-            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+            .evaluate_slot(slot, &supply, &mut meter)
             .map_err(|_| broken())?;
-        package_slot_verdict(Some(result))
+        package_slot_verdict(Some(result), &mut meter)
     }
 
     /// Evaluate the package finish constraint over its finish record.
@@ -3700,11 +3687,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
+        let mut meter = self.model.fresh_meter();
         let result = package
-            .evaluate_finish(&supply, &mut self.model.fresh_meter())
+            .evaluate_finish(&supply, &mut meter)
             .map_err(|_| broken())?;
         result
-            .map(|evaluation| package_slot_verdict(Some(evaluation)))
+            .map(|evaluation| package_slot_verdict(Some(evaluation), &mut meter))
             .transpose()
     }
 
@@ -3934,15 +3922,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         let supply = package
                             .supply_for_slot(slot, binders, Some(&observation))
                             .map_err(|_| broken())?;
+                        let mut meter = self.model.fresh_meter();
                         let result = self
                             .evaluator
-                            .evaluate_package_protocol_slot(
-                                slot,
-                                &supply,
-                                &mut self.model.fresh_meter(),
-                            )
+                            .evaluate_package_protocol_slot(slot, &supply, &mut meter)
                             .map_err(|_| broken())?;
-                        package_slot_verdict(Some(result))?
+                        package_slot_verdict(Some(result), &mut meter)?
                     }
                     Terminal::None | Terminal::Any => return Err(broken()),
                 };
@@ -3983,24 +3968,36 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 /// Preserve the same loop-proof outcome on the source and package routes.
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-090-AC-27", "FR-1048-AC-4")]
-fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLoopProofFailure> {
+fn loop_value_outcome(
+    outcome: FamilyOutcome<Value>,
+    meter: &mut filament_exact::Meter,
+) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
     match outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(Ok(value)),
         FamilyOutcome::Evaluated(Outcome::Undefined(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-            Err(ProtocolLoopProofFailure::Undefined)
+            Ok(Err(ProtocolLoopProofFailure::Undefined))
         }
         FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
-            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+            Ok(Err(ProtocolLoopProofFailure::EvaluationIncomplete))
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-            let outcome = ClauseOutcome::from_incomplete_cause(cause.as_ref());
-            Err(family_incomplete_failure(&outcome)
-                .expect("family incomplete outcome maps to a protocol proof failure"))
+            match ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, None) {
+                ClauseOutcome::FamilyIncomplete(snapshot) => {
+                    Ok(Err(ProtocolLoopProofFailure::FamilyIncomplete(snapshot)))
+                }
+                ClauseOutcome::Incomplete(_) => {
+                    Ok(Err(ProtocolLoopProofFailure::EvaluationIncomplete))
+                }
+                ClauseOutcome::Allocation { requested, .. } => {
+                    Err(ExpansionStop::allocation(requested))
+                }
+                _ => Err(broken()),
+            }
         }
         FamilyOutcome::Evaluated(Outcome::Refused(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
-            Err(ProtocolLoopProofFailure::EvaluationRefused)
+            Ok(Err(ProtocolLoopProofFailure::EvaluationRefused))
         }
         // FR-063: the probe arm is only in builds of downstream crates.
         #[cfg(seam_probe_eval_downstream)]
@@ -4008,16 +4005,12 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
     }
 }
 
-#[implements("FR-090-AC-27")]
-fn family_incomplete_failure(outcome: &ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
-    outcome.map_family_incomplete(|cause| ProtocolLoopProofFailure::FamilyIncomplete(cause.clone()))
-}
-
 /// Preserve value and typed non-value outcomes for both expression routes.
 #[deny(clippy::wildcard_enum_match_arm)]
-#[implements("FR-063-AC-7")]
+#[implements("FR-063-AC-7", "FR-090-AC-27")]
 fn value_outcome(
     evaluation: filament_eval::Evaluation,
+    meter: &mut filament_exact::Meter,
 ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
     let location = evaluation.location;
     let result = match evaluation.outcome {
@@ -4035,7 +4028,7 @@ fn value_outcome(
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
             filament_eval::FamilyResult::Incomplete(cause) => {
-                ClauseOutcome::from_incomplete_cause(cause.as_ref())
+                ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, location.clone())
             }
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
@@ -4054,18 +4047,22 @@ fn value_outcome(
 
 fn package_slot_verdict(
     result: Option<crate::value::ProtocolSlotEvaluation>,
+    meter: &mut filament_exact::Meter,
 ) -> Result<Verdict, ExpansionStop> {
     match result {
         None => Ok(Verdict::True),
         Some(crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
-            evaluation_verdict(evaluation)
+            evaluation_verdict(evaluation, meter)
         }
         Some(crate::value::ProtocolSlotEvaluation::Unavailable { .. }) => Err(broken()),
     }
 }
 
-fn evaluation_verdict(evaluation: filament_eval::Evaluation) -> Result<Verdict, ExpansionStop> {
-    let verdict = verdict(&evaluation.outcome, evaluation.location.as_ref());
+fn evaluation_verdict(
+    evaluation: filament_eval::Evaluation,
+    meter: &mut filament_exact::Meter,
+) -> Result<Verdict, ExpansionStop> {
+    let verdict = verdict(&evaluation.outcome, evaluation.location.as_ref(), meter);
     if let Verdict::Undecided(outcome) = &verdict {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
@@ -4647,17 +4644,41 @@ impl PackageProgramRefusal {
 #[cfg(test)]
 mod tests {
     use filament_canonical::Limits;
+    use filament_exact::{LimitKind, Meter};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[derive(Debug)]
+    struct ProjectedCause;
+
+    impl IncompleteCoded for ProjectedCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "missing-required-artifact")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
 
     #[trace("FR-090-AC-27", "FR-1048-AC-4")]
     #[test]
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
-        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
-            Box::new(cause),
-        )));
+        let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
+        let result = loop_value_outcome(
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
+            &mut meter,
+        )
+        .expect("funded semantic projection remains a loop proof outcome");
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
@@ -4671,15 +4692,19 @@ mod tests {
             }
         );
 
-        let value = value_outcome(filament_eval::Evaluation {
-            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
-                filament_semantic_value::incomplete::UnavailableObservation::new(7),
-            ))),
-            location: None,
-            losses: Vec::new(),
-            frame_depth: 0,
-            peak_live_occurrences: 0,
-        })
+        let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
+        let value = value_outcome(
+            filament_eval::Evaluation {
+                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+                    filament_semantic_value::incomplete::UnavailableObservation::new(7),
+                ))),
+                location: None,
+                losses: Vec::new(),
+                frame_depth: 0,
+                peak_live_occurrences: 0,
+            },
+            &mut meter,
+        )
         .expect("a semantic incomplete is not an expansion stop")
         .expect_err("the expression route preserves family incompleteness");
         assert_eq!(
@@ -4687,6 +4712,45 @@ mod tests {
             ClauseOutcome::FamilyIncomplete(actual),
             "the value route shares the same typed clause outcome"
         );
+    }
+
+    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[test]
+    fn loop_proof_projection_exhaustion_stays_typed() {
+        let mut limits = crate::test_support::scalar_limits();
+        limits.projection_bytes = 0;
+        let mut meter = Meter::new(limits);
+        let result = loop_value_outcome(
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause))),
+            &mut meter,
+        )
+        .expect("meter exhaustion is a typed loop-proof result");
+
+        assert!(matches!(
+            result,
+            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
+        ));
+        assert_eq!(meter.consumed(LimitKind::ProjectionBytes), 0);
+    }
+
+    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
+    #[test]
+    fn loop_proof_projection_preserves_fields_when_funded() {
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
+        let result = loop_value_outcome(
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause))),
+            &mut meter,
+        )
+        .expect("funded projection remains a loop-proof result");
+
+        let Err(ProtocolLoopProofFailure::FamilyIncomplete(snapshot)) = result else {
+            panic!("funded loop-proof projection keeps its semantic cause");
+        };
+        assert_eq!(
+            snapshot.fields,
+            Some([("member".to_owned(), "sender".to_owned())].into())
+        );
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
     }
 
     /// The same root fault is reported within budget and never constructed

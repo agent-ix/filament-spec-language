@@ -44,9 +44,9 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
         &[int(1)],
         &Default::default(),
         &fsl_eval::execution::CallLimits {
-            accounting: UNLIMITED,
             session: Default::default(),
         },
+        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run"),
         &cancel,
     );

@@ -42,6 +42,7 @@ fn scalar_limits() -> ScalarLimits {
         value_occurrences: 4096,
         work_units: 1_000_000,
         result_units: 256 * 1024,
+        projection_bytes: 256 * 1024,
     }
 }
 

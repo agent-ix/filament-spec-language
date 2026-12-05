@@ -58,6 +58,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn request(source_text: &str, function: &str, argument: i64) -> ReplayRequestWire {
@@ -380,6 +381,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         value_occurrences: 108,
         work_units: 109,
         result_units: 110,
+        projection_bytes: 110,
     };
     let cases = [
         (
@@ -459,6 +461,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             210,
             ScalarLimits {
                 result_units: 210,
+                projection_bytes: 210,
                 ..base
             },
         ),
@@ -493,6 +496,7 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
         value_occurrences: u64::MAX,
         work_units: 1_000_000,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let mut omitted = request(SOURCE, "p", 3);
     omitted.accounting_limits = published_defaults;

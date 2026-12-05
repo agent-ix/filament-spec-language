@@ -154,6 +154,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn spine(source: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> ComposedUnit {
@@ -337,6 +338,7 @@ fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
         value_occurrences: 108,
         work_units: 109,
         result_units: 110,
+        projection_bytes: 110,
     };
     let accounting_cases = [
         ("accounting.integer_bits", 201),

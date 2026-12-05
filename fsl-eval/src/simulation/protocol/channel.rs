@@ -143,6 +143,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 fifo: None,
             }));
         };
+        let mut meter = self.model.fresh_meter();
         let outcome = match key {
             ChannelKey::Source(body) => {
                 let observation = self.model.observation_of(observed)?;
@@ -151,7 +152,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         body,
                         vec![Some(payload.clone())],
                         &observation.environment,
-                        &mut self.model.fresh_meter(),
+                        &mut meter,
                     )
                     .map_err(|_| broken())?
             }
@@ -168,7 +169,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .map_err(|_| broken())?;
                 match self
                     .evaluator
-                    .evaluate_package_protocol_slot(slot, &supply, &mut self.model.fresh_meter())
+                    .evaluate_package_protocol_slot(slot, &supply, &mut meter)
                     .map_err(|_| broken())?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
@@ -178,7 +179,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
         };
-        match super::value_outcome(outcome)? {
+        match super::value_outcome(outcome, &mut meter)? {
             Ok(value) => {
                 let enc = value_enc(&value, self.model.typing());
                 Ok(Ok(QueueKey {

@@ -1357,6 +1357,7 @@ fn scalar_limit(limits: &filament_exact::ScalarLimits, kind: filament_exact::Lim
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         LimitKind::LiveOccurrences => u64::MAX,
     }
 }

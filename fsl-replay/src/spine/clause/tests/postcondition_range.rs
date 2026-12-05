@@ -1081,6 +1081,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
             value_occurrences: 1 << 20,
             work_units: 1 << 30,
             result_units: 1 << 30,
+            projection_bytes: 1 << 30,
         },
     };
     let subject = ProtocolSubject {

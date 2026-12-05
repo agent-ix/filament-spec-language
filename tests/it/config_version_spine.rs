@@ -908,6 +908,7 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
             value_occurrences: 8,
             work_units: 9,
             result_units: 10,
+            projection_bytes: 10,
         }
     );
 

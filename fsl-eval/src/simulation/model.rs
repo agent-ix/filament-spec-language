@@ -629,8 +629,21 @@ impl ClauseOutcome {
     #[implements("FR-090-AC-27")]
     pub(crate) fn from_incomplete_cause(
         cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
+        meter: &mut filament_exact::Meter,
+        location: Option<filament_semantic_value::location::ExpressionLocation>,
     ) -> Self {
-        Self::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
+        match crate::semantic_incomplete::snapshot(cause, meter) {
+            Ok(snapshot) => Self::FamilyIncomplete(snapshot),
+            Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
+                Self::Incomplete(incomplete)
+            }
+            Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
+                Self::Allocation {
+                    requested,
+                    location,
+                }
+            }
+        }
     }
 
     /// Map a semantic family incomplete into a route-specific result.
@@ -6671,8 +6684,57 @@ impl Iterator for Staged<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{LimitKind, Meter};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_semantics::model::state::ModelState;
     use ix_trace_rs::trace;
+
+    #[derive(Debug)]
+    struct ProjectedCause;
+
+    impl IncompleteCoded for ProjectedCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "missing-required-artifact")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    fn clause_outcome_snapshot_preserves_funded_projection_fields() {
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
+        let outcome = ClauseOutcome::from_incomplete_cause(&ProjectedCause, &mut meter, None);
+        let ClauseOutcome::FamilyIncomplete(snapshot) = outcome else {
+            panic!("funded projection remains a family incomplete");
+        };
+        assert_eq!(
+            snapshot.fields,
+            Some(BTreeMap::from([("member".to_owned(), "sender".to_owned())]))
+        );
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    fn clause_outcome_snapshot_keeps_projection_exhaustion_typed() {
+        let mut limits = crate::test_support::scalar_limits();
+        limits.projection_bytes = 0;
+        let mut meter = Meter::new(limits);
+        let outcome = ClauseOutcome::from_incomplete_cause(&ProjectedCause, &mut meter, None);
+        let ClauseOutcome::Incomplete(incomplete) = outcome else {
+            panic!("projection exhaustion remains a typed meter incomplete");
+        };
+        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
+        assert_eq!(incomplete.limit, 0);
+    }
 
     #[test]
     #[trace("FR-090-AC-27")]

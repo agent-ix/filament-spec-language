@@ -685,6 +685,12 @@ fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search
             }
             value
         }
+        PlanStopCause::MeterIncomplete(incomplete) => json!({
+            "type": "limit-reached",
+            "limit": incomplete.limit_kind.as_str(),
+            "value": incomplete.limit,
+            "setting": format!("accounting.{}", incomplete.limit_kind.as_str()),
+        }),
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })
 }
@@ -889,6 +895,25 @@ mod tests {
                 "cause": "missing-required-valuation",
                 "fields": {"dynamic-key": "field-value"},
                 "occurrence_index": 2,
+            })
+        );
+        let meter_incomplete = filament_exact::Incomplete {
+            limit_kind: filament_exact::LimitKind::ProjectionBytes,
+            limit: 7,
+            consumed: 7,
+            next_charge: filament_exact::Integer::from(1_i64),
+            charge_point: filament_exact::ChargePoint::FunctionCall,
+        };
+        assert_eq!(
+            cause_member(&fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(
+                meter_incomplete,
+            ))
+            .unwrap(),
+            json!({
+                "type": "limit-reached",
+                "limit": "projection_bytes",
+                "value": 7,
+                "setting": "accounting.projection_bytes",
             })
         );
     }

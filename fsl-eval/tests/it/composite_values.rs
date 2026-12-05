@@ -47,6 +47,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn key(label: &str) -> NodeKey {
@@ -506,6 +507,7 @@ fn r10_record_construction_charges_one_result_retain() {
     };
     let (outcome, meter) = run(ScalarLimits {
         result_units: 1,
+        projection_bytes: 1,
         ..UNLIMITED
     });
     assert_eq!(

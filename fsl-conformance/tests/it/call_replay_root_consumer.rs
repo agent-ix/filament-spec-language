@@ -40,6 +40,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             value_occurrences: u64::MAX,
             work_units: 1_000_000,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
         supplied: SuppliedLimits::default(),
         backend: fsl_replay::ExecutionBackendChoice::Interpreter,

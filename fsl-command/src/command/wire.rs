@@ -484,7 +484,7 @@ pub(super) struct Call {
     pub requirements: Option<serde_json::Value>,
 }
 
-/// The `accounting` member of a [`Call`] (FR-100): any subset of the ten
+/// The `accounting` member of a [`Call`] (FR-100): any subset of the eleven
 /// `filament.value.accounting/v1` counters, each a JSON integer from 0 to
 /// `u64::MAX`. A member that names no counter, or is named twice, refuses at
 /// decode (serde's derive rejects both).
@@ -511,6 +511,8 @@ pub(super) struct Accounting {
     work_units: Option<u64>,
     #[serde(default, deserialize_with = "counter")]
     result_units: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    projection_bytes: Option<u64>,
 }
 
 impl Accounting {
@@ -528,6 +530,7 @@ impl Accounting {
             value_occurrences: Some(limits.value_occurrences),
             work_units: Some(limits.work_units),
             result_units: Some(limits.result_units),
+            projection_bytes: Some(limits.projection_bytes),
         }
     }
 
@@ -547,6 +550,7 @@ impl Accounting {
             (AccountingSetting::ValueOccurrences, self.value_occurrences),
             (AccountingSetting::WorkUnits, self.work_units),
             (AccountingSetting::ResultUnits, self.result_units),
+            (AccountingSetting::ProjectionBytes, self.projection_bytes),
         ]
         .into_iter()
         .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))

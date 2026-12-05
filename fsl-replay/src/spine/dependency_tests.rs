@@ -820,6 +820,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let p = QualifiedName::unqualified("p").unwrap();
     for (y, expected) in [(3_i64, true), (1, false), (7, false)] {
@@ -932,6 +933,7 @@ fn a_halt_inside_an_imported_body_is_located_at_the_callers_call() {
             value_occurrences: u64::MAX,
             work_units,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         };
         let evaluation = compiled
             .package

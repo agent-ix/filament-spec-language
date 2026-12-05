@@ -4867,6 +4867,7 @@ mod tests {
             value_occurrences: 1_000_000,
             work_units: 1_000_000,
             result_units: 1_000_000,
+            projection_bytes: 1_000_000,
         };
         let mut locations = Vec::new();
         for clause in clauses {
@@ -4991,6 +4992,7 @@ mod tests {
                 value_occurrences: 1_000_000,
                 work_units: 1_000_000,
                 result_units: 1_000_000,
+                projection_bytes: 1_000_000,
             },
             emit: fsl_package::EmitLimits::new(16_777_216),
         }

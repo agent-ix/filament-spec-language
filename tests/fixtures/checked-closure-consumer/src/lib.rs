@@ -100,6 +100,7 @@ pub fn run() {
         value_occurrences: limit,
         work_units: limit,
         result_units: limit,
+        projection_bytes: limit,
     });
     let session = registry
         .begin_call_default(

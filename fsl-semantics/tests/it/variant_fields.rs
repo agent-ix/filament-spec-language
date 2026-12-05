@@ -2368,6 +2368,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let mut meter = filament_exact::Meter::new(unlimited);
     let text_type =

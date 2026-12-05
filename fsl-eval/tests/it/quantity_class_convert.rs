@@ -917,6 +917,7 @@ fn a_class_conversion_obeys_the_callers_meter() {
             LimitKind::IntegerBits => limits.integer_bits = bound,
             LimitKind::ValueOccurrences => limits.value_occurrences = bound,
             LimitKind::ResultUnits => limits.result_units = bound,
+            LimitKind::ProjectionBytes => limits.projection_bytes = bound,
             _ => unreachable!("only the five selected counters"),
         }
         let mut meter = Meter::new(limits);
@@ -1079,6 +1080,7 @@ fn limited(counter: LimitKind, bound: u64) -> filament_exact::ScalarLimits {
         LimitKind::IntegerBits => limits.integer_bits = bound,
         LimitKind::ValueOccurrences => limits.value_occurrences = bound,
         LimitKind::ResultUnits => limits.result_units = bound,
+        LimitKind::ProjectionBytes => limits.projection_bytes = bound,
         _ => unreachable!("the selected quantity counters"),
     }
     limits

@@ -22,6 +22,7 @@ fn limits(work_units: u64) -> ScalarLimits {
         value_occurrences: 2_000_000,
         work_units,
         result_units: 2_000_000,
+        projection_bytes: 2_000_000,
     }
 }
 

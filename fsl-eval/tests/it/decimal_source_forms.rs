@@ -38,6 +38,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The vector's `ScalarLimitsV1` with the three decimal counters, the work
@@ -50,6 +51,7 @@ fn limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64, work: u6
         value_occurrences: 2,
         work_units: work,
         result_units: 1,
+        projection_bytes: 1,
         ..UNLIMITED
     }
 }

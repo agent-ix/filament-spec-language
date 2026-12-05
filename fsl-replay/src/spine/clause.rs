@@ -3946,7 +3946,7 @@ pub(crate) fn check_clause_admitted(
                 Err(fault) => ClauseDisposition::EvaluateFault(fault),
                 Ok(witness) => {
                     derived = witness;
-                    match convert_outcome(evaluation.evaluation, graph, run.sources) {
+                    match convert_outcome(evaluation.evaluation, graph, run.sources, &mut meter) {
                         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
                         Err(refusal) => match *refusal {
                             RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -4242,7 +4242,7 @@ pub(crate) fn check_frame<'a>(
         Ok(FrameEvaluation {
             evaluation,
             witness: None,
-        }) => match convert_outcome(evaluation, graph, run.sources) {
+        }) => match convert_outcome(evaluation, graph, run.sources, &mut meter) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -4348,7 +4348,7 @@ fn evaluate_operation_contracts(
                 },
             ));
         }
-        match convert_outcome(evaluation, graph, run.sources) {
+        match convert_outcome(evaluation, graph, run.sources, meter) {
             Ok(CallOutcome::Completed(CallValue::Boolean(true))) => {}
             Ok(outcome) => return Some(ClauseDisposition::Evaluate(outcome)),
             Err(refusal) => {
@@ -4484,7 +4484,7 @@ fn run_canonical_function(
                         .expect("conversion and execution do not unwind"),
                 )
                 .map_err(convert_call_failure)?;
-            convert_outcome(evaluation, run.package.graph(), run.sources)
+            convert_outcome(evaluation, run.package.graph(), run.sources, &mut meter)
         },
     );
     let disposition = match outcome {
@@ -4713,7 +4713,7 @@ fn run_function(
 
     let mut meter = Meter::new(accounting);
     let disposition = match package.call(&selected.name, bound, &environment, &mut meter) {
-        Ok(evaluation) => match convert_outcome(evaluation, package.graph(), sources) {
+        Ok(evaluation) => match convert_outcome(evaluation, package.graph(), sources, &mut meter) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),

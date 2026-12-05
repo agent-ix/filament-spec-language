@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
-use fsl_model_intake::package_input;
 use fsl_package::{
     read_import_view, AdmittedPackages, CheckedNodeId, ClockConfiguration, ClockExactNumber,
     ClockSelectionCause, EmitLimits, EmitRefusal, V2ReadLimits,
@@ -71,8 +70,13 @@ fn prepared_unit() -> (
 fn model_bytes() -> Vec<u8> {
     let input =
         fsl_model_intake::package_input([MODEL_SOURCE]).expect("the base domain package compiles");
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&input["acme/rpc"]).expect("the model package is JSON");
+    let mut document: serde_json::Value = serde_json::from_slice(
+        &input
+            .get("acme/rpc")
+            .expect("the model package is present")
+            .to_json_bytes(),
+    )
+    .expect("the model package is JSON");
     let mut millisecond = document["units"][0].clone();
     millisecond["identity"] = serde_json::json!("ix://acme/rpc/unit/ms");
     millisecond["name"] = serde_json::json!("ms");

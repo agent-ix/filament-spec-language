@@ -2400,7 +2400,7 @@ pub(crate) fn evaluate_model_relation_tuple(
             body.projection().frame_slots(),
             arguments,
         )?;
-    super::settle_model_relation_evaluation(evaluation)
+    super::settle_model_relation_evaluation(evaluation, meter)
 }
 
 #[cfg(test)]
@@ -2424,6 +2424,7 @@ mod tests {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
 
     fn package() -> fsl_package::CheckedPackage {

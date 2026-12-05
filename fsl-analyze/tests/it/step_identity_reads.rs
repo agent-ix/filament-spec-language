@@ -2,10 +2,10 @@
 //! FSpec FR-828 over a protocol subject in EN-1. These are reader-level value
 //! tests: the test-local letters call `StepPosition::identity` for the read at
 //! each position the check visits, and the values they see are asserted
-//! (FR-828-AC-3, value half). They do not evaluate
-//! `filament::protocol::message(..)` or `delivery(..)` through the production
-//! letters: whole-clause presence coverage is pending the follow-up ticket
-//! QSL-4291, so AC-3 is covered in part here. The refusal
+//! (FR-828-AC-3, value half). Whole-clause presence tests use production
+//! letters over a finite delivery premise. An unknown-delivery clause that
+//! reads delivery identities instead retains fresh indexes through arbitrary
+//! duplicate/lose cycles and returns bounded evidence (FR-205-AC-12). The refusal
 //! tests of the earlier design (a `StepRead` refusal with causes for another
 //! protocol, spill, liveness, `on each` and a model subject) have no
 //! counterpart on main, where the read is not refused by the checker, and are
@@ -75,6 +75,10 @@ type Checked = Result<
 >;
 
 fn run(case: &Case, letters: &dyn ModelLetters) -> Checked {
+    run_with_depth(case, letters, None)
+}
+
+fn run_with_depth(case: &Case, letters: &dyn ModelLetters, max_depth: Option<usize>) -> Checked {
     check_protocol(
         ProtocolCheckRequest {
             fingerprint: None,
@@ -87,7 +91,7 @@ fn run(case: &Case, letters: &dyn ModelLetters) -> Checked {
                 letters,
             },
             constraint: None,
-            max_depth: None,
+            max_depth,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
@@ -525,5 +529,105 @@ fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
         send_ordinals(stuck),
         BTreeSet::from(["0".to_owned(), "1".to_owned()]),
         "a read whose ordinal never advances is not the identity"
+    );
+}
+
+/// The outcome of `case`'s clause, read through the production letters.
+fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
+    use fsl_eval::simulation::model::ModelSystem;
+    let model =
+        ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
+    let node = &case.checked.graph().temporal_clauses()[0];
+    let letters = model
+        .clause_letters(node)
+        .expect("the production letters build");
+    assert!(
+        matches!(letters.step_reads(), StepReads::Source(reads) if !reads.message.is_empty() || !reads.delivery.is_empty()),
+        "the production letters report the clause's step reads"
+    );
+    run_with_depth(case, &letters, max_depth)
+}
+
+fn holds(case: &str) -> bool {
+    let channel = CHANNEL.replace("delivery unknown", "delivery [1,1]");
+    let fixture = Case::new(
+        &(contracts("self.v = 0") + &protocol("Chat", &channel, RUN, "true") + &claim(case)),
+    );
+    match run_real(&fixture, None).expect("the check runs") {
+        ModelCheckOutcome::Holds { .. } => true,
+        ModelCheckOutcome::Violated { .. } => false,
+        other => panic!("{case}: {other:?}"),
+    }
+}
+
+/// FSpec FR-828-AC-3 (presence half): through the production letters and the
+/// evaluator's `StepRead` arm, every read is `none` at position 0, the `send`
+/// position reads the `Tx` message and not `Rx`'s, and the `receive` position
+/// reads `Rx`'s message and delivery. Windows are `[0,1]` and `[0,2]`: a longer
+/// window is false-extended past the end of a run and refutes every claim.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
+    let never = |kind: &str, node: &str, to: u32| {
+        format!("always[0,{to}] holds(not present({}))", read(kind, node))
+    };
+    assert!(holds(&never("message", "Tx", 0)), "position 0 reads none");
+    assert!(
+        !holds(&never("message", "Tx", 1)),
+        "the send enters position 1"
+    );
+    assert!(
+        holds(&never("message", "Rx", 1)),
+        "the send is not the receive"
+    );
+    assert!(holds(&never("delivery", "Rx", 1)));
+    assert!(
+        !holds(&never("message", "Rx", 2)),
+        "the receive enters position 2"
+    );
+    assert!(!holds(&never("delivery", "Rx", 2)));
+    assert!(
+        holds(
+            "always[0,1] holds(not (present(filament::protocol::message(Chat::Tx)) and \
+               present(filament::protocol::message(Chat::Rx))))"
+        ),
+        "no position reads both"
+    );
+}
+
+/// Delivery components pass through the checked graph and production evaluator.
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn a_real_clause_projects_delivery_index_and_message() {
+    let clause = |index| {
+        format!(
+            "always[0,2] holds(let d = filament::protocol::delivery(Chat::Rx) in \
+         let m = filament::protocol::message(Chat::Rx) in \
+         if present(d) and present(m) then \
+         value(d).index = {index} and m = Some(value(d).message) \
+         else true)"
+        )
+    };
+    assert!(
+        holds(&clause(0)),
+        "the receive carries the first delivery and its message"
+    );
+    assert!(!holds(&clause(1)), "the first delivery is not index one");
+}
+
+/// Reading a delivery identity keeps its fresh index in the cycle key.
+/// Capacity two still permits any number of duplicate/lose cycles before
+/// the receive, so the unknown-delivery fixture has no finite closure.
+#[trace("FR-205-AC-12")]
+#[test]
+fn an_unknown_delivery_identity_read_returns_bounded_evidence() {
+    let case = real_case(&format!(
+        "always[0,1] holds(not present({}))",
+        read("delivery", "Rx")
+    ));
+    let outcome = run_real(&case, Some(8)).expect("the bounded check runs");
+    assert!(
+        matches!(outcome, ModelCheckOutcome::BoundReached { depth: 8, .. }),
+        "fresh delivery indexes prevent an exhaustive proof: {outcome:?}"
     );
 }

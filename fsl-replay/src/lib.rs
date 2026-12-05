@@ -44,6 +44,9 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 extern crate self as fsl_replay;
 
 #[cfg(test)]
@@ -865,6 +868,7 @@ mod redaction_tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 

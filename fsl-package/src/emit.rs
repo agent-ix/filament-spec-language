@@ -3228,6 +3228,7 @@ fn operation_term(
 /// the point).
 #[implements("IR-FR-038-AC-644", "FR-105-AC-12")]
 #[implements("FR-212-AC-3")]
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
 fn member_value(
     ids: &StructuralIds,
     member: &Member,
@@ -3279,6 +3280,11 @@ fn member_value(
             declaration: node_id(ids, declaration),
             position: integer(*position),
         },
+        Member::StepIdentityComponent { name } => {
+            ir::CheckedOperationMember::StepIdentityComponent {
+                name: name.as_str().into(),
+            }
+        }
         Member::Element { declaration } => ir::CheckedOperationMember::Element {
             declaration: node_id(ids, declaration),
         },
