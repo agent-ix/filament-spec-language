@@ -401,3 +401,101 @@ fn invalid_protocol_refinement_wiring_fails_before_the_host() {
         "invalid wiring invokes no additional host call"
     );
 }
+
+#[test]
+#[trace(
+    "FR-350-AC-70",
+    "FSpec-FR-492-AC-17",
+    "FSpec-FR-492-AC-18",
+    "FSpec-FR-492-AC-19"
+)]
+fn composition_public_full_pairs_settle_and_changed_authority_is_refused() {
+    for (settlement, oracle) in [
+        ("composition-settlement.json", "composition-positive.json"),
+        (
+            "composition-wrong-assumptions.json",
+            "composition-wrong-assumptions.json",
+        ),
+        (
+            "composition-wrong-subject.json",
+            "composition-wrong-subject.json",
+        ),
+    ] {
+        let (offered_files, offered_bytes) = fixture("composition-context-analyze.json");
+        let (files, bytes): (Vec<_>, Vec<_>) = offered_files
+            .into_iter()
+            .zip(offered_bytes)
+            .filter(|(file, _)| {
+                !matches!(
+                    file.path.as_str(),
+                    "composition-settlement.json"
+                        | "composition-wrong-assumptions.json"
+                        | "composition-wrong-subject.json"
+                ) || file.path == settlement
+            })
+            .unzip();
+        let host = Host::default();
+        let inputs = Inputs {
+            files: files.iter().zip(bytes.clone()).collect(),
+            unreadable_bytes: Vec::new(),
+        };
+        let actual = super::planner_settlement::execute(&inputs, &[], Some(&host))
+            .expect("real admitted public composition request");
+        assert_eq!(host.calls.get(), 1);
+        let oracle = expected(oracle);
+        assert_eq!(
+            comparison(
+                &files,
+                "planner-settlement",
+                oracle.clone(),
+                (*actual.actual).clone()
+            ),
+            (VectorOutcome::Passed, CapabilityOutcome::Passed),
+            "{settlement}: {}",
+            &*actual.actual
+        );
+        if settlement != "composition-settlement.json" {
+            continue;
+        }
+        let mut wrong = oracle;
+        wrong["discharge"][2]["source"]["index"] = json!(1);
+        assert_eq!(
+            comparison(
+                &files,
+                "planner-settlement",
+                wrong,
+                (*actual.actual).clone()
+            ),
+            (VectorOutcome::Failed, CapabilityOutcome::Failed)
+        );
+        let position = files
+            .iter()
+            .position(|file| file.path == settlement)
+            .unwrap();
+        for (pointer, mutation) in [
+            ("/guarantees/0", "/guarantees/0/request/claim/node/package"),
+            (
+                "/slots/0/result",
+                "/slots/0/result/request/temporal/limits/max_states",
+            ),
+        ] {
+            let mut changed: Value = serde_json::from_slice(&bytes[position]).unwrap();
+            if mutation.ends_with("package") {
+                *changed.pointer_mut(mutation).unwrap() = json!("foreign/component");
+            } else {
+                changed["slots"][0]["result"]["request"]["temporal"]["limits"]["max_states"] =
+                    json!(123);
+            }
+            let mut changed_bytes = bytes.clone();
+            changed_bytes[position] = serde_json::to_vec(&changed).unwrap();
+            let incoming = Inputs {
+                files: files.iter().zip(changed_bytes).collect(),
+                unreadable_bytes: Vec::new(),
+            };
+            let refused = super::planner_settlement::execute(&incoming, &[], Some(&host)).unwrap();
+            assert_eq!(refused.actual["pointer"], pointer);
+            assert_eq!(refused.actual["code"], "invalid_runtime_input");
+        }
+        assert_eq!(host.calls.get(), 3);
+    }
+}

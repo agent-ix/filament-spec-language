@@ -40,6 +40,81 @@ impl Negotiate for NativeOnly {
     }
 }
 
+fn composition_paths(
+    certified: bool,
+) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let prefix = "proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/";
+    for (path, bytes) in filament_specification::published_files(prefix) {
+        let name = path.strip_prefix(prefix).unwrap();
+        if name.starts_with("composition-") {
+            std::fs::write(directory.path().join(name), bytes).unwrap();
+        }
+    }
+    let source_path = directory.path().join("composition-context-analyze.json");
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&source_path).unwrap()).unwrap();
+    if certified {
+        request["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("require_certified");
+        let source = directory.path().join(
+            request["request"]["program"]["source"]["file"]
+                .as_str()
+                .unwrap(),
+        );
+        let text = std::fs::read_to_string(&source).unwrap();
+        let header = "language \"ix:native\" edition \"1-draft\";";
+        assert!(text.starts_with(header));
+        std::fs::write(
+            &source,
+            text.replacen(
+                header,
+                &format!("{header}\nprofile assurance = \"filament.assurance.certified/v1\";"),
+                1,
+            ),
+        )
+        .unwrap();
+        std::fs::write(&source_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    }
+    let mut compile = serde_json::Map::new();
+    for name in [
+        "program",
+        "models",
+        "libraries",
+        "refinement_internals",
+        "clocks",
+    ] {
+        if let Some(value) = request["request"].get(name) {
+            compile.insert(name.to_owned(), value.clone());
+        }
+    }
+    compile.insert(
+        "output".to_owned(),
+        json!({"package":"composition-package.json"}),
+    );
+    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
+    let compile_path = directory.path().join("compile-composition.json");
+    std::fs::write(
+        &compile_path,
+        serde_json::to_vec(&json!({"format":"native-compile/1", "request":compile})).unwrap(),
+    )
+    .unwrap();
+    command::compile_outcome(&compile_path)
+        .expect("genuine native compilation retains the actual original package name");
+    let selected = request["request"].as_object_mut().unwrap();
+    for name in ["program", "libraries", "refinement_internals"] {
+        selected.remove(name);
+    }
+    selected.insert(
+        "package".to_owned(),
+        json!({"directory":"composition-handoff"}),
+    );
+    let package_path = directory.path().join("admitted-composition.json");
+    std::fs::write(&package_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    (directory, source_path, package_path)
+}
+
 #[test]
 #[trace(
     "FSpec-FR-492-AC-18",
@@ -50,14 +125,7 @@ impl Negotiate for NativeOnly {
     "FSpec-FR-491-AC-11"
 )]
 fn original_composition_context_authors_structural_keys_without_settlement() {
-    let directory = tempfile::tempdir().unwrap();
-    let prefix = "proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/";
-    for (path, bytes) in filament_specification::published_files(prefix) {
-        let name = path.strip_prefix(prefix).unwrap();
-        if name.starts_with("composition-") {
-            std::fs::write(directory.path().join(name), bytes).unwrap();
-        }
-    }
+    let (_directory, source_path, package_path) = composition_paths(false);
     let inspect = |execution: super::super::AnalyzeExecution<'_>| {
         let graphs = execution
             .composition_dependency_graphs()
@@ -150,7 +218,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         });
         authored
     };
-    let path = directory.path().join("composition-context-analyze.json");
+    let path = source_path;
     let source = command::with_analyze_execution(
         &path,
         RunLimits::default(),
@@ -162,42 +230,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         &inspect,
     )
     .expect("actual original native admission");
-    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let mut compile = serde_json::Map::new();
-    for name in [
-        "program",
-        "models",
-        "libraries",
-        "refinement_internals",
-        "clocks",
-    ] {
-        if let Some(value) = request["request"].get(name) {
-            compile.insert(name.to_owned(), value.clone());
-        }
-    }
-    compile.insert(
-        "output".to_owned(),
-        json!({"package":"composition-package.json"}),
-    );
-    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
-    let compile_path = directory.path().join("compile-composition.json");
-    std::fs::write(
-        &compile_path,
-        serde_json::to_vec(&json!({"format":"native-compile/1", "request":compile})).unwrap(),
-    )
-    .unwrap();
-    command::compile_outcome(&compile_path)
-        .expect("genuine native compilation retains the actual original package name");
-    let selected = request["request"].as_object_mut().unwrap();
-    for name in ["program", "libraries", "refinement_internals"] {
-        selected.remove(name);
-    }
-    selected.insert(
-        "package".to_owned(),
-        json!({"directory":"composition-handoff"}),
-    );
-    let path = directory.path().join("admitted-composition.json");
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let path = package_path;
     let admitted = command::with_analyze_execution(
         &path,
         RunLimits::default(),
@@ -214,4 +247,57 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         "source and genuine package retain complete contextual keys and request extents"
     );
     println!("QSL4273_ORIGINAL_CONTEXT={source}");
+}
+
+#[test]
+#[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19", "FR-1052-AC-17")]
+fn composition_source_and_package_settle_with_the_original_effective_policy() {
+    let bytes = filament_specification::published_file(
+        "proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json",
+    )
+    .unwrap();
+    for certified in [false, true] {
+        let (_directory, source, package) = composition_paths(certified);
+        for path in [source, package] {
+            let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if certified {
+                assert!(raw["request"].get("require_certified").is_none());
+            }
+            let caller = CommandLimits::analyze();
+            let result = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &caller,
+                &NativeOnly,
+                Vec::new(),
+                &ProviderOptions::default(),
+                &fsl_replay::Cancel::new(),
+                |execution| {
+                    execution.settle_composition(
+                        0,
+                        bytes,
+                        &fsl_replay::planner::ReadLimits {
+                            input_bytes: caller.replay_input_bytes(),
+                        },
+                        fsl_replay::planner::Budget::default(),
+                    )
+                },
+            )
+            .expect("real source or admitted package admission")
+            .expect("public premises match the original retained context");
+            if certified {
+                assert_eq!(result.value.as_str(), "inconclusive", "{}", path.display());
+                assert_eq!(
+                    result.cause.unwrap().to_wire().unwrap().1["type"],
+                    "proof-not-certified"
+                );
+                assert!(result.certification.is_none());
+            } else {
+                assert_eq!(result.value.as_str(), "proved", "{}", path.display());
+                assert_eq!(result.certification.unwrap().as_str(), "uncertified");
+                assert_eq!(result.slots.len(), 3);
+                assert!(result.cause.is_none());
+            }
+        }
+    }
 }
