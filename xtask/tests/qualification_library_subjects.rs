@@ -99,7 +99,8 @@ impl xtask::qualify::NativeAnalysis for Host {
         _subject: &xtask::qualification::Subject,
         _expected: &xtask::qualification::Expected,
     ) -> Option<bool> {
-        Some(false)
+        // Driver owns policy preflight; this host only exercises public commands.
+        None
     }
 
     fn analyze(
@@ -134,6 +135,32 @@ impl xtask::qualify::NativeAnalysis for Host {
 
 fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
     qualify_with_host(fspec, corpus, capabilities, &Host::default())
+}
+
+#[test]
+#[ignore = "needs the FSpec fixtures directory named by FSPEC_CORPUS_DIR"]
+#[trace(
+    "FR-964-AC-5",
+    "FR-964-AC-6",
+    "FSpec-FR-520-AC-20",
+    "FSpec-FR-336-AC-1"
+)]
+fn the_checkout_empty_registry_vectors_use_the_public_analyze_request() {
+    let corpus = std::env::var_os("FSPEC_CORPUS_DIR").expect("explicit FSpec fixtures checkout");
+    let fspec = xtask::published_fspec::directory("proposals/");
+    let host = Host::default();
+    let report = qualify_with_host(fspec.path(), Path::new(&corpus), &["V1-TEMP-026"], &host);
+    assert_eq!(
+        host.analysis_calls.get(),
+        2,
+        "both authored vectors execute"
+    );
+    assert_eq!(
+        capability_outcome(&report, "V1-TEMP-026"),
+        "passed",
+        "{}",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
 }
 
 fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &Host) -> Value {
@@ -514,7 +541,11 @@ fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() 
         json!([{"kind": "model", "path": "inputs/plan-counter.semantic-ir.json"}]);
     write_corpus(corpus.path(), &value);
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-002"]);
-    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-wrong-wire");
+    let vector = vector_report(
+        &report,
+        "V1-TOOL-002",
+        "V1-TOOL-002-refusal-prove-wrong-wire",
+    );
     assert_eq!(vector["outcome"], "tool-failure", "{vector}");
     assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
 }
