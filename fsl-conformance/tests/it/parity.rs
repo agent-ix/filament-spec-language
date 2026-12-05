@@ -9,7 +9,7 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Cancel, Integer, Meter, Outcome, Value};
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_conformance::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,

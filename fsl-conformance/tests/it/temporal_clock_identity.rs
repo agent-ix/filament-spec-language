@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
-use fsl_model_intake::package_input;
 use fsl_package::{
     read_import_view, AdmittedPackages, CheckedNodeId, ClockConfiguration, ClockExactNumber,
     ClockSelectionCause, EmitLimits, EmitRefusal, V2ReadLimits,

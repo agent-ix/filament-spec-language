@@ -9,7 +9,6 @@ use fsl_forms::{
     TimeSourceSyntax, TimedUpper,
 };
 use fsl_foundation::{SourceIdentity, Span};
-use fsl_model_intake::package_input;
 use fsl_replay::spine::{
     check_with_execution_points_and_source_inputs, parse, select, CompileRefusal, DependencyInput,
     ParseRequest, SourceInputs, SpineLimits,

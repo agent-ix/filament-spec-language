@@ -2340,7 +2340,12 @@ fn an_identity_two_documents_declare_is_not_pooled() {
     for alone in [plain, related] {
         let pool = pool_of([alone, alone]);
         assert_eq!(pool.keys().collect::<Vec<_>>(), ["acme/orders"]);
-        assert_eq!(pool.get("acme/orders").unwrap().to_json_bytes(), alone);
+        let supplied = pool
+            .get("acme/orders")
+            .expect("the repeated package is supplied")
+            .tree();
+        let original: Value = serde_json::from_slice(alone).expect("the source is JSON");
+        assert_eq!(supplied, &original);
     }
     assert!(pool_of([plain, related]).keys().next().is_none());
     assert!(pool_of([related, plain, plain]).keys().next().is_none());
