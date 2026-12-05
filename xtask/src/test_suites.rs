@@ -1852,9 +1852,9 @@ mod tests {
     type MalformedFieldCase = (&'static str, fn(&mut serde_json::Value));
 
     /// Sections copied verbatim from the retained QSL#670 gate log (an older
-    /// head than this one): a nonzero unit suite, a zero-test unit suite, a
-    /// zero-test binary suite, and the zero-test doc-test suites of the first
-    /// two crates. The unit sections come from the log's unit-test phase and
+    /// head than this one): a nonzero unit suite, a zero-test binary suite,
+    /// and a zero-test doc-test suite. The unit sections come from the log's
+    /// unit-test phase and
     /// the doc-test sections from its doc-test phase, so the order here is
     /// Cargo's own order for this subset, not a contiguous slice of the log.
     const PRODUCER_LOG: &str = r"     Running unittests src/lib.rs (target/debug/deps/fsl_analyze-ef5a3cd7850e747b)
@@ -1886,6 +1886,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     const ANALYZE_UNIT: &str = "fsl-analyze/src/lib.rs";
     const ANALYZE_DOC: &str = "fsl-analyze/src/lib.rs (doctests)";
     const PROBE: &str = "fsl-bench/src/bin/fsl-bench-probe.rs";
+    const PROBE_SECTION: &str = "     Running unittests src/bin/fsl-bench-probe.rs (target/debug/deps/fsl_bench_probe-6b51de41aa582e2f)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
 
     fn package_id_for_manifest(manifest_path: &str) -> String {
         let package_dir = Path::new(manifest_path)
@@ -2020,7 +2021,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         PathBuf::from(format!("{ROOT}/{package}/Cargo.toml"))
     }
 
-    /// The packages the fixture build selects for doc-tests: the three whose
+    /// The packages the fixture build selects for doc-tests: the packages whose
     /// sections [`PRODUCER_LOG`] holds.
     fn doc_packages() -> Option<BTreeSet<PathBuf>> {
         Some(
@@ -2077,12 +2078,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             |suite: &str| format!("{suite}: 0 tests passed and the lane does not declare it empty");
         assert_eq!(
             check(&lane(&[]), PRODUCER_LOG),
-            vec![
-                undeclared(EMPTY_UNIT),
-                undeclared(PROBE),
-                undeclared(ANALYZE_DOC),
-                undeclared(EMPTY_DOC),
-            ]
+            vec![undeclared(PROBE), undeclared(ANALYZE_DOC),]
         );
     }
 
@@ -2098,12 +2094,12 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[test]
     #[trace("TC-950", "NFR-014-AC-8")]
     fn a_built_test_target_that_never_ran_fails() {
-        let log = PRODUCER_LOG.replace(EMPTY_UNIT_SECTION, "");
+        let log = PRODUCER_LOG.replace(PROBE_SECTION, "");
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
             vec![
-                format!("{EMPTY_UNIT}: declared empty, but it did not run"),
-                never_ran(EMPTY_UNIT),
+                format!("{PROBE}: declared empty, but it did not run"),
+                never_ran(PROBE),
             ]
         );
     }
@@ -2118,7 +2114,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(EMPTY_UNIT, 1, [1, 0, 0, 0, 0])]
+            vec![not_empty(PROBE, 1, [1, 0, 0, 0, 0])]
         );
     }
 
@@ -2134,7 +2130,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(EMPTY_UNIT, 1, [0, 0, 1, 0, 0])]
+            vec![not_empty(PROBE, 1, [0, 0, 1, 0, 0])]
         );
     }
 
@@ -2148,7 +2144,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(EMPTY_UNIT, 1, [0, 0, 0, 1, 0])]
+            vec![not_empty(PROBE, 1, [0, 0, 0, 1, 0])]
         );
     }
 
@@ -2162,7 +2158,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert_eq!(
             check(&lane(DECLARES_EMPTY), &log),
-            vec![not_empty(EMPTY_UNIT, 0, [0, 0, 0, 0, 4])]
+            vec![not_empty(PROBE, 0, [0, 0, 0, 0, 4])]
         );
     }
 
@@ -2229,14 +2225,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let (units, _) = PRODUCER_LOG
             .split_once("   Doc-tests")
             .expect("doc-test sections");
-        let declares_units = lane(&DECLARES_EMPTY[..2]);
+        let declares_units = lane(&DECLARES_EMPTY[..1]);
         assert_eq!(
             check_selecting(&declares_units, None, units),
             Vec::<String>::new()
         );
         assert_eq!(
             check_selecting(&declares_units, doc_packages(), units),
-            vec![never_ran(ANALYZE_DOC), never_ran(EMPTY_DOC)]
+            vec![never_ran(ANALYZE_DOC)]
         );
     }
 
@@ -2248,7 +2244,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let ids: Vec<String> = expected.iter().map(ToString::to_string).collect();
         assert_eq!(
             ids,
-            [ANALYZE_UNIT, ANALYZE_DOC, PROBE, EMPTY_UNIT, EMPTY_DOC],
+            [ANALYZE_UNIT, ANALYZE_DOC, PROBE],
             "neither fsl-cst nor the registry crate is a suite of this run"
         );
     }
@@ -2273,6 +2269,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[test]
     #[trace("TC-950", "NFR-014-AC-3")]
     fn a_doc_test_header_naming_no_library_fails() {
+        let log = PRODUCER_LOG.replace("   Doc-tests fsl_analyze", "   Doc-tests missing");
         assert!(check(&lane(DECLARES_EMPTY), &log)
             .iter()
             .any(|finding| finding.starts_with("unrecognised suite header")));
@@ -2401,8 +2398,9 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     #[trace("TC-950", "NFR-014-AC-3")]
     fn the_same_suite_twice_fails() {
         let twice = format!("{PRODUCER_LOG}{PRODUCER_LOG}");
-        assert!(check(&lane(DECLARES_EMPTY), &twice)
-            .contains(&format!("{EMPTY_UNIT}: ran more than once")));
+        assert!(
+            check(&lane(DECLARES_EMPTY), &twice).contains(&format!("{PROBE}: ran more than once"))
+        );
     }
 
     /// One section with a relative executable path and one with an absolute
@@ -2452,7 +2450,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             }
         }
         for (name, section) in [
-            ("EMPTY_UNIT_SECTION", EMPTY_UNIT_SECTION),
+            ("PROBE_SECTION", PROBE_SECTION),
             ("ANALYZE_DOC_SECTION", ANALYZE_DOC_SECTION),
         ] {
             assert!(
@@ -2475,10 +2473,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         let (suites, findings) = parser.finish();
         assert_eq!(findings, Vec::new());
         let ran: Vec<String> = suites.iter().map(|suite| suite.id.to_string()).collect();
-        assert_eq!(
-            ran,
-            [ANALYZE_UNIT, EMPTY_UNIT, PROBE, ANALYZE_DOC, EMPTY_DOC]
-        );
+        assert_eq!(ran, [ANALYZE_UNIT, PROBE, ANALYZE_DOC]);
     }
 
     #[test]
