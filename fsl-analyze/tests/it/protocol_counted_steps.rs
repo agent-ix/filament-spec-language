@@ -2683,7 +2683,7 @@ fn a_clause_that_reads_the_effect_is_never_proved_by_the_production_check() {
 /// `event` step of the node, so `never present(effect(Paid))` is violated
 /// there and by no earlier step, and the `Paid` node's own `attempt` step
 /// before it reads `none`.
-#[trace("TC-650", "FR-205-AC-17")]
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
 #[test]
 fn an_effect_read_is_present_at_the_event_step_and_nowhere_else() {
     let outcome = production_check(&claim(
@@ -2836,4 +2836,177 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
         !matches!(checked, TemporalCertificateCheck::Accepted),
         "a clause that reads the effect does not accept the quotient closure: {checked:?}"
     );
+}
+
+const READ_TAUTOLOGY: &str = "always holds(present(filament::protocol::effect(Charge::Paid)) \
+     or not present(filament::protocol::effect(Charge::Paid)))";
+
+/// FR-205-AC-17 through the independent checker: a read clause over a finite
+/// protocol settles `Holds` with a closure certificate, but the checker
+/// builds its own letters and gives them no protocol position, so it refuses
+/// the read with a typed `ClosureRefusal` and no certificate is accepted for
+/// a read clause yet (a named gap of this change).
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn the_closure_checker_refuses_a_read_clause_it_has_no_position_for() {
+    let run = "sequence Main { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let outcome = case.check("Charge", &letters);
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = outcome
+    else {
+        panic!("the finite read clause is proved with a closure: {outcome:?}");
+    };
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Charge"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
+    let checked = fsl_replay::check_protocol_closure(
+        &request,
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(checked, Err(_)),
+        "the checker has no position for a step read: {checked:?}"
+    );
+}
+
+/// FSpec FR-828-AC-8: a step read over an `activation on each` subject is
+/// refused with a typed error until instance-scoped obligations exist.
+#[trace("TC-650", "FSpec-FR-828-AC-8")]
+#[test]
+fn a_step_read_over_an_on_each_subject_is_refused() {
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", CHARGE_RUN, "d")
+            .replace("on origin {", "on each (x: M::Cell) when (true) {");
+    let case =
+        Case::new(&(unit + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over")));
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: Some(4),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: Some(1),
+        limits: ModelCheckLimits::default(),
+        ignore_memory_constraints: false,
+    };
+    let refused = fsl_analyze::model_check::check_protocol(request, &Cancel::new());
+    assert!(
+        matches!(
+            refused,
+            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
+        ),
+        "{refused:?}"
+    );
+}
+
+/// FSpec FR-828-AC-3: a `send` step carries its message at the send node, and
+/// a `receive` step its message and its delivery at the receive node, as two
+/// different identities. A swap of the message and delivery fields, or a
+/// dropped `send` arm, changes what these positions hold.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
+    use filament_checked::node::StepIdentityField::{Delivery, Effect, Message};
+    let members = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
+         { true } delivery unknown capacity 2 overflow block;";
+    let run = "sequence Main { send S1 via ch as (s1: Boolean) { s1 }; \
+         receive R1 via ch of S1 as (r1: Boolean) { true }; }";
+    let unit = contracts("self.v <= 1") + &protocol("P", members, run, "d");
+    let case = Case::new(&(unit + &claim("always[0,1] holds(k.v >= 0)")));
+    let node_of = |kind| {
+        case.checked
+            .graph()
+            .protocol("P")
+            .expect("the protocol checks")
+            .controls
+            .controls
+            .iter()
+            .find(|control| control.kind == kind)
+            .expect("the node checks")
+            .node
+            .0
+    };
+    let send = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Send);
+    let receive = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Receive);
+    let subject = case.subject("P");
+    let system = crate::fill::concrete_sc_system(&subject);
+    let mut state = system
+        .try_initial()
+        .expect("initial states settle")
+        .remove(0);
+    let mut step = |kind| {
+        let (transition, next) = system
+            .successors(&state)
+            .expect("expansion")
+            .successors
+            .into_iter()
+            .find(|(step, _)| step.kind() == kind)
+            .expect("the step is enabled");
+        state = next;
+        transition
+    };
+    let sent = step(StepKind::Send);
+    let received = step(StepKind::Receive);
+    let at_send = system.step_position(Some(&sent)).expect("a position");
+    let at_receive = system.step_position(Some(&received)).expect("a position");
+    let text = |position: &fsl_semantics::model::object_environment::StepPosition, field, node| {
+        position
+            .identity(field, node)
+            .map(|bytes| String::from_utf8(bytes.to_vec()).expect("canonical JSON"))
+    };
+    assert!(text(&at_send, Message, send).is_some_and(|text| text.contains("message-occurrence")));
+    assert_eq!(text(&at_send, Delivery, send), None);
+    assert_eq!(text(&at_send, Message, receive), None);
+    assert_eq!(text(&at_send, Effect, send), None);
+    assert!(
+        text(&at_receive, Message, receive).is_some_and(|text| text.contains("message-occurrence"))
+    );
+    assert!(
+        text(&at_receive, Delivery, receive).is_some_and(|text| text.contains("delivery-identity"))
+    );
+    assert_eq!(text(&at_receive, Message, send), None);
+    let initial = system.step_position(None).expect("a position");
+    assert_eq!(text(&initial, Message, send), None);
 }

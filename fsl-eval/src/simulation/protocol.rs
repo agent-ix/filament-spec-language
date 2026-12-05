@@ -4337,7 +4337,9 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     /// its delivery and that delivery's message, and an `effect` event its
     /// effect occurrence, each at the step's own node; every other step, and
     /// the initial position, carries none. The package route has no source
-    /// graph to index the protocol in and gives no position.
+    /// graph to index the protocol in, and a node or identity that does not
+    /// resolve has no encoding: each gives no position, so the read refuses
+    /// rather than reading `none`.
     #[implements("FR-205-AC-17")]
     fn step_position(
         &self,
@@ -4358,56 +4360,43 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         let Some(transition) = transition else {
             return Some(position);
         };
+        let identity = self.identity_limits();
+        let bytes = |enc: crate::simulation::model::encode::Enc| {
+            crate::simulation::key::canonical_bytes(&enc, identity).ok()
+        };
         let node = |text: &str| self.program.node_of_text(text).map(|node| node.0);
-        let carried = match transition.kind() {
-            StepKind::Event => transition.business_effect().and_then(|effect| {
-                Some((
+        match transition.kind() {
+            StepKind::Event => match transition.business_effect() {
+                Some(effect) => Some(position.carrying(
                     StepIdentityField::Effect,
                     node(effect.node())?,
-                    format!(
-                        "effect/{}/{}/{:?}/{}",
-                        effect.instance(),
-                        effect.node(),
-                        effect.path(),
-                        effect.ordinal()
-                    ),
-                ))
-            }),
-            StepKind::Send => transition.message().and_then(|message| {
-                Some((
+                    bytes(effect.enc())?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Send => match transition.message() {
+                Some(message) => Some(position.carrying(
                     StepIdentityField::Message,
                     node(transition.node()?)?,
-                    message_identity(message),
-                ))
-            }),
+                    bytes(message.enc())?,
+                )),
+                None => Some(position),
+            },
             StepKind::Receive => {
                 let delivery = transition.delivery()?;
                 let at = node(transition.node()?)?;
-                return Some(
+                Some(
                     position
                         .carrying(
                             StepIdentityField::Message,
                             at,
-                            message_identity(delivery.message()).into_bytes(),
+                            bytes(delivery.message().enc())?,
                         )
-                        .carrying(
-                            StepIdentityField::Delivery,
-                            at,
-                            format!(
-                                "delivery/{}/{}",
-                                message_identity(delivery.message()),
-                                delivery.index()
-                            )
-                            .into_bytes(),
-                        ),
-                );
+                        .carrying(StepIdentityField::Delivery, at, bytes(delivery.enc())?),
+                )
             }
-            _ => None,
-        };
-        Some(match carried {
-            Some((field, at, identity)) => position.carrying(field, at, identity.into_bytes()),
-            None => position,
-        })
+            _ => Some(position),
+        }
     }
 
     fn blocked(
@@ -4813,16 +4802,4 @@ mod tests {
         )
         .expect_err("the key has no encoding");
     }
-}
-
-/// The canonical text of a message occurrence, equal for two occurrences
-/// exactly when their instance, send node, thread path and ordinal are.
-fn message_identity(message: &MessageOccurrence) -> String {
-    format!(
-        "message/{}/{}/{:?}/{}",
-        message.instance(),
-        message.node(),
-        message.path(),
-        message.ordinal()
-    )
 }

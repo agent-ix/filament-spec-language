@@ -392,8 +392,8 @@ impl PopulationProvenance {
 /// at a position"). Each read of a node of the subject's protocol answers
 /// `some(identity)` when the position's step carries one, the identity as the
 /// canonical bytes of the step's transition identity; every other read is
-/// `none`, and so is every read of another protocol, at position 0 and at the
-/// terminal stutter step.
+/// `none`, at position 0 and at the terminal stutter step. A read of another
+/// protocol has no step here and is refused (FSpec FR-828-AC-6).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StepPosition {
     protocol: usize,
@@ -424,17 +424,18 @@ impl StepPosition {
         self
     }
 
-    /// The identity the read of `field` at `node` of the protocol declared at
-    /// index `protocol` has at this position.
+    /// The index of the protocol declaration this position is a step of.
+    pub fn protocol(&self) -> usize {
+        self.protocol
+    }
+
+    /// The identity the read of `field` at the control `node` has at this
+    /// position, for a read of this position's own protocol.
     pub fn identity(
         &self,
         field: filament_checked::node::StepIdentityField,
-        protocol: usize,
         node: usize,
     ) -> Option<&[u8]> {
-        if protocol != self.protocol {
-            return None;
-        }
         self.reads.get(&(field, node)).map(Vec::as_slice)
     }
 }

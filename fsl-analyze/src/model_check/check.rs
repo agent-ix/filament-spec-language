@@ -380,6 +380,16 @@ pub enum ModelCheckRefusal {
         /// The first capture, in source order, that a `holds` condition reads.
         capture: String,
     },
+    /// A clause that reads a protocol step identity runs over an
+    /// `activation on each` subject (FSpec FR-828 "Instance scope of an
+    /// obligation"): its reads are evaluated inside one obligation instance
+    /// bound to one protocol instance lifetime, which FR-338's instance
+    /// bookkeeping does not provide yet, so the engine returns no verdict.
+    #[error("clause `{clause}` reads a step identity over an `activation on each` subject")]
+    StepReadInstanceScope {
+        /// The clause's name.
+        clause: String,
+    },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
     #[error("the clause has no property automaton: {0}")]
@@ -925,6 +935,24 @@ pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelC
         clause: clause.name().to_owned(),
         capture,
     })
+}
+
+/// FSpec FR-828 "Instance scope of an obligation": refuse a clause that reads
+/// a step identity over an `activation on each` subject, before any state is
+/// explored.
+pub(super) fn refuse_instance_scoped_step_read(
+    item: ModelCheckItem<'_>,
+    on_each: bool,
+) -> Result<(), ModelCheckRefusal> {
+    let ModelCheckItem::Clause { clause, letters } = item else {
+        return Ok(());
+    };
+    if on_each && !matches!(letters.step_reads(), StepReads::Unread) {
+        return Err(ModelCheckRefusal::StepReadInstanceScope {
+            clause: clause.name().to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// FR-126: decide `request`'s item over every behaviour of its subject,
@@ -1841,6 +1869,7 @@ fn check_protocol_reading(
         };
     }
     refuse_capture_read(request.item)?;
+    refuse_instance_scoped_step_read(request.item, on_each)?;
     let mut protocol_run = ProtocolRun {
         accounting,
         item: &item,
@@ -5539,8 +5568,10 @@ where
         let reads_position = last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
         // FSpec FR-828: a clause that reads step identities reads them at the
-        // step into this node. A node whose step the search did not retain has
-        // no position, so the read stays refused rather than guessed.
+        // step into this node. An exact-spill node creates its edge before its
+        // parent becomes `Reconstruct`, so that edge's read is evaluated with
+        // its step; a node reached only by reconstruction has no position and
+        // its read stays refused rather than guessed.
         let reads_steps = !matches!(letters.step_reads(), StepReads::Unread);
         if reads_steps {
             letters.at_step(match &node.parent {

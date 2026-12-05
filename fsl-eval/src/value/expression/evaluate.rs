@@ -3768,20 +3768,23 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let ValueType::Composite(identity_type) = &**payload_type else {
                     return Err(invariant("step-read-payload-type-invalid"));
                 };
-                let Some(position) = self.objects.step_position() else {
+                // A read of another protocol's node has no step at this
+                // position (FSpec FR-828-AC-6).
+                let Some(position) = self
+                    .objects
+                    .step_position()
+                    .filter(|position| position.protocol() == *protocol)
+                else {
                     return Err(Halt::Family(FamilyResult::Refused(Box::new(
                         StepReadNoProtocolPosition,
                     ))));
                 };
-                let payload =
-                    position
-                        .identity(*field, *protocol, read_node.index())
-                        .map(|bytes| {
-                            filament_exact::from_admitted_slots(
-                                identity_type.clone(),
-                                Box::new([FieldValue::Present(Value::Bytes(bytes.to_vec()))]),
-                            )
-                        });
+                let payload = position.identity(*field, read_node.index()).map(|bytes| {
+                    filament_exact::from_admitted_slots(
+                        identity_type.clone(),
+                        Box::new([FieldValue::Present(Value::Bytes(bytes.to_vec()))]),
+                    )
+                });
                 let value = OptionValue::from_admitted((**payload_type).clone(), payload);
                 outcome_into_stop(retain_composite(value, self.meter))?
             }
