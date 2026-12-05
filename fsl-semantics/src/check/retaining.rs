@@ -6312,555 +6312,579 @@ pub(super) fn stage_hybrid_and_requirement_records(
     Ok(())
 }
 
-pub(super) fn stage_assemble_graph(cx: &mut Cx<'_>) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+pub(super) fn stage_assemble_graph(
+    cx: &mut Cx<'_>,
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,evaluator_type_invariants,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
-        let functions = CheckedFunctions::new(
-            drafts
-                .into_iter()
-                .zip(identities)
-                .zip(function_formed)
-                .filter_map(|(((signature, body, _), identity), formed_units)| {
-                    Some((
-                        signature,
-                        CheckedFunction {
-                            identity: identity?,
-                            body: body.body,
-                            slots: body.slots,
-                            formed_units,
-                        },
-                    ))
-                })
-                .collect(),
-        );
-        let evaluator_functions = evaluator_functions(&functions);
-        let mut unwritten = Vec::new();
-        if !self_emit_unwritten_refinements {
-            unwritten.extend(self_refinements.iter().filter_map(|declaration| {
-                // FR-136-AC-12: a subject without exactly one state machine is
-                // refused by name before the generic not-emitted refusal. S3
-                // checked every declaration (an unchecked one refused above
-                // and returned), so a declaration with no checked refinement
-                // is a broken invariant, never a silent not-emitted.
-                let Some(checked) = refinements
-                    .iter()
-                    .find(|checked| checked.name() == declaration.form.name.name)
-                else {
-                    return Some(SemanticCheckRefusal {
-                        location: Location::root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "S3",
-                                "refinement-declaration-checked",
-                            ),
-                        )))),
-                    });
-                };
-                (!checked.v2_emittable()).then(|| {
-                    refinement::not_emitted(
-                        declaration.form.name.name.clone(),
-                        declaration.form.span,
-                    )
-                })
-                // `None` means this checked declaration is included by the
-                // current V2 emission slice.
-            }));
-        }
-        if !self_emit_unwritten_timed_members {
-            unwritten.extend(timed_models.iter().filter_map(timed_model::not_emitted));
-        }
-        if !unwritten.is_empty() {
-            return Err(unwritten);
-        }
-        let protocol_classes = self_protocols
-            .iter()
-            .enumerate()
-            .filter_map(|(source_index, form)| {
-                let checked_index = protocol_places.get(source_index).copied().flatten()?;
+    let functions = CheckedFunctions::new(
+        drafts
+            .into_iter()
+            .zip(identities)
+            .zip(function_formed)
+            .filter_map(|(((signature, body, _), identity), formed_units)| {
                 Some((
-                    form,
-                    protocol_bindings.get(checked_index)?,
-                    checked_protocols.get(checked_index)?,
+                    signature,
+                    CheckedFunction {
+                        identity: identity?,
+                        body: body.body,
+                        slots: body.slots,
+                        formed_units,
+                    },
                 ))
             })
-            .map(|(form, attempts, checked)| {
-                let mut classes =
-                    refinement::ProtocolClasses::of(form, checked, attempts, scope.types());
-                if let Some(keys) = lowered_protocol_members
-                    .iter()
-                    .find(|(name, _)| *name == &form.name.name)
-                    .map(|(_, keys)| keys)
-                {
-                    let mut binder_type_nodes = BTreeMap::new();
-                    for binder in &keys.binders {
-                        if let Some(introducing) = binder.introducing {
-                            binder_type_nodes
-                                .entry(introducing)
-                                .or_insert_with(Vec::new)
-                                .push(binder.semantic_type.clone());
-                        }
-                    }
-                    classes.binder_type_nodes = Some(binder_type_nodes);
-                    classes.trigger_type_nodes = match &form.activation {
-                        fsl_forms::ActivationForm::Each { parameter, .. } => Some(
-                            keys.binders
-                                .iter()
-                                .filter(|binder| binder.name == parameter.name.name)
-                                .map(|binder| binder.semantic_type.clone())
-                                .collect(),
+            .collect(),
+    );
+    let evaluator_functions = evaluator_functions(&functions);
+    let mut unwritten = Vec::new();
+    if !self_emit_unwritten_refinements {
+        unwritten.extend(self_refinements.iter().filter_map(|declaration| {
+            // FR-136-AC-12: a subject without exactly one state machine is
+            // refused by name before the generic not-emitted refusal. S3
+            // checked every declaration (an unchecked one refused above
+            // and returned), so a declaration with no checked refinement
+            // is a broken invariant, never a silent not-emitted.
+            let Some(checked) = refinements
+                .iter()
+                .find(|checked| checked.name() == declaration.form.name.name)
+            else {
+                return Some(SemanticCheckRefusal {
+                    location: Location::root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "S3",
+                            "refinement-declaration-checked",
                         ),
-                        fsl_forms::ActivationForm::Origin => None,
-                    };
+                    )))),
+                });
+            };
+            (!checked.v2_emittable()).then(|| {
+                refinement::not_emitted(declaration.form.name.name.clone(), declaration.form.span)
+            })
+            // `None` means this checked declaration is included by the
+            // current V2 emission slice.
+        }));
+    }
+    if !self_emit_unwritten_timed_members {
+        unwritten.extend(timed_models.iter().filter_map(timed_model::not_emitted));
+    }
+    if !unwritten.is_empty() {
+        return Err(unwritten);
+    }
+    let protocol_classes = self_protocols
+        .iter()
+        .enumerate()
+        .filter_map(|(source_index, form)| {
+            let checked_index = protocol_places.get(source_index).copied().flatten()?;
+            Some((
+                form,
+                protocol_bindings.get(checked_index)?,
+                checked_protocols.get(checked_index)?,
+            ))
+        })
+        .map(|(form, attempts, checked)| {
+            let mut classes =
+                refinement::ProtocolClasses::of(form, checked, attempts, scope.types());
+            if let Some(keys) = lowered_protocol_members
+                .iter()
+                .find(|(name, _)| *name == &form.name.name)
+                .map(|(_, keys)| keys)
+            {
+                let mut binder_type_nodes = BTreeMap::new();
+                for binder in &keys.binders {
+                    if let Some(introducing) = binder.introducing {
+                        binder_type_nodes
+                            .entry(introducing)
+                            .or_insert_with(Vec::new)
+                            .push(binder.semantic_type.clone());
+                    }
                 }
+                classes.binder_type_nodes = Some(binder_type_nodes);
+                classes.trigger_type_nodes = match &form.activation {
+                    fsl_forms::ActivationForm::Each { parameter, .. } => Some(
+                        keys.binders
+                            .iter()
+                            .filter(|binder| binder.name == parameter.name.name)
+                            .map(|binder| binder.semantic_type.clone())
+                            .collect(),
+                    ),
+                    fsl_forms::ActivationForm::Origin => None,
+                };
+            }
+            (
+                form.name.name.clone(),
+                refinement::ImportedProtocolClasses {
+                    classes,
+                    model_selections: checked
+                        .roles
+                        .iter()
+                        .filter_map(|role| role.model_selection.clone())
+                        .collect(),
+                    object_types: checked
+                        .roles
+                        .iter()
+                        .filter_map(|role| role.context.clone())
+                        .collect(),
+                },
+            )
+        })
+        .collect();
+    let mut dependency_references = Vec::new();
+    for pending in contract_diagnostics.take_dependency_references() {
+        let referring_declaration = match &pending.site.origin {
+            Origin::Body { function, .. } | Origin::Measure { function, .. } => function.clone(),
+            Origin::StateClause { clause, .. } => clause.clone(),
+            Origin::TypeDeclaration { name } => {
+                if let Some(index) = temporal_declaration_index(name) {
+                    let Some(temporal) = temporal_clauses.get(index) else {
+                        continue;
+                    };
+                    temporal.clause().name().to_owned()
+                } else {
+                    name.clone()
+                }
+            }
+            Origin::ProtocolAttempt { protocol, .. } => {
+                let Some(protocol) = self_protocols.get(*protocol) else {
+                    continue;
+                };
+                protocol.name.name.clone()
+            }
+            Origin::ModelOperationClause { operation, .. } => operation.clone(),
+            Origin::Expression => continue,
+        };
+        let Some(source_region) = regions.region(&pending.site) else {
+            // A compiler-synthesized expression has no authored source
+            // occurrence and therefore is not a static reference row.
+            continue;
+        };
+        let source = source_region.source().clone();
+        let (target, library) = match pending.target {
+            PendingDependencyTarget::LocalFunction(index) => (
+                functions
+                    .get(index)
+                    .map(|(_, function)| function.identity.clone()),
+                None,
+            ),
+            PendingDependencyTarget::Imported { library, target } => (Some(target), Some(library)),
+        };
+        let Some(target) = target else {
+            continue;
+        };
+        dependency_references.push(CheckedDependencyReference {
+            source,
+            referring_declaration,
+            kind: CheckedDependencyKind::PredicateCall,
+            site: CheckedDependencySite::Expression(pending.site),
+            name: pending.name,
+            target,
+            library,
+        });
+    }
+    for (source_index, form) in self_protocols.iter().enumerate() {
+        let Some(checked_index) = protocol_places.get(source_index).copied().flatten() else {
+            continue;
+        };
+        let Some(checked) = checked_protocols.get(checked_index) else {
+            continue;
+        };
+        let source_owner = self_source_owners
+            .get(&form.name.name)
+            .unwrap_or(&source)
+            .clone();
+        for attempt in &form.attempts {
+            let Some(checked_attempt) = checked
+                .attempts
+                .iter()
+                .find(|entry| entry.declaration == attempt.declaration)
+            else {
+                continue;
+            };
+            for (contract, target) in attempt.contracts.iter().zip(&checked_attempt.contracts) {
+                dependency_references.push(CheckedDependencyReference {
+                    source: source_owner.clone(),
+                    referring_declaration: form.name.name.clone(),
+                    kind: CheckedDependencyKind::OperationContract,
+                    site: CheckedDependencySite::OperationContract(contract.span),
+                    name: contract.name.clone(),
+                    target: target.clone(),
+                    library: None,
+                });
+            }
+        }
+        for requirement in &form.requirements {
+            let target = checked.requirements.iter().find_map(|bound| {
+                temporal_clauses
+                    .get(bound.temporal)
+                    .filter(|temporal| temporal.clause().name() == requirement.temporal.name)
+                    .map(TemporalClauseNode::identity)
+            });
+            if let Some(target) = target {
+                dependency_references.push(CheckedDependencyReference {
+                    source: source_owner.clone(),
+                    referring_declaration: form.name.name.clone(),
+                    kind: CheckedDependencyKind::TemporalObligation,
+                    site: CheckedDependencySite::TemporalRequirement(requirement.temporal.span),
+                    name: requirement.temporal.name.clone(),
+                    target,
+                    library: None,
+                });
+            }
+        }
+    }
+    dependency_references.sort_by(|left, right| {
+        let source_span = |reference: &CheckedDependencyReference| match &reference.site {
+            CheckedDependencySite::Expression(location) => regions
+                .region(location)
+                .map_or((u64::MAX, u64::MAX), |region| {
+                    (region.start(), region.end())
+                }),
+            CheckedDependencySite::OperationContract(span)
+            | CheckedDependencySite::TemporalRequirement(span) => (
+                u64::try_from(span.start).unwrap_or(u64::MAX),
+                u64::try_from(span.end).unwrap_or(u64::MAX),
+            ),
+        };
+        left.source
+            .cmp(&right.source)
+            .then_with(|| source_span(left).cmp(&source_span(right)))
+            .then_with(|| left.referring_declaration.cmp(&right.referring_declaration))
+            .then_with(|| left.kind.cmp(&right.kind))
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.target.cmp(&right.target))
+    });
+    dependency_references.dedup();
+    if !protocol_check_refusals.is_empty() || !unit_refusals.is_empty() {
+        // A continuation graph may retain clean siblings beside a
+        // refusal. It must not publish a partial package reference set.
+        dependency_references.clear();
+    }
+    // FSL FR-246-AC-4: one `schedulability` requirement record per
+    // checked task-set claim, keyed by the claim's `claim` occurrence. A
+    // claim of a refused task set has no node and writes none.
+    for claim in checked_task_sets.claims() {
+        let Some(occurrence) = claim.occurrence() else {
+            continue;
+        };
+        let unkeyable = || {
+            vec![SemanticCheckRefusal {
+                location: root(Origin::Expression),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnkeyableRequirements,
+                ))),
+            }]
+        };
+        let boolean = builtin_boolean_type_key(&package_name).map_err(|_| unkeyable())?;
+        let mut claim_requirements = claim.requirements();
+        if matches!(&claim.claim, ScheduleClaim::Schedulable(_))
+            && checked_task_sets
+                .releases()
+                .iter()
+                .any(|release| release.task_set() == claim.task_set)
+        {
+            claim_requirements = claim_requirements.for_task_product();
+        }
+        let record =
+            claims::RequirementRecord::model_claim(claim_requirements, claims::wire(boolean));
+        match requirements.entry(occurrence) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(record);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+        }
+    }
+    let verification_plan_domain_keys = self_verification_plans
+        .iter()
+        .map(|plan| {
+            // FR-480-AC-21: a domain `N::T` is the `T` of the package the
+            // plan's own unit binds `N` to.
+            let unit = self_source_owners.get(&plan.name.name);
+            plan.steps
+                .iter()
+                .map(|step| {
+                    let (alias, object) = step
+                        .domain
+                        .name
+                        .split_once("::")
+                        .unwrap_or(("", step.domain.name.as_str()));
+                    let object = Identifier::new(object.to_owned()).ok()?;
+                    let package = scope.model_spellings().package_identity(unit, alias);
+                    model_objects
+                        .read(alias, package)
+                        .and_then(|objects| objects.get(&object))
+                        .cloned()
+                        .or_else(|| {
+                            self_unit_alias_names
+                                .iter()
+                                .any(|name| name == &step.domain.name)
+                                .then(|| filament_checked::key::DeclarationKey {
+                                    package: package_name.clone(),
+                                    node: step.domain.name.clone(),
+                                })
+                        })
+                })
+                .collect()
+        })
+        .collect();
+    let source_clock_members: BTreeMap<filament_exact::NodeKey, SourceClockMembers> = models
+        .iter()
+        .flat_map(AdmittedModel::source_clock_members)
+        .map(|(key, members)| (key.clone(), members.clone()))
+        .collect();
+    let evaluator_scope = scope.evaluator_view();
+    let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
+    let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
+    let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+    let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
+        profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
+    });
+    let mut graph = FslCheckedGraph {
+        graph_identity: CheckedGraphIdentity::fresh(),
+        source,
+        profile_selections: self_profile_selections,
+        sources: self_sources,
+        source_owners: self_source_owners,
+        function_sources: self_function_sources,
+        package_name,
+        scope,
+        evaluator_scope,
+        evaluation_units,
+        functions: std::sync::Arc::new(functions),
+        evaluator_functions,
+        dispatch_tables,
+        evaluator_dispatch_tables,
+        occurrences,
+        occurrences_by_location: OccurrencesByLocation::default(),
+        parameter_spans,
+        requirements: requirements.into(),
+        model_correspondence,
+        // A later entry for a key replaces an earlier one, as an insert
+        // would: the ranking is stable and collecting keeps the last.
+        type_nodes: key_order::sorted_by_key(type_nodes, |(node, _)| node)
+            .into_iter()
+            .collect(),
+        function_check_modes,
+        semantic_graph,
+        checked_node_keys: std::sync::Arc::new(checked_node_keys),
+        use_captures: std::sync::Arc::new(use_captures),
+        dependency_references,
+        equality_producer_data,
+        equality_producer_identities,
+        dispatch_producer_decisions,
+        effective_limits: limits,
+        form_spans,
+        type_spans,
+        site_spans,
+        synthesized_spans,
+        clause_declaration_spans,
+        embedding,
+        model_selections,
+        selected_views: self_selected_views,
+        selected_exact_identity_rows: self_selected_exact_identity_rows,
+        selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
+        operation_effects,
+        operation_bodies,
+        protocol_population_types,
+        model_roots,
+        model_root_locations,
+        header_layers,
+        assurance_profile_selected,
+        source_packages,
+        source_object_identity_fields,
+        extension_selections,
+        extension_definitions,
+        time_sources: self_time_sources,
+        time_units: time_units.clone(),
+        state_clauses: std::sync::Arc::new(state_clauses),
+        operation_clauses: std::sync::Arc::new(operation_clauses),
+        type_invariants: std::sync::Arc::new(type_invariants),
+        evaluator_type_invariants: std::sync::Arc::new(evaluator_type_invariants),
+        terminals: std::sync::Arc::new(terminals),
+        timed_models: std::sync::Arc::new(timed_models),
+        source_clock_members,
+        source_parameter_nodes,
+        clock_declaration_table: Default::default(),
+        refinements: std::sync::Arc::new(refinements),
+        abstractions: self_abstractions,
+        guarantee_forms: self_guarantees,
+        guarantees: Vec::new(),
+        composition_forms: self_compositions,
+        compositions: Vec::new(),
+        verification_plans: self_verification_plans,
+        verification_plan_domain_keys,
+        temporal_subject_aliases,
+        predicate_names,
+        model_names,
+        protocol_classes,
+        protocols: checked_protocols,
+        protocol_order: self_protocols
+            .iter()
+            .map(|protocol| protocol.name.name.clone())
+            .collect(),
+        protocol_refusals: std::mem::take(protocol_check_refusals),
+        unit_refusals,
+        unit_refusal_region: None,
+        protocol_node_keys: lowered_protocol_members
+            .into_iter()
+            .map(|(name, members)| {
                 (
-                    form.name.name.clone(),
-                    refinement::ImportedProtocolClasses {
-                        classes,
-                        model_selections: checked
-                            .roles
-                            .iter()
-                            .filter_map(|role| role.model_selection.clone())
-                            .collect(),
-                        object_types: checked
-                            .roles
-                            .iter()
-                            .filter_map(|role| role.context.clone())
-                            .collect(),
+                    name,
+                    CheckedProtocolNodeKeys {
+                        clause: Some(members.clause),
+                        nodes: members.nodes,
+                        channels: members.channels,
+                        roles: members.roles,
+                        compensations: members.compensations,
+                        terminal: members.terminal,
+                        binders: members.binders,
+                        expressions: members.expressions,
                     },
                 )
             })
-            .collect();
-        let mut dependency_references = Vec::new();
-        for pending in contract_diagnostics.take_dependency_references() {
-            let referring_declaration = match &pending.site.origin {
-                Origin::Body { function, .. } | Origin::Measure { function, .. } => {
-                    function.clone()
-                }
-                Origin::StateClause { clause, .. } => clause.clone(),
-                Origin::TypeDeclaration { name } => {
-                    if let Some(index) = temporal_declaration_index(name) {
-                        let Some(temporal) = temporal_clauses.get(index) else {
-                            continue;
-                        };
-                        temporal.clause().name().to_owned()
-                    } else {
-                        name.clone()
-                    }
-                }
-                Origin::ProtocolAttempt { protocol, .. } => {
-                    let Some(protocol) = self_protocols.get(*protocol) else {
-                        continue;
-                    };
-                    protocol.name.name.clone()
-                }
-                Origin::ModelOperationClause { operation, .. } => operation.clone(),
-                Origin::Expression => continue,
-            };
-            let Some(source_region) = regions.region(&pending.site) else {
-                // A compiler-synthesized expression has no authored source
-                // occurrence and therefore is not a static reference row.
-                continue;
-            };
-            let source = source_region.source().clone();
-            let (target, library) = match pending.target {
-                PendingDependencyTarget::LocalFunction(index) => (
-                    functions
-                        .get(index)
-                        .map(|(_, function)| function.identity.clone()),
-                    None,
-                ),
-                PendingDependencyTarget::Imported { library, target } => {
-                    (Some(target), Some(library))
-                }
-            };
-            let Some(target) = target else {
-                continue;
-            };
-            dependency_references.push(CheckedDependencyReference {
-                source,
-                referring_declaration,
-                kind: CheckedDependencyKind::PredicateCall,
-                site: CheckedDependencySite::Expression(pending.site),
-                name: pending.name,
-                target,
-                library,
-            });
-        }
-        for (source_index, form) in self_protocols.iter().enumerate() {
-            let Some(checked_index) = protocol_places.get(source_index).copied().flatten() else {
-                continue;
-            };
-            let Some(checked) = checked_protocols.get(checked_index) else {
-                continue;
-            };
-            let source_owner = self_source_owners
-                .get(&form.name.name)
-                .unwrap_or(&source)
-                .clone();
-            for attempt in &form.attempts {
-                let Some(checked_attempt) = checked
-                    .attempts
-                    .iter()
-                    .find(|entry| entry.declaration == attempt.declaration)
-                else {
-                    continue;
-                };
-                for (contract, target) in attempt.contracts.iter().zip(&checked_attempt.contracts) {
-                    dependency_references.push(CheckedDependencyReference {
-                        source: source_owner.clone(),
-                        referring_declaration: form.name.name.clone(),
-                        kind: CheckedDependencyKind::OperationContract,
-                        site: CheckedDependencySite::OperationContract(contract.span),
-                        name: contract.name.clone(),
-                        target: target.clone(),
-                        library: None,
-                    });
-                }
-            }
-            for requirement in &form.requirements {
-                let target = checked.requirements.iter().find_map(|bound| {
-                    temporal_clauses
-                        .get(bound.temporal)
-                        .filter(|temporal| temporal.clause().name() == requirement.temporal.name)
-                        .map(TemporalClauseNode::identity)
-                });
-                if let Some(target) = target {
-                    dependency_references.push(CheckedDependencyReference {
-                        source: source_owner.clone(),
-                        referring_declaration: form.name.name.clone(),
-                        kind: CheckedDependencyKind::TemporalObligation,
-                        site: CheckedDependencySite::TemporalRequirement(requirement.temporal.span),
-                        name: requirement.temporal.name.clone(),
-                        target,
-                        library: None,
-                    });
-                }
-            }
-        }
-        dependency_references.sort_by(|left, right| {
-            let source_span = |reference: &CheckedDependencyReference| match &reference.site {
-                CheckedDependencySite::Expression(location) => regions
-                    .region(location)
-                    .map_or((u64::MAX, u64::MAX), |region| {
-                        (region.start(), region.end())
-                    }),
-                CheckedDependencySite::OperationContract(span)
-                | CheckedDependencySite::TemporalRequirement(span) => (
-                    u64::try_from(span.start).unwrap_or(u64::MAX),
-                    u64::try_from(span.end).unwrap_or(u64::MAX),
-                ),
-            };
-            left.source
-                .cmp(&right.source)
-                .then_with(|| source_span(left).cmp(&source_span(right)))
-                .then_with(|| left.referring_declaration.cmp(&right.referring_declaration))
-                .then_with(|| left.kind.cmp(&right.kind))
-                .then_with(|| left.name.cmp(&right.name))
-                .then_with(|| left.target.cmp(&right.target))
-        });
-        dependency_references.dedup();
-        if !protocol_check_refusals.is_empty() || !unit_refusals.is_empty() {
-            // A continuation graph may retain clean siblings beside a
-            // refusal. It must not publish a partial package reference set.
-            dependency_references.clear();
-        }
-        // FSL FR-246-AC-4: one `schedulability` requirement record per
-        // checked task-set claim, keyed by the claim's `claim` occurrence. A
-        // claim of a refused task set has no node and writes none.
-        for claim in checked_task_sets.claims() {
-            let Some(occurrence) = claim.occurrence() else {
-                continue;
-            };
-            let unkeyable = || {
-                vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(
-                        KeyFault::UnkeyableRequirements,
-                    ))),
-                }]
-            };
-            let boolean = builtin_boolean_type_key(&package_name).map_err(|_| unkeyable())?;
-            let mut claim_requirements = claim.requirements();
-            if matches!(&claim.claim, ScheduleClaim::Schedulable(_))
-                && checked_task_sets
-                    .releases()
-                    .iter()
-                    .any(|release| release.task_set() == claim.task_set)
-            {
-                claim_requirements = claim_requirements.for_task_product();
-            }
-            let record =
-                claims::RequirementRecord::model_claim(claim_requirements, claims::wire(boolean));
-            match requirements.entry(occurrence) {
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(record);
-                }
-                std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
-            }
-        }
-        let verification_plan_domain_keys = self_verification_plans
+            .collect(),
+        temporal_clauses,
+        hyper_nodes,
+        finite_hyper_nodes,
+        step_relations: Vec::new(),
+        step_relation_lowerings: Vec::new(),
+        state_graph_claims: std::sync::Arc::new(state_graph_nodes),
+        synthesis_claims: checked_syntheses
             .iter()
-            .map(|plan| {
-                // FR-480-AC-21: a domain `N::T` is the `T` of the package the
-                // plan's own unit binds `N` to.
-                let unit = self_source_owners.get(&plan.name.name);
-                plan.steps
-                    .iter()
-                    .map(|step| {
-                        let (alias, object) = step
-                            .domain
-                            .name
-                            .split_once("::")
-                            .unwrap_or(("", step.domain.name.as_str()));
-                        let object = Identifier::new(object.to_owned()).ok()?;
-                        let package = scope.model_spellings().package_identity(unit, alias);
-                        model_objects
-                            .read(alias, package)
-                            .and_then(|objects| objects.get(&object))
-                            .cloned()
-                            .or_else(|| {
-                                self_unit_alias_names
-                                    .iter()
-                                    .any(|name| name == &step.domain.name)
-                                    .then(|| filament_checked::key::DeclarationKey {
-                                        package: package_name.clone(),
-                                        node: step.domain.name.clone(),
-                                    })
-                            })
-                    })
-                    .collect()
+            .zip(&lowered_syntheses)
+            .map(|(checked, node)| {
+                CheckedSynthesisClaim::new(
+                    node.clone(),
+                    checked.form.name.name.clone(),
+                    checked.form.span,
+                )
             })
-            .collect();
-        let source_clock_members: BTreeMap<filament_exact::NodeKey, SourceClockMembers> = models
-            .iter()
-            .flat_map(AdmittedModel::source_clock_members)
-            .map(|(key, members)| (key.clone(), members.clone()))
-            .collect();
-        let evaluator_scope = scope.evaluator_view();
-        let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
-        let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
-        let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
-        let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
-            profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
-        });
-        let mut graph = FslCheckedGraph {
-            graph_identity: CheckedGraphIdentity::fresh(),
-            source,
-            profile_selections: self_profile_selections,
-            sources: self_sources,
-            source_owners: self_source_owners,
-            function_sources: self_function_sources,
-            package_name,
-            scope,
-            evaluator_scope,
-            evaluation_units,
-            functions: std::sync::Arc::new(functions),
-            evaluator_functions,
-            dispatch_tables,
-            evaluator_dispatch_tables,
-            occurrences,
-            occurrences_by_location: OccurrencesByLocation::default(),
-            parameter_spans,
-            requirements: requirements.into(),
-            model_correspondence,
-            // A later entry for a key replaces an earlier one, as an insert
-            // would: the ranking is stable and collecting keeps the last.
-            type_nodes: key_order::sorted_by_key(type_nodes, |(node, _)| node)
+            .collect(),
+        syntheses: checked_syntheses.clone(),
+        hybrid_syntheses: checked_hybrid_syntheses,
+        hybrid_models: checked_hybrid_models,
+        hybrid_claims: checked_hybrid_claim_list,
+        hybrid_claim_sites,
+        probabilistic: std::sync::Arc::new(probabilistic_model),
+        evaluator_probabilistic,
+        task_sets: checked_task_sets,
+        evaluator_task_sets,
+        operation_frames,
+        model_objects,
+        model_owners,
+        model_non_owners,
+        owner_types,
+        object_types,
+        object_nodes,
+        model_populations,
+        population_bounds,
+        population_keys,
+        declaration_keys,
+        attempt_spans: regions.attempt_spans,
+        abstraction: None,
+    };
+    graph.check_clock_declaration_table()?;
+    // FR-304: the unit's `abstraction` declarations check to the one
+    // relation the package carries.
+    match graph.check_declared_abstraction() {
+        Ok(relation) => graph.abstraction = relation,
+        Err(found) => {
+            return Err(found
                 .into_iter()
-                .collect(),
-            function_check_modes,
-            semantic_graph,
-            checked_node_keys: std::sync::Arc::new(checked_node_keys),
-            use_captures: std::sync::Arc::new(use_captures),
-            dependency_references,
-            equality_producer_data,
-            equality_producer_identities,
-            dispatch_producer_decisions,
-            effective_limits: limits,
-            form_spans,
-            type_spans,
-            site_spans,
-            synthesized_spans,
-            clause_declaration_spans,
-            embedding,
-            model_selections,
-            selected_views: self_selected_views,
-            selected_exact_identity_rows: self_selected_exact_identity_rows,
-            selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
-            operation_effects,
-            operation_bodies,
-            protocol_population_types,
-            model_roots,
-            model_root_locations,
-            header_layers,
-            assurance_profile_selected,
-            source_packages,
-            source_object_identity_fields,
-            extension_selections,
-            extension_definitions,
-            time_sources: self_time_sources,
-            time_units: time_units.clone(),
-            state_clauses: std::sync::Arc::new(state_clauses),
-            operation_clauses: std::sync::Arc::new(operation_clauses),
-            type_invariants: std::sync::Arc::new(type_invariants),
-            evaluator_type_invariants: std::sync::Arc::new(evaluator_type_invariants),
-            terminals: std::sync::Arc::new(terminals),
-            timed_models: std::sync::Arc::new(timed_models),
-            source_clock_members,
-            source_parameter_nodes,
-            clock_declaration_table: Default::default(),
-            refinements: std::sync::Arc::new(refinements),
-            abstractions: self_abstractions,
-            guarantee_forms: self_guarantees,
-            guarantees: Vec::new(),
-            composition_forms: self_compositions,
-            compositions: Vec::new(),
-            verification_plans: self_verification_plans,
-            verification_plan_domain_keys,
-            temporal_subject_aliases,
-            predicate_names,
-            model_names,
-            protocol_classes,
-            protocols: checked_protocols,
-            protocol_order: self_protocols
-                .iter()
-                .map(|protocol| protocol.name.name.clone())
-                .collect(),
-            protocol_refusals: std::mem::take(protocol_check_refusals),
-            unit_refusals,
-            unit_refusal_region: None,
-            protocol_node_keys: lowered_protocol_members
+                .map(|(index, refusal)| SemanticCheckRefusal {
+                    location: graph.abstraction_location(index),
+                    cause: Box::new(CheckCause::Abstraction(Box::new(refusal))),
+                })
+                .collect());
+        }
+    }
+    // FSpec FR-490: the unit's `guarantee` declarations check against the
+    // relation and the temporal clauses.
+    match graph.derive_guarantees() {
+        Ok(()) => {}
+        Err(found) => {
+            return Err(found
                 .into_iter()
-                .map(|(name, members)| {
-                    (
-                        name,
-                        CheckedProtocolNodeKeys {
-                            clause: Some(members.clause),
-                            nodes: members.nodes,
-                            channels: members.channels,
-                            roles: members.roles,
-                            compensations: members.compensations,
-                            terminal: members.terminal,
-                            binders: members.binders,
-                            expressions: members.expressions,
-                        },
-                    )
+                .map(|(index, refusal)| SemanticCheckRefusal {
+                    location: graph.guarantee_location(index),
+                    cause: Box::new(CheckCause::Abstraction(Box::new(
+                        AbstractionRefusal::Guarantee(Box::new(refusal)),
+                    ))),
                 })
-                .collect(),
-            temporal_clauses,
-            hyper_nodes,
-            finite_hyper_nodes,
-            step_relations: Vec::new(),
-            step_relation_lowerings: Vec::new(),
-            state_graph_claims: std::sync::Arc::new(state_graph_nodes),
-            synthesis_claims: checked_syntheses
-                .iter()
-                .zip(&lowered_syntheses)
-                .map(|(checked, node)| {
-                    CheckedSynthesisClaim::new(
-                        node.clone(),
-                        checked.form.name.name.clone(),
-                        checked.form.span,
-                    )
+                .collect());
+        }
+    }
+    // FSpec FR-491: the unit's `compose` declarations check against the
+    // imported component packages.
+    match graph.check_declared_compositions() {
+        Ok(compositions) => graph.compositions = compositions,
+        Err(found) => {
+            return Err(found
+                .into_iter()
+                .map(|(index, refusal)| SemanticCheckRefusal {
+                    location: graph.composition_location(index),
+                    cause: Box::new(CheckCause::Abstraction(Box::new(
+                        AbstractionRefusal::Composition(Box::new(refusal)),
+                    ))),
                 })
-                .collect(),
-            syntheses: checked_syntheses.clone(),
-            hybrid_syntheses: checked_hybrid_syntheses,
-            hybrid_models: checked_hybrid_models,
-            hybrid_claims: checked_hybrid_claim_list,
-            hybrid_claim_sites,
-            probabilistic: std::sync::Arc::new(probabilistic_model),
-            evaluator_probabilistic,
-            task_sets: checked_task_sets,
-            evaluator_task_sets,
-            operation_frames,
-            model_objects,
-            model_owners,
-            model_non_owners,
-            owner_types,
-            object_types,
-            object_nodes,
-            model_populations,
-            population_bounds,
-            population_keys,
-            declaration_keys,
-            attempt_spans: regions.attempt_spans,
-            abstraction: None,
-        };
-        graph.check_clock_declaration_table()?;
-        // FR-304: the unit's `abstraction` declarations check to the one
-        // relation the package carries.
-        match graph.check_declared_abstraction() {
-            Ok(relation) => graph.abstraction = relation,
-            Err(found) => {
-                return Err(found
-                    .into_iter()
-                    .map(|(index, refusal)| SemanticCheckRefusal {
-                        location: graph.abstraction_location(index),
-                        cause: Box::new(CheckCause::Abstraction(Box::new(refusal))),
-                    })
-                    .collect());
-            }
+                .collect());
         }
-        // FSpec FR-490: the unit's `guarantee` declarations check against the
-        // relation and the temporal clauses.
-        match graph.derive_guarantees() {
-            Ok(()) => {}
-            Err(found) => {
-                return Err(found
-                    .into_iter()
-                    .map(|(index, refusal)| SemanticCheckRefusal {
-                        location: graph.guarantee_location(index),
-                        cause: Box::new(CheckCause::Abstraction(Box::new(
-                            AbstractionRefusal::Guarantee(Box::new(refusal)),
-                        ))),
-                    })
-                    .collect());
-            }
-        }
-        // FSpec FR-491: the unit's `compose` declarations check against the
-        // imported component packages.
-        match graph.check_declared_compositions() {
-            Ok(compositions) => graph.compositions = compositions,
-            Err(found) => {
-                return Err(found
-                    .into_iter()
-                    .map(|(index, refusal)| SemanticCheckRefusal {
-                        location: graph.composition_location(index),
-                        cause: Box::new(CheckCause::Abstraction(Box::new(
-                            AbstractionRefusal::Composition(Box::new(refusal)),
-                        ))),
-                    })
-                    .collect());
-            }
-        }
-        graph.step_relation_lowerings = lowered_relations;
-        let lowered_relations = graph.step_relation_lowerings.clone();
-        finish_step_relations(&mut graph, checked_relations, lowered_relations)?;
-        // FSpec FR-746 admits no empty checked graph. A type alias is a
-        // name for another node and does not itself populate the wire graph,
-        // so refuse it here at S3 rather than letting E4 report an empty
-        // projection later. Type declarations are kept separately from the
-        // expression semantic graph, which is why both inventories are
-        // checked.
-        if graph.semantic_graph.nodes().next().is_none()
-            && graph.type_nodes.is_empty()
-            && graph.model_roots.is_empty()
-        {
-            return Err(vec![SemanticCheckRefusal {
-                location: root(Origin::Expression),
-                cause: Box::new(CheckCause::EmptyPackage {
-                    package_name: graph.package_name.clone(),
-                    sources: graph.sources.clone(),
-                }),
-            }]);
-        }
-        // Every occurrence is recorded by now.
-        graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
-        reward_validation::check_reward_signs(
-            &graph,
-            reward_evaluator,
-            &mut contract_meter,
-            limits.work_budget(),
-        )?;
-        Ok(graph)
+    }
+    graph.step_relation_lowerings = lowered_relations;
+    let lowered_relations = graph.step_relation_lowerings.clone();
+    finish_step_relations(&mut graph, checked_relations, lowered_relations)?;
+    // FSpec FR-746 admits no empty checked graph. A type alias is a
+    // name for another node and does not itself populate the wire graph,
+    // so refuse it here at S3 rather than letting E4 report an empty
+    // projection later. Type declarations are kept separately from the
+    // expression semantic graph, which is why both inventories are
+    // checked.
+    if graph.semantic_graph.nodes().next().is_none()
+        && graph.type_nodes.is_empty()
+        && graph.model_roots.is_empty()
+    {
+        return Err(vec![SemanticCheckRefusal {
+            location: root(Origin::Expression),
+            cause: Box::new(CheckCause::EmptyPackage {
+                package_name: graph.package_name.clone(),
+                sources: graph.sources.clone(),
+            }),
+        }]);
+    }
+    // Every occurrence is recorded by now.
+    graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
+    reward_validation::check_reward_signs(
+        &graph,
+        reward_evaluator,
+        &mut contract_meter,
+        limits.work_budget(),
+    )?;
+    Ok(graph)
+}
+
+/// Lower every checked declaration into the one semantic graph. The lowering
+/// borrows the scope, the models and the occurrence map, so they live here
+/// until it is finished and then go back into the carried state.
+pub(super) fn stage_lowering(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
+    checkout!(cx; scope,owner,source_owners,models,dispatch_tables,units,protocol_profile,occurrences,contract_meter,package_name,limits,nodes_used,checked_syntheses);
+    let drafts_len = cx.drafts.get().len();
+    let mut lowering = lowering::Lowering::new_with_source_owners(
+        &scope,
+        &owner,
+        &source_owners,
+        &models,
+        &dispatch_tables,
+        units.clone(),
+        protocol_profile.as_ref(),
+        drafts_len,
+        &mut occurrences,
+        &mut contract_meter,
+        &package_name,
+    )
+    .with_node_limit(limits.nodes(), nodes_used);
+    stage_lower_in_order(cx, &mut lowering, &models)?;
+    stage_lower_clauses_and_attempts(cx, &mut lowering, &scope, &models)?;
+    stage_lower_remaining(cx, &mut lowering, &scope, &models, &checked_syntheses)?;
+    checkout!(cx; lowered_temporal);
+    let lowered = stage_finish_lowering(cx, lowering, &lowered_temporal)?;
+    checkin!(cx; scope,owner,source_owners,models,dispatch_tables,units,protocol_profile,occurrences,contract_meter,package_name,limits,nodes_used,checked_syntheses,lowered_temporal);
+    stage_assemble_lowered(cx, lowered)
 }
