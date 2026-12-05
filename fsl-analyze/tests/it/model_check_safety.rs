@@ -2007,7 +2007,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
     let replay_request = built.subject(&keys, UNLIMITED).simulation;
-    let replay_subject = fsl_replay::checked_subject(&replay_request, selections.clone())
+    let replay_subject = fsl_replay::checked_subject(&replay_request, Vec::new())
         .expect("the edited native subject admits");
     let replay = |payload: TemporalCounterexample| {
         fsl_replay::replay_checked_source_model_trace(
