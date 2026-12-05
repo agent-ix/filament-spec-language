@@ -595,6 +595,26 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
     );
 }
 
+/// Delivery components pass through the checked graph and production evaluator.
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn a_real_clause_projects_delivery_index_and_message() {
+    let clause = |index| {
+        format!(
+        "always[0,2] holds(if present(filament::protocol::delivery(Chat::Rx)) and \
+         present(filament::protocol::message(Chat::Rx)) then \
+         value(filament::protocol::delivery(Chat::Rx)).index = {index} and \
+         value(filament::protocol::delivery(Chat::Rx)).message = value(filament::protocol::message(Chat::Rx)) \
+         else true)"
+    )
+    };
+    assert!(
+        holds(&clause(0)),
+        "the receive carries the first delivery and its message"
+    );
+    assert!(!holds(&clause(1)), "the first delivery is not index one");
+}
+
 /// Reading a delivery identity keeps its fresh index in the cycle key.
 /// Capacity two still permits any number of duplicate/lose cycles before
 /// the receive, so the unknown-delivery fixture has no finite closure.

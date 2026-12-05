@@ -1777,6 +1777,7 @@ fn map_member(
     pending_member: &mut bool,
 ) -> Member {
     match member {
+        Member::StepIdentityComponent { name } => Member::StepIdentityComponent { name },
         Member::Field {
             declaration,
             name,

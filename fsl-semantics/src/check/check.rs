@@ -6510,6 +6510,32 @@ impl<'a> Typer<'a> {
         let ValueType::Composite(key) = &operand.value_type else {
             return Err(mismatch(location));
         };
+        if let Some(kind) = super::step_read::identity_of_key(key) {
+            use filament_checked::node::StepIdentityMember;
+            if kind != filament_contract_model::StepIdentityKind::Delivery {
+                return Err(ineligible(location));
+            }
+            let (member, value_type) = match field {
+                "index" => (StepIdentityMember::Index, ValueType::Integer),
+                "message" => (
+                    StepIdentityMember::Message,
+                    super::step_read::identity_value_type(
+                        filament_contract_model::StepIdentityKind::Message,
+                        key.package(),
+                    )
+                    .ok_or_else(|| mismatch(location))?,
+                ),
+                _ => return Err(ineligible(location)),
+            };
+            return Ok(node(
+                NodeKind::StepIdentityProject {
+                    operand: self.push(operand),
+                    member,
+                },
+                value_type,
+                location,
+            ));
+        }
         let Some(declaration) = self.scope.types.composite(key.clone()) else {
             return Err(mismatch(location));
         };

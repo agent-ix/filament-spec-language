@@ -3473,6 +3473,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // `Task::Apply`.
             NodeKind::Case { .. } => return Err(invariant("evaluation-apply-node-invalid")),
             NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -3564,6 +3565,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
+            NodeKind::StepIdentityProject { member, .. } => {
+                let operand = self.pop()?;
+                let value =
+                    filament_eval::project_step_identity(&operand, *member, node.value_type())
+                        .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?;
+                outcome_into_stop(retain_composite(value, self.meter))?
+            }
             NodeKind::TupleProject {
                 operand,
                 declaration,
@@ -4291,6 +4299,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -4659,6 +4668,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -5130,6 +5140,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -5403,6 +5414,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }

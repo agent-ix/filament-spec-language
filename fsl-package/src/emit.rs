@@ -3279,6 +3279,11 @@ fn member_value(
             declaration: node_id(ids, declaration),
             position: integer(*position),
         },
+        Member::StepIdentityComponent { name } => {
+            ir::CheckedOperationMember::StepIdentityComponent {
+                name: name.as_str().into(),
+            }
+        }
         Member::Element { declaration } => ir::CheckedOperationMember::Element {
             declaration: node_id(ids, declaration),
         },

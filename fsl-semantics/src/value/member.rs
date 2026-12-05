@@ -84,6 +84,11 @@ pub struct TypeArgumentAlias {
 /// filament:canonical
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub enum Member {
+    /// A Delivery identity's `index` or `message` component (FSpec FR-322).
+    StepIdentityComponent {
+        /// The component's reserved name.
+        name: Identifier,
+    },
     /// A composite type's named field.
     Field {
         /// The declaring composite type.
@@ -245,6 +250,10 @@ pub enum FairnessTarget {
 impl DebugWith for Member {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         match self {
+            Self::StepIdentityComponent { name } => f
+                .debug_struct("StepIdentityComponent")
+                .field("name", name)
+                .finish(),
             Self::Field {
                 declaration,
                 name,
@@ -382,6 +391,7 @@ impl Member {
             | Self::TypeArgument { declaration, .. } => Some(declaration.clone()),
             Self::Fairness { target, .. } => target.node().cloned(),
             Self::ProfileOperator { .. }
+            | Self::StepIdentityComponent { .. }
             | Self::StateClause { .. }
             | Self::TemporalInterval { .. }
             | Self::TimedInterval(_) => None,
@@ -406,6 +416,7 @@ impl Member {
                 population.clone()
             }
             Self::Position { .. }
+            | Self::StepIdentityComponent { .. }
             | Self::Element { .. }
             | Self::Operation { .. }
             | Self::History { .. }

@@ -74,6 +74,25 @@ fn rows_of(clause: &str, admit: bool) -> usize {
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");
     assert_eq!(emission.omitted, []);
+    if clause.contains("temporal Components") {
+        let document: serde_json::Value =
+            serde_json::from_slice(emission.package().bytes()).unwrap();
+        let nodes = document["nodes"].as_array().expect("the package has nodes");
+        let mut members: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| {
+                let operation = &node["body"]["operation"];
+                (operation["identity"] == "filament.op.step_identity.project").then(|| {
+                    operation["member"]["name"]
+                        .as_str()
+                        .expect("a named component")
+                })
+            })
+            .collect();
+        members.sort_unstable();
+        members.dedup();
+        assert_eq!(members, ["index", "message"]);
+    }
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(package_identity(&document[..]), &document[..])
@@ -107,4 +126,18 @@ fn an_identity_equality_emits_reads_back_and_is_admitted() {
         with > without,
         "the identity equality adds a producer row: {with} rows against {without}"
     );
+}
+
+#[ix_trace_rs::trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn delivery_components_emit_and_read_back_with_typed_members() {
+    let clause = r#"
+temporal Components using T over (view: M::OrderView) clock "model-steps" on origin {
+  always[0,3] holds(if present(filament::protocol::delivery(OrderFlow::Received)) then
+    value(filament::protocol::delivery(OrderFlow::Received)).index + 1 >= 1 and
+    value(filament::protocol::delivery(OrderFlow::Received)).message = value(filament::protocol::delivery(OrderFlow::Received)).message
+    else true)
+}
+"#;
+    assert!(rows_of(clause, true) > rows_of("", false));
 }
