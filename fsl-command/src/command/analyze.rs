@@ -2193,6 +2193,17 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
     else {
         return false;
     };
+    // A per-item subject controls which protocol is bound by the source
+    // resolver. The admitted path may read the same loop proof only when that
+    // subject explicitly names this claim's protocol; an absent protocol is
+    // a source-side missing-member disposition, and a different protocol is
+    // an unknown claim.
+    let subject_agrees = temporal.subject.as_ref().is_none_or(|subject| {
+        subject
+            .protocol
+            .as_ref()
+            .is_some_and(|selected| selected.protocol == owner)
+    });
     let Some(checked) = graph.protocol(owner) else {
         return false;
     };
@@ -2208,7 +2219,8 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
     else {
         return false;
     };
-    (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
+    subject_agrees
+        && (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
         && temporal.max_depth.is_none()
         && checked
             .parallels

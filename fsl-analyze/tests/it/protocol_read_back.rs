@@ -6,17 +6,85 @@
 //! not build, settle the same item over the checked source.
 
 use ix_trace_rs::trace;
-use serde_json::json;
+use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{label, request_over, Workspace};
-use crate::analyze_family_cli::analyze_with_unused_temporal;
+use crate::analyze_cli_support::{
+    analyze_with_unused_temporal, label, request_over, Workspace,
+};
 
 /// A protocol `P` whose `Main` sequence is `run`, with the item `kind` over
 /// `claim`.
 fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::PathBuf {
+    request_with_model(ws, run, claim, kind, &crate::fill::document())
+}
+
+/// The `fill` model with a self-referential `next` relationship for a proof
+/// containing the source-supported, package-unreadable `reaches` operation.
+fn model_with_next_relationship() -> Vec<u8> {
+    let mut document: Value =
+        serde_json::from_slice(&crate::fill::document()).expect("fill model JSON");
+    let cell = document["types"]
+        .as_array_mut()
+        .expect("model types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/fill/Cell")
+        .expect("Cell type");
+    let multiplicity = json!({
+        "lower": 0, "upper": 1, "ordered": false, "unique": true,
+    });
+    cell["relationships"] = json!([{
+        "identity": "ix://test/fill/relationship/Cell-next",
+        "category": "structural", "composite": false,
+        "direction": "source-to-target",
+        "origin": {"source": {"sourceIdentity": "ix://test/fill/spec",
+            "path": "model.fspec", "startLine": 1, "startColumn": 1}},
+        "sourceEnd": {"type": "ix://test/fill/Cell", "role": "next",
+            "multiplicity": multiplicity},
+        "targetEnd": {"type": "ix://test/fill/Cell", "role": "previous",
+            "multiplicity": multiplicity}
+    }]);
+    serde_json::to_vec(&document).expect("encode fill model with next")
+}
+
+fn request_with_model(
+    ws: &Workspace,
+    run: &str,
+    claim: &str,
+    kind: &str,
+    model: &[u8],
+) -> std::path::PathBuf {
     let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
     let body =
         crate::fill::contracts("self.v = 0") + function + &crate::fill::protocol("P", "", run, "d");
+    let mut documents = crate::fill::Documents::new();
+    documents.start("s0", &[("c", 0)]);
+    request_over(
+        ws,
+        &crate::fill::unit_text(&body),
+        model,
+        &documents.snapshots.into_values().collect::<Vec<_>>(),
+        json!({"invocation": {"authority": "test", "identity": "loop-analysis",
+        "revision_namespace": "test", "revision": "1"},
+        "subject": {"protocol": {"protocol": "P",
+        "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+        "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+        "items": [{"claim": claim, "temporal": {"item_kind": kind}}]}),
+    )
+}
+
+/// A repeat item whose own subject explicitly selects another declared
+/// protocol. The source resolver settles that item as an unknown claim; the
+/// package route must leave it there without reading the emitted package.
+fn request_with_other_item_protocol(
+    ws: &Workspace,
+    run: &str,
+    claim: &str,
+    kind: &str,
+) -> std::path::PathBuf {
+    let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
+    let protocols = crate::fill::protocol("P", "", run, "d")
+        + &crate::fill::protocol("Q", "", run, "d");
+    let body = crate::fill::contracts("self.v = 0") + function + &protocols;
     let mut documents = crate::fill::Documents::new();
     documents.start("s0", &[("c", 0)]);
     request_over(
@@ -29,7 +97,10 @@ fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::Pat
         "subject": {"protocol": {"protocol": "P",
         "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
         "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
-        "items": [{"claim": claim, "temporal": {"item_kind": kind}}]}),
+        "items": [{"claim": claim, "temporal": {"item_kind": kind,
+        "subject": {"protocol": {"protocol": "Q",
+        "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+        "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}}}}]}),
     )
 }
 
@@ -187,4 +258,70 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             );
         }
     }
+}
+
+/// FR-940-AC-65/66: a repeat proof using source-supported `reaches` cannot be
+/// projected from the admitted package, so the item settles over checked
+/// source after the one strict read. This mirrors the emitted reachability
+/// term in `fsl-package`'s `reachability` fixture.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn unreadable_repeat_reachability_proof_stays_on_source_route() {
+    let run_text = bounded_repeat("not reaches(self, self, next)");
+    let model = model_with_next_relationship();
+
+    let package_ws = Workspace::new("loop-read-back-unreadable-reaches-package");
+    let path = request_with_model(
+        &package_ws,
+        &run_text,
+        "P::Main::Retry",
+        "loop-invariant",
+        &model,
+    );
+    let (package, package_reads) = analyze_with_unused_temporal(&package_ws, &path, true);
+    assert_eq!(package_reads, 1, "one strict read before proof projection");
+    assert_eq!(label(&package.item(0)), "proved", "{}", package.document());
+
+    let source_ws = Workspace::new("loop-read-back-unreadable-reaches-source");
+    let path = request_with_model(
+        &source_ws,
+        &run_text,
+        "P::Main::Retry",
+        "loop-invariant",
+        &model,
+    );
+    let (source, source_reads) = analyze_with_unused_temporal(&source_ws, &path, false);
+    assert_eq!(source_reads, 0, "the graph-only run uses source settlement");
+    assert_eq!(source.item(0)["record"], package.item(0)["record"]);
+    for member in ["counterexample", "replay", "exploration"] {
+        assert_eq!(source.item(0)[member], package.item(0)[member], "{member}");
+    }
+}
+
+/// FR-940-AC-65/66: a per-item subject that binds another protocol keeps the
+/// source route's unknown-claim result and never starts a strict read.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn loop_proof_item_with_a_different_temporal_protocol_stays_on_source_route() {
+    let ws = Workspace::new("loop-read-back-other-item-protocol");
+    let path = request_with_other_item_protocol(
+        &ws,
+        &bounded_repeat("true"),
+        "P::Main::Retry",
+        "loop-invariant",
+    );
+    let (run, reads) = analyze_with_unused_temporal(&ws, &path, true);
+    assert_eq!(reads, 0, "the mismatched per-item subject excludes read-back");
+    assert_eq!(
+        run.item(0)["record"]["diagnostic"]["code"],
+        "invalid_capability",
+        "{}",
+        run.document()
+    );
+    assert_eq!(
+        run.item(0)["record"]["diagnostic"]["cause"],
+        "unknown-claim",
+        "{}",
+        run.document()
+    );
 }
