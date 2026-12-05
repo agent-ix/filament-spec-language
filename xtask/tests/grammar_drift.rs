@@ -197,6 +197,10 @@ const CORRESPONDENCE: &[(&str, &str)] = &[
     ("unit-term", "DimensionTerm"),
 ];
 
+/// Additional parser productions for standard productions whose grammar
+/// alternatives are represented by distinct CST nodes.
+const CORRESPONDENCE_ALTERNATIVES: &[(&str, &str)] = &[("collection-value", "MapValue")];
+
 /// FR-600's standard-only allow-list: a standard production with no parser
 /// production, its reason, and the requirement clause that justifies it.
 const STANDARD_ONLY: &[(&str, &str, &str)] = &[
@@ -561,16 +565,6 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
         "FR-710-AC-3",
     ),
     (
-        "MapEntry",
-        "the standard has no ebnf production for the source map literal pair `key -> value` (FSpec FR-144 describes it in prose); QSL-4247; FSpec FR-144-AC-35",
-        "FSpec FR-144-AC-35",
-    ),
-    (
-        "MapValue",
-        "the standard has no ebnf production for the source map literal `map[k -> v, ...]` (FSpec FR-144 describes it in prose); QSL-4247; FSpec FR-144-AC-35",
-        "FSpec FR-144-AC-35",
-    ),
-    (
         "ModelUnit",
         "FSL-owned form (FR-710): a form of the domain-package model unit, which the shared grammar does not define; FR-710-AC-3",
         "FR-710-AC-3",
@@ -721,23 +715,36 @@ fn disagreements(
     standard: &BTreeSet<String>,
     parser: &BTreeSet<String>,
     correspondence: &[(&str, &str)],
+    correspondence_alternatives: &[(&str, &str)],
     standard_only: &[(&str, &str, &str)],
     parser_only: &[(&str, &str, &str)],
 ) -> Vec<String> {
-    let mapped = |name: &str| -> String {
-        correspondence
+    let mapped = |name: &str| -> Vec<String> {
+        let primary = correspondence
             .iter()
             .find(|(standard_name, _)| *standard_name == name)
             .map(|(_, production)| (*production).to_owned())
-            .unwrap_or_else(|| pascal(name))
+            .unwrap_or_else(|| pascal(name));
+        std::iter::once(primary)
+            .chain(
+                correspondence_alternatives
+                    .iter()
+                    .filter(|(standard_name, _)| *standard_name == name)
+                    .map(|(_, production)| (*production).to_owned()),
+            )
+            .collect()
     };
     let mut found = Vec::new();
     let mut matched = BTreeSet::new();
     for name in standard {
-        let production = mapped(name);
-        if parser.contains(&production) {
-            matched.insert(production);
-        } else if !standard_only.iter().any(|(entry, _, _)| entry == name) {
+        let productions = mapped(name);
+        let present = productions
+            .iter()
+            .filter(|production| parser.contains(*production))
+            .cloned()
+            .collect::<Vec<_>>();
+        matched.extend(present.iter().cloned());
+        if present.is_empty() && !standard_only.iter().any(|(entry, _, _)| entry == name) {
             found.push(format!(
                 "standard production `{name}` has no parser production"
             ));
@@ -770,13 +777,39 @@ fn disagreements(
             ));
         }
     }
+    let mut correspondence_pairs = BTreeSet::new();
+    for (name, production) in correspondence
+        .iter()
+        .chain(correspondence_alternatives.iter())
+    {
+        if !correspondence_pairs.insert((*name, *production)) {
+            found.push(format!(
+                "duplicate correspondence entry `{name}` -> `{production}`"
+            ));
+        }
+    }
+    for (name, production) in correspondence_alternatives {
+        if !standard.contains(*name) {
+            found.push(format!(
+                "stale alternative correspondence entry `{name}` -> `{production}`: not in the standard"
+            ));
+        }
+        if !parser.contains(*production) {
+            found.push(format!(
+                "stale alternative correspondence entry `{name}` -> `{production}`: not in the parser"
+            ));
+        }
+    }
     for (name, _, _) in standard_only {
         if !standard.contains(*name) {
             found.push(format!("stale standard-only entry `{name}`"));
-        } else if parser.contains(&mapped(name)) {
+        } else if let Some(production) = mapped(name)
+            .into_iter()
+            .find(|production| parser.contains(production))
+        {
             found.push(format!(
                 "stale standard-only entry `{name}`: the parser has `{}`",
-                mapped(name)
+                production
             ));
         }
     }
@@ -808,6 +841,7 @@ fn every_standard_and_parser_production_is_matched_or_allow_listed() {
         &shared_grammar_productions(),
         &parser_productions(),
         CORRESPONDENCE,
+        CORRESPONDENCE_ALTERNATIVES,
         STANDARD_ONLY,
         PARSER_ONLY,
     );
@@ -826,6 +860,7 @@ fn drift_and_stale_entries_are_reported_by_name() {
         &standard,
         &parser,
         CORRESPONDENCE,
+        CORRESPONDENCE_ALTERNATIVES,
         STANDARD_ONLY,
         PARSER_ONLY,
     );
@@ -840,12 +875,54 @@ fn drift_and_stale_entries_are_reported_by_name() {
         &standard,
         &parser,
         CORRESPONDENCE,
+        CORRESPONDENCE_ALTERNATIVES,
         STANDARD_ONLY,
         PARSER_ONLY,
     );
     assert!(found.iter().any(|line| line.contains("delivery-interval")));
     assert!(found
         .contains(&"stale correspondence entry `DeliveryInterval`: not in the parser".to_owned()));
+}
+
+/// A parser alternative inside a shared production counts as a correspondence;
+/// stale and duplicate alternative mappings remain visible to the drift gate.
+#[trace("TC-1500", "FR-600-AC-1", "FR-600-AC-2", "FSpec-TC-1010")]
+#[test]
+fn map_value_is_matched_by_collection_value_and_alternative_mappings_are_checked() {
+    let standard = BTreeSet::from(["collection-value".to_owned()]);
+    let parser = BTreeSet::from(["CollectionValue".to_owned(), "MapValue".to_owned()]);
+    let correspondence = [("collection-value", "CollectionValue")];
+    let alternatives = [("collection-value", "MapValue")];
+    let found = disagreements(&standard, &parser, &correspondence, &alternatives, &[], &[]);
+    assert!(found.is_empty(), "valid alternative mapping: {found:?}");
+
+    let stale = [("collection-value", "MissingMapValue")];
+    let found = disagreements(&standard, &parser, &correspondence, &stale, &[], &[]);
+    assert!(found.iter().any(|finding| {
+        finding == "stale alternative correspondence entry `collection-value` -> `MissingMapValue`: not in the parser"
+    }));
+
+    let stale_standard = [("missing-collection-value", "MapValue")];
+    let found = disagreements(
+        &standard,
+        &parser,
+        &correspondence,
+        &stale_standard,
+        &[],
+        &[],
+    );
+    assert!(found.iter().any(|finding| {
+        finding == "stale alternative correspondence entry `missing-collection-value` -> `MapValue`: not in the standard"
+    }));
+
+    let duplicate = [
+        ("collection-value", "MapValue"),
+        ("collection-value", "MapValue"),
+    ];
+    let found = disagreements(&standard, &parser, &correspondence, &duplicate, &[], &[]);
+    assert!(found.iter().any(|finding| {
+        finding == "duplicate correspondence entry `collection-value` -> `MapValue`"
+    }));
 }
 
 /// FR-600-AC-3: the shared grammar is read from the pinned standard crate,
@@ -942,16 +1019,21 @@ fn every_name_the_shared_grammar_uses_is_defined() {
     );
 }
 
-/// FR-600-AC-1: every parser production the correspondence table and the
-/// parser-only allow-list name exists in the parser, so a misspelled entry
-/// cannot hide a production from the drift gate.
-#[trace("TC-1500", "FR-600-AC-1")]
+/// FR-600-AC-1/2: every parser production named by a correspondence or
+/// parser-only allow-list entry exists in the parser, so stale entries cannot
+/// hide a production from the drift gate.
+#[trace("TC-1500", "FR-600-AC-1", "FR-600-AC-2")]
 #[test]
 fn every_parser_production_the_tables_name_exists() {
     let parser = parser_productions();
     let named = CORRESPONDENCE
         .iter()
         .map(|(_, production)| *production)
+        .chain(
+            CORRESPONDENCE_ALTERNATIVES
+                .iter()
+                .map(|(_, production)| *production),
+        )
         .chain(PARSER_ONLY.iter().map(|(production, _, _)| *production));
     let missing = named
         .filter(|production| !parser.contains(*production))

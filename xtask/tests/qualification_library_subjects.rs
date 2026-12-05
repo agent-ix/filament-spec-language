@@ -183,12 +183,11 @@ fn every_pinned_fixture_subject_is_claimed_or_out_of_scope() {
 /// route; the test host registers no `fsl-hybrid-reference` engine (the
 /// driver host adds it), so their one difference from the authored value is
 /// that registry row. The `tool/prove` refusal vector (V1-TOOL-002) executes
-/// the real prove route and settles `failed`: its authored expectation
-/// (`unsupported_operation`/`operation-not-routed`, the unrouted-verb
-/// refusal) is stale against the routed `prove` operation, and the runner
-/// does not simulate it. V1-BACK-005 is not executed because its vector
-/// applicability is `analyzer/backend`, not its subject's consumer type;
-/// V1-BACK-014 and V1-BACK-019 are not in the pinned fixture.
+/// the real prove route and settles `tool-failure`: the wrong-wire vector
+/// carries a native analyze request, which the prove adapter rejects as a
+/// corpus-decode mode mismatch. The capability still settles `failed` because
+/// its positive analyze vector mismatches. V1-BACK-005 was removed
+/// from the pinned fixture; V1-BACK-014 and V1-BACK-019 are also absent.
 #[test]
 #[trace("FR-350-AC-43", "FR-350-AC-44", "FR-350-AC-45")]
 fn library_subject_vectors_execute() {
@@ -242,9 +241,10 @@ fn library_subject_vectors_execute() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-unrouted")
+        .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
         .unwrap();
-    assert_eq!(prove["outcome"], "failed", "{prove}");
+    assert_eq!(prove["outcome"], "tool-failure", "{prove}");
+    assert_eq!(prove["actual"]["cause"], "corpus-decode", "{prove}");
 }
 
 /// Keeps the vector `id` first, plus one vector of the opposite class for the
@@ -335,10 +335,12 @@ fn vector_outcome(report: &Value, capability: &str, id: &str) -> String {
 /// For each new subject: the vector first settles `passed` against an
 /// authored expectation equal to the real route's output, then changing one
 /// member of that expectation settles the vector and its capability `failed`,
-/// not `unsupported` or `passed`.
+/// not `unsupported` or `passed`. TOOL-002's published wrong-wire vector is a
+/// corpus-decode failure, so this test adds a separate native-prove request
+/// that reaches the production prove route's request validation.
 #[test]
 #[trace("FR-350-AC-47")]
-fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject() {
+fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_passing_subject_pair() {
     for (capability, id, pointer) in [
         (
             "V1-TOOL-010",
@@ -347,7 +349,7 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         ),
         (
             "V1-TOOL-002",
-            "V1-TOOL-002-refusal-prove-unrouted",
+            "V1-TOOL-002-refusal-prove-invalid-subject",
             "/expected/value/code",
         ),
         (
@@ -359,6 +361,59 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
     ] {
         let (fspec, corpus) = published_corpus();
         let mut value = read_corpus(corpus.path());
+        if capability == "V1-TOOL-002" {
+            let mut prove = value["vectors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
+                .unwrap()
+                .clone();
+            prove["id"] = id.into();
+            prove["expected"] = json!({
+                "disposition": "refusal",
+                "code": "invalid_request",
+                "cause": "invalid_request"
+            });
+            prove["input"]["files"] = json!([
+                {"kind":"source", "path":"inputs/native.native"},
+                {"kind":"input", "path":"inputs/tool-prove-request.json"}
+            ]);
+            let request = json!({
+                "format":"native-prove/1",
+                "request":{
+                    "models":[],
+                    "documents":[],
+                    "program":{"source":{
+                        "authority":"agent-ix",
+                        "identity":"qualification/prove-mutation",
+                        "document":"ProveMutation",
+                        "formal_revision":1,
+                        "file":"native.native"
+                    }},
+                    "package":{"directory":"inputs/package"},
+                    "items":[{"claim":"WithinCapacity"}]
+                }
+            });
+            fs::write(
+                corpus.path().join("inputs/tool-prove-request.json"),
+                serde_json::to_vec(&request).unwrap(),
+            )
+            .unwrap();
+            value["vectors"].as_array_mut().unwrap().push(prove);
+        } else if capability == "V1-TOOL-010" {
+            let mut refusal = value["vectors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
+                .unwrap()
+                .clone();
+            refusal["id"] = "V1-TOOL-010-refusal-generate-unexecuted".into();
+            refusal["capability_id"] = "V1-TOOL-010".into();
+            refusal["subject"]["operation"] = "generate".into();
+            value["vectors"].as_array_mut().unwrap().push(refusal);
+        }
         only_vector(&mut value, id);
         write_corpus(corpus.path(), &value);
         // Authored baseline: the expectation equals what the route returns.
@@ -384,8 +439,13 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         );
         // A catalog code that differs from the real one keeps the corpus valid.
         let shown = value["vectors"][0].to_string();
+        let effective_pointer = if value["vectors"][0].pointer(pointer).is_some() {
+            pointer
+        } else {
+            "/expected/value/code"
+        };
         *value["vectors"][0]
-            .pointer_mut(pointer)
+            .pointer_mut(effective_pointer)
             .unwrap_or_else(|| panic!("{id} has no {pointer}: {shown}")) =
             json!(if pointer == "/expected/code" {
                 "ill_typed"
@@ -419,12 +479,12 @@ fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() 
 
     let (fspec, corpus) = published_corpus();
     let mut value = read_corpus(corpus.path());
-    only_vector(&mut value, "V1-TOOL-002-refusal-prove-unrouted");
+    only_vector(&mut value, "V1-TOOL-002-refusal-prove-wrong-wire");
     value["vectors"][0]["input"]["files"] =
         json!([{"kind": "model", "path": "inputs/plan-counter.semantic-ir.json"}]);
     write_corpus(corpus.path(), &value);
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-002"]);
-    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-unrouted");
+    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-wrong-wire");
     assert_eq!(vector["outcome"], "tool-failure", "{vector}");
     assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
 }
