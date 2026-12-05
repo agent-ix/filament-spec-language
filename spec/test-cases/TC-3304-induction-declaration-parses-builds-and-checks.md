@@ -41,5 +41,5 @@ Parse, build and check one or more units per row.
 
 ## Expected Results
 
-Row 1 is admitted and the checked graph holds the induction. Each other row is
-refused with the code, cause and member the row names.
+Rows 1 and 12 are admitted and the checked graph holds one induction. Rows 2
+through 11 are refused with the code, cause and member each row names.
