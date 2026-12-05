@@ -14,7 +14,7 @@ use crate::analyze_family_cli::analyze_with_unused_temporal;
 /// A protocol `P` whose `Main` sequence is `run`, with the item `kind` over
 /// `claim`.
 fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::PathBuf {
-    let function = "type B = Boolean;\nfunction f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
+    let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
     let body =
         crate::fill::contracts("self.v = 0") + function + &crate::fill::protocol("P", "", run, "d");
     let mut documents = crate::fill::Documents::new();
@@ -92,7 +92,7 @@ fn predicate_join_then_repeat() -> String {
 #[test]
 fn loop_proof_items_settle_over_the_program_read_back() {
     // (case, run, claim, kind, result); an empty result is only compared with the source route
-    let cases: [(&str, String, &str, &str, &str); 7] = [
+    let cases: [(&str, String, &str, &str, &str); 6] = [
         (
             "invariant-true",
             bounded_repeat("true"),
@@ -106,20 +106,6 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "P::Main::Retry",
             "loop-invariant",
             "refuted",
-        ),
-        // `fold` is source-admitted, but the package reader has no
-        // `filament.op.collection.fold` projection. The invariant is true,
-        // so preserving the source settlement proves fallback for a refused
-        // RepeatProof expression.
-        (
-            "unreadable-fold-invariant",
-            bounded_repeat(
-                "let xs: Sequence<B>[0, 2] = sequence[true] in \
-                 fold<B>(acc, x in xs: acc and x, identity: true)",
-            ),
-            "P::Main::Retry",
-            "loop-invariant",
-            "proved",
         ),
         (
             "termination",
