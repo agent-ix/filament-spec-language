@@ -2085,6 +2085,13 @@ impl<'a> Program<'a> {
         Ok(())
     }
 
+    /// The control whose static declaration path is `text`.
+    pub(super) fn node_of_text(&self, text: &str) -> Option<ProtocolNodeId> {
+        self.controls
+            .iter()
+            .find_map(|(node, control)| (control.text == text).then_some(*node))
+    }
+
     /// Resolve a message identity's static path within this execution program.
     pub(super) fn message_node(&self, path: &str) -> Option<ProtocolNodeId> {
         self.message_nodes.get(path).copied()

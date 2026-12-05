@@ -103,8 +103,8 @@ use crate::value::enumeration::{
 };
 use crate::value::environment_stage::stage_limit;
 use crate::value::layer::{HeaderLayer, LayerForm};
+use crate::value::member::TypeArgumentAlias;
 use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection};
-use crate::value::TypeArgumentAlias;
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     ExecutionPoint, SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,

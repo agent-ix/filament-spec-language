@@ -501,6 +501,11 @@ pub(crate) fn package_global_behavior_item<'a>(
                             );
                         }
                     };
+                // The source route's bound: the item's own `max_candidates`
+                // when it selects a protocol subject, else the run's
+                // `expansion.max_candidates`, so both routes record one value.
+                let max_candidates = selected_protocol
+                    .map_or(limits.expansion.max_candidates, |_| temporal.max_candidates);
                 let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
@@ -509,7 +514,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     initial: binding.initial.clone(),
                     universes: binding.universes.clone(),
                     observation: limits.observation,
-                    expansion: limits.expansion,
+                    expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
                     meter: limits.accounting,
                     emit: limits.emit,
                 };
@@ -575,6 +580,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         roles: role_bindings.clone(),
                         memory: memory.clone(),
                         selected: selected_protocol,
+                        max_candidates,
                     });
                     let replay_subject = clone_protocol_subject(&subject);
                     let certificate_subject = clone_protocol_subject(&subject);
@@ -955,6 +961,7 @@ struct PackageSubjectParts<'a> {
     roles: Vec<fsl_eval::model_subject::RoleBinding>,
     memory: fsl_eval::simulation::protocol::ResolvedMemory,
     selected: Option<&'a crate::analyze::request::ProtocolBinding>,
+    max_candidates: u64,
 }
 
 fn package_subject<'a>(
@@ -969,6 +976,7 @@ fn package_subject<'a>(
         roles,
         memory,
         selected,
+        max_candidates,
     } = parts;
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
@@ -980,7 +988,7 @@ fn package_subject<'a>(
                 initial: binding.initial.clone(),
                 universes: binding.universes.clone(),
                 observation: limits.observation,
-                expansion: limits.expansion,
+                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
                 meter: limits.accounting,
                 emit: limits.emit,
             },

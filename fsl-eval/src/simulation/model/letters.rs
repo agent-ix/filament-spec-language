@@ -19,6 +19,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -26,6 +27,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
@@ -160,7 +162,10 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
 pub struct ClauseLetters<'s, 'a> {
     preparation: Preparation<'s, 'a>,
     /// The last state observed, by its canonical key.
-    observed: RefCell<Option<(StateKey, Rc<Observed>)>>,
+    observed: RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>,
+    /// The protocol position the readings are taken at (FSpec FR-828), set by
+    /// the protocol check before it reads a clause that reads step identities.
+    step: RefCell<Option<Arc<StepPosition>>>,
     /// How many states have been observed (not read from `observed`).
     observations: Cell<u64>,
     /// Original package call stop, retained beyond the letter engine boundary.
@@ -510,6 +515,7 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
         Self {
             preparation,
             observed: RefCell::new(None),
+            step: RefCell::new(None),
             observations: Cell::new(0),
             call_failure: RefCell::new(None),
             use_failure: RefCell::new(None),
@@ -910,27 +916,33 @@ impl ClauseLetters<'_, '_> {
             .system
             .canonical_state_key_ref_with_identity(state, self.preparation.identity)
             .map_err(AtomStop::Encoding)?;
+        let step = self.step.borrow().clone();
         let known = self
             .observed
             .borrow()
             .as_ref()
-            .filter(|(known, _)| known == key)
-            .map(|(_, observed)| Rc::clone(observed));
+            .filter(|(known, position, _)| known == key && *position == step)
+            .map(|(_, _, observed)| Rc::clone(observed));
         match known {
             Some(observed) => Ok(observed),
             None => {
-                let observation = self
+                let mut observation = self
                     .preparation
                     .system
                     .model
                     .observation(state.state(), state_document())
                     .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
+                if let Some(position) = &step {
+                    observation.environment = observation
+                        .environment
+                        .with_step_position(Arc::clone(position));
+                }
                 let rows = rows_of(self.preparation.system, state.state())
                     .map_err(AtomStop::Unobservable)?;
                 let observed = Rc::new(Observed { observation, rows });
                 self.observations
                     .set(self.observations.get().saturating_add(1));
-                *self.observed.borrow_mut() = Some((key.clone(), Rc::clone(&observed)));
+                *self.observed.borrow_mut() = Some((key.clone(), step, Rc::clone(&observed)));
                 Ok(observed)
             }
         }
@@ -966,6 +978,12 @@ fn reading(
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
+    /// Fix the protocol position the following readings are taken at.
+    #[implements("FR-205-AC-17")]
+    fn at_step(&self, position: Option<StepPosition>) {
+        *self.step.borrow_mut() = position.map(Arc::new);
+    }
+
     /// The step identities the clause reads: the source clause's checked
     /// reads, or the package's reads of the clause node.
     #[implements("FR-205-AC-17")]

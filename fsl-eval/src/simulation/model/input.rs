@@ -3872,7 +3872,7 @@ impl ModelEvaluator for BarePackage<'_> {
         CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn hyper_reference_bindings(
         &self,
         clause: &CheckedHyperClause,
@@ -3890,7 +3890,7 @@ impl ModelEvaluator for BarePackage<'_> {
         .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
@@ -3925,7 +3925,7 @@ impl ModelEvaluator for BarePackage<'_> {
         Ok(literals.into_iter().collect())
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn evaluate_bound_hyper_holds(
         &self,
         clause: &CheckedHyperClause,

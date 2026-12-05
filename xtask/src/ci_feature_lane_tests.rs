@@ -630,14 +630,17 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
             + &deep_calls("caller target/ci-default-features")
             + &expected(
                 "caller target",
-                &[&[
-                    "run",
-                    "--locked",
-                    "--package",
-                    "xtask",
-                    "--",
-                    "canonical-types"
-                ]]
+                &[
+                    &["run", "--package", "xtask", "--", "function-size"],
+                    &[
+                        "run",
+                        "--locked",
+                        "--package",
+                        "xtask",
+                        "--",
+                        "canonical-types"
+                    ]
+                ]
             )
             + &expected(
                 "caller target",

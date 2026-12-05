@@ -2614,104 +2614,99 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
     );
 }
 
-/// FR-205-AC-16 and AC-17 through the production derivation: the same
-/// unbounded `repeat`, read through the clause's own letters. A clause that
-/// captures the `Paid` identity keeps each iteration's ordinal apart, so the
-/// run reaches the depth bound 8 and is never proved; the same clause with no
-/// step read closes the loop after one iteration and settles `Holds`.
+/// The production check of `claim` over the unbounded `Charge` loop, with the
+/// clause's own letters (the evaluator, the step reads and the position each
+/// node is read at), to the depth bound 8.
+fn production_check(
+    claim: &str,
+) -> ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition> {
+    let case = charge_case(&claim.replace("using tb over", "using t0 over"));
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: Some(8),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    fsl_analyze::model_check::check_protocol(request, &Cancel::new()).expect("the protocol checks")
+}
+
+/// FR-205-AC-16 and AC-17 through the production letters: the same unbounded
+/// `repeat`, the clause evaluated by its own letters. A clause that reads the
+/// `Paid` effect keeps each iteration's ordinal apart, so the run reaches the
+/// depth bound 8 and is never proved; the same clause with no step read
+/// closes the loop after one iteration and settles `Holds`.
 #[trace("TC-650", "FR-205-AC-16", "FR-205-AC-17")]
 #[test]
 fn a_clause_that_reads_the_effect_is_never_proved_by_the_production_check() {
-    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
-        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
-        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
-    } }";
-    let check = |claim: String| {
-        let body = contracts("self.v = 0") + &protocol("Charge", "", run, "d") + &claim;
-        let case = Case::new(&body);
-        let model = fsl_eval::simulation::model::ModelSystem::new(
-            case.subject("Charge").model.simulation.clone(),
-        )
-        .expect("the subject admits");
-        let clause_letters = model
-            .clause_letters(&case.checked.graph().temporal_clauses()[0])
-            .expect("the clause has letters");
-        let letters = ClauseReads {
-            atoms: CellV(|value| value == 0),
-            reads: clause_letters.step_reads(),
-        };
-        let mut limits = ModelCheckLimits::default();
-        limits.limits.max_states = 2000;
-        let request = ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            workers: 1,
-            temporal_clock_selections: &case.temporal_clock_selections,
-            subject: case.subject("Charge"),
-            item: ModelCheckItem::Clause {
-                clause: case.clause(),
-                letters: &letters,
-            },
-            constraint: None,
-            max_depth: Some(8),
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-            limits,
-            ignore_memory_constraints: false,
-        };
-        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
-            .expect("the protocol checks")
-    };
-    let silent = check(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
+    let silent = production_check(&claim("always holds(k.v = 0)"));
     assert!(
         matches!(silent, ModelCheckOutcome::Holds { .. }),
         "an unread effect closes the loop: {silent:?}"
     );
-    let read = check(effect_reading_claim().replace("using tb over", "using t0 over"));
+    let capture = production_check(&effect_reading_claim());
     assert!(
-        matches!(read, ModelCheckOutcome::BoundReached { .. }),
-        "a read effect keeps its ordinals apart: {read:?}"
+        matches!(capture, ModelCheckOutcome::BoundReached { .. }),
+        "a captured effect read keeps its ordinals apart: {capture:?}"
+    );
+    let holds = production_check(&claim(
+        "always holds(present(filament::protocol::effect(Charge::Paid)) \
+         or not present(filament::protocol::effect(Charge::Paid)))",
+    ));
+    assert!(
+        matches!(holds, ModelCheckOutcome::BoundReached { .. }),
+        "a `holds` atom that reads the effect keeps its ordinals apart: {holds:?}"
     );
 }
 
-/// The `holds` atoms of a test cell with the step reads the clause's own
-/// letters report, so the production derivation is read while the atoms stay
-/// the fixture's.
-struct ClauseReads {
-    atoms: CellV,
-    reads: fsl_eval::simulation::protocol::StepReads,
-}
-
-impl ModelLetters for ClauseReads {
-    crate::units::unguarded!();
-
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.atoms.reads(atom)
-    }
-
-    fn atom(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        self.atoms.atom(atom, instance, state, meter)
-    }
-
-    fn captures(
-        &self,
-        _instance: &ModelInstance,
-        _state: &ModelSimState,
-        _meter: &mut Meter,
-    ) -> Result<fsl_eval::temporal::CaptureReading, AtomStop> {
-        Ok(fsl_eval::temporal::CaptureReading::Fixed)
-    }
-
-    fn step_reads(&self) -> fsl_eval::simulation::protocol::StepReads {
-        self.reads.clone()
-    }
+/// FSpec FR-828 "Values at a position": the read is `some` exactly at the
+/// `event` step of the node, so `never present(effect(Paid))` is violated
+/// there and by no earlier step, and the `Paid` node's own `attempt` step
+/// before it reads `none`.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn an_effect_read_is_present_at_the_event_step_and_nowhere_else() {
+    let outcome = production_check(&claim(
+        "always holds(not present(filament::protocol::effect(Charge::Paid)))",
+    ));
+    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("the read is present at the Paid event: {outcome:?}");
+    };
+    let steps: Vec<_> = counterexample
+        .prefix
+        .iter()
+        .map(|step| step.transition.business_effect().is_some())
+        .collect();
+    assert_eq!(
+        steps.last(),
+        Some(&true),
+        "the violation is at the event step: {counterexample:?}"
+    );
+    assert_eq!(
+        steps.iter().filter(|effect| **effect).count(),
+        1,
+        "no earlier step reads the effect: {counterexample:?}"
+    );
 }
 
 /// The `Charge` run of the effect-reading tests: an unbounded `repeat` over an
@@ -2841,4 +2836,177 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
         !matches!(checked, TemporalCertificateCheck::Accepted),
         "a clause that reads the effect does not accept the quotient closure: {checked:?}"
     );
+}
+
+const READ_TAUTOLOGY: &str = "always holds(present(filament::protocol::effect(Charge::Paid)) \
+     or not present(filament::protocol::effect(Charge::Paid)))";
+
+/// FR-205-AC-17 through the independent checker: a read clause over a finite
+/// protocol settles `Holds` with a closure certificate, but the checker
+/// builds its own letters and gives them no protocol position, so it refuses
+/// the read with a typed `ClosureRefusal` and no certificate is accepted for
+/// a read clause yet (a named gap of this change).
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn the_closure_checker_refuses_a_read_clause_it_has_no_position_for() {
+    let run = "sequence Main { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let outcome = case.check("Charge", &letters);
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = outcome
+    else {
+        panic!("the finite read clause is proved with a closure: {outcome:?}");
+    };
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Charge"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
+    let checked = fsl_replay::check_protocol_closure(
+        &request,
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(checked, Err(_)),
+        "the checker has no position for a step read: {checked:?}"
+    );
+}
+
+/// FSpec FR-828-AC-8: a step read over an `activation on each` subject is
+/// refused with a typed error until instance-scoped obligations exist.
+#[trace("TC-650", "FSpec-FR-828-AC-8")]
+#[test]
+fn a_step_read_over_an_on_each_subject_is_refused() {
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", CHARGE_RUN, "d")
+            .replace("on origin {", "on each (x: M::Cell) when (true) {");
+    let case =
+        Case::new(&(unit + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over")));
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: Some(4),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: Some(1),
+        limits: ModelCheckLimits::default(),
+        ignore_memory_constraints: false,
+    };
+    let refused = fsl_analyze::model_check::check_protocol(request, &Cancel::new());
+    assert!(
+        matches!(
+            refused,
+            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
+        ),
+        "{refused:?}"
+    );
+}
+
+/// FSpec FR-828-AC-3: a `send` step carries its message at the send node, and
+/// a `receive` step its message and its delivery at the receive node, as two
+/// different identities. A swap of the message and delivery fields, or a
+/// dropped `send` arm, changes what these positions hold.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
+    use filament_checked::node::StepIdentityField::{Delivery, Effect, Message};
+    let members = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
+         { true } delivery unknown capacity 2 overflow block;";
+    let run = "sequence Main { send S1 via ch as (s1: Boolean) { s1 }; \
+         receive R1 via ch of S1 as (r1: Boolean) { true }; }";
+    let unit = contracts("self.v <= 1") + &protocol("P", members, run, "d");
+    let case = Case::new(&(unit + &claim("always[0,1] holds(k.v >= 0)")));
+    let node_of = |kind| {
+        case.checked
+            .graph()
+            .protocol("P")
+            .expect("the protocol checks")
+            .controls
+            .controls
+            .iter()
+            .find(|control| control.kind == kind)
+            .expect("the node checks")
+            .node
+            .0
+    };
+    let send = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Send);
+    let receive = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Receive);
+    let subject = case.subject("P");
+    let system = crate::fill::concrete_sc_system(&subject);
+    let mut state = system
+        .try_initial()
+        .expect("initial states settle")
+        .remove(0);
+    let mut step = |kind| {
+        let (transition, next) = system
+            .successors(&state)
+            .expect("expansion")
+            .successors
+            .into_iter()
+            .find(|(step, _)| step.kind() == kind)
+            .expect("the step is enabled");
+        state = next;
+        transition
+    };
+    let sent = step(StepKind::Send);
+    let received = step(StepKind::Receive);
+    let at_send = system.step_position(Some(&sent)).expect("a position");
+    let at_receive = system.step_position(Some(&received)).expect("a position");
+    let text = |position: &fsl_semantics::model::object_environment::StepPosition, field, node| {
+        position
+            .identity(field, node)
+            .map(|bytes| String::from_utf8(bytes.to_vec()).expect("canonical JSON"))
+    };
+    assert!(text(&at_send, Message, send).is_some_and(|text| text.contains("message-occurrence")));
+    assert_eq!(text(&at_send, Delivery, send), None);
+    assert_eq!(text(&at_send, Message, receive), None);
+    assert_eq!(text(&at_send, Effect, send), None);
+    assert!(
+        text(&at_receive, Message, receive).is_some_and(|text| text.contains("message-occurrence"))
+    );
+    assert!(
+        text(&at_receive, Delivery, receive).is_some_and(|text| text.contains("delivery-identity"))
+    );
+    assert_eq!(text(&at_receive, Message, send), None);
+    let initial = system.step_position(None).expect("a position");
+    assert_eq!(text(&initial, Message, send), None);
 }

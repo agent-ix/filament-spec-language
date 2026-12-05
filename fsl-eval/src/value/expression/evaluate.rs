@@ -3754,10 +3754,39 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     ProtocolReferenceUnsupported,
                 ))));
             }
-            NodeKind::StepRead { .. } => {
-                return Err(Halt::Family(FamilyResult::Refused(Box::new(
-                    StepReadNoProtocolPosition,
-                ))));
+            // FSpec FR-828 "Values at a position": `some(identity)` when the
+            // position's step carries the read's identity, `none` otherwise.
+            // An evaluation at no protocol position has no step to read.
+            NodeKind::StepRead {
+                field,
+                protocol,
+                node: read_node,
+            } => {
+                let ValueType::Option(payload_type) = node.value_type() else {
+                    return Err(invariant("step-read-result-type-invalid"));
+                };
+                let ValueType::Composite(identity_type) = &**payload_type else {
+                    return Err(invariant("step-read-payload-type-invalid"));
+                };
+                // A read of another protocol's node has no step at this
+                // position (FSpec FR-828-AC-6).
+                let Some(position) = self
+                    .objects
+                    .step_position()
+                    .filter(|position| position.protocol() == *protocol)
+                else {
+                    return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                        StepReadNoProtocolPosition,
+                    ))));
+                };
+                let payload = position.identity(*field, read_node.index()).map(|bytes| {
+                    filament_exact::from_admitted_slots(
+                        identity_type.clone(),
+                        Box::new([FieldValue::Present(Value::Bytes(bytes.to_vec()))]),
+                    )
+                });
+                let value = OptionValue::from_admitted((**payload_type).clone(), payload);
+                outcome_into_stop(retain_composite(value, self.meter))?
             }
             #[cfg(seam_probe_eval_downstream)]
             NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
