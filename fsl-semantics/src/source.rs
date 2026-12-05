@@ -7,7 +7,7 @@
 
 pub use ix_trace_rs::implements;
 
-use crate::check::footprint;
+pub use crate::check::footprint;
 pub use crate::check::ir::CheckedBody;
 pub use crate::check::ir::{CheckedChildren, NodeChildIds};
 pub use crate::check::{operation_text, OperationKey};

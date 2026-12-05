@@ -749,6 +749,7 @@ type Step<T> = Result<T, Halt>;
 /// scope in which a step identity read has a value (FSpec FR-828).
 /// Encode this clause's identity reads at one protocol position into the
 /// EN-1 product key.
+#[implements("FSpec-FR-828-AC-3")]
 fn step_read_signature(
     position: &fsl_semantics::model::object_environment::StepPosition,
     reads: impl Iterator<Item = (StepIdentityField, usize)>,
@@ -999,6 +1000,7 @@ pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelC
 }
 
 /// Refuse a step identity read whose activation lifetime is unsupported.
+#[implements("FSpec-FR-828-AC-8")]
 pub(super) fn refuse_instance_scoped_step_read(
     item: ModelCheckItem<'_>,
     on_each: bool,
@@ -1120,7 +1122,7 @@ fn refuse_step_reads_over_protocol(
     if let Some(other) = reads
         .iter()
         .copied()
-        .find(|(_, target, _)| protocol.is_some_and(|own| own != *target))
+        .find(|read| protocol.is_some_and(|own| own != read.1))
     {
         return Err(step_read_refusal(
             item,
@@ -5473,6 +5475,7 @@ where
     /// subject has none.
     /// The protocol position this node enters, when the clause reads a step
     /// identity. Main's object environment owns the position representation.
+    #[implements("FSpec-FR-828-AC-3")]
     fn position_of(
         &self,
         node: &Node<S::State, S::TransitionId>,
