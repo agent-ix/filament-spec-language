@@ -15,11 +15,11 @@ use fsl_foundation::SourceIdentity;
 use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
 use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
 use fsl_replay::{
-    replay, DependencyInput, Identifier, InvocationDocumentRef,
-    QualifiedName as ReplayQualifiedName, RenderLimits, ReplayLimits, ReplayPackage,
-    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
+    DependencyInput, Identifier, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
+    RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
+    StateEnvironment,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as JsonValue};
 
@@ -48,7 +48,7 @@ fn lifecycle_outcome() -> JsonValue {
     .expect("the fixture parses")
     .into_value();
     let formatted = fsl_cst::format::format(parsed.syntax()).expect("the fixture formats");
-    let models = spine::select(&parsed, &PackageInput::new(), limits.model, &cancel)
+    let models = spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)
         .expect("the fixture model selections admit")
         .into_value();
     let checked = spine::check(
@@ -133,7 +133,7 @@ fn replay_outcome() -> JsonValue {
     )
     .expect("the counterexample fixture parses")
     .into_value();
-    let models = spine::select(&parsed, &PackageInput::new(), limits.model, &cancel)
+    let models = spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)
         .expect("the counterexample fixture model selections admit")
         .into_value();
     let checked = spine::check(
@@ -189,8 +189,8 @@ fn replay_outcome() -> JsonValue {
         )],
         documents: Vec::new(),
     };
-    let replayed =
-        replay(wire, ReplayLimits::default()).expect("the fixture counterexample replays");
+    let replayed = fsl_replay::replay(wire, &ModelPackageInput::new(), ReplayLimits::default())
+        .expect("the fixture counterexample replays");
     serde_json::from_str(
         &replayed
             .to_function_json()

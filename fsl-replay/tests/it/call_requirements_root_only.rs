@@ -5,7 +5,6 @@
 //! item, so it stops compiling if the facade needs one. `SuppliedLimits`
 //! comes from its owner, `filament_semantic_value` (FR-403).
 
-
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::{
     run_with_requirements, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal,
@@ -30,6 +29,7 @@ fn accounting() -> ScalarLimits {
         value_occurrences: u64::MAX,
         work_units: 1_000_000,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     }
 }
 
@@ -54,7 +54,7 @@ fn run(source: &str, cancel: &Cancel) -> Result<fsl_replay::RunWithRequirements,
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::PackageInput::new(),
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,

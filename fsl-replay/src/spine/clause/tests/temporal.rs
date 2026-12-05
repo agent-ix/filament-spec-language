@@ -789,6 +789,71 @@ fn ghost() -> ClauseRunRequest {
     )
 }
 
+/// FR-350-AC-35: whole-trace admission reports the first missing bound object
+/// before an unrelated later snapshot admission failure.
+#[trace("FR-350-AC-35")]
+#[test]
+fn a_complete_empty_snapshot_wins_over_a_later_bad_snapshot_in_the_whole_trace() {
+    let mut request = finite(Unit::Infinite, "Reaches", &[0, 1, 2]);
+    let documents = match &request.selection {
+        ClauseRunSelection::Temporal {
+            trace: TraceInput::Finite(documents),
+            ..
+        } => documents.clone(),
+        _ => panic!("a finite temporal trace"),
+    };
+    request.snapshots.insert(
+        documents[1].clone(),
+        snapshot(&documents[1], "current", &[]),
+    );
+    request.snapshots.insert(
+        documents[2].clone(),
+        snapshot(&documents[2], "pre", &[counter("c1", 2)]),
+    );
+
+    let report = crate::spine::run_clause(request).expect("the whole trace reports");
+    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
+        panic!(
+            "the complete empty population is the first refusal: {:?}",
+            report.disposition
+        );
+    };
+    assert_eq!(record.catalog.code(), "invalid_runtime_input");
+    assert_eq!(record.catalog.cause(), "wrong-role-mapping");
+    assert_eq!(report.refused_at, Some(1));
+}
+
+/// FR-330-AC-3, FR-350-AC-35: whole-trace admission keeps checking listed
+/// snapshots after a position-0 `over` miss, so a later admission failure
+/// remains the first refusal.
+#[trace("FR-330-AC-3", "FR-350-AC-35")]
+#[test]
+fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
+    let mut request = ghost();
+    let documents = match &request.selection {
+        ClauseRunSelection::Temporal {
+            trace: TraceInput::Finite(documents),
+            ..
+        } => documents.clone(),
+        _ => panic!("a finite temporal trace"),
+    };
+    request.snapshots.insert(
+        documents[1].clone(),
+        snapshot(&documents[1], "pre", &[counter("c1", 1)]),
+    );
+
+    let report = crate::spine::run_clause(request).expect("the whole trace reports");
+    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
+        panic!(
+            "the later snapshot is the first refusal: {:?}",
+            report.disposition
+        );
+    };
+    assert_eq!(record.catalog.code(), "wrong_snapshot");
+    assert_eq!(record.catalog.cause(), "wrong-observation");
+    assert_eq!(report.refused_at, Some(1));
+}
+
 /// `name` over a lasso whose prefix is the first `prefix` of `values` and
 /// whose loop is the rest.
 pub(in crate::spine::clause::tests) fn lasso(
@@ -954,7 +1019,8 @@ fn replay_observed(
         wire,
         temporal_selections,
     } = input;
-    crate::replay_with_temporal_selections(wire, &temporal_selections, replay_limits)
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_with_temporal_selections(wire, &packages, &temporal_selections, replay_limits)
 }
 
 #[trace("TC-841", "FR-331-AC-1")]
@@ -1555,7 +1621,7 @@ fn observed_replay_request(
     let mut wire = super::frame_replay::request_from_package(
         compiled.emitted.package().bytes(),
         &source_bytes,
-        domain_document,
+        &domain_document.to_json_bytes(),
         &documents,
         target.clone(),
     );
@@ -5230,7 +5296,7 @@ fn a_lasso_position_wraps_into_its_loop() {
 /// is ruled on (QSL-1662).
 struct MixedUnitClock {
     checked: crate::spine::CheckedUnit,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     selections: Vec<fsl_package::TemporalClockSelection>,
     millisecond: String,
 }
@@ -5276,7 +5342,7 @@ fn mixed_unit_clock_with_declarations(
          "scale": "1/1000", "offset": "0", "origin": origin},
     ]);
     let document = serde_json::to_vec(&document).expect("the fixture stays JSON");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -5431,7 +5497,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
     );
     // The package the re-emit wrote holds the window's bounds in the clock
     // unit: `0` and `300000` of `ms`.
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         package,
         &selections,
         fsl_package::EmitLimits::fixture(),
@@ -5531,7 +5597,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
     };
-    let size = fsl_package::emit_checked_with_temporal_selections(
+    let size = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         package,
         &selections,
         fsl_package::EmitLimits::fixture(),
@@ -5611,7 +5677,7 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
 /// so the identity of the clause is resolved and nothing else is read.
 fn reemit_subject<'a>(
     package: &'a fsl_package::CheckedPackage,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
 ) -> fsl_eval::model_subject::ModelSubject<'a> {
     fsl_eval::model_subject::ModelSubject {
@@ -5637,6 +5703,7 @@ fn reemit_subject<'a>(
                 value_occurrences: 1 << 20,
                 work_units: 1 << 30,
                 result_units: 1 << 30,
+                projection_bytes: 1 << 30,
             },
             emit: fsl_package::EmitLimits::fixture(),
         },
@@ -6057,7 +6124,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     )
     .unwrap_or_else(|refusal| panic!("the re-emit resolves the clause: {refusal}"));
     assert!(identity.over().is_some(), "the clause ranges over `e`");
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         package,
         &selections,
         fsl_package::EmitLimits::fixture(),

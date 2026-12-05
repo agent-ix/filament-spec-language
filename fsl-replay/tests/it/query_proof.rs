@@ -41,8 +41,8 @@ fn checked_collection_query() -> CheckedUnit {
     )
     .expect("query candidate parses")
     .into_value();
-    let packages = fsl_semantics::model::intake::package_input([MODEL])
-        .expect("the checked model fixture is valid");
+    let packages =
+        fsl_model_intake::package_input([MODEL]).expect("the checked model fixture is valid");
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("model package is admitted")
         .into_value();

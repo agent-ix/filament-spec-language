@@ -62,7 +62,10 @@ pub(super) struct Slots<'a> {
 
 pub(super) enum Ordering<'a> {
     Unordered,
-    Fifo { key: Body<'a> },
+    Fifo {
+        binder: check::CheckedBinder,
+        key: Body<'a>,
+    },
 }
 
 pub(super) struct Channel<'a> {
@@ -355,7 +358,8 @@ impl<'a> Protocol<'a> {
                     name: channel.name.clone(),
                     ordering: match &channel.ordering {
                         check::CheckedOrdering::Unordered => Ordering::Unordered,
-                        check::CheckedOrdering::Fifo { key, .. } => Ordering::Fifo {
+                        check::CheckedOrdering::Fifo { binder, key } => Ordering::Fifo {
+                            binder: (**binder).clone(),
                             key: Body::Source(key),
                         },
                     },

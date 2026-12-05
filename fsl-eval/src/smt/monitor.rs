@@ -52,8 +52,16 @@ impl MonitorTable {
                 setting: Measure::MonitorStates.setting(),
             }
             .into(),
+            // The SMT route translates under no meter and no handle, so the
+            // translation never reports `Cancelled` or `Work` here.
             other => Refusal::ItemTranslation(other).into(),
         }
+    }
+
+    /// The meter of the tabulation: the SMT encoding route carries no handle,
+    /// so its translation charges nothing and polls nothing.
+    fn meter() -> filament_exact::Meter {
+        filament_exact::Meter::new(crate::automaton::UNMETERED)
     }
 
     /// Tabulate the bad-prefix monitor of `clause`.
@@ -71,7 +79,7 @@ impl MonitorTable {
         if clause.activation() == Activation::Origin {
             return Self::over(clause.formula(), clause.profile(), max_atoms, max_states);
         }
-        let automaton = translate(clause, max_states).map_err(Self::translation)?;
+        let automaton = translate(clause, max_states, Self::meter()).map_err(Self::translation)?;
         Self::tabulate(automaton, max_atoms, max_states)
     }
 
@@ -87,7 +95,8 @@ impl MonitorTable {
         max_atoms: u64,
         max_states: u64,
     ) -> Result<Self, SmtEncodingRefusal> {
-        let automaton = translate_body(body, profile, max_states).map_err(Self::translation)?;
+        let automaton =
+            translate_body(body, profile, max_states, Self::meter()).map_err(Self::translation)?;
         Self::tabulate(automaton, max_atoms, max_states)
     }
 

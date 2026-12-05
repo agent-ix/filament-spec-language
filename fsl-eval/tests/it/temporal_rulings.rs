@@ -1203,7 +1203,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     };
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::library::LibraryName;
-    use fsl_semantics::model::intake::{package_input, SelectedModels};
+    use fsl_semantics::model::intake::SelectedModels;
 
     const PROFILE: &str = "filament.temporal.timestamped-event.finite-window/v1";
     let source = format!(
@@ -1375,7 +1375,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     let forged = emission
         .clone()
         .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes"));
-    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &forged,

@@ -81,7 +81,7 @@ fn checked_document(
     profile: &str,
     document: Vec<u8>,
 ) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = {profile:?};\n\

@@ -44,6 +44,9 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 extern crate self as fsl_replay;
 
 #[cfg(test)]
@@ -167,6 +170,34 @@ mod written_operation;
 pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
+
+#[cfg(test)]
+pub(crate) fn package_input_for_wire(
+    wire: &ReplayRequestWire,
+) -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+        .expect("fixture domain-package documents admit")
+}
+
+#[cfg(test)]
+pub(crate) fn package_input_for_request(
+    request: &ReplayRequest,
+) -> fsl_semantics::model::intake::ModelPackageInput {
+    let documents: Vec<_> = request.byte_provision().package_documents().collect();
+    fsl_model_intake::package_input_from_documents(
+        documents.iter().map(|document| document.as_slice()),
+    )
+    .expect("fixture domain-package documents admit")
+}
+
+#[cfg(test)]
+pub(crate) fn replay_with_fixture_packages(
+    wire: ReplayRequestWire,
+    limits: ReplayLimits,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = package_input_for_wire(&wire);
+    replay(wire, &packages, limits)
+}
 
 #[cfg(test)]
 pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
@@ -555,9 +586,9 @@ pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
-    conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key, is_digital_timed_key,
-    read_general_activation_probability_certificate, read_general_long_run_probability_certificate,
+    conditional_measure_probability_certificate, digital_probability_product_key,
+    is_digital_timed_key, read_general_activation_probability_certificate,
+    read_general_long_run_probability_certificate,
     read_general_long_run_reset_probability_certificate, read_long_run_probability_certificate,
     read_measure_probability_certificate, read_probability_certificate,
     read_probability_proof_document, read_reset_long_run_probability_certificate,
@@ -756,6 +787,7 @@ pub use witness_entry_name::witness_entry_name;
 // occurrence identities are built from the `NodeKey`, `Origin` and
 // `Identifier` re-exported above.
 pub use filament_checked::key::DeclarationKey;
+pub use fsl_semantics::model::intake::ModelPackageInput;
 pub use fsl_semantics::model::observation::{
     AdmissionFailure, AdmissionRecord, DocumentRef, FrameChange, FrameWitness, LinkDifference,
     SelectedObject,
@@ -836,6 +868,7 @@ mod redaction_tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 

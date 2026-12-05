@@ -47,19 +47,21 @@ use crate::world::World;
 /// setup parses.
 pub fn replay_with_parse_calls(
     request: fsl_replay::ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
 ) -> (
     Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
     u64,
 ) {
     let mut parse_calls = 0;
-    let result = fsl_replay::replay_with_parse_counter(request, limits, &mut parse_calls);
+    let result = fsl_replay::replay_with_parse_counter(request, packages, limits, &mut parse_calls);
     (result, parse_calls)
 }
 
 /// Run replay while counting both source parses and package document parses.
 pub fn replay_with_all_parse_calls(
     request: fsl_replay::ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
 ) -> (
     Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
@@ -70,6 +72,7 @@ pub fn replay_with_all_parse_calls(
     let mut package_parse_calls = 0;
     let result = fsl_replay::replay_with_parse_counts(
         request,
+        packages,
         limits,
         &mut source_parse_calls,
         &mut package_parse_calls,

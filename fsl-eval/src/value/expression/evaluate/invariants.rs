@@ -711,7 +711,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         &library,
         &emission,
         identity.clone(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),

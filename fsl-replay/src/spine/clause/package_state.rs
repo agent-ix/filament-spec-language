@@ -22,7 +22,7 @@ use fsl_eval::value::{CheckedPackageEvaluation, ClauseEvaluation, QualifiedName}
 use fsl_foundation::source::Source;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_observations, ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef,
     ModelSelections, ObservationLimits, OperationFacts, Provisions,
@@ -44,7 +44,7 @@ pub struct PackageStateClauseRequest<'a, 'p> {
     /// selections and clock tables.
     pub input: &'a crate::PackageModelCheckInput<'a>,
     /// The domain packages the package selects.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The limits admission re-normalizes the domain packages under.
     pub model_limits: ModelNormalizationLimits,
     /// The snapshot documents the selection names.
@@ -193,6 +193,7 @@ pub fn run_package_state_clause(
                                         .flatten()
                                 },
                                 request.sources,
+                                &mut meter,
                             ) {
                                 Ok(outcome) => ClauseDisposition::Evaluate(outcome),
                                 Err(refusal) => match *refusal {

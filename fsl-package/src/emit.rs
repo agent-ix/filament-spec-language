@@ -3228,6 +3228,7 @@ fn operation_term(
 /// the point).
 #[implements("IR-FR-038-AC-644", "FR-105-AC-12")]
 #[implements("FR-212-AC-3")]
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
 fn member_value(
     ids: &StructuralIds,
     member: &Member,
@@ -3279,6 +3280,11 @@ fn member_value(
             declaration: node_id(ids, declaration),
             position: integer(*position),
         },
+        Member::StepIdentityComponent { name } => {
+            ir::CheckedOperationMember::StepIdentityComponent {
+                name: name.as_str().into(),
+            }
+        }
         Member::Element { declaration } => ir::CheckedOperationMember::Element {
             declaration: node_id(ids, declaration),
         },
@@ -6672,6 +6678,23 @@ pub fn emit_checked_with_protocol_results(
     )
 }
 
+/// Fixture emission of protocol results through the package's retained
+/// original source operation when it has one.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn emit_checked_with_protocol_results_for_fixture(
+    package: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<ProtocolEmission, EmitRefusal> {
+    if package.has_original_source_operation() {
+        let mut operation = package.original_source_operation()?;
+        let cancel = operation.cancel();
+        operation.emit_protocol_results(&[], &cancel, limits)
+    } else {
+        emit_checked_with_protocol_results(package, limits)
+    }
+}
+
 /// Emit each protocol independently while applying the package's explicit
 /// temporal selections and polling the caller's cancellation handle.
 pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
@@ -9014,6 +9037,24 @@ pub fn emit_checked_with_fault(
     require_protocol_results_for_refusals(package)?;
     let graph = package.graph();
     emit_package_with_fault(package, |location| graph.region(location), fault, limits)
+}
+
+/// Fixture emission for [`emit_checked_with_fault`], using the retained
+/// original source operation when the checked package has one.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn emit_checked_with_fault_for_fixture(
+    package: &CheckedPackage,
+    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
+    limits: EmitLimits,
+) -> Result<Emission, EmitRefusal> {
+    if package.has_original_source_operation() {
+        package
+            .original_source_operation()?
+            .emit_checked_with_fault(fault, limits)
+    } else {
+        emit_checked_with_fault(package, fault, limits)
+    }
 }
 
 /// The [`CheckedNodeId`] [`emit_checked_with_fault`]'s `fault` closure

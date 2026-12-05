@@ -3666,7 +3666,7 @@ mod conversion_budget_tests {
         )
         .unwrap();
         let built = fsl_forms::build_unit(&parsed).unwrap();
-        let packages = crate::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let packages = crate::test_package_input(std::iter::empty::<&[u8]>()).unwrap();
         let models = crate::model::intake::admit_unit(
             &built.selections().models,
             &packages,

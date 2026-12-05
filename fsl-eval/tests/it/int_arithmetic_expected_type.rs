@@ -26,6 +26,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The source text of `function f using v(parameters): Boolean pure { body }`

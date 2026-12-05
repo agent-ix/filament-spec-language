@@ -7,9 +7,8 @@
 use crate::command_harness::{compile_file, run_file, Output};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
-    call_site, replay, DependencyEntryWire, DependencyInput, QualifiedName, ReplayLimits,
-    ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
-    SuppliedLibrary,
+    call_site, DependencyEntryWire, DependencyInput, QualifiedName, ReplayLimits, ReplayPackage,
+    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment, SuppliedLibrary,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -183,7 +182,7 @@ impl Fixture {
                 "unit.native",
                 self.program.as_bytes(),
             ),
-            std::iter::empty::<&[u8]>(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &dependencies,
             &fsl_replay::RequestClocks::default(),
             &entry(),
@@ -301,8 +300,11 @@ impl Fixture {
             String::from_utf8_lossy(&output.stderr)
         );
         let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let expected = replay(self.wire(&self.package), ReplayLimits::default())
-            .expect("the in-process replay settles");
+        let expected = crate::support::replay_with_model_input(
+            self.wire(&self.package),
+            ReplayLimits::default(),
+        )
+        .expect("the in-process replay settles");
         let expected: Value = serde_json::from_str(&expected.to_function_json().unwrap()).unwrap();
         assert_eq!(document, json!({"results": [expected]}));
         document["results"][0].clone()
@@ -486,7 +488,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
 }
 
 /// `replay_with_limits` reads the request, replays it, and applies the caller's
-/// settings: no setting reproduces the in-process replay, `replay.input_bytes`
+/// settings: no setting reproduces the in-process `replay.input_bytes`
 /// bounds the reader, and `accounting.work_units` reaches the replay's
 /// accounting.
 #[test]
@@ -502,7 +504,11 @@ fn replay_with_limits_applies_the_callers_settings() {
         &CommandLimits::replay(),
     )
     .expect("the request replays");
-    let expected = replay(fixture.wire(&fixture.package), ReplayLimits::default()).unwrap();
+    let expected = crate::support::replay_with_model_input(
+        fixture.wire(&fixture.package),
+        ReplayLimits::default(),
+    )
+    .unwrap();
     let expected: Value = serde_json::from_str(&expected.to_function_json().unwrap()).unwrap();
     assert_eq!(settled.value.as_value(), &json!({"results": [expected]}));
 

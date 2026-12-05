@@ -16,7 +16,6 @@ use filament_semantic_value::relationship_extent::ExtentState;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::OperationEffect;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::normalize::ModelRefusalCause;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, declared_type_universe_for, AdmissionFailure, AdmissionRecord,
@@ -59,7 +58,7 @@ fn field(name: &str) -> DeclarationKey {
 struct Fixture {
     model: StateModel,
     graph: fsl_semantics::CheckedGraph,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     header: serde_json::Value,
 }
 
@@ -79,7 +78,7 @@ fn fixture_with(relationships: serde_json::Value) -> Fixture {
         vec![],
         relationships,
     );
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = crate::package_input([document.as_slice()]).unwrap();
     let graph =
         admit_and_assemble_with_body(&document, "function noop using v(): Boolean pure { true }")
             .expect("assemble model")

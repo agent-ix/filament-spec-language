@@ -721,7 +721,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let envelope = |payload| {
         crate::model_settle_support::envelope_at(payload, node.clone(), occurrence.clone())
     };
-    let legitimate = replay_protocol_trace(
+    let legitimate = crate::model_intake_support::replay_protocol_trace(
         wire.clone(),
         &trace_subject,
         &envelope(valid.clone()),
@@ -758,7 +758,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let source_refusals: Vec<_> = forged
         .iter()
         .map(|payload| {
-            refuse(replay_protocol_trace(
+            refuse(crate::model_intake_support::replay_protocol_trace(
                 wire.clone(),
                 &trace_subject,
                 &envelope(payload.clone()),
@@ -774,9 +774,11 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     package_wire.byte_provision.clear();
     assert!(!ws.path("program.fsl").exists());
     assert!(package_wire.byte_provision.is_empty());
+    let packages = crate::model_intake_support::packages_for_wire(&package_wire);
     let replay_package = |payload| {
         replay_protocol_trace_from_package(
             package_wire.clone(),
+            &packages,
             HandoffSupply {
                 dependencies: &[],
                 identities: &identities,
@@ -2589,6 +2591,30 @@ fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals()
     }
 }
 
+/// FSpec FR-785-AC-2: the native analyze route preserves the capacity
+/// pre-check as `requires_bound`, with every symbolic name and channel.
+#[trace("FSpec-FR-785-AC-2")]
+#[test]
+fn analyze_unbound_symbolic_capacity_requires_bound_with_channels() {
+    let ws = Workspace::new("analyze-symbolic-capacity-requires-bound");
+    let path = symbolic_capacity_request(&ws, None, true);
+    let run = analyze(&path);
+    let item = run.item(0);
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "requires_bound",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "requires-bound",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["capacities"],
+        json!([{"name":"Bound","channels":["Flow::Release","Flow::Alpha"]}]),
+        "{item}"
+    );
+}
+
 /// A real deadlock's package replay keeps the capacity binding, disagrees at
 /// another capacity and refuses missing, unknown and duplicate bindings by type.
 #[trace("TC-2958", "FR-940-AC-6", "FSpec-TC-1911", "FSpec-FR-785-AC-5")]
@@ -2617,6 +2643,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
             documents.snapshots.iter(),
             &std::fs::read(ws.path("program.fsl")).expect("source"),
         );
+        let packages = crate::model_intake_support::packages_for_wire(&wire);
         let (node, occurrence) = crate::model_settle_support::protocol_anchor(checked, "Flow");
         let envelope = crate::model_settle_support::envelope_at(*counterexample, node, occurrence);
         let mut subject = fsl_replay::ProtocolTraceSubject {
@@ -2643,9 +2670,11 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         wire.byte_provision.clear();
         assert!(wire.byte_provision.is_empty());
         assert!(!ws.path("program.fsl").exists());
+        let packages = crate::model_intake_support::packages_for_wire(&wire);
         let replay = |subject: &fsl_replay::ProtocolTraceSubject| {
             fsl_replay::replay_protocol_trace_from_package(
                 wire.clone(),
+                &packages,
                 fsl_replay::HandoffSupply {
                     dependencies: &[],
                     identities: &identities,
@@ -2777,7 +2806,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             max_messages: None,
             max_live_instances: None,
         };
-        let from_source = fsl_replay::replay_protocol_trace(
+        let from_source = crate::model_intake_support::replay_protocol_trace(
             wire.clone(),
             &subject,
             &envelope,
@@ -2788,8 +2817,10 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
         let identities = std::fs::read(directory.join("identities.json")).expect("identity rows");
         let equality = std::fs::read(directory.join("equality.json")).expect("equality rows");
         wire.byte_provision.clear();
+        let packages = crate::model_intake_support::packages_for_wire(&wire);
         let from_package = fsl_replay::replay_protocol_trace_from_package(
             wire,
+            &packages,
             fsl_replay::HandoffSupply {
                 dependencies: &[],
                 identities: &identities,

@@ -333,7 +333,7 @@ fn locate(
             "call-site-owners.native",
             unit.as_bytes(),
         ),
-        [document],
+        &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         selection,
@@ -370,7 +370,7 @@ fn clause_names(site: &OperationSite) -> Vec<&str> {
 /// The `semantic_form` of the node `site.anchor` is the operation anchor of
 /// (its `context`), in the graph compiled from `unit`.
 fn anchor_context_form(unit: &str, document: &[u8], anchor: crate::NodeKey) -> String {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let compiled = compile_config_version_unit(unit, &packages);
     let graph = compiled.package.graph();
     let node = graph
@@ -391,7 +391,7 @@ fn anchor_context_form(unit: &str, document: &[u8], anchor: crate::NodeKey) -> S
 /// The frame `site` names is the compiled graph's frame of the operation
 /// that `owner` declares, at its `generated` occurrence.
 fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, owner: &str) {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let compiled = compile_config_version_unit(unit, &packages);
     let graph = compiled.package.graph();
     let frame = graph
@@ -573,7 +573,7 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
 
     let document = owners_document(false);
     let unit = owners_unit(&document, &format!("{FLOW_CLAUSES}\n{LIFECYCLE_CLAUSES}"));
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let compiled = compile_config_version_unit(&unit, &packages);
     let graph = compiled.package.graph();
     let package_name = fsl_semantics::library::LibraryName::new("fixture").unwrap();
@@ -632,7 +632,8 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
                 "call-site-owners.native",
                 unit.as_bytes(),
             ),
-            [document.as_slice()],
+            &fsl_model_intake::package_input([document.as_slice()])
+                .expect("fixture model packages admit"),
             &DependencyInput::default(),
             &crate::RequestClocks::default(),
             &wanted,

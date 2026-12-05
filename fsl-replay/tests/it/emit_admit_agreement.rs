@@ -56,7 +56,7 @@ fn emit_with_model_documents(
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
-    let packages = fsl_semantics::model::intake::package_input(model_documents.iter().copied())
+    let packages = fsl_model_intake::package_input(model_documents.iter().copied())
         .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {
@@ -117,7 +117,7 @@ fn admit_with_catalog(
     limits: fsl_package::V2ReadLimits,
 ) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
     let evidence = fsl_package::checked_package_evidence(
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &BTreeMap::new(),
     )
     .expect("empty evidence admits");
@@ -360,7 +360,7 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )

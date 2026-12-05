@@ -428,21 +428,21 @@ impl PreparedEntries for PreparedJit<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
+        meter: &mut Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
-        self.call_metered(function, arguments, environment, &mut meter, run, cancel)
+        self.call_metered(function, arguments, environment, meter, run, cancel)
     }
 
     fn evaluate(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        accounting: &ScalarLimits,
+        meter: &mut Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
@@ -481,9 +481,8 @@ impl PreparedEntries for PreparedJit<'_> {
             clause_arguments.push(value);
         }
         let peak_live_occurrences = frame_occurrences(&clause_arguments);
-        let mut meter = Meter::new(*accounting).with_cancel(cancel.clone());
         let mut frame = EntryFrame::new(
-            &mut meter,
+            meter,
             &self.ops,
             graph,
             input
@@ -552,6 +551,7 @@ impl PreparedEntries for PreparedJit<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
+        _meter: &mut Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {

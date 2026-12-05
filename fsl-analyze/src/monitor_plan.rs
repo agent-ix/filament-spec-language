@@ -207,6 +207,7 @@ fn position_unit(clause: &CheckedTemporalClause) -> Option<&'static str> {
 
 /// Derive FR-251's tick plan and FR-252's per-plan timing obligations from a
 /// clause in its checked package and a target premise.
+#[implements("FSpec-FR-828-AC-7")]
 pub fn produce(
     package: &CheckedPackage,
     library: LibraryName,
@@ -336,7 +337,17 @@ pub fn produce(
         rate_limit,
         target.max_activations,
     )
-    .with_exact_positions(exact_positions);
+    .with_exact_positions(exact_positions)
+    .with_step_reads(
+        if node.step_reads().message.is_empty()
+            && node.step_reads().delivery.is_empty()
+            && node.step_reads().effect.is_empty()
+        {
+            fsl_eval::simulation::protocol::StepReads::Unread
+        } else {
+            fsl_eval::simulation::protocol::StepReads::Source(node.step_reads())
+        },
+    );
     plan.root_premises()
         .validate()
         .map_err(MonitorPlanRefusal::Premise)?;
@@ -563,7 +574,7 @@ mod tests {
             panic!("the unit compiles: {:?}", spine::refusal_or_fault(failure))
         }
         let document = dispatch_document();
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\

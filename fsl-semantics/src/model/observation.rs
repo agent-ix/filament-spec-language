@@ -41,7 +41,7 @@ use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, OperationEffect};
-use crate::model::intake::{admit_selections, read_domain_package, PackageInput};
+use crate::model::intake::{admit_selections, read_domain_package, ModelPackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
@@ -2193,7 +2193,7 @@ impl<'a, const N: usize> From<&'a [DomainPackageRef; N]> for ModelSelections<'a>
 /// design note.
 pub(crate) fn model_views<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
 ) -> Result<Vec<ModelView>, AdmissionFailure> {
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
@@ -2204,7 +2204,7 @@ pub(crate) fn model_views<'a>(
 #[implements("FR-940-AC-61")]
 pub(crate) fn normalized_model_owners<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
 ) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
     owners_from_views(model_views_retaining(
@@ -2244,7 +2244,7 @@ fn owners_from_views(views: Vec<ModelView>) -> Result<Vec<NormalizedModel>, Admi
 #[implements("FR-650-AC-25")]
 pub fn composite_bounds<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
 ) -> Result<crate::model::state::CompositeBounds, AdmissionFailure> {
     let views = model_views(model_selections, packages, limits)?;
@@ -2262,7 +2262,7 @@ enum SnapshotProvenance {
 #[implements("FR-940-AC-61")]
 fn model_views_retaining<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
     provenance: SnapshotProvenance,
 ) -> Result<Vec<ModelView>, AdmissionFailure> {
@@ -2658,7 +2658,7 @@ pub struct Provisions<'a> {
 pub fn admit_current_snapshot<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
@@ -2682,7 +2682,7 @@ pub fn admit_current_snapshot<'a>(
 pub fn admit_current_snapshot_with_views<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
@@ -2723,7 +2723,7 @@ pub fn admit_current_snapshot_with_views<'a>(
 pub fn admit_current_snapshot_with_provenance<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
@@ -2748,7 +2748,7 @@ pub fn admit_current_snapshot_with_provenance<'a>(
 pub fn admit_value_invariants_snapshot<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
@@ -2794,7 +2794,7 @@ pub fn admit_value_invariant_selection<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
     operations: &OperationTable,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provisions: &Provisions<'_>,
     current_selected: &DocumentRef,
@@ -2961,7 +2961,7 @@ pub fn admit_value_invariant_selection<'a>(
 pub fn admit_trace_snapshot<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
@@ -2987,7 +2987,7 @@ pub fn admit_trace_snapshot<'a>(
 pub fn admit_object_environment<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provision: &BTreeMap<DocumentRef, Vec<u8>>,
     selected: &DocumentRef,
@@ -3009,7 +3009,7 @@ pub fn admit_object_environment<'a>(
 fn admit_current_environment<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    (packages, model_limits): (&PackageInput, ModelNormalizationLimits),
+    (packages, model_limits): (&ModelPackageInput, ModelNormalizationLimits),
     (provision, selected, limits): (
         &BTreeMap<DocumentRef, Vec<u8>>,
         &DocumentRef,
@@ -3035,7 +3035,7 @@ fn admit_current_environment<'a>(
 fn admit_current_environment_with_views<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
-    (packages, model_limits): (&PackageInput, ModelNormalizationLimits),
+    (packages, model_limits): (&ModelPackageInput, ModelNormalizationLimits),
     (provision, selected, limits): (
         &BTreeMap<DocumentRef, Vec<u8>>,
         &DocumentRef,
@@ -3083,7 +3083,7 @@ pub fn document_reference(bytes: &[u8]) -> Option<DocumentRef> {
 /// would assign that object.
 pub fn population_universe_for<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     type_identity: EffectiveId,
 ) -> Result<UniverseId, AdmissionFailure> {
@@ -3097,7 +3097,7 @@ pub fn population_universe_for<'a>(
 /// selected model declares `declaration`.
 pub fn declared_type_universe_for<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     declaration: &DeclarationKey,
 ) -> Result<Option<(EffectiveId, UniverseId)>, AdmissionFailure> {
@@ -3127,7 +3127,7 @@ pub fn admit_observations<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
     clause: &ClauseFacts,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provisions: &Provisions<'_>,
     selection: &ClauseSelection,
@@ -4815,7 +4815,7 @@ pub fn admit_frame_invocation<'a, 't>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &'t TypeEnvironment,
     frame: &FrameFacts,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     model_limits: ModelNormalizationLimits,
     provisions: &Provisions<'_>,
     selected: &DocumentRef,

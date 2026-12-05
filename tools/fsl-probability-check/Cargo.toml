@@ -21,6 +21,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 
+fsl-model-intake = { path = "../../fsl-model-intake" }
 [dev-dependencies]
 filament-specification = { workspace = true }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }

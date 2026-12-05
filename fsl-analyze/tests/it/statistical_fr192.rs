@@ -168,6 +168,7 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             value_occurrences: u64::MAX,
             work_units: u64::MAX,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         };
         let record = fsl_replay::statistical::settle_statistical(
             &outcome,

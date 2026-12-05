@@ -374,7 +374,7 @@ impl core::fmt::Display for Setting {
     }
 }
 
-/// The ten accounting budgets of a call (`filament.value.accounting/v1`
+/// The eleven accounting budgets of a call (`filament.value.accounting/v1`
 /// counters), each named `accounting.<counter>` (FR-255's accounting
 /// table, Behavior 9). They are settings but not stage limits: a reached budget settles
 /// `Incomplete`, so they have no [`LimitKind`] and are not [`Setting`]s,
@@ -401,11 +401,13 @@ pub enum AccountingSetting {
     WorkUnits,
     /// `result_units`.
     ResultUnits,
+    /// `projection_bytes`.
+    ProjectionBytes,
 }
 
 impl AccountingSetting {
     /// Every accounting setting, in FR-255's accounting-table order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::IntegerBits,
         Self::DecimalDigits,
         Self::ScaleExpansion,
@@ -416,6 +418,7 @@ impl AccountingSetting {
         Self::ValueOccurrences,
         Self::WorkUnits,
         Self::ResultUnits,
+        Self::ProjectionBytes,
     ];
 
     /// The setting name, `accounting.<counter>`, such as `accounting.work_units`.
@@ -432,6 +435,7 @@ impl AccountingSetting {
             Self::ValueOccurrences => "accounting.value_occurrences",
             Self::WorkUnits => "accounting.work_units",
             Self::ResultUnits => "accounting.result_units",
+            Self::ProjectionBytes => "accounting.projection_bytes",
         }
     }
 
@@ -451,6 +455,7 @@ impl AccountingSetting {
             Self::ValueOccurrences => "value_occurrences",
             Self::WorkUnits => "work_units",
             Self::ResultUnits => "result_units",
+            Self::ProjectionBytes => "projection_bytes",
         }
     }
 

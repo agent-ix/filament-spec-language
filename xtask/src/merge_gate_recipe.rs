@@ -387,7 +387,7 @@ const FOUNDATION_CONSUMERS: &[ItFilter] = &[
     },
     ItFilter {
         package: "fsl-semantics",
-        rule: ItRule::Fixed("identity_golden_vectors"),
+        rule: ItRule::Fixed("model_identity_contracts"),
     },
     ItFilter {
         package: "fsl-package",

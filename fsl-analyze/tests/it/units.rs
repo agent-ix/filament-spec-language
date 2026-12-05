@@ -25,7 +25,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -142,7 +142,7 @@ pub(crate) fn checked_with_mode(
     mode: CheckMode,
 ) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "units"),
@@ -193,7 +193,7 @@ pub(crate) struct World {
     pub(crate) domain: Domain,
     pub(crate) package: CheckedPackage,
     pub(crate) clauses: Vec<CheckedTemporalClause>,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) keys: Vec<&'static str>,
@@ -214,7 +214,7 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let (package, clauses) = checked_with_mode(&domain, text, mode);
-        let packages = package_input([domain.document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
         let mut world = Self {
             unit: text.as_bytes().to_vec(),
             package,
@@ -327,8 +327,12 @@ pub(crate) struct Atoms<'w> {
 impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
-        let automaton =
-            translate(&world.clauses[0].evaluator_view(), 1 << 20).expect("the clause translates");
+        let automaton = translate(
+            &world.clauses[0].evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),

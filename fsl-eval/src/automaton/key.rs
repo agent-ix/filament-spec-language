@@ -163,16 +163,21 @@ pub enum ContextActivation {
     /// An `on each` activation with a `when` condition (FR-338 "Guarded `on
     /// each` activation"), under any profile.
     EachWhen,
+    /// An `on origin` step-reading clause over an `on each` protocol:
+    /// one obligation bound to each started instance.
+    EachActivate,
 }
 
 impl ContextActivation {
     /// The activation's spelling in a key.
+    #[implements("FR-338-AC-27")]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Origin => "origin",
             Self::Each => "each",
             Self::Infinite => "infinite",
             Self::EachWhen => "each-when",
+            Self::EachActivate => "each-activate",
         }
     }
 }
@@ -992,9 +997,95 @@ pub struct SafetyStates {
     max_bytes: u64,
     shape: FormulaShape,
     subject: SubjectKind,
+    capture_nodes: Vec<NodeKey>,
 }
 
 impl SafetyStates {
+    /// Select the protocol-derived `each-activate` context after subject
+    /// resolution establishes that an `on origin` clause scopes step reads
+    /// to each newly started instance. The original checked clause supplies
+    /// the same formula, binding and profile.
+    #[implements("FR-338-AC-27")]
+    pub fn with_each_activate(mut self) -> Result<Self, KeyRefusal> {
+        let Enc::Array(context) = &mut self.context else {
+            return Err(KeyRefusal::Shape);
+        };
+        let activation = context.get_mut(2).ok_or(KeyRefusal::Shape)?;
+        *activation = Enc::text(ContextActivation::EachActivate.as_str());
+        self.context_octets =
+            filament_canonical::to_vec(&self.context, Limits::new(self.max_bytes))
+                .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))?;
+        Ok(self)
+    }
+
+    /// Record the read capture parameter nodes in source declaration order.
+    /// The package resolver supplies these structural identities; initializer
+    /// expression nodes cannot stand in for capture parameter nodes.
+    pub fn with_capture_nodes(mut self, nodes: Vec<NodeKey>) -> Self {
+        self.capture_nodes = nodes;
+        self
+    }
+
+    /// Read capture parameter nodes, in source declaration order.
+    pub fn capture_nodes(&self) -> &[NodeKey] {
+        &self.capture_nodes
+    }
+
+    /// Encode the conjunction of independent capture-reading activations.
+    /// A vector is carried on every obligation; alternatives within one
+    /// activation stay alternatives rather than becoming separate claims.
+    /// Unsupported past/window facts are refused instead of losing capture
+    /// identity. A caller can test [`super::capture_lanes_supported`] first.
+    #[implements("FR-338-AC-27")]
+    pub fn key_lanes(
+        &self,
+        lanes: &[super::CapturedLane],
+    ) -> Result<AutomatonStateKey, KeyRefusal> {
+        if lanes.iter().any(|lane| {
+            !lane
+                .captures
+                .values
+                .iter()
+                .map(|(node, _)| node)
+                .eq(self.capture_nodes.iter())
+        }) {
+            return Err(KeyRefusal::Unresolved);
+        }
+        let lanes: Vec<_> = lanes
+            .iter()
+            .map(|lane| super::CapturedLane {
+                branches: lane
+                    .branches
+                    .iter()
+                    .map(|branch| self.shape.capture_configuration(branch))
+                    .collect(),
+                captures: lane.captures.clone(),
+            })
+            .collect();
+        canonical_state_key(
+            &self.context,
+            super::capture_vector::safety_lanes_enc(&lanes, self.max_bytes)?,
+            self.max_bytes,
+        )
+        .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))
+    }
+
+    /// Admit a key against activation vectors independently re-derived by
+    /// the checker. A different vector is a foreign state of this product.
+    #[implements("FR-338-AC-27")]
+    pub fn admit_lanes(
+        &self,
+        octets: &[u8],
+        lanes: &[super::CapturedLane],
+    ) -> Result<AutomatonStateKey, KeyRefusal> {
+        admit_envelope(&self.context_octets, self.max_bytes, octets, |_| Ok(()))?;
+        let expected = self.key_lanes(lanes)?;
+        if expected.as_bytes() != octets {
+            return Err(KeyRefusal::Unreachable);
+        }
+        Ok(expected)
+    }
+
     /// The states of the unbounded-profile clause `clause` over a `subject`
     /// under `context`.
     ///
@@ -1076,6 +1167,7 @@ impl SafetyStates {
             max_bytes,
             shape,
             subject,
+            capture_nodes: Vec::new(),
         })
     }
 

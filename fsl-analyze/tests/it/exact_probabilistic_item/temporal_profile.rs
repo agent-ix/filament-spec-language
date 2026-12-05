@@ -84,6 +84,9 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
     let mut document_limits = crate::long_run_support::limits();
     // The horizon-110 certificate repeats full nested-state keys in its rows.
     document_limits.bytes = 2_000_000;
+    // This control tests the authored horizon and source/package parity;
+    // caller work exhaustion is covered by the item-remainder controls.
+    document_limits.accounting.work_units = u64::MAX;
     world.on_both_routes(|route, subject, claims| {
         routes.push(route.to_owned());
         let claim = claims

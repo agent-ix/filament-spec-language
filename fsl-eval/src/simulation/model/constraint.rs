@@ -76,18 +76,15 @@ impl ModelSystem<'_> {
                 continue;
             }
             let observations = invariant_observations(&walk, clause, row);
+            let mut meter = self.evaluation_meter();
             let evaluation = self
                 .evaluator()
-                .evaluate_clause(
-                    &clause.qualified,
-                    &observations,
-                    self.types,
-                    &mut self.evaluation_meter(),
-                )
+                .evaluate_clause(&clause.qualified, &observations, self.types, &mut meter)
                 .map_err(|_| stop(BROKEN))?;
             match verdict(
                 &evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
+                &mut meter,
             ) {
                 Verdict::True => {}
                 Verdict::False => boundary = true,

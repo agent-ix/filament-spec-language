@@ -72,13 +72,24 @@ impl<'a> Context<'a> {
         flags
     }
 
+    /// The component a node reads. A node whose reads name no component is
+    /// resolvable only when exactly one environment exists.
     #[implements("FR-487-AC-9")]
-    pub(super) fn objects<C: Cursor<'a>>(&self, node: C) -> Result<&'a ObjectEnvironment, Halt> {
-        let component = node
+    fn component<C: Cursor<'a>>(&self, node: C) -> Result<usize, Halt> {
+        match node
             .location()
             .and_then(|location| self.reads.get(location))
             .copied()
-            .unwrap_or(0);
+        {
+            Some(component) => Ok(component),
+            None if self.environments.len() <= 1 => Ok(0),
+            None => Err(fault("node-names-component-among-several")),
+        }
+    }
+
+    #[implements("FR-487-AC-9")]
+    pub(super) fn objects<C: Cursor<'a>>(&self, node: C) -> Result<&'a ObjectEnvironment, Halt> {
+        let component = self.component(node)?;
         self.environments
             .get(component)
             .copied()
@@ -104,6 +115,7 @@ impl<'a> Context<'a> {
     }
 
     #[implements("FR-487-AC-9")]
+    #[implements("FR-487-AC-13")]
     pub(super) fn reference<C: Cursor<'a>>(
         &self,
         node: C,
@@ -111,22 +123,27 @@ impl<'a> Context<'a> {
         object_type: &EffectiveId,
         identity: &[u8],
     ) -> Result<Value, Halt> {
-        let component_binding = node
+        let component = node
             .location()
             .and_then(|location| self.reads.get(location))
-            .and_then(|component| {
-                self.reference_bindings
-                    .and_then(|bindings| bindings.get(*component).copied())
-            })
-            .and_then(|bindings| bindings.get(object_type, identity));
-        let binding = component_binding
+            .copied()
             .or_else(|| {
+                // Unindexed constants use an admitted binding. Admission
+                // checks agreement across components declaring this type.
                 self.reference_bindings.and_then(|bindings| {
-                    bindings
-                        .iter()
-                        .find_map(|bindings| bindings.get(object_type, identity))
+                    bindings.iter().position(|bindings| {
+                        matches!(
+                            bindings.get(object_type, identity),
+                            Some(ReferenceBinding::Fixed(_))
+                        )
+                    })
                 })
             })
+            .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?;
+        let binding = self
+            .reference_bindings
+            .and_then(|bindings| bindings.get(component).copied())
+            .and_then(|bindings| bindings.get(object_type, identity))
             .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?;
         match binding {
             ReferenceBinding::Fixed(reference) => Ok(Value::Reference(reference.clone())),
@@ -136,7 +153,11 @@ impl<'a> Context<'a> {
                 population,
                 populations,
             } => {
-                let objects = self.objects(node)?;
+                let objects = self
+                    .environments
+                    .get(component)
+                    .copied()
+                    .ok_or_else(|| fault("component-environment-resolved"))?;
                 let reference = populations.iter().find_map(|population| {
                     objects
                         .population_members(&population.node)
@@ -233,6 +254,7 @@ impl Stack<'_, '_> {
 
 /// Execute the actual selected checked body on the original atom's meter.
 #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
+#[implements("FR-487-AC-13")]
 pub(crate) fn evaluate_hyper_atom(
     package: &SubjectPackage<'_>,
     clause: &CheckedHyperClause,
@@ -296,9 +318,12 @@ pub(crate) fn evaluate_hyper_atom(
             let world = package
                 .world()
                 .map_err(|failure| selection_failure(package, failure))?;
-            // Package reference-literal support is admitted by the original
-            // package route, never supplied through source-side bindings.
-            let (context, values) = Context::bind(slots, components, term.component_reads(), None);
+            let (context, values) = Context::bind(
+                slots,
+                components,
+                term.component_reads(),
+                reference_bindings,
+            );
             Driver::hyper_root(
                 World::Bare(&world),
                 BareCursor::root(term.projection()),

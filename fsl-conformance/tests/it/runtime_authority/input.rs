@@ -68,7 +68,7 @@ pub(super) fn assets() -> (Vec<u8>, &'static str) {
 
 pub(super) fn fixture() -> Fixture {
     let (model_bytes, text) = assets();
-    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let target = MonitorTarget {
         counter: "counter".to_owned(),

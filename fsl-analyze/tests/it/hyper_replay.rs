@@ -721,7 +721,7 @@ fn no_value_settlement(result: Result<ModelTraceSettlement, ReplayRefusal>) {
 /// secure vault with a caller allowance admitting no scalar work completes
 /// no value. Settlement retains that resource disagreement and never treats
 /// the unfinished witness-set calculation as a reproduced empty set.
-#[trace("TC-608")]
+#[trace("TC-608", "FR-183-AC-4")]
 #[test]
 fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
     let secure = opaque_over(Vault::Secure);
@@ -800,6 +800,7 @@ fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
         world.evaluator_clause.profile(),
         u64::MAX,
         None,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
     )
     .expect("the body translates")
     .atoms()[0];
@@ -1145,6 +1146,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         evaluator_clause.profile(),
         u64::MAX,
         None,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
     )
     .expect("the body translates")
     .atoms()[0];

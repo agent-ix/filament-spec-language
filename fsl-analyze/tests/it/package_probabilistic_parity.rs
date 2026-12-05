@@ -487,8 +487,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source handoff compiles for evaluator comparison");
-    let packages =
-        fsl_semantics::model::intake::package_input([LINK_MODEL]).expect("the Link model admits");
+    let packages = fsl_model_intake::package_input([LINK_MODEL]).expect("the Link model admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");

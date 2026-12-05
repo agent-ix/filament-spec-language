@@ -30,7 +30,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
@@ -236,7 +236,7 @@ pub(crate) struct World {
     pub(crate) domain: Domain,
     pub(crate) package: CheckedPackage,
     pub(crate) clauses: Vec<CheckedTemporalClause>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: Vec<DocumentRef>,
     /// The native unit the package was checked from.
@@ -333,7 +333,7 @@ impl World {
         start: &[(&str, Json)],
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
-        let packages = package_input([domain.document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -598,10 +598,14 @@ impl Letters {
     /// for the object under the instance's key. The atoms' node order is the
     /// translation's letter order (`PropertyAutomaton::atoms`).
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
-        let holds = translate(&clause.evaluator_view(), 1 << 20)
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let holds = translate(
+            &clause.evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         Self {
             holds,

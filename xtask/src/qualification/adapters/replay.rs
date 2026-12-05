@@ -75,7 +75,10 @@ pub(super) fn execute(
             }
         }
     }
-    let result = fsl_replay::replay(request, limits.replay);
+    let packages =
+        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
+            .map_err(|refusal| Failure::decode("", format!("model package intake: {refusal:?}")))?;
+    let result = fsl_replay::replay(request, &packages, limits.replay);
     let actual = match &result {
         Ok(result) => Some(replay_value(result)?),
         Err(refusal @ (ReplayRefusal::Package(_) | ReplayRefusal::PackageWithIdentity { .. })) => {

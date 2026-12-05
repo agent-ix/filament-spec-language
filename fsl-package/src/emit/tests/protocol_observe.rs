@@ -20,7 +20,7 @@ fn admitted_with_package(
     Value,
     std::sync::Arc<filament_contract_model::CheckedPackageV2>,
 ) {
-    let packages = fsl_semantics::model::intake::package_input([domain_document()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

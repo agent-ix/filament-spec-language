@@ -77,7 +77,8 @@ fn stack_safe_step_value_has_no_public_route_past_one_layer() {
     // Admitted: the parameter is `Option<Integer>`.
     let admitted = document_with_parameter(&ident("One"), "required", vec![one.clone()]);
     let refused = |document: Vec<u8>| {
-        let packages = package_input([document.as_slice()]).expect("the package reads");
+        let packages =
+            fsl_model_intake::package_input([document.as_slice()]).expect("the package reads");
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\

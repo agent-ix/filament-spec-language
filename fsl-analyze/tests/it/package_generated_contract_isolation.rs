@@ -283,8 +283,8 @@ fn missing_relation_owner_fact_is_a_typed_refusal_before_contract_checker() {
     let malformed = serde_json::to_vec(&wire).expect("legacy package serializes");
 
     let model = config_version().document();
-    let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
-        .expect("the selected model admits");
+    let packages =
+        fsl_model_intake::package_input([model.as_slice()]).expect("the selected model admits");
     let admitted = fsl_package::admit_checked_package(
         &malformed,
         &packages,

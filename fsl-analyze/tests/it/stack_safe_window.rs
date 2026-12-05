@@ -30,11 +30,11 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
 };
+use fsl_model_intake::package_input;
 use fsl_replay::statistical::{
     Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome, TimedSampling,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -94,7 +94,8 @@ fn stack_safe_window_deep() {
     let unit = unit();
     let decided = on_small_stack(move || {
         let package = deep_unit(&document, unit, 2 * DEPTH + 16);
-        let packages = package_input([document.as_slice()]).expect("the domain admits");
+        let packages =
+            fsl_model_intake::package_input([document.as_slice()]).expect("the domain admits");
         let object_type = format!("ix://{PACKAGE}/Call");
         let snapshot = json!({
             "format": "filament.state.snapshot/v1",

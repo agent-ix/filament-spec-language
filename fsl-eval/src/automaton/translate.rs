@@ -53,6 +53,7 @@ use crate::automaton::numbering::Numbering;
 use crate::automaton::past::{Memory, Outcome, Past};
 use crate::automaton::state::StateId;
 use crate::simulation::model::encode::Enc;
+use filament_exact::{Cancel, Charge, ChargePoint, Meter};
 use ix_trace_rs::implements;
 
 /// How the steps of a behaviour count for interval distance.
@@ -110,6 +111,10 @@ pub struct PropertyAutomaton {
     /// For each generator of the body's atom symmetry, where it takes each
     /// node the translation uses.
     exchanges: Vec<BTreeMap<NodeId, NodeId>>,
+    /// The caller's meter, charged one `GraphExpand` work unit at the build and
+    /// one for each state expanded (see [`charge_configuration`]) and polling the
+    /// caller's cancellation handle at each.
+    meter: Meter,
 }
 
 /// A symmetry of the body's atoms (ADR-023 CS-2), by which the automaton is
@@ -557,6 +562,7 @@ impl PropertyAutomaton {
             .key(state)
             .cloned()
             .ok_or(AutomatonError::UnknownState { state })?;
+        charge_configuration(&mut self.meter)?;
         let row = self.translator.expand(&config)?;
         self.expanded.resize_with(self.reached.len(), || None);
         if let Some(slot) = self.expanded.get_mut(state.index()) {
@@ -619,6 +625,11 @@ mod state_key_encoding_tests {
 ///
 /// # Errors
 ///
+/// [`AutomatonError::Cancelled`] when `meter`'s handle has fired and
+/// [`AutomatonError::Work`] when it cannot cover the initial configuration's
+/// `GraphExpand` unit (every configuration the automaton later expands is
+/// charged the same way, so its `successors`, `transitions` and `explore`
+/// return them too);
 /// [`AutomatonError::PastOverFuture`] for a past operator whose operand holds
 /// a future operator; [`AutomatonError::ProfileNotTranslated`] for the
 /// timestamped profile; [`AutomatonError::AtomOutOfRange`] when the letter
@@ -626,6 +637,7 @@ mod state_key_encoding_tests {
 pub fn translate(
     clause: &CheckedTemporalClause,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         clause.formula(),
@@ -635,6 +647,7 @@ pub fn translate(
         Counting::Every,
         max_states,
         None,
+        meter,
     )
 }
 
@@ -651,6 +664,7 @@ pub fn translate(
 pub fn translate_counted(
     clause: &CheckedTemporalClause,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         clause.formula(),
@@ -660,6 +674,38 @@ pub fn translate_counted(
         Counting::ByKind,
         max_states,
         None,
+        meter,
+    )
+}
+
+/// Translate `clause` as ONE activation of it: the formula read from the
+/// activation's own position, as an `on origin` clause is, whatever the
+/// clause's activation. A run that keeps one obligation lane per activation
+/// (QSL-4251) starts each lane from this automaton, so an unguarded `on each`
+/// clause's formula is not re-checked at every later position of every lane.
+///
+/// # Errors
+///
+/// As [`translate`].
+pub fn translate_per_activation(
+    clause: &CheckedTemporalClause,
+    by_kind: bool,
+    max_states: u64,
+    meter: Meter,
+) -> Result<PropertyAutomaton, AutomatonError> {
+    translate_formula(
+        clause.formula(),
+        clause.profile(),
+        Activation::Origin,
+        Selection::Clause,
+        if by_kind {
+            Counting::ByKind
+        } else {
+            Counting::Every
+        },
+        max_states,
+        None,
+        meter,
     )
 }
 
@@ -678,6 +724,7 @@ pub fn translate_negation(
     profile: TemporalProfile,
     max_states: u64,
     symmetry: Option<&AtomSymmetry<'_>>,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         body,
@@ -687,6 +734,7 @@ pub fn translate_negation(
         Counting::Every,
         max_states,
         symmetry,
+        meter,
     )
 }
 
@@ -705,6 +753,7 @@ pub fn translate_itself(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         body,
@@ -714,6 +763,7 @@ pub fn translate_itself(
         Counting::Every,
         max_states,
         None,
+        meter,
     )
 }
 
@@ -731,6 +781,7 @@ pub fn translate_body(
     body: &CheckedFormula,
     profile: TemporalProfile,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         body,
@@ -740,6 +791,7 @@ pub fn translate_body(
         Counting::Every,
         max_states,
         None,
+        meter,
     )
 }
 
@@ -758,8 +810,9 @@ pub fn translate_body(
 pub fn translate_position_negation(
     clause: &CheckedTemporalClause,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_position(clause, Selection::Negation, max_states)
+    translate_position(clause, Selection::Negation, max_states, meter)
 }
 
 /// Translate a timed-profile clause without timed intervals as the property
@@ -773,14 +826,16 @@ pub fn translate_position_negation(
 pub fn translate_position_clause(
     clause: &CheckedTemporalClause,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_position(clause, Selection::Clause, max_states)
+    translate_position(clause, Selection::Clause, max_states, meter)
 }
 
 fn translate_position(
     clause: &CheckedTemporalClause,
     selection: Selection,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     let profile = position_profile(clause);
     translate_formula(
@@ -791,6 +846,7 @@ fn translate_position(
         Counting::Every,
         max_states,
         None,
+        meter,
     )
 }
 
@@ -835,6 +891,7 @@ fn translate_formula(
     counting: Counting,
     max_states: u64,
     symmetry: Option<&AtomSymmetry<'_>>,
+    mut meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     // The timed profile's intervals count time, which a step automaton
     // does not read (FR-234; its claim automata are FR-242's).
@@ -966,6 +1023,7 @@ fn translate_formula(
             Activation::Each { guarded } => Some(guarded),
         },
     };
+    charge_configuration(&mut meter)?;
     let eventualities: Vec<NodeId> = translator.eventualities()?.into_iter().collect();
     let initial = translator.initial(target)?;
     // The exchanges are offered only when each is an automorphism: it fixes
@@ -991,7 +1049,51 @@ fn translate_formula(
         live,
         uncounted,
         exchanges,
+        meter,
     })
+}
+
+/// Scalar limits that bound nothing, for a translation whose route carries no
+/// meter (the qualified bounded monitor, which the independent checker tool
+/// also builds). A meter over these limits charges and polls no handle.
+pub(crate) const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
+    integer_bits: u64::MAX,
+    decimal_digits: u64::MAX,
+    scale_expansion: u64::MAX,
+    text_input_bytes: u64::MAX,
+    text_scalars: u64::MAX,
+    normalized_scalars: u64::MAX,
+    unit_edges: u64::MAX,
+    value_occurrences: u64::MAX,
+    work_units: u64::MAX,
+    result_units: u64::MAX,
+    projection_bytes: u64::MAX,
+};
+
+/// The Work charge point of the translation: one `ChargePoint::GraphExpand`
+/// work unit at the build of the initial configuration (`translate_formula`,
+/// before the automaton is returned) and one each time
+/// `PropertyAutomaton::expand` computes a state's successors, once per state
+/// however many guarded targets it has. The initial state's successors are
+/// such an expansion too, so the initial configuration pays twice: a run that
+/// expands `n` states charges `1 + n` units. A charge
+/// polls the meter's cancellation handle, so a fired handle stops the
+/// translation at its next configuration.
+///
+/// # Errors
+///
+/// [`AutomatonError::Cancelled`] when the meter's handle has fired;
+/// [`AutomatonError::Work`] when a counter cannot cover the charge.
+fn charge_configuration(meter: &mut Meter) -> Result<(), AutomatonError> {
+    meter
+        .charge(Charge::new(ChargePoint::GraphExpand))
+        .map_err(|incomplete| match meter.cancel().and_then(Cancel::cause) {
+            Some(cause) => AutomatonError::Cancelled(cause),
+            None => AutomatonError::Work {
+                limit_kind: incomplete.limit_kind,
+                limit: incomplete.limit,
+            },
+        })
 }
 
 /// Whether the negation normal form of `root` has no unbounded `eventually`

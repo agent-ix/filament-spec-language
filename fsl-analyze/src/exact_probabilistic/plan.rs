@@ -3,7 +3,7 @@
 //! monitor for a bounded event, the accumulator of a bounded measure, and no
 //! control at all for an unbounded form (FR-196 "Behavior").
 
-use filament_exact::{Identifier, Rational, Value};
+use filament_exact::{Identifier, Meter, Rational, Value};
 use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
@@ -73,6 +73,7 @@ impl<'c> Plan<'c> {
     pub(crate) fn of(
         claim: &'c CheckedProbabilisticClaim,
         max_automaton_states: u64,
+        meter: Meter,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
@@ -85,8 +86,12 @@ impl<'c> Plan<'c> {
                     .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
                 let evaluator_formula = formula.formula().evaluator_view();
                 let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
-                let automaton =
-                    translate_body(&evaluator_formula, evaluator_profile, max_automaton_states)?;
+                let automaton = translate_body(
+                    &evaluator_formula,
+                    evaluator_profile,
+                    max_automaton_states,
+                    meter,
+                )?;
                 let reads = automaton
                     .atoms()
                     .iter()

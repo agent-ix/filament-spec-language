@@ -89,7 +89,7 @@ fn protocol_documents() -> (Documents, Vec<u8>) {
             .push(population_node);
     }
     let package_bytes = package.to_string().into_bytes();
-    let packages = fsl_semantics::model::intake::package_input([package_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([package_bytes.as_slice()])
         .expect("checked domain package input");
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",

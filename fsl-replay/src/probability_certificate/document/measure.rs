@@ -1477,6 +1477,7 @@ fn distribution_error(
 }
 
 #[implements("FR-196-AC-9")]
+#[implements("FR-204-AC-56")]
 fn decode_state(
     text: &str,
     objective: &MeasureObjective,
@@ -1535,6 +1536,11 @@ fn decode_state(
         || !matches!(parts[6].node(), Node::Array(_))
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    if objective.timed.is_some() {
+        super::key::admit_parts(&parts, false)
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?;
+        return Ok(ProbabilityProductKey::from_canonical_bytes(bytes));
     }
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     independent::restore::preflight(

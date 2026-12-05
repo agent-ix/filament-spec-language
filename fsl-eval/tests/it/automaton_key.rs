@@ -300,6 +300,62 @@ fn root() -> Obligation {
 const FUTURE: &str = "always (holds(c.level = 1) implies eventually[0,3] holds(c.level = 2))";
 const SHIFTED: &str = "always (holds(c.level = 1) implies eventually[1,3] holds(c.level = 2))";
 
+/// NNF shares the temporal core with its Boolean-not source alias. Only
+/// the actual future occurrence can carry an interval or current cv debt.
+#[trace("FR-338-AC-27")]
+#[test]
+fn captured_open_shift_and_current_keys_drop_boolean_source_aliases() {
+    use filament_exact::{NodeKey, PathSegment};
+    use fsl_eval::automaton::{CaptureVector, CapturedLane};
+    let capture_node =
+        NodeKey::new("fixture", vec![PathSegment::Text("capture".into())], 0).unwrap();
+    let keys = states("not eventually[1,*] holds(c.level = 1)")
+        .with_capture_nodes(vec![capture_node.clone()]);
+    let mut lanes = vec![CapturedLane {
+        branches: vec![Configuration {
+            windows: vec![
+                Window::Shift(at(&[], Polarity::Positive), 0),
+                Window::Shift(at(&[0], Polarity::Negative), 0),
+            ],
+            ..Configuration::default()
+        }],
+        captures: CaptureVector {
+            values: vec![(
+                capture_node,
+                Some(serde_json::json!({"type":"integer","value":"0"})),
+            )],
+            bound: None,
+        },
+    }];
+    assert_eq!(
+        text_of(
+            &keys
+                .key_lanes(&lanes)
+                .expect("the source interval resolves")
+        ),
+        states_key(
+            r#"["safety",[[[[["0"],"negative","1","open",["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"type":"integer","value":"0"}]],null]]],[],[],[]]]]"#
+        ),
+    );
+    lanes[0].branches[0] = Configuration {
+        obligations: vec![
+            Obligation::Current(at(&[], Polarity::Positive)),
+            Obligation::Current(at(&[0], Polarity::Negative)),
+        ],
+        ..Configuration::default()
+    };
+    assert_eq!(
+        text_of(
+            &keys
+                .key_lanes(&lanes)
+                .expect("the completed shift resolves")
+        ),
+        states_key(
+            r#"["safety",[[[[["0"],"negative",["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"type":"integer","value":"0"}]],null]]],[],[],[]]]]"#
+        ),
+    );
+}
+
 /// Each member kind a key can carry is admitted back as the facts that
 /// were written, sorted, whatever order they were written in.
 #[trace("TC-525")]
@@ -1102,8 +1158,12 @@ fn text_of(key: &fsl_eval::automaton::AutomatonStateKey) -> String {
 fn property_automaton_keys_are_independent_of_state_numbering() {
     fn reached_keys(body: &str, profile: &str, reverse: bool) -> BTreeMap<Vec<u8>, usize> {
         let fixture = fixture(profile, "c: Counter", "on origin", body);
-        let mut automaton =
-            fsl_eval::automaton::translate(&fixture.clause, 256).expect("the clause translates");
+        let mut automaton = fsl_eval::automaton::translate(
+            &fixture.clause,
+            256,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .expect("the clause translates");
         let initial = automaton.initial().expect("initial state fits");
         let initial_key = automaton
             .state_key(initial, 1 << 20)
@@ -1214,6 +1274,7 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
     let mut different_ids_for_same_key = BTreeMap::new();
     for body in [
         "always eventually (holds(p) and once[1,1] holds(q))",
+        "always (holds(p) implies eventually always[0,2] holds(q))",
         "eventually (always[0,2] eventually[0,1] holds(p))",
         "eventually (holds(p) and eventually holds(q))",
         "eventually holds(p) and eventually holds(q)",
@@ -1224,10 +1285,16 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
             let keys = BuchiStates::clause(&fixture.clause, &context, subject)
                 .expect("the TP-4 key context translates");
             let mut automaton = match subject {
-                SubjectKind::Ordinary => fsl_eval::automaton::translate(&fixture.clause, 256),
-                SubjectKind::Protocol => {
-                    fsl_eval::automaton::translate_counted(&fixture.clause, 256)
-                }
+                SubjectKind::Ordinary => fsl_eval::automaton::translate(
+                    &fixture.clause,
+                    256,
+                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                ),
+                SubjectKind::Protocol => fsl_eval::automaton::translate_counted(
+                    &fixture.clause,
+                    256,
+                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                ),
             }
             .expect("the clause translates");
             let initial = automaton.initial().expect("initial state fits");
@@ -1264,10 +1331,16 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
             assert!(!reached.is_empty(), "the test must reach a TP-4 state");
 
             let mut reversed = match subject {
-                SubjectKind::Ordinary => fsl_eval::automaton::translate(&fixture.clause, 256),
-                SubjectKind::Protocol => {
-                    fsl_eval::automaton::translate_counted(&fixture.clause, 256)
-                }
+                SubjectKind::Ordinary => fsl_eval::automaton::translate(
+                    &fixture.clause,
+                    256,
+                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                ),
+                SubjectKind::Protocol => fsl_eval::automaton::translate_counted(
+                    &fixture.clause,
+                    256,
+                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                ),
             }
             .expect("the clause translates");
             let initial = reversed.initial().expect("initial state fits");
@@ -1337,8 +1410,12 @@ fn reached_tp3_monitor_states_resolve_to_fr338_keys() {
         let context = StateContext::clause(&fixture.clause, occurrence(0), Vec::new());
         let keys = SafetyStates::clause(&fixture.clause, &context, SubjectKind::Ordinary)
             .expect("the TP-3 key context translates");
-        let automaton =
-            fsl_eval::automaton::translate(&fixture.clause, 256).expect("the clause translates");
+        let automaton = fsl_eval::automaton::translate(
+            &fixture.clause,
+            256,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .expect("the clause translates");
         let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
         let initial = monitor.initial().expect("initial state fits");
         let mut reached = BTreeSet::new();
@@ -1397,8 +1474,12 @@ fn reached_on_each_tp3_monitor_states_resolve_to_fr338_keys() {
         let context = StateContext::clause(&fixture.clause, occurrence(0), Vec::new());
         let keys = SafetyStates::clause(&fixture.clause, &context, SubjectKind::Ordinary)
             .expect("the TP-3 key context translates");
-        let automaton =
-            fsl_eval::automaton::translate(&fixture.clause, 256).expect("the clause translates");
+        let automaton = fsl_eval::automaton::translate(
+            &fixture.clause,
+            256,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .expect("the clause translates");
         let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
         let initial = monitor.initial().expect("initial state fits");
         let mut reached = BTreeSet::new();
@@ -1462,8 +1543,12 @@ fn reached_protocol_tp3_monitor_states_resolve_to_normal_form_keys() {
         let context = StateContext::clause(&fixture.clause, occurrence(0), Vec::new());
         let keys = SafetyStates::clause(&fixture.clause, &context, SubjectKind::Protocol)
             .expect("the TP-3 key context translates");
-        let automaton = fsl_eval::automaton::translate_counted(&fixture.clause, 256)
-            .expect("the clause translates");
+        let automaton = fsl_eval::automaton::translate_counted(
+            &fixture.clause,
+            256,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .expect("the clause translates");
         let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
         let initial = monitor.initial().expect("initial state fits");
         // The states a certificate holds are the ones after a first letter:
@@ -1505,8 +1590,12 @@ fn monitor_key(body: &str, positions: &[&[usize]]) -> String {
     let context = StateContext::clause(&fixture.clause, occurrence(0), Vec::new());
     let keys = SafetyStates::clause(&fixture.clause, &context, SubjectKind::Ordinary)
         .expect("the TP-3 key context translates");
-    let automaton =
-        fsl_eval::automaton::translate(&fixture.clause, 256).expect("the clause translates");
+    let automaton = fsl_eval::automaton::translate(
+        &fixture.clause,
+        256,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .expect("the clause translates");
     let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
     let mut state = monitor.initial().expect("initial state fits");
     for holding in positions {
@@ -2696,7 +2785,12 @@ fn sibling_state_algebras_apply_the_same_explicit_identity_allowance() {
     });
     let live = fixture(INFINITE, "c: Counter", "on origin", "eventually holds(p)");
     let context = StateContext::clause(&live.clause, occurrence(0), Vec::new());
-    let mut automaton = fsl_eval::automaton::translate(&live.clause, 256).unwrap();
+    let mut automaton = fsl_eval::automaton::translate(
+        &live.clause,
+        256,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap();
     let initial = automaton.initial().unwrap();
     let structural = automaton.buchi_state(initial, 16_777_216).unwrap();
     assert_explicit_key_budget(|input_bytes| {

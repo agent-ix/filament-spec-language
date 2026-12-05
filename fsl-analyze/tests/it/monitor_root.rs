@@ -40,8 +40,7 @@ pub(crate) fn root_of(
     target: &MonitorTarget,
 ) -> Result<PlanRoot, PlanRootRefusal> {
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let name = LibraryName::new("fixture").unwrap();
     emit_plan_root(
@@ -104,8 +103,7 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         "on origin",
     );
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let name = LibraryName::new("fixture").unwrap();
     let limits = SpineLimits::default();
@@ -841,8 +839,7 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
     let emission = root.emission();
 
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let cancel = Cancel::new();
     let parsed = fsl_replay::spine::parse(
@@ -1494,7 +1491,7 @@ fn reach_model_type(reached: ReachedModelType) {
         .unwrap()
         .push(field);
     let bytes = serde_json::to_vec(&document).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let function = if union {
         format!("function reads using v({field_name}: M::{type_name}): Boolean pure {{ true }}")
     } else {
@@ -1572,9 +1569,9 @@ fn reach_model_type(reached: ReachedModelType) {
     let base =
         fsl_package::emit_checked_for_fixture(checked.package(), limits.package.emit()).unwrap();
     let mut evidence = base.evidence().clone();
-    for (identity, document) in &packages {
+    for (identity, document) in packages.iter() {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.as_slice())
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes().as_slice())
             .unwrap();
     }
     let premises = root.plan().root_premises();

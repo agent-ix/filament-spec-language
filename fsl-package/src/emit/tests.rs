@@ -44,7 +44,7 @@ mod tc235_k2;
 fn assemble_units_with_models(
     sources: &[(&str, &str)],
     filename: &str,
-    inputs: &fsl_semantics::model::intake::PackageInput,
+    inputs: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> PackageDeclarations {
     let units = sources
         .iter()
@@ -3392,7 +3392,7 @@ const SPINE_MODEL_DOCUMENT: &[u8] = spine_model::DOCUMENT;
 /// `compile` runs it.
 fn assemble_with_models(
     unit: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<PackageDeclarations, String> {
     assemble_with_models_as(unit, packages, "test:spine-model")
 }
@@ -3400,7 +3400,7 @@ fn assemble_with_models(
 /// Assemble the spine-model fixture with a caller-selected source identity.
 fn assemble_with_models_as(
     unit: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     source_identity: &str,
 ) -> Result<PackageDeclarations, String> {
     assemble_with_models_in(unit, packages, source_identity, "pkg")
@@ -3409,7 +3409,7 @@ fn assemble_with_models_as(
 /// [`assemble_with_models_as`] under the package name `package_name`.
 fn assemble_with_models_in(
     unit: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     source_identity: &str,
     package_name: &str,
 ) -> Result<PackageDeclarations, String> {
@@ -3470,7 +3470,7 @@ fn spine_model_without(removed: &[&str]) -> String {
 /// identity as domain package evidence (or `evidence_identity`, when
 /// given). Returns the emission, its wire and the read.
 fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Value, Read) {
-    let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -3515,7 +3515,7 @@ fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Va
 #[test]
 fn a_model_bearing_unit_emits_its_model_selection_and_reads_back_verified() {
     let unit = spine_model_without(&[FIELD_ACCESS, CONFORMING_EQUALITY]);
-    let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     assert_eq!(declarations.models.len(), 1);
@@ -3793,7 +3793,7 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
 fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intake() {
     let fixture = spine_model::unit();
     let unknown = fixture.replace("w: Reference<M::Widget>", "w: Reference<M::Nope>");
-    let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
@@ -3831,7 +3831,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
 
     let missing = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&fixture),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect_err("no domain package is supplied");
@@ -3904,7 +3904,7 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
     let selections = unit_selections(&fixture);
     let limited = fsl_semantics::model::intake::admit_unit(
         &selections,
-        &fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap(),
+        &fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits {
             declaration_records: 1,
             ..Default::default()
@@ -3934,7 +3934,7 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
         }
     }
     let cyclic = crate::emit::tests::wire_bytes(&cyclic).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([cyclic.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([cyclic.as_slice()]).unwrap();
     let text = spine_model::unit();
     let refused = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&text),
@@ -4037,7 +4037,7 @@ fn read_linked(package: &CheckedPackage) {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         package,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,
@@ -5349,14 +5349,14 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         dimension Time;\n\
         unit ms: Time = rational(1, 1);\n\
         object ClockRecord identity (id) { id: Int[0, 1]; }\n";
-    let mut models = fsl_semantics::model::intake::package_input([
-        RPC.as_bytes(),
-        FLOW.as_bytes(),
-        CLOCK.as_bytes(),
-    ])
-    .expect("the rpc, flow, and clock model units compile");
-    let mut flow: Value = serde_json::from_slice(&models["acme/flow"])
-        .expect("the compiled flow model is an admitted JSON document");
+    let mut models =
+        fsl_model_intake::package_input([RPC.as_bytes(), FLOW.as_bytes(), CLOCK.as_bytes()])
+            .expect("the rpc, flow, and clock model units compile");
+    let mut flow = models
+        .get("acme/flow")
+        .expect("the compiled flow model is present")
+        .tree()
+        .clone();
     let flow_ms = flow["units"]
         .as_array_mut()
         .expect("the flow's declared units")
@@ -5367,13 +5367,24 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     flow_ms["scale"] = json!("1/1000");
     assert_eq!(flow_ms["target"], "ix://acme/flow/unit/s");
     assert_eq!(flow_ms["scale"], "1/1000");
-    models.insert(
-        "acme/flow".to_owned(),
-        std::sync::Arc::new(
-            filament_canonical::to_vec(&flow, ceiling().canonical())
-                .expect("the flow model with a derived unit remains canonical"),
-        ),
-    );
+    let mut updated_models = fsl_semantics::model::intake::ModelPackageInput::new();
+    for (identity, document) in models.iter() {
+        let tree = if identity == "acme/flow" {
+            flow.clone()
+        } else {
+            document.tree().clone()
+        };
+        updated_models
+            .insert(
+                identity.clone(),
+                fsl_semantics::model::intake::ModelPackageDocument::from_value(tree),
+                models
+                    .source_bytes(identity)
+                    .expect("source size is retained"),
+            )
+            .expect("model identities remain unique");
+    }
+    models = updated_models;
     let read_equivalence = |declaration: &str| {
         let source_time = if declaration.contains("~ Time by") {
             "dimension Time;\n\
@@ -5410,7 +5421,10 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         }
         for identity in ["acme/rpc", "acme/flow", "acme/clock"] {
             evidence
-                .insert_domain_package_document(identity.to_owned(), models[identity].as_slice())
+                .insert_domain_package_document(
+                    identity.to_owned(),
+                    models.get(identity).expect("model exists").to_json_bytes(),
+                )
                 .expect("each selected model document is fresh evidence");
         }
         let result = read_v2(
@@ -5655,7 +5669,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
                 evidence
                     .insert_domain_package_document(
                         identity.to_owned(),
-                        models[identity].as_slice(),
+                        models.get(identity).expect("model exists").to_json_bytes(),
                     )
                     .expect("selected evidence is unique");
             }
@@ -5703,7 +5717,10 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     }
     for identity in ["acme/rpc", "acme/flow", "acme/clock"] {
         evidence
-            .insert_domain_package_document(identity.to_owned(), models[identity].as_slice())
+            .insert_domain_package_document(
+                identity.to_owned(),
+                models.get(identity).expect("model exists").to_json_bytes(),
+            )
             .expect("selected evidence is unique");
     }
     let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
@@ -5736,7 +5753,10 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     }
     for identity in ["acme/rpc", "acme/flow", "acme/clock"] {
         evidence
-            .insert_domain_package_document(identity.to_owned(), models[identity].as_slice())
+            .insert_domain_package_document(
+                identity.to_owned(),
+                models.get(identity).expect("model exists").to_json_bytes(),
+            )
             .expect("selected evidence is unique");
     }
     let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =

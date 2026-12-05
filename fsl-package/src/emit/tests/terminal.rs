@@ -42,7 +42,7 @@ struct Compiled {
 
 fn compile(declarations: &str) -> Compiled {
     let text = unit(declarations);
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let graph = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -371,7 +371,7 @@ fn a_packages_terminals_resolve_through_their_emitted_nodes() {
 
     let resolved = |declaration: &str| {
         let text = unit(declaration);
-        let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+        let packages = fsl_model_intake::package_input([document()]).unwrap();
         let graph = assemble_with_models(text.as_bytes(), &packages)
             .expect("the unit assembles")
             .check(
@@ -413,7 +413,7 @@ fn a_packages_terminals_resolve_through_their_emitted_nodes() {
 fn resolution_follows_the_node_not_the_checked_declaration() {
     use crate::checked_v2::{resolve_terminals, TerminalResolveRefusal};
 
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let checked = || {
         assemble_with_models(unit(WHEN).as_bytes(), &packages)
             .expect("the unit assembles")

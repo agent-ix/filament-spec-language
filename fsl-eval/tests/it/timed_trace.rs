@@ -27,7 +27,7 @@ use fsl_semantics::check::{
     TemporalProfile, TimeSourceKind, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 
 use crate::model_simulation::{counters_document, increment, PACKAGE};
 use crate::property_automata::accepts;
@@ -51,7 +51,7 @@ pub(crate) fn timed(body: &str) -> Fixture {
 pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(vec![increment()], false);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{VALUE}\";\n\
@@ -634,8 +634,12 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
     ];
     for body in bodies {
         let fixture = timed(body);
-        let mut property = translate_position_negation(&fixture.clause, 1 << 16)
-            .unwrap_or_else(|why| panic!("{body}: {why}"));
+        let mut property = translate_position_negation(
+            &fixture.clause,
+            1 << 16,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
             .explore()
             .unwrap_or_else(|why| panic!("{body}: {why}"));

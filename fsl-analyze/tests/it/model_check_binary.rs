@@ -8,6 +8,7 @@ mod analyze_family_support;
 mod analyze_package_selection;
 mod analyze_reach_rulings;
 mod analyze_timed_cli;
+mod capture_vectors;
 #[allow(
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
@@ -31,6 +32,7 @@ mod litmus;
 mod liveness;
 mod liveness_support;
 mod long_run_support;
+mod model_intake_support;
 mod model_settle;
 mod model_settle_support;
 mod native_correlation;
@@ -134,6 +136,7 @@ mod stack_safe_certificate_routes;
 )]
 mod stack_safe_support;
 mod stack_safe_zone_live;
+mod step_identity_reads;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;

@@ -1694,7 +1694,7 @@ fn run_frame_clause_labeled(
     fsl_semantics::model::observation::AdmissionFailure,
 > {
     let document = frame_test_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::package_input([document.as_slice()]).unwrap();
 
     let declarations = admit_and_assemble_with_body(&document, FRAME_CLAUSES)
         .unwrap_or_else(|refusal| panic!("assembly refused: {refusal:?}"));
@@ -3070,7 +3070,7 @@ fn run_tc465_with_clauses_under(
     fsl_semantics::model::observation::AdmittedObservations,
     fsl_semantics::model::observation::AdmissionFailure,
 > {
-    let packages = fsl_semantics::model::intake::package_input([input.document]).unwrap();
+    let packages = crate::package_input([input.document]).unwrap();
     let declarations = admit_and_assemble_with_body(input.document, input.clauses)
         .unwrap_or_else(|refusal| panic!("assembly refused: {refusal:?}"));
     let graph = declarations
@@ -5781,7 +5781,7 @@ fn tc465_check_frame(
             value["operation"] = json!(operation);
             mutate_invocation(value);
         });
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = crate::package_input([document]).unwrap();
     let declarations = admit_and_assemble_with_body(document, TC465_CLAUSES)
         .unwrap_or_else(|refusal| panic!("assembly refused: {refusal:?}"));
     let graph = declarations

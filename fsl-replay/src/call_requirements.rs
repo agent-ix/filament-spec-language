@@ -218,7 +218,7 @@ pub struct RequirementsRun<'a> {
     /// The program's bytes.
     pub bytes: &'a [u8],
     /// The admitted domain packages.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The supplied library dependencies.
     pub dependencies: &'a DependencyInput,
     /// The spine's stage limits.
@@ -377,7 +377,7 @@ mod tests {
         .into_value();
         let models = spine::select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &cancel,
         )

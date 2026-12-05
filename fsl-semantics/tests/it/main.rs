@@ -9,9 +9,6 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
-#[cfg(feature = "test-support")]
-#[path = "../../../tests/support/lift_document.rs"]
-mod lift_document;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 #[path = "../support/reward_evaluator.rs"]
@@ -24,7 +21,6 @@ pub(crate) mod ring_queue;
 // identities in individual fixtures remain independent of the source package.
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
-mod abstraction_rust_syntax;
 mod aggregate_threshold;
 mod annotated_let;
 mod bare_native_members;
@@ -49,7 +45,6 @@ mod division_law_selection;
 mod enum_type_admission;
 #[cfg(feature = "test-support")]
 mod hyper_clauses;
-mod identity_golden_vectors;
 mod ieee_profiles;
 mod import_view_names;
 mod imported_call;
@@ -89,9 +84,6 @@ mod model_subject_bound;
 mod model_systems;
 #[cfg(feature = "test-support")]
 mod model_systems_resolve;
-mod model_unit_identity;
-mod model_unit_inheritance;
-mod model_unit_input;
 #[cfg(feature = "test-support")]
 mod model_view_rows;
 mod moved_item_paths;
@@ -147,7 +139,6 @@ mod state_graph_claims;
 mod strong_fairness;
 #[cfg(feature = "test-support")]
 mod symmetric_population;
-mod synthesis_plan_value;
 #[cfg(feature = "test-support")]
 mod task_set_releases;
 #[cfg(feature = "test-support")]
@@ -183,3 +174,31 @@ mod variant_type;
 #[path = "../../../tests/support/admitted_charge.rs"]
 mod admitted_charge;
 pub(crate) use admitted_charge::admitted_charge_points;
+
+/// Builds a neutral FSL input for pure semantics tests from hand-authored
+/// JSON fixtures. This deliberately performs no FCD parsing or validation.
+pub(crate) fn package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<fsl_semantics::model::intake::ModelPackageInput, String> {
+    use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
+
+    let mut input = ModelPackageInput::new();
+    for bytes in documents {
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        deserializer.disable_recursion_limit();
+        let value: serde_json::Value = serde::Deserialize::deserialize(&mut deserializer)
+            .map_err(|error| error.to_string())?;
+        let identity = value
+            .get("package")
+            .and_then(|package| package.get("identity"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "fixture has no package.identity".to_owned())?
+            .to_owned();
+        input.insert(
+            identity,
+            ModelPackageDocument::from_value(value),
+            bytes.len() as u64,
+        )?;
+    }
+    Ok(input)
+}

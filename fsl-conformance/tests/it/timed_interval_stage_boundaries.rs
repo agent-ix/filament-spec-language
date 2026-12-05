@@ -15,7 +15,6 @@ use fsl_replay::spine::{
 };
 use fsl_semantics::check::{CheckCause, CheckedInterval, TemporalCause};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const MODEL: &[u8] = br#"language "ix:native" edition "1-draft";
@@ -57,9 +56,14 @@ fn forms(text: &str) -> fsl_forms::ParsedUnit {
 }
 
 fn model_bytes() -> Vec<u8> {
-    let base = package_input([MODEL]).expect("the base domain model admits");
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&base["acme/timed-counter"]).expect("model JSON");
+    let base = fsl_model_intake::package_input([MODEL]).expect("the base domain model admits");
+    let mut document: serde_json::Value = serde_json::from_slice(
+        &base
+            .get("acme/timed-counter")
+            .expect("the model package is present")
+            .to_json_bytes(),
+    )
+    .expect("model JSON");
     let mut milliseconds = document["units"][0].clone();
     milliseconds["identity"] = serde_json::json!("ix://acme/timed-counter/unit/ms");
     milliseconds["name"] = serde_json::json!("ms");
@@ -87,7 +91,8 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
     .expect("S1 and S2 admit the source")
     .into_value();
     let bytes = model_bytes();
-    let packages = package_input([bytes.as_slice()]).expect("the model fixture admits");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("the model fixture admits");
     let models = select(
         &parsed,
         &packages,

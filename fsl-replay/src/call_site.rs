@@ -27,7 +27,7 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CallableFunction, CheckedOperationFrame, CheckedStateClause};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -83,11 +83,11 @@ impl CallSiteContext {
 
     /// Locates a call site using this context's reused default grammar tables.
     #[implements("NFR-141-AC-10")]
-    pub fn call_site<'a, S: CallSiteSelection>(
+    pub fn call_site<S: CallSiteSelection>(
         &self,
         source: SourceIdentity,
         unit: CallSiteUnit<'_>,
-        packages: impl IntoIterator<Item = &'a [u8]>,
+        packages: &ModelPackageInput,
         dependencies: &DependencyInput,
         clocks: &spine::RequestClocks,
         selection: &S,
@@ -692,7 +692,7 @@ impl CallSiteRefusal {
 ///     &parser,
 ///     SourceIdentity::new("a", "u"),
 ///     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-///     [],
+///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     &DependencyInput::default(),
 ///     &fsl_replay::RequestClocks::default(),
 ///     "f",
@@ -715,7 +715,7 @@ impl CallSiteRefusal {
 ///     &parser,
 ///     SourceIdentity::new("a", "u"),
 ///     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-///     [],
+///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     &DependencyInput::default(),
 ///     &fsl_replay::RequestClocks::default(),
 ///     &f,
@@ -724,11 +724,11 @@ impl CallSiteRefusal {
 /// assert_eq!(site.site.parameters[0].0.as_str(), "x");
 /// ```
 #[implements("NFR-141-AC-10")]
-pub fn call_site<'a, S: CallSiteSelection>(
+pub fn call_site<S: CallSiteSelection>(
     parser: &fsl_cst::ParserContext,
     source: SourceIdentity,
     unit: CallSiteUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     clocks: &spine::RequestClocks,
     selection: &S,
@@ -750,12 +750,6 @@ pub fn call_site<'a, S: CallSiteSelection>(
         Err(fault) => Box::new(CallSiteRefusal::Fault(fault)),
     };
     let limits = spine::SpineLimits::default();
-    let packages = package_input(packages).map_err(|_| {
-        Box::new(CallSiteRefusal::Fault(InternalFault::new(
-            "call-site",
-            "package-documents-form-a-package-input",
-        )))
-    })?;
     let parsed = spine::parse_with_context(
         &spine::ParseRequest {
             source: &source,
@@ -1237,7 +1231,7 @@ mod tests {
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             &crate::RequestClocks::default(),
             &name(function),
@@ -1254,7 +1248,7 @@ mod tests {
             .call_site(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-                [],
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 &crate::RequestClocks::default(),
                 &name("f"),
@@ -1264,7 +1258,7 @@ mod tests {
             .call_site(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-                [],
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 &crate::RequestClocks::default(),
                 &name("f"),
@@ -1289,6 +1283,7 @@ mod tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 
@@ -1309,7 +1304,7 @@ mod tests {
                 path: "u",
                 bytes,
             },
-            std::iter::empty::<&[u8]>(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
@@ -1365,7 +1360,7 @@ mod tests {
                 value: crate::witness::WitnessValue::Integer(3),
             }],
         );
-        let result = crate::replay(request, crate::ReplayLimits::default());
+        let result = crate::replay_with_fixture_packages(request, crate::ReplayLimits::default());
         assert!(
             result.is_ok(),
             "call_site's node id for x must be the one replay accepts: {result:?}"
@@ -1392,7 +1387,7 @@ mod tests {
                 &fsl_cst::ParserContext::new(),
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", UNIT.as_bytes()),
-                [],
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 &crate::RequestClocks::default(),
                 &selection,

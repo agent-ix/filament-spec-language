@@ -32,7 +32,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -230,7 +230,7 @@ pub(crate) fn cell_document() -> Vec<u8> {
 
 /// A single admitted `Cell` state and its package provision.
 pub(crate) struct CellDocuments {
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: DocumentRef,
 }
@@ -252,7 +252,8 @@ impl CellDocuments {
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot refers to itself");
         Self {
-            packages: package_input([cell_document().as_slice()]).expect("cell package input"),
+            packages: fsl_model_intake::package_input([cell_document().as_slice()])
+                .expect("cell package input"),
             snapshots: BTreeMap::from([(initial.clone(), bytes)]),
             initial,
         }
@@ -348,7 +349,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
     let text = unit_text_with(PROTOCOL_PROFILE, body);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "litmus"),
@@ -402,7 +403,7 @@ pub(crate) fn protocol_profiled_package(body: &str) -> CheckedPackage {
 /// admitted domain packages.
 pub(crate) fn protocol_package_with_provisions(
     body: &str,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     internals: serde_json::Value,
 ) -> CheckedPackage {
     let text = unit_text_with(PROTOCOL_PROFILE, body);
@@ -469,7 +470,7 @@ fn package_in_mode(
         ""
     };
     let text = unit_text_with(&format!("{profiles}{protocol_profile}"), body);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     package_with_provisions(name, &text, body, packages, internals, mode)
 }
 
@@ -477,7 +478,7 @@ fn package_with_provisions(
     name: &str,
     text: &str,
     body: &str,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     internals: Option<serde_json::Value>,
     mode: CheckMode,
 ) -> CheckedPackage {
@@ -489,7 +490,7 @@ fn package_with_imports(
     name: &str,
     text: &str,
     body: &str,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     internals: Option<serde_json::Value>,
     mode: CheckMode,
     imports: Vec<fsl_semantics::check::AdmittedImport>,
@@ -624,7 +625,7 @@ pub(crate) fn sb_unit(run: &str) -> String {
 /// A subject's documents: the domain package and the snapshot.
 pub(crate) struct Documents {
     pub(crate) cells: Vec<&'static str>,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: DocumentRef,
     /// Whether the universe also holds the `Spare` object `z`.
@@ -690,7 +691,7 @@ impl Documents {
         let bytes = snapshot.to_string().into_bytes();
         Self {
             cells: cells.to_vec(),
-            packages: package_input([document().as_slice()]).unwrap(),
+            packages: fsl_model_intake::package_input([document().as_slice()]).unwrap(),
             snapshots: BTreeMap::from([(
                 fsl_semantics::model::observation::document_reference(&bytes)
                     .expect("a document names itself"),
@@ -838,7 +839,7 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
     )
     .expect("the library parses");
     let built = fsl_forms::build_unit(&parsed).expect("the library builds");
-    let no_models = fsl_semantics::model::intake::PackageInput::new();
+    let no_models = fsl_semantics::model::intake::ModelPackageInput::new();
     let selected = admit_unit(
         &built.selections().models,
         &no_models,
@@ -876,7 +877,7 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         &format!("model M = \"{PACKAGE}\";"),
         &format!("import \"test/lib\" as g;\nmodel M = \"{PACKAGE}\";"),
     );
-    let packages = package_input([document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document().as_slice()]).unwrap();
     package_with_imports(
         "package",
         &text,

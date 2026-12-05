@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use crate::error::{Error, Result};
 
 /// Every crate source root this scan covers, relative to the workspace root:
-/// the FSL root crate, `xtask`, and `fsl-walk-grow` (ADR-011 §6.1 layer WG),
+/// the FSL root crate and `xtask`,
 /// `fsl-foundation` (ADR-011 §7.3 X-2), `fsl-cst` (ADR-011 §7.3 X-3),
 /// `fsl-source` (ADR-011 §7.3 X-4), `fsl-forms` (ADR-011 §7.3 X-5),
 /// `fsl-semantics` (ADR-011 §7.3 X-6), `fsl-package` (ADR-011 §7.3 X-7),
@@ -31,7 +31,6 @@ pub(crate) fn crate_roots() -> Vec<PathBuf> {
     [
         "src",
         "xtask/src",
-        "fsl-walk-grow/src",
         "fsl-foundation/src",
         "fsl-cst/src",
         "fsl-command/src",
@@ -41,6 +40,7 @@ pub(crate) fn crate_roots() -> Vec<PathBuf> {
         "fsl-source/src",
         "fsl-forms/src",
         "fsl-semantics/src",
+        "fsl-model-intake/src",
         "fsl-package/src",
         "fsl-eval/src",
         "fsl-route/src",

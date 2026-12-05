@@ -247,6 +247,26 @@ struct Tp4 {
     max_automaton_states: u64,
 }
 
+/// The meter of a clause's property-automaton translation: it polls the
+/// route's cancellation handle and bounds nothing else, as the route holds no
+/// accounting limits of its own.
+fn automaton_meter(cancel: &Cancel) -> filament_exact::Meter {
+    let unbounded = filament_exact::ScalarLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+        work_units: u64::MAX,
+        result_units: u64::MAX,
+        projection_bytes: u64::MAX,
+    };
+    filament_exact::Meter::new(unbounded).with_cancel(cancel.clone())
+}
+
 /// Why an item has no canonical translation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ItemRefusal {
@@ -443,7 +463,7 @@ impl ModelCheckItem<'_> {
             Self::LoopInvariant { .. } | Self::LoopTermination { .. } => {
                 Err(ItemRefusal::LoopProofOverModel)
             }
-            Self::Clause { clause, .. } => {
+            Self::Clause { clause, letters } => {
                 // The source route reads the clause's identity from its own
                 // emission, the package route from its admitted bytes (FR-940).
                 let clause_identity = match (
@@ -500,7 +520,31 @@ impl ModelCheckItem<'_> {
                             clause_identity.occurrence().clone(),
                             binding,
                         );
-                        let translation = if closure_shape(&evaluator_clause).is_some() {
+                        let capture_reads = letters.captured_reads();
+                        let translation = if !capture_reads.is_empty() {
+                            let capture_nodes = capture_reads
+                                .iter()
+                                .map(|index| {
+                                    clause_identity
+                                        .captures()
+                                        .get(*index)
+                                        .and_then(Clone::clone)
+                                        .ok_or(ItemRefusal::Fault(InternalFault::new(
+                                            "model-check-item",
+                                            "a-read-capture-has-a-parameter-node",
+                                        )))
+                                })
+                                .collect::<Result<Vec<_>, _>>()?;
+                            Translation::Monitored(
+                                SafetyStates::clause_with_limits(
+                                    &evaluator_clause,
+                                    &context,
+                                    tp4.map_or(SubjectKind::Ordinary, |tp4| tp4.subject_kind),
+                                    identity,
+                                )?
+                                .with_capture_nodes(capture_nodes),
+                            )
+                        } else if closure_shape(&evaluator_clause).is_some() {
                             // FR-338: a protocol subject's steps do not all
                             // count, so its bounded `on each` has no
                             // canonical translation (the producer refuses it
@@ -519,12 +563,16 @@ impl ModelCheckItem<'_> {
                             tp4.filter(|_| clause.property_form() == Some(PropertyForm::Liveness))
                         {
                             let automaton = match tp4.subject_kind {
-                                SubjectKind::Ordinary => {
-                                    translate(&evaluator_clause, tp4.max_automaton_states)
-                                }
-                                SubjectKind::Protocol => {
-                                    translate_counted(&evaluator_clause, tp4.max_automaton_states)
-                                }
+                                SubjectKind::Ordinary => translate(
+                                    &evaluator_clause,
+                                    tp4.max_automaton_states,
+                                    automaton_meter(cancel),
+                                ),
+                                SubjectKind::Protocol => translate_counted(
+                                    &evaluator_clause,
+                                    tp4.max_automaton_states,
+                                    automaton_meter(cancel),
+                                ),
                             }
                             .map_err(ItemRefusal::Automaton)?;
                             if automaton.kind() == AutomatonKind::Liveness {

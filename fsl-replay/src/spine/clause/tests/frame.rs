@@ -1020,8 +1020,8 @@ fn each_model_alias_resolves_its_own_packages_object_type() {
         .replace(CONFIG_VERSION_PACKAGE_IDENTITY, COPY_PACKAGE_IDENTITY)
         .into_bytes();
     let (unit, mut packages) = config_version_unit_and_packages_for(original);
-    let copy_packages = fsl_semantics::model::intake::package_input([copy.as_slice()]).unwrap();
-    assert_eq!(copy_packages.len(), 1, "one supplied document");
+    let copy_packages = fsl_model_intake::package_input([copy.as_slice()]).unwrap();
+    assert_eq!(copy_packages.iter().count(), 1, "one supplied document");
     let (header, declarations) = unit
         .split_once("invariant ParentOrder")
         .expect("the unit declares ParentOrder after its selections");
@@ -1031,7 +1031,9 @@ fn each_model_alias_resolves_its_own_packages_object_type() {
          post CopyUnchanged using v on Copy::ConfigVersion::attemptUpdate {{ \
          self.versionNumber = pre(self.versionNumber) }}\n"
     );
-    packages.extend(copy_packages);
+    packages
+        .append(copy_packages)
+        .expect("package identities do not overlap");
     let compiled = compile_config_version_unit(&unit, &packages);
     let graph = compiled.package.graph();
 

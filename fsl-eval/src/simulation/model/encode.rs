@@ -2182,7 +2182,10 @@ mod tests {
     fn borrowed_reference_encoding_is_in_rfc_8785_order() {
         struct Unmetered;
         impl filament_canonical::Reservation for Unmetered {
-            fn reserve(&mut self, _bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+            fn reserve(
+                &mut self,
+                _bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
                 Ok(())
             }
         }

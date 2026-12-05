@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-337-AC-11 to AC-14 (TC-1267 steps 5 to 7): the engine fixes a temporal
 //! clause's captures at the activation, ends the run with
-//! `UndefinedEvaluation` located at a capture it cannot evaluate, and refuses
-//! a clause whose `holds` condition reads a capture. Every run reads the
+//! `UndefinedEvaluation` located at a capture it cannot evaluate, and decides
+//! keyable capture reads with activation-specific monitor states. Every run reads the
 //! clause through the production letters over FR-124-AC-1's `Counter`
 //! subject.
 
@@ -172,6 +172,9 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
     // No state may be reached: a run that explored would stop at the limit.
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 0;
+    // QSL-4259: a capture of a bounded integer has a finite value set, so a
+    // safety run keys its obligations by it and is no longer refused: the
+    // run reaches exploration and stops at the zero state limit.
     for (profile, activation, formula) in [
         (
             BOUNDED,
@@ -197,16 +200,43 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
         ),
     ] {
         let world = world(profile, &activation, formula);
+        let outcome =
+            run(&world, limits).unwrap_or_else(|refusal| panic!("{refusal:?} for {formula}"));
+        assert!(
+            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
+            "{outcome:?} for {formula}"
+        );
+    }
+
+    // A capture with no finite value set, and any capture a liveness run
+    // reads, stay refused, naming the first such capture.
+    for (profile, activation, formula, expected) in [
+        (
+            INFINITE,
+            each("true"),
+            "capture n: Integer = c.value; always holds(c.value >= n)",
+            "n",
+        ),
+        (
+            INFINITE,
+            each("true"),
+            "capture n: Int[0, 3] = c.value; eventually holds(c.value >= n)",
+            "n",
+        ),
+        (
+            INFINITE,
+            each("true"),
+            "capture n: Int[0, 3] = c.value; capture m: Integer = q.value; \
+             always holds(c.value >= m)",
+            "m",
+        ),
+    ] {
+        let world = world(profile, &activation, formula);
         let refusal = run(&world, limits).expect_err("a capture is read");
         let ModelCheckRefusal::CaptureRead { clause, capture } = refusal else {
             panic!("expected CaptureRead, got {refusal:?} for {formula}");
         };
         assert_eq!(clause, "C0");
-        let expected = if formula.contains("holds(c.value >= m)") {
-            "m"
-        } else {
-            "n"
-        };
         assert_eq!(capture, expected, "{formula}");
     }
 
@@ -233,14 +263,14 @@ fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
     };
     for (profile, reads, reads_none) in [
         (
-            BOUNDED,
-            "capture n: Int[0, 3] = c.value; eventually[0,1] holds(c.value >= n)",
-            "eventually[0,1] holds(c.value = 3)",
+            INFINITE,
+            "capture n: Integer = c.value; always holds(c.value >= n)",
+            "always holds(c.value >= 0)",
         ),
         (
             INFINITE,
-            "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
-            "always holds(c.value >= 0)",
+            "capture n: Int[0, 3] = c.value; eventually holds(c.value >= n)",
+            "eventually holds(c.value = 3)",
         ),
     ] {
         let read = world(profile, &each("true"), reads);
@@ -251,6 +281,31 @@ fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
         );
         let unread = world(profile, &each("true"), reads_none);
         let outcome = no_initial(&unread).expect("checked");
+        assert!(
+            matches!(
+                outcome,
+                ModelCheckOutcome::Undecided {
+                    cause: fsl_replay::UndecidedCause::NoInitialState,
+                    ..
+                }
+            ),
+            "{profile}: {outcome:?}"
+        );
+    }
+    // QSL-4259: a keyable capture is no longer refused, so the empty claim
+    // settles `NoInitialState` as it does for a clause that reads none.
+    for (profile, formula) in [
+        (
+            BOUNDED,
+            "capture n: Int[0, 3] = c.value; eventually[0,1] holds(c.value >= n)",
+        ),
+        (
+            INFINITE,
+            "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+        ),
+    ] {
+        let keyed = world(profile, &each("true"), formula);
+        let outcome = no_initial(&keyed).expect("a keyable capture is checked");
         assert!(
             matches!(
                 outcome,
@@ -511,7 +566,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         stutter_closure: false,
     };
     let replay = |payload: TemporalCounterexample| {
-        replay_model_trace(
+        crate::model_intake_support::replay_model_trace(
             request(
                 &world.package,
                 &[],
@@ -670,6 +725,19 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             }, &Cancel::new());
             let expected = run(&source.simulation, node.clause(), &source_letters);
             let actual = run(&bytes.simulation, &clause, &bytes_letters);
+            // The package route types a capture by its initializer's
+            // range, so the unbounded `Integer` capture of `c.value` is the
+            // keyable `Int[0, 3]` there: a safety run keys it (QSL-4259)
+            // where the source route, which keeps the declared `Integer`,
+            // is refused. The reduced run refuses every capture read. The
+            // route disparity is tracked in QSL-4251.
+            let package_types_the_range = formula.contains("n)") && !reduced;
+            if package_types_the_range {
+                assert!(matches!(expected, Err(ModelCheckRefusal::CaptureRead { .. })));
+                assert!(matches!(actual, Ok(ModelCheckOutcome::Holds { .. } |
+                    ModelCheckOutcome::HoldsReduced { .. })), "{actual:?}");
+                continue;
+            }
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
                 "{activation} {captures} reduced={reduced}");
             if formula.contains("n)") {
@@ -699,5 +767,330 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let budget = native_budget.lock().expect("native budget");
         assert!(budget.first_unpaid().is_some());
         assert!(budget.first_unpaid_locus().is_some());
+    }
+}
+
+/// FR-337-AC-12: a route that keeps no lanes (partial-order or symmetry
+/// reduction) refuses a keyable capture read as well, before any state is
+/// explored, so no reduction folds states a capture vector tells apart.
+#[trace("TC-1267", "FR-337-AC-12")]
+#[test]
+fn a_reduction_over_a_keyable_capture_read_is_refused() {
+    // A bounded-integer capture of an `always` safety clause: a form partial-order
+    // reduction preserves, so only the capture check can refuse it.
+    let world = world(
+        INFINITE,
+        &each("true"),
+        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+    );
+    let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation.clone())
+        .expect("the subject admits");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("the clause has letters");
+    let refused = check_model(
+        ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: world.subject(&["c"], UNLIMITED),
+            item: ModelCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: fsl_route::reductions::Reductions {
+                partial_order: true,
+                ..Default::default()
+            },
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(&refused, Err(ModelCheckRefusal::CaptureRead { capture, .. }) if capture == "n"),
+        "{refused:?}"
+    );
+}
+
+/// FR-337-AC-12 (model route): a keyable capture read is decided with the
+/// verdict of the clause, not only left unrefused. `n` is the value at the
+/// activation: a counter that only grows never falls below it, and falls
+/// above it at the next position. Its exhaustive proof carries the capture
+/// vector used by every activation.
+#[trace("TC-1267", "FR-337-AC-12")]
+#[test]
+fn fr_337_ac_12_keyable_capture_vectors_are_decided() {
+    let kept = world(
+        INFINITE,
+        &each("true"),
+        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+    );
+    let outcome = run(&kept, ModelCheckLimits::default()).expect("a keyable capture is checked");
+    assert!(
+        matches!(&outcome, ModelCheckOutcome::Holds { .. }),
+        "{outcome:?}"
+    );
+
+    let broken = world(
+        INFINITE,
+        &each("true"),
+        "capture n: Int[0, 3] = c.value; always holds(c.value <= n)",
+    );
+    let outcome = run(&broken, ModelCheckLimits::default()).expect("a keyable capture is checked");
+    assert_eq!(prefix(&broken, &outcome), [0, 1]);
+
+    let bounded = world(
+        BOUNDED,
+        &each("true"),
+        "capture n: Int[0, 3] = c.value; eventually[1, 1] holds(c.value = n)",
+    );
+    let outcome = run(&bounded, ModelCheckLimits::default()).expect("a keyable capture is checked");
+    assert_eq!(prefix(&bounded, &outcome), [0, 1]);
+
+    let keyed = world(
+        BOUNDED,
+        &each("c.value = 1"),
+        "capture n: Int[0, 3] = c.value; eventually[0,1] holds(n < 3 and c.value = n + 1)",
+    );
+    let literal = world(
+        BOUNDED,
+        &each("c.value = 1"),
+        "eventually[0,1] holds(1 < 3 and c.value = 1 + 1)",
+    );
+    let keyed_outcome =
+        run(&keyed, ModelCheckLimits::default()).expect("keyed bounded clause runs");
+    let literal_outcome =
+        run(&literal, ModelCheckLimits::default()).expect("literal bounded clause runs");
+    // Both clauses are proved: certification is independent of the verdict.
+    assert!(
+        matches!(
+            keyed_outcome,
+            ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. }
+        ),
+        "{keyed_outcome:?}"
+    );
+    assert!(
+        matches!(
+            literal_outcome,
+            ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. }
+        ),
+        "{literal_outcome:?}"
+    );
+    // TP-2 requires an explicit finite interval. The unqualified `always`
+    // clause is exercised under the infinite profile by AC-27 below.
+    for captures in [
+        "capture n: Int[0, 3] = c.value; always[0,3] holds(c.value >= n)",
+        "always[0,3] holds(c.value >= 0)",
+    ] {
+        let origin = world(BOUNDED, "on origin", captures);
+        let outcome = run(&origin, ModelCheckLimits::default()).expect("bounded origin runs");
+        assert!(
+            matches!(
+                outcome,
+                ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. }
+            ),
+            "{outcome:?}"
+        );
+    }
+    for (activation, formula, name) in [
+        // Equality keeps Integer arithmetic in Integer rather than requiring
+        // the unbounded `n + 1` to prove the field's Int[0, 3] range.
+        (each("c.value = 1"), "capture n: Integer = c.value; eventually[0,1] holds(n < 3 and convert<Integer>(c.value) = n + 1)", "n"),
+        ("on origin".to_owned(), "capture n: Integer = c.value; always holds(c.value >= n)", "n"),
+        ("on origin".to_owned(), "capture ignored: Int[0, 3] = c.value; capture second: Integer = c.value; always holds(c.value >= second)", "second"),
+    ] {
+        let profile = if formula.contains("eventually") { BOUNDED } else { INFINITE };
+        let unkeyable = world(profile, &activation, formula);
+        assert!(matches!(run(&unkeyable, ModelCheckLimits::default()),
+            Err(ModelCheckRefusal::CaptureRead { capture, .. }) if capture == name));
+    }
+}
+
+fn check_capture_closure(
+    world: &World,
+    certificate: &fsl_replay::ClosureCertificate,
+) -> TemporalCertificateCheck {
+    let subject = world.subject(&["c"], UNLIMITED);
+    let system = ModelSystem::new(subject.simulation.clone()).expect("subject admits");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("clause letters");
+    check_closure(
+        &ModelCheckRequest::certificate_request_over(
+            &subject,
+            &[],
+            &ModelCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            Some(&fsl_replay::node_occurrence(node)),
+            SmtEncodingLimits::default(),
+        )
+        .expect("request names clause"),
+        certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("certificate check completes")
+}
+
+/// Capture-vector encoding retains the consuming operation's identity budget,
+/// including its typed limit result rather than an internal invariant fault.
+#[trace("FR-259-AC-7", "FR-338-AC-27")]
+#[test]
+fn capture_vector_values_preserve_the_identity_byte_limit() {
+    let world = world(
+        INFINITE,
+        "on origin",
+        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+    );
+    let subject = world.subject(&["c"], UNLIMITED);
+    let system = ModelSystem::new(subject.simulation).expect("subject admits");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("production letters");
+    let instance = ModelInstance {
+        population: world.domain.key(world.domain.population),
+        key: "c".to_owned(),
+    };
+    let states = system.initial_states().expect("initial domain");
+    let state = states.first().expect("initial state");
+    let (reading, values) = letters
+        .capture_values(&instance, state, &mut Meter::new(UNLIMITED))
+        .expect("captures fixed");
+    assert_eq!(reading, CaptureReading::Fixed);
+    let tiny = system
+        .clause_letters_with_identity(
+            node,
+            filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 3 },
+        )
+        .expect("tiny identity allowance is admitted");
+    let fsl_eval::model_subject::AtomStop::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
+        limit,
+    )) = tiny
+        .capture_vector_values(&values, false)
+        .expect_err("capture encoding exceeds three bytes")
+    else {
+        panic!("capture encoding must preserve the typed identity-byte limit");
+    };
+    assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+    assert_eq!(limit.configured_bound(), 3);
+}
+
+#[trace("TC-525", "FR-338-AC-27", "FR-337-AC-12")]
+#[test]
+fn fr_338_ac_27_model_capture_vectors_are_certified_and_checked() {
+    let world = world(
+        INFINITE,
+        "on origin",
+        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+    );
+    let outcome = run(&world, ModelCheckLimits::default()).expect("keyable origin capture runs");
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = outcome
+    else {
+        panic!("expected capture certificate: {outcome:?}");
+    };
+    assert!(!certificate.states.is_empty());
+    assert_eq!(
+        check_capture_closure(&world, &certificate),
+        TemporalCertificateCheck::Accepted
+    );
+    for state in &certificate.states {
+        let key: serde_json::Value =
+            serde_json::from_slice(state.automaton_state.as_bytes()).expect("canonical key");
+        for branch in key[2][1].as_array().expect("safety branches") {
+            for obligation in branch[0].as_array().expect("obligations") {
+                let cv = obligation
+                    .as_array()
+                    .expect("obligation array")
+                    .last()
+                    .expect("cv");
+                assert_eq!(cv[0], "captures");
+                assert_eq!(cv[1].as_array().expect("read captures").len(), 1);
+                assert_eq!(cv[1][0][1], json!({"type":"integer", "value":"0"}));
+                assert!(cv[2].is_null());
+            }
+        }
+    }
+    for edit in 0..3 {
+        let mut forged = certificate.clone();
+        for state in &mut forged.states {
+            let mut key: serde_json::Value =
+                serde_json::from_slice(state.automaton_state.as_bytes()).expect("key");
+            for branch in key[2][1].as_array_mut().expect("branches") {
+                for obligation in branch[0].as_array_mut().expect("obligations") {
+                    let obligation = obligation.as_array_mut().expect("obligation");
+                    if edit == 1 {
+                        obligation.pop();
+                    } else {
+                        let cv = obligation.last_mut().expect("cv");
+                        if edit == 0 {
+                            cv[1][0][1] = json!({"type":"integer","value":"1"});
+                        } else {
+                            let extra = cv[1][0].clone();
+                            cv[1].as_array_mut().expect("values").push(extra);
+                        }
+                    }
+                }
+            }
+            state.automaton_state = fsl_eval::automaton::AutomatonStateKey::imported(
+                filament_canonical::to_vec(
+                    &key,
+                    filament_canonical::Limits::new(
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                            .input_bytes,
+                    ),
+                )
+                .expect("canonical forgery"),
+            );
+        }
+        let TemporalCertificateCheck::Rejected(rejection) = check_capture_closure(&world, &forged)
+        else {
+            panic!("edit {edit} must be rejected");
+        };
+        assert_eq!(
+            rejection.rule,
+            CertificateRule::ShapeMismatch,
+            "edit {edit}"
+        );
+        let first = forged.states.iter().min().expect("forged states");
+        assert_eq!(
+            rejection.at,
+            fsl_replay::CertificateLocus::ProductState(first.clone()),
+            "edit {edit}"
+        );
+    }
+
+    let plain = self::world(INFINITE, "on origin", "always holds(c.value >= 0)");
+    let plain_outcome = run(&plain, ModelCheckLimits::default()).expect("plain clause runs");
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(plain_certificate),
+        ..
+    } = plain_outcome
+    else {
+        panic!("expected plain certificate");
+    };
+    for state in &plain_certificate.states {
+        let key: serde_json::Value =
+            serde_json::from_slice(state.automaton_state.as_bytes()).expect("plain key");
+        let golden = json!([
+            "filament.automaton-state-key/v1",
+            key[1].clone(),
+            ["safety", [[[[[], "positive"]], [], [], []]]]
+        ]);
+        assert_eq!(
+            state.automaton_state.as_bytes(),
+            filament_canonical::to_vec(
+                &golden,
+                filament_canonical::Limits::new(
+                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes
+                )
+            )
+            .expect("pre-capture key spelling")
+        );
     }
 }

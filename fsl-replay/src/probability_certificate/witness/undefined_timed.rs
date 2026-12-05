@@ -4,7 +4,7 @@
 use super::*;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use fsl_semantics::check::Event;
+use fsl_semantics::check::{DelayDistribution, Event};
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
     serde_json::from_slice::<serde_json::Value>(key.as_bytes())
@@ -116,7 +116,9 @@ pub(super) fn replay(
     if claim.bounded_measure() && elapsed_quantile.is_none() {
         match replay_measure_control(system, claim, witness, limits, cancel, work)? {
             ProbabilityWitnessReplay::Reproduced(_) => {}
-            replay => return Ok(replay),
+            replay => {
+                return Ok(replay);
+            }
         }
     }
     let mut guard = activation_reading(
@@ -217,9 +219,23 @@ pub(super) fn replay(
         } else {
             &path.steps[position - 1].post_key
         };
+        let timed_tie = validate_tied_step(system, source_key, &supplied.post_key, supplied)?;
         bounded::admit_state(source_key, &mut seen_product, &mut storage, limits)?;
-        if workload.is_none() && scheduler.get(source_key).copied() != Some(&supplied.choice) {
-            return Err(ProbabilityWitnessError::Refused);
+        if workload.is_none() {
+            match scheduler.get(source_key) {
+                Some(choice) if *choice == &supplied.choice => {}
+                Some(_) => return Err(ProbabilityWitnessError::Refused),
+                None if !timed_tie
+                    && unique_deterministic_due_winner(
+                        system,
+                        &timed,
+                        &current,
+                        supplied,
+                        &supplied.elapsed,
+                        cancel,
+                    )? => {}
+                None => return Err(ProbabilityWitnessError::Refused),
+            }
         }
         if matches!(claim.scheduler, ProbScheduler::Every) && !used.insert(source_key.clone()) {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -249,7 +265,7 @@ pub(super) fn replay(
         let delayed = timed
             .delay(&current, &supplied.elapsed)
             .map_err(|_| ProbabilityWitnessError::Refused)?
-            .ok_or(ProbabilityWitnessError::Refused)?;
+            .ok_or_else(|| ProbabilityWitnessError::Refused)?;
         elapsed_total = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&elapsed_total, &supplied.elapsed),
             &mut meter,
@@ -287,7 +303,7 @@ pub(super) fn replay(
         } else {
             let mut untimed_step = supplied.clone();
             untimed_step.elapsed = rational(0);
-            let (probability, post, ()) = step::replay(
+            let replayed = step::replay(
                 system,
                 delayed.discrete(),
                 workload,
@@ -297,16 +313,21 @@ pub(super) fn replay(
                 &mut storage,
                 &mut edges,
                 cancel,
-                step::ActionRefusal::UnsupportedDraw,
+                if timed_tie {
+                    step::ActionRefusal::TimedDueEpisode
+                } else {
+                    step::ActionRefusal::UnsupportedDraw
+                },
                 |_, _, _, _| Ok(Some(())),
-            )?;
+            );
+            let (probability, post, ()) = replayed?;
             if probability <= rational(0) || !same_model_state(system, &post, &supplied.post)? {
                 return Err(ProbabilityWitnessError::Refused);
             }
             let transition = supplied
                 .transition
                 .as_ref()
-                .ok_or(ProbabilityWitnessError::Refused)?;
+                .ok_or_else(|| ProbabilityWitnessError::Refused)?;
             let candidates = timed
                 .steps(&delayed)
                 .map_err(|_| ProbabilityWitnessError::Refused)?;
@@ -321,7 +342,7 @@ pub(super) fn replay(
                     reached = Some(next);
                 }
             }
-            current = reached.ok_or(ProbabilityWitnessError::Refused)?;
+            current = reached.ok_or_else(|| ProbabilityWitnessError::Refused)?;
             current_tail = crate::DigitalTail::Running;
             probability
         };
@@ -459,6 +480,98 @@ pub(super) fn replay(
     )))
 }
 
+/// Reconstruct the due race when a timed path has no scheduler row. A row is
+/// unnecessary only when every enabled transition has one admissible discrete
+/// delay atom and that atom gives the selected identity the unique minimum.
+#[implements("FR-196-AC-30", "FR-202-AC-24", "FR-204-AC-31")]
+fn unique_deterministic_due_winner(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    supplied: &ProbabilityWitnessStep,
+    elapsed: &Rational,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityWitnessError> {
+    let Some(action) = supplied.action.as_ref() else {
+        return Ok(false);
+    };
+    let ProductAction::Identity(choice) = &supplied.choice else {
+        return Ok(false);
+    };
+    let Ok(selected) = crate::Schedule::of(system, action) else {
+        return Ok(false);
+    };
+    if &selected != choice {
+        return Ok(false);
+    }
+    let actions = match timed.actions_with_cancel(state.discrete(), cancel) {
+        Ok(Ok(actions)) => actions,
+        _ => return Ok(false),
+    };
+    let windows = match timed.scheduled_windows(state) {
+        Ok(windows) => windows,
+        Err(_) => return Ok(false),
+    };
+    let mut delays = std::collections::BTreeMap::<crate::Schedule, Rational>::new();
+    for window in windows {
+        let filament_checked::model::probabilistic::DelayDistribution::Discrete(support) = window
+            .distribution
+            .as_ref()
+            .ok_or(ProbabilityWitnessError::Refused)?
+        else {
+            return Ok(false);
+        };
+        let [(delay, weight)] = support.as_slice() else {
+            return Ok(false);
+        };
+        if weight <= &rational(0)
+            || !window
+                .intervals
+                .iter()
+                .any(|interval| interval.contains(delay))
+        {
+            return Ok(false);
+        }
+        let transition = window.transition.transition();
+        let matching = actions.iter().filter(|candidate| {
+            candidate.draws.iter().any(|draw| {
+                &draw.transition == transition
+                    || draw
+                        .successors
+                        .iter()
+                        .any(|(successor, _)| successor == transition)
+            })
+        });
+        let mut matching = matching;
+        let Some(candidate) = matching.next() else {
+            return Ok(false);
+        };
+        if matching.next().is_some() {
+            return Ok(false);
+        }
+        let schedule = match crate::Schedule::of(system, &candidate.identity) {
+            Ok(schedule) => schedule,
+            Err(_) => return Ok(false),
+        };
+        if delays
+            .insert(schedule, delay.clone())
+            .is_some_and(|previous| previous != *delay)
+        {
+            return Ok(false);
+        }
+    }
+    let Some(earliest) = delays.values().min() else {
+        return Ok(false);
+    };
+    let mut earliest_schedules = delays
+        .iter()
+        .filter(|(_, delay)| *delay == earliest)
+        .map(|(schedule, _)| schedule);
+    Ok(earliest_schedules.next() == Some(&selected)
+        && earliest_schedules.next().is_none()
+        && earliest == elapsed)
+}
+
 /// The `on each` object the witness names, when the claim is `on each`; an
 /// origin claim names none. An object the claim does not range over is refused.
 #[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
@@ -523,6 +636,108 @@ fn activation_reading(
     }
 }
 
+/// Read the FR-920 pending member when it names the identities left in one
+/// timed due episode. The list is canonical and contains only complete
+/// schedule triples.
+fn tied_pending_members(
+    value: Option<&serde_json::Value>,
+) -> Result<Option<Vec<Vec<u8>>>, ProbabilityWitnessError> {
+    let Some(value) = value else {
+        return Err(ProbabilityWitnessError::Refused);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(parts) = value.as_array() else {
+        return Err(ProbabilityWitnessError::Refused);
+    };
+    let [tag, members] = parts.as_slice() else {
+        return Err(ProbabilityWitnessError::Refused);
+    };
+    if tag.as_str() != Some("tied") {
+        return Ok(None);
+    }
+    let members = members.as_array().ok_or(ProbabilityWitnessError::Refused)?;
+    if members.is_empty() {
+        return Err(ProbabilityWitnessError::Refused);
+    }
+    let mut schedules = Vec::with_capacity(members.len());
+    for member in members {
+        let bytes = serde_json::to_vec(member).map_err(|_| ProbabilityWitnessError::Refused)?;
+        let schedule = crate::Schedule::read_canonical(&bytes)
+            .map_err(|_| ProbabilityWitnessError::Refused)?;
+        schedules.push(schedule.as_bytes().to_vec());
+    }
+    if schedules.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(ProbabilityWitnessError::Refused);
+    }
+    Ok(Some(schedules))
+}
+
+/// Validate the pending-tie key transition. The opening hop may carry an
+/// outer representative in `choice`; subsequent hops name their selected
+/// member directly.
+#[implements("FR-202-AC-24", "FR-202-AC-26")]
+fn validate_tied_step(
+    system: &ModelSystem<'_>,
+    source_key: &ProbabilityProductKey,
+    post_key: &ProbabilityProductKey,
+    step: &ProbabilityWitnessStep,
+) -> Result<bool, ProbabilityWitnessError> {
+    let source: serde_json::Value = serde_json::from_slice(source_key.as_bytes())
+        .map_err(|_| ProbabilityWitnessError::Refused)?;
+    let post: serde_json::Value = serde_json::from_slice(post_key.as_bytes())
+        .map_err(|_| ProbabilityWitnessError::Refused)?;
+    let source_pending = tied_pending_members(source.get(7))?;
+    let post_pending = tied_pending_members(post.get(7))?;
+    let (Some(action), ProductAction::Identity(choice)) = (&step.action, &step.choice) else {
+        if source_pending.is_some() || post_pending.is_some() {
+            return Err(ProbabilityWitnessError::Refused);
+        }
+        return Ok(false);
+    };
+    let selected = crate::Schedule::of(system, action)
+        .map_err(|_| ProbabilityWitnessError::Refused)?
+        .as_bytes()
+        .to_vec();
+    let chosen = choice.as_bytes().to_vec();
+
+    match (source_pending, post_pending) {
+        (None, None) => {
+            if selected != chosen {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            Ok(false)
+        }
+        (None, Some(remaining)) => {
+            if remaining.contains(&selected) || (selected != chosen && !remaining.contains(&chosen))
+            {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            Ok(true)
+        }
+        (Some(remaining), post_remaining) => {
+            if chosen != selected {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            let Some(selected_at) = remaining.iter().position(|member| member == &selected) else {
+                return Err(ProbabilityWitnessError::Refused);
+            };
+            let mut expected = remaining;
+            expected.remove(selected_at);
+            let expected_after = if expected.is_empty() {
+                None
+            } else {
+                Some(expected)
+            };
+            if expected_after != post_remaining {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            Ok(true)
+        }
+    }
+}
+
 /// Whether the witness names the stop locus the replayed run reaches.
 #[implements("FR-875-AC-9")]
 fn locus_matches(
@@ -559,7 +774,9 @@ fn stop_locus(
         PredicateReading::Undefined {
             cause: undefined, ..
         } => Ok(names_activation && undefined == cause),
-        PredicateReading::True | PredicateReading::False | PredicateReading::Refused(_) => Ok(false),
+        PredicateReading::True | PredicateReading::False | PredicateReading::Refused(_) => {
+            Ok(false)
+        }
     }
 }
 
@@ -1083,36 +1300,53 @@ fn key_matches_timed_state(
         None => (serde_json::Value::Null, serde_json::Value::Null),
     };
     let elapsed_measure = elapsed_quantile_predicates(claim).is_some();
-    if root.get(0).and_then(serde_json::Value::as_str)
-        != Some("filament.probability-product-key/v1")
-        || root.get(1) != Some(&binding)
-        || root.get(2) != Some(&activation_key)
-        || root.get(3) != Some(&activation_phase)
-        || root
-            .get(4)
-            .and_then(|model| model.get(1))
-            .and_then(|timed| timed.get(1))
-            != Some(&discrete)
-        || root
-            .get(4)
-            .and_then(|model| model.get(1))
-            .and_then(|timed| timed.get(2))
-            != Some(&unit)
-        || ((!claim.bounded_measure() || elapsed_measure)
-            && root.get(5) != Some(&monitor.unwrap_or(serde_json::Value::Null)))
-        || ((!claim.bounded_measure() || elapsed_measure)
-            && (root.get(6).is_none_or(|value| !value.is_null())
-                || root.get(7).is_none_or(|value| !value.is_null())))
-        || root
-            .get(4)
-            .and_then(|model| model.get(1))
-            .and_then(|timed| timed.get(6))
-            .and_then(serde_json::Value::as_str)
-            != Some(tail.tag())
-    {
+    let _ = tied_pending_members(root.get(7))?;
+    let mismatches = [
+        (
+            "version",
+            root.get(0).and_then(serde_json::Value::as_str)
+                != Some("filament.probability-product-key/v1"),
+        ),
+        ("binding", root.get(1) != Some(&binding)),
+        ("activation key", root.get(2) != Some(&activation_key)),
+        ("activation phase", root.get(3) != Some(&activation_phase)),
+        (
+            "discrete state",
+            root.get(4)
+                .and_then(|model| model.get(1))
+                .and_then(|timed| timed.get(1))
+                != Some(&discrete),
+        ),
+        (
+            "unit",
+            root.get(4)
+                .and_then(|model| model.get(1))
+                .and_then(|timed| timed.get(2))
+                != Some(&unit),
+        ),
+        (
+            "monitor",
+            (!claim.bounded_measure() || elapsed_measure)
+                && root.get(5) != Some(&monitor.unwrap_or(serde_json::Value::Null)),
+        ),
+        (
+            "accumulators",
+            (!claim.bounded_measure() || elapsed_measure)
+                && root.get(6).is_none_or(|value| !value.is_null()),
+        ),
+        (
+            "tail",
+            root.get(4)
+                .and_then(|model| model.get(1))
+                .and_then(|timed| timed.get(6))
+                .and_then(serde_json::Value::as_str)
+                != Some(tail.tag()),
+        ),
+    ];
+    if let Some((name, _)) = mismatches.iter().find(|(_, mismatch)| *mismatch) {
         return Ok(false);
     }
-    if let Some(clocks) = crate::digital_key_clocks(system, claim, key) {
+    if let Some(clocks) = crate::probability_certificate::digital_key_clocks(system, claim, key) {
         if clocks.values() != state.clocks().values() {
             return Ok(false);
         }
@@ -1483,11 +1717,19 @@ mod tests {
     fn an_activated_instance_stops_only_at_its_claim_predicate() {
         assert!(stop_locus(&PredicateReading::True, false, &division(), || Ok(true)).unwrap());
         assert!(!stop_locus(&PredicateReading::True, false, &division(), || Ok(false)).unwrap());
-        assert!(!stop_locus(&PredicateReading::True, true, &division(), claim_read_is_never_asked)
-            .unwrap());
-        assert!(
-            !stop_locus(&PredicateReading::False, true, &division(), claim_read_is_never_asked)
-                .unwrap()
-        );
+        assert!(!stop_locus(
+            &PredicateReading::True,
+            true,
+            &division(),
+            claim_read_is_never_asked
+        )
+        .unwrap());
+        assert!(!stop_locus(
+            &PredicateReading::False,
+            true,
+            &division(),
+            claim_read_is_never_asked
+        )
+        .unwrap());
     }
 }

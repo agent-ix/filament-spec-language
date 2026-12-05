@@ -245,13 +245,14 @@ fn from_source(
     timing: Option<TimedReplay>,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let (wire, subject) = request(world, evidence, timing);
-    fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+    crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
 }
 
 /// The bytes of `identities.json` and `equality.json` for the world's package.
 pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission =
+        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
+            .expect("the package emits");
     let simulation = world.request();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -288,7 +289,7 @@ fn from_package(
     }
     let (identities, equality) = handoff(world);
     wire.byte_provision.clear();
-    fsl_replay::replay_model_graph_from_package(
+    crate::model_intake_support::replay_model_graph_from_package(
         wire,
         fsl_replay::HandoffSupply {
             dependencies: &[],
@@ -386,10 +387,7 @@ fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reac
             Ok(other) => panic!("a model-graph result, got {other:?}"),
             Err(_) => None,
         };
-    assert_eq!(
-        settlement("Back"),
-        Some(GraphReplaySettlement::Reproduced)
-    );
+    assert_eq!(settlement("Back"), Some(GraphReplaySettlement::Reproduced));
     let forged = settlement("Reached");
     assert_ne!(
         forged,
@@ -431,16 +429,17 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
     use fsl_foundation::Setting;
 
     let world = guarded("self.x >= 1 ms");
-    let size = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits")
-        .package()
-        .bytes()
-        .len();
+    let size =
+        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
+            .expect("the package emits")
+            .package()
+            .bytes()
+            .len();
     let run = |bound: usize| {
         let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
         wire.stage_limits
             .insert(Setting::I2InputBytes.name().to_owned(), bound as u64);
-        fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+        crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
     };
     assert!(run(size).is_ok(), "a bound at the size replays");
     assert!(
@@ -496,7 +495,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     let replay = |over: &[PopulationUniverse], kind| {
         let (wire, mut subject) = proved(&forward, kind);
         subject.universes = over.to_vec();
-        fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+        crate::model_intake_support::replay_model_graph(wire, &subject, ReplayLimits::default())
     };
     let Ok(ReplayResult::ModelGraph(replayed)) =
         replay(&forward, ObligationKind::StateGraphAuthored)
@@ -516,7 +515,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     subject.universes = forward.clone();
     subject.initial = Vec::new();
     assert_eq!(
-        mismatch(fsl_replay::replay_model_graph(
+        mismatch(crate::model_intake_support::replay_model_graph(
             wire,
             &subject,
             ReplayLimits::default()
@@ -540,17 +539,20 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
             subject.initial = Vec::new();
         }
         wire.byte_provision.clear();
-        mismatch(fsl_replay::replay_model_graph_from_package(
-            wire,
-            fsl_replay::HandoffSupply {
-                dependencies: &[],
-                identities: &identities,
-                equality: Some(&equality),
-                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            },
-            &subject,
-            ReplayLimits::default(),
-        ))
+        mismatch(
+            crate::model_intake_support::replay_model_graph_from_package(
+                wire,
+                fsl_replay::HandoffSupply {
+                    dependencies: &[],
+                    identities: &identities,
+                    equality: Some(&equality),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
+                    ),
+                },
+                &subject,
+                ReplayLimits::default(),
+            ),
+        )
     };
     assert_eq!(package(&forward, false), "timing");
     assert_eq!(package(&reversed, false), "obligation_identity");

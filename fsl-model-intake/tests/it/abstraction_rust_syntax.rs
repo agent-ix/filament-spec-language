@@ -2,14 +2,16 @@
 //! FR-304-AC-6 (TC-801): Rust spellings in abstraction bindings use Rust
 //! 2021 identifier, path, field and receiver syntax.
 
+use crate::reward_evaluator;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
+use fsl_model_intake::package_input_from_sources;
 use fsl_semantics::check::{
     AbstractionRefusal, AuthoredBinding, CheckCause, ObjectBinding, PackageDeclarations, RustPath,
     SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input_from_sources};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -70,7 +72,7 @@ fn checked_graph(unit_text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefus
     declarations.check(
         CheckMode::Linked,
         CheckingLimits::default(),
-        &crate::reward_evaluator::ZeroRewardEvaluator,
+        &reward_evaluator::ZeroRewardEvaluator,
     )
 }
 

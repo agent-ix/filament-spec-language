@@ -28,6 +28,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// The `Queue` field rows, in field order: `used` then `busy`.
@@ -81,7 +82,7 @@ fn evaluate(row: usize, receiver: &str) -> Evaluation {
 /// while a reference field is updated.
 fn evaluate_row_outcome(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     row: usize,
     receiver: &str,
     state: &ModelState,

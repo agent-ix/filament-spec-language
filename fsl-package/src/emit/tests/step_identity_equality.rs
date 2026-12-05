@@ -137,6 +137,13 @@ temporal Components using T over (view: M::OrderView) clock "model-steps" on ori
 }
 "#;
     assert!(rows_of(clause, true) > rows_of("", false));
+    assert_eq!(projection_members(clause), ["index", "message"]);
+    assert!(added_identities(clause, true)
+        .iter()
+        .any(|identity| identity == "filament.op.step_identity.eq"));
+}
+
+fn projection_members(clause: &str) -> Vec<String> {
     let (emission, _) = emitted(clause);
     let document: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("the emitted document parses");
@@ -156,10 +163,22 @@ temporal Components using T over (view: M::OrderView) clock "model-steps" on ori
         .collect();
     members.sort_unstable();
     members.dedup();
-    assert_eq!(members, ["index", "message"]);
-    assert!(added_identities(clause, true)
-        .iter()
-        .any(|identity| identity == "filament.op.step_identity.eq"));
+    members
+}
+
+#[ix_trace_rs::trace("FSpec-FR-322-AC-482")]
+#[test]
+fn delivery_components_are_admitted_with_option_message_equality() {
+    let clause = r#"
+temporal Components using T over (view: M::OrderView) clock "model-steps" on origin {
+  always[0,3] holds(let d = filament::protocol::delivery(OrderFlow::Received) in
+    let m = filament::protocol::message(OrderFlow::Received) in
+    if present(d) then value(d).index + 1 >= 1 and m = Some(value(d).message)
+    else true)
+}
+"#;
+    assert!(rows_of(clause, true) > rows_of("", false));
+    assert_eq!(projection_members(clause), ["index", "message"]);
 }
 
 /// The operations the clause adds over the same unit without it.

@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::ObjectReference;
+use filament_exact::{Meter, ObjectReference};
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::model::object_environment::PlacePresences;
@@ -218,7 +218,7 @@ impl ModelSystem<'_> {
                 (None, None) => return Err(stop(BROKEN)),
             }
             .map_err(|_| stop(BROKEN))?;
-            readings.push(reading_of(evaluation)?);
+            readings.push(reading_of(evaluation, &mut meter)?);
         }
         Ok(readings)
     }
@@ -362,7 +362,7 @@ impl ModelSystem<'_> {
                     )
                     .map_err(|_| stop(BROKEN))?
             };
-            readings.push(reading_of(evaluation)?);
+            readings.push(reading_of(evaluation, &mut meter)?);
         }
         Ok(readings)
     }
@@ -374,9 +374,12 @@ impl ModelSystem<'_> {
 /// # Errors
 ///
 /// `resource_exhausted` naming the evaluation meter when it was exhausted.
-fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
+fn reading_of(
+    evaluation: filament_eval::Evaluation,
+    meter: &mut Meter,
+) -> Result<PredicateReading, ExpansionStop> {
     Ok(
-        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
             Verdict::True => PredicateReading::True,
             Verdict::False => PredicateReading::False,
             Verdict::Undecided(outcome) => {

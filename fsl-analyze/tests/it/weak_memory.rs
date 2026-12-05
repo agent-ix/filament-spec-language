@@ -39,8 +39,8 @@ use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReplayLimits,
-    ReductionCause, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReductionCause,
+    ReplayLimits, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
     TemporalCounterexample, TerminalValue, UndecidedCause,
 };
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
@@ -254,7 +254,7 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         sb_protocol_obligation(&tso, &[])
     );
     let checked_value = |case: &Case| {
-        let emitted = fsl_package::emit_checked_with_temporal_selections(
+        let emitted = fsl_package::emit_checked_with_temporal_selections_for_fixture(
             case.checked(),
             case.temporal_clock_selections(),
             fsl_package::EmitLimits::fixture(),

@@ -45,7 +45,7 @@ use fsl_replay::{ModelCheckOutcome, UndecidedCause};
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{meaning, package_input};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -180,7 +180,7 @@ pub(crate) type Held<'a> = (&'a str, &'a [(&'a str, &'a str)]);
 pub(crate) struct World {
     pub(crate) document: Vec<u8>,
     pub(crate) package: CheckedPackage,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: Vec<DocumentRef>,
 }
@@ -226,7 +226,7 @@ pub(crate) fn world(populations: &[(&str, &[&str])], held: &[Held<'_>]) -> World
     .to_string()
     .into_bytes();
     World {
-        packages: package_input([document.as_slice()]).unwrap(),
+        packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
         snapshots: BTreeMap::from([(
             fsl_semantics::model::observation::document_reference(&snapshot)
                 .expect("a document names itself"),
@@ -646,6 +646,7 @@ fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let check = |held: &[Held<'_>], listed: &[(&str, &[&str])], expected: &[ModelInstance]| {
         let world = world(&[P1, P2], held);

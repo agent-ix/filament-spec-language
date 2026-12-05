@@ -34,7 +34,7 @@ use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::Capability;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};
@@ -1249,7 +1249,7 @@ pub struct ProviderItemInput<'a> {
     pub package: &'a CheckedPackage,
     /// The domain packages the package's model selections bind (FR-056),
     /// which the strict reader admits the package's bytes against.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The claim occurrence the item settles.
     pub claim: &'a OccurrenceKey,
     /// The item's FSpec FR-331 request item ([`routed_item`]).
@@ -1267,7 +1267,7 @@ pub struct ProviderItemInput<'a> {
 pub(crate) struct ProviderWork<'a> {
     package: WorkPackage<'a>,
     shared: Option<Shared<'a>>,
-    packages: &'a PackageInput,
+    packages: &'a ModelPackageInput,
     routed: Option<RequirementItem>,
     emit: EmitLimits,
     read: fsl_package::V2ReadLimits,
@@ -1402,7 +1402,7 @@ pub(crate) fn package_composition_provider_item<'a>(
 /// What [`package_composition_provider_item`] builds an item from.
 pub(crate) struct PackageCompositionProviderInput<'a> {
     pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
-    pub(crate) packages: &'a PackageInput,
+    pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
     pub(crate) read: fsl_package::V2ReadLimits,
@@ -1412,7 +1412,7 @@ pub(crate) struct PackageCompositionProviderInput<'a> {
 /// What [`package_provider_item`] builds an item from.
 pub(crate) struct PackageProviderInput<'a> {
     pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
-    pub(crate) packages: &'a PackageInput,
+    pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
     pub(crate) read: fsl_package::V2ReadLimits,
@@ -1429,7 +1429,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     index: RequestIndex,
     backend: &BackendId,
     package: &'a CheckedPackage,
-    packages: &'a PackageInput,
+    packages: &'a ModelPackageInput,
     routed: Option<RequirementItem>,
     (emit, read): (EmitLimits, fsl_package::V2ReadLimits),
     selection: Result<
@@ -1464,7 +1464,7 @@ pub(crate) fn composition_provider_item_over<'a>(
     index: RequestIndex,
     backend: &BackendId,
     package: &'a CheckedPackage,
-    packages: &'a PackageInput,
+    packages: &'a ModelPackageInput,
     (routed, emit, read): (
         Option<RequirementItem>,
         EmitLimits,
@@ -1521,7 +1521,7 @@ pub(crate) type Settled = BTreeMap<RequestIndex, Result<ProviderAnswer, Refusal>
 /// admitted.
 pub(crate) fn admitted_bytes(
     package: &CheckedPackage,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package::V2ReadLimits,
 ) -> Result<EmittedPackage, NotAdmitted> {
@@ -1545,7 +1545,7 @@ pub(crate) enum NotAdmitted {
 /// `packages`.
 pub(crate) fn read_package<'p>(
     package: &'p CheckedPackage,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package::V2ReadLimits,
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
@@ -1556,7 +1556,7 @@ pub(crate) fn read_package<'p>(
 #[implements("FR-940-AC-21", "FR-621-AC-31")]
 pub(crate) fn read_package_with_temporal_selections<'p>(
     package: &'p CheckedPackage,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package::V2ReadLimits,
     selections: &[fsl_package::TemporalClockSelection],
@@ -1569,7 +1569,7 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
 #[implements("FR-940-AC-21", "FR-621-AC-31")]
 pub(crate) fn read_package_with_graph<'p>(
     package: &'p CheckedPackage,
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package::V2ReadLimits,
     selections: &[fsl_package::TemporalClockSelection],
@@ -1648,7 +1648,7 @@ impl<'r> Shared<'r> {
     /// whose bytes were emitted under `selections`.
     pub(crate) fn of(
         read: &'r fsl_package::AdmittedPackageRead<'_>,
-        domain_packages: &'r PackageInput,
+        domain_packages: &'r ModelPackageInput,
         selections: &'r [fsl_package::TemporalClockSelection],
     ) -> Self {
         Self {

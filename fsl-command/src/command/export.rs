@@ -887,7 +887,7 @@ struct InitialSnapshot {
 struct ReplayDerivation {
     cancel: filament_exact::Cancel,
     checked: fsl_replay::spine::CheckedUnit,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     initial: Option<InitialSnapshot>,
     limits: fsl_replay::spine::SpineLimits,
     package_identity: String,

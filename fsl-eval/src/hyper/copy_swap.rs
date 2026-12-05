@@ -313,6 +313,8 @@ impl HyperProduct<'_, '_> {
     fn automaton_stop(&self, error: &AutomatonError) -> ExpansionStop {
         match error {
             AutomatonError::StateLimit { limit } => self.joint.record(Halt::Automaton(*limit)),
+            AutomatonError::Cancelled(cause) => self.joint.record(Halt::Cancelled(*cause)),
+            AutomatonError::Work { limit_kind, .. } => self.joint.record(Halt::Meter(*limit_kind)),
             _ => self.fault("a-reached-automaton-state-exchanges"),
         }
     }

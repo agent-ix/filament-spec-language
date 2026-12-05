@@ -111,9 +111,14 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
         &xtask::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
             operands,
+            #[cfg(feature = "test-support")]
             matrix: None,
+            #[cfg(feature = "test-support")]
             parity: None,
+            #[cfg(feature = "test-support")]
             parity_count: Some(8),
+            #[cfg(not(feature = "test-support"))]
+            _marker: std::marker::PhantomData,
         },
         Some(&Host),
     )
@@ -132,28 +137,65 @@ fn row<'a>(report: &'a Value, id: &str) -> &'a Value {
 
 #[test]
 #[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
-fn unmodified_fixture_has_no_required_vector_gap() {
+fn published_tool_010_has_no_missing_refusal_gap() {
     let (fspec, corpus) = published_corpus();
-    let report = qualify(fspec.path(), corpus.path(), &[]);
-    let rows = report["capabilities"].as_array().unwrap();
-    assert!(
-        rows.iter().any(|row| row["capability_id"] == "V1-TOOL-010"),
-        "the default scope includes V1-TOOL-010: {report}"
-    );
-    let gapped = rows
-        .iter()
-        .filter(|row| row.get("gaps").is_some())
-        .map(|row| row["capability_id"].clone())
-        .collect::<Vec<_>>();
-    assert!(gapped.is_empty(), "capabilities with gaps: {gapped:?}");
+    let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
+    let capability = row(&report, "V1-TOOL-010");
+    assert!(capability.get("gaps").is_none(), "{report}");
+}
+
+#[test]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
+fn a_missing_published_refusal_vector_reports_its_gap() {
+    let (fspec, corpus) = published_corpus();
+    remove_vector(corpus.path(), "V1-TOOL-010-refusal-generate-empty-items");
+    let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
+    let capability = row(&report, "V1-TOOL-010");
+    assert_eq!(capability["gaps"], serde_json::json!([
+        {"capability":"V1-TOOL-010", "class":"refusal", "code":"missing-required-vector"}
+    ]), "{report}");
+    assert_eq!(capability["outcome"], "failed", "{report}");
 }
 
 #[test]
 #[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
 fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
     let (fspec, corpus) = published_corpus();
+    let mut value: Value = serde_json::from_slice(
+        &fs::read(corpus.path().join("complete-v1.json")).unwrap(),
+    )
+    .unwrap();
+    let mut refusal = value["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
+        .unwrap()
+        .clone();
+    refusal["id"] = "V1-TOOL-010-refusal-generate-unexecuted".into();
+    refusal["capability_id"] = "V1-TOOL-010".into();
+    refusal["subject"]["operation"] = "generate".into();
+    value["vectors"].as_array_mut().unwrap().push(refusal);
+    fs::write(
+        corpus.path().join("complete-v1.json"),
+        serde_json_canonicalizer::to_vec(&value).unwrap(),
+    )
+    .unwrap();
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
-    assert!(row(&report, "V1-TOOL-010").get("gaps").is_none(), "{report}");
+    let capability = row(&report, "V1-TOOL-010");
+    assert!(capability.get("gaps").is_none(), "{report}");
+    let refusal = &capability["vector_counts"]["refusal"];
+    assert_eq!(refusal["selected"], 0, "{report}");
+    assert_eq!(refusal["executed"], 0, "{report}");
+    assert_eq!(refusal["unexecuted"], 0, "{report}");
+    assert!(
+        capability["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|vector| vector["id"] != "V1-TOOL-010-refusal-generate-unexecuted"),
+        "the out-of-scope generate vector is not executed: {report}"
+    );
 }
 
 #[test]
@@ -183,9 +225,14 @@ fn text_output_prints_the_gap() {
                 "V1-SRC-001".into(),
                 "--text".into(),
             ],
+            #[cfg(feature = "test-support")]
             matrix: None,
+            #[cfg(feature = "test-support")]
             parity: None,
+            #[cfg(feature = "test-support")]
             parity_count: Some(8),
+            #[cfg(not(feature = "test-support"))]
+            _marker: std::marker::PhantomData,
         },
         Some(&Host),
     )

@@ -112,6 +112,9 @@ impl<'c> LiveClaim<'c> {
 fn automaton<T, O>(result: Result<T, AutomatonError>) -> Step<T, O> {
     result.map_err(|error| match error {
         AutomatonError::StateLimit { limit } => super::Halt::Verdict(super::automaton_stop(limit)),
+        AutomatonError::Cancelled(source) => super::Halt::Verdict(
+            super::ZoneCertificateVerdict::Stopped(super::IncompleteCause::Cancelled { source }),
+        ),
         _ => fault(CheckerFault::Automaton),
     })
 }

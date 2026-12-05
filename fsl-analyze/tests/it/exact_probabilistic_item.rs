@@ -230,17 +230,19 @@ fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
 // key count is 5,130 - 1 = 5,129. FR-203 "Certificate-production charges"
 // adds one unit for each state and each document row the bounded document
 // takes up: `always[0,0]` decides the initial state, so the product has one
-// state and the certificate one row, 5,129 + 1 + 1 = 5,131; AC-30 Ccheck=4;
+// state and the certificate one row, 5,129 + 1 + 1 = 5,131. AC-30 measures
+// the independent check's complete work before testing its cumulative bound;
 // AC-31 Wprod=7; AC-32 Wreplay=8;
 // Checkpoints verify these AC-29..32 totals. AC-33 instead uses the
 // instrumented full-run boundaries its criterion specifies, then independently
 // checks the stop phase and native outcome under smaller cumulative grants.
 #[cfg(feature = "test-support")]
-const COIN_PRODUCT_WORK: u64 = 14_364;
+// QSL-4271 FND-007: 14_364 plus the two GraphExpand units the coin claim's
+// property automaton now charges: one at its build and one for the expansion
+// of its single (initial) state; a run that expands n states pays 1 + n.
+const COIN_PRODUCT_WORK: u64 = 14_366;
 #[cfg(feature = "test-support")]
 const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;
-#[cfg(feature = "test-support")]
-const COIN_CERTIFICATE_CHECK_WORK: u64 = 4;
 #[cfg(feature = "test-support")]
 const COIN_WITNESS_PRODUCTION_WORK: u64 = 7;
 #[cfg(feature = "test-support")]
@@ -322,9 +324,10 @@ fn product_and_certificate_production_share_the_item_remainder() {
 #[test]
 fn certificate_checking_spends_only_the_item_work_remainder() {
     let world = World::new(&prob_world::coin(WORK_PROOF));
-    let total = COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK + COIN_CERTIFICATE_CHECK_WORK;
     let (complete_record, complete_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", total);
+        settle_with_work_and_checkpoints(&world, "WorkProof", u64::MAX);
+    let (check_start, total) = phase_span(&complete_checkpoints, ExactWorkPhase::CertificateCheck);
+    assert!(total > check_start, "the independent check consumes work");
     assert_phase_work(
         &complete_checkpoints,
         ExactWorkPhase::Product,

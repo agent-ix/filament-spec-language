@@ -8,7 +8,7 @@ use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult, JsonPointer,
 };
-use fsl_semantics::model::intake::package_input;
+use fsl_model_intake::package_input;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -82,13 +82,13 @@ fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageV2ReadResult {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    for (identity, domain) in
-        package_input(documents.iter().map(Vec::as_slice)).expect("the vault documents")
-    {
+    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+        .expect("the vault documents");
+    for (identity, domain) in packages.iter() {
         evidence
             .insert_domain_package_document(
                 identity.as_str(),
-                domain.as_ref().clone().into_boxed_slice(),
+                domain.to_json_bytes().into_boxed_slice(),
             )
             .expect("a fresh evidence key");
     }

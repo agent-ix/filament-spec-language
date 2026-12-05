@@ -19,7 +19,7 @@ use fsl_forms::{BinaryOperator, Expression};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -37,6 +37,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The FR-360 package linked as model `alias`, in a unit that declares only
@@ -58,7 +59,7 @@ fn package_over(document: &serde_json::Value, alias: &str) -> CheckedPackage {
 fn package_functions(document: &serde_json::Value, alias: &str, functions: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -124,7 +125,7 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
         &["Gold Plus", "Café", "2x"],
     )]);
     let document_bytes = serde_json::to_vec(&document).unwrap();
-    let models = package_input([document_bytes.as_slice()]).unwrap();
+    let models = fsl_model_intake::package_input([document_bytes.as_slice()]).unwrap();
     let mut first = std::collections::BTreeMap::new();
     for alias in ["M", "Renamed"] {
         let functions = format!("function pick using v(): {alias}::Tier pure {{ {alias}::Tier::Gold }}\nfunction same using v(): Boolean pure {{ pick() = {alias}::Tier::Gold }}\nfunction other using v(): Boolean pure {{ pick() = {alias}::Tier::Standard }}\nfunction different using v(): Boolean pure {{ pick() != {alias}::Tier::Standard }}\nfunction not_same using v(): Boolean pure {{ pick() != {alias}::Tier::Gold }}\nfunction pass using v(t: {alias}::Tier): {alias}::Tier pure {{ t }}\nfunction forwarded using v(): {alias}::Tier pure {{ pass({alias}::Tier::Standard) }}");
@@ -907,7 +908,7 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
     use fsl_semantics::library::LibraryName;
     let document = payload_union_document();
     let document_bytes = serde_json::to_vec(&document).unwrap();
-    let models = package_input([document_bytes.as_slice()]).unwrap();
+    let models = fsl_model_intake::package_input([document_bytes.as_slice()]).unwrap();
     let functions = "function circle using v(): M::Shape pure { M::Shape::Circle(3) }\n\
         function empty using v(): M::Shape pure { M::Shape::Empty }\n\
         function pass using v(s: M::Shape): M::Shape pure { s }\n\

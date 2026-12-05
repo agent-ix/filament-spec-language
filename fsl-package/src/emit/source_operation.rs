@@ -79,7 +79,7 @@ impl<'a> SourceEmissionOperation<'a> {
 
     /// This operation's cancellation handle, for callers that must pass the
     /// owner's own context back unchanged.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn cancel(&mut self) -> Cancel {
         self.budget().cancel()
     }
@@ -204,6 +204,37 @@ impl<'a> SourceEmissionOperation<'a> {
         )
         .map(|(emission, _)| emission)
         .map_err(|refusal| locate_output_limit(refusal, package.graph()))
+    }
+
+    /// Test-support form of [`emit_checked_with_fault`] under this operation's
+    /// retained original source owner.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn emit_checked_with_fault(
+        &mut self,
+        fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
+        limits: EmitLimits,
+    ) -> Result<Emission, EmitRefusal> {
+        let package = self.package;
+        require_protocol_results_for_refusals(package)?;
+        let graph = package.graph();
+        let cancel = self.budget().cancel();
+        emit_package_nodes(
+            package,
+            |location| graph.region(location),
+            fault,
+            &cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            false,
+            None,
+            &mut NoopEmitProbe,
+            Some(self.budget()),
+        )
+        .map(|(emission, _)| emission)
+        .map_err(|refusal| locate_output_limit(refusal, graph))
     }
 
     /// Emit an analysis pass, retaining a graph only for missing clock selections.

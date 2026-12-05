@@ -58,13 +58,14 @@ pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> CheckedPackageV2 {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    for (identity, document) in
-        fsl_semantics::model::intake::package_input(documents.iter().copied()).unwrap()
+    for (identity, document) in fsl_model_intake::package_input(documents.iter().copied())
+        .unwrap()
+        .iter()
     {
         evidence
             .insert_domain_package_document(
                 identity.as_str(),
-                document.as_ref().clone().into_boxed_slice(),
+                document.to_json_bytes().into_boxed_slice(),
             )
             .expect("a fresh evidence key");
     }
@@ -89,7 +90,7 @@ pub(crate) fn producer_bytes(path: &Path, source: &str, documents: &[&[u8]]) -> 
         SourceIdentity::new("local", format!("source:{}", path.display())),
         &path.display().to_string(),
         source.as_bytes(),
-        &fsl_semantics::model::intake::package_input(documents.iter().copied()).unwrap(),
+        &fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
         &DependencyInput::default(),
     )
     .expect("the producer emits")
@@ -774,13 +775,14 @@ fn a_malformed_switch_transition_is_refused_not_read_as_a_generic_term() {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        for (identity, document) in
-            fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap()
+        for (identity, document) in fsl_model_intake::package_input([document.as_slice()])
+            .unwrap()
+            .iter()
         {
             evidence
                 .insert_domain_package_document(
                     identity.as_str(),
-                    document.as_ref().clone().into_boxed_slice(),
+                    document.to_json_bytes().into_boxed_slice(),
                 )
                 .unwrap();
         }

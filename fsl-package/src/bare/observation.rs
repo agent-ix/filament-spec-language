@@ -15,7 +15,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, ValueTypeRef,
 };
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, Observation, ObservationLimits,
 };
@@ -42,7 +42,7 @@ impl BarePackage<'_> {
     #[implements("FR-106-AC-72")]
     pub fn with_call_model(
         mut self,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
     ) -> Self {
         self.call_model = self
@@ -103,7 +103,7 @@ impl BarePackage<'_> {
     pub fn admit_protocol_state(
         &self,
         model: &DomainPackageRef,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
         state: &fsl_semantics::model::state::ModelState,
         identity: DocumentRef,
@@ -178,7 +178,7 @@ impl BarePackage<'_> {
     /// V2 package and its supplied package rows.
     pub fn admit_call_snapshot(
         &self,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
@@ -215,7 +215,7 @@ impl BarePackage<'_> {
     /// The returned views are moved from admission without normalization.
     pub fn admit_call_snapshot_with_views(
         &self,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
@@ -253,7 +253,7 @@ impl BarePackage<'_> {
     /// keeps the exact identities and original meter used by this admission.
     pub fn admit_call_snapshot_with_provenance(
         &self,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
@@ -284,7 +284,7 @@ impl BarePackage<'_> {
     #[implements("FR-106-AC-72")]
     fn call_snapshot_world(
         &self,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Result<(crate::BareWorld, Option<DomainPackageRef>), AdmissionFailure> {
         let unsupported = |reason: &str| {
@@ -334,7 +334,7 @@ impl BarePackage<'_> {
     #[implements("FR-106-AC-72")]
     fn selected_model_call(
         &self,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Option<(DomainPackageRef, ObjectTypeDeclaration)> {
         let selections = self.model_selections();
@@ -385,7 +385,7 @@ impl BarePackage<'_> {
     pub fn admit_protocol_observation(
         &self,
         model: &DomainPackageRef,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,

@@ -1271,15 +1271,20 @@ fn native_plan_world_with_clauses(
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the authored native model source admits");
-    let packages =
-        fsl_semantics::model::intake::package_input_from_sources([("test/native-plan", &source)])
-            .expect("the authored model compiles without modifying emitted JSON");
+    let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
+        .expect("the authored model compiles without modifying emitted JSON");
     World::new(
         Domain {
             package: "test/native-plan",
             object: "Counter",
             population: "counters",
-            document: packages["test/native-plan"].as_ref().clone(),
+            document: serde_json::to_vec(
+                packages
+                    .get("test/native-plan")
+                    .expect("the compiled package is present")
+                    .tree(),
+            )
+            .expect("the neutral package value serializes"),
         },
         contracts,
         model_world::INFINITE,
@@ -1302,15 +1307,20 @@ fn finite_argument_world(
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the authored finite model source admits");
-    let packages =
-        fsl_semantics::model::intake::package_input_from_sources([("test/native-plan", &source)])
-            .expect("the authored finite model compiles");
+    let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
+        .expect("the authored finite model compiles");
     World::with_populations(
         Domain {
             package: "test/native-plan",
             object: grammar,
             population,
-            document: packages["test/native-plan"].as_ref().clone(),
+            document: serde_json::to_vec(
+                packages
+                    .get("test/native-plan")
+                    .expect("the compiled package is present")
+                    .tree(),
+            )
+            .expect("the neutral package value serializes"),
         },
         body,
         model_world::INFINITE,
@@ -1957,6 +1967,7 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
     let system = world_system(&world);
     let limits = ScalarLimits {
         result_units: 10,
+        projection_bytes: 10,
         ..UNLIMITED
     };
     system.begin_plan_replay(limits);
@@ -2049,6 +2060,7 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     // units. At twenty-one units only its separate payload retention is denied.
     system.begin_plan_replay(ScalarLimits {
         result_units: 21,
+        projection_bytes: 21,
         ..UNLIMITED
     });
     let mut rules = finite_payload_rules(&world, &system);
@@ -2076,6 +2088,7 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
 
     system.begin_plan_replay(ScalarLimits {
         result_units: 10,
+        projection_bytes: 10,
         ..UNLIMITED
     });
     let mut rules = finite_payload_rules(&world, &system);
@@ -3621,6 +3634,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
             "result_units",
             ScalarLimits {
                 result_units: 0,
+                projection_bytes: 0,
                 ..UNLIMITED
             },
         ),
@@ -3707,6 +3721,7 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
                     over,
                     &mut Meter::new(ScalarLimits {
                         result_units: 0,
+                        projection_bytes: 0,
                         ..UNLIMITED
                     }),
                 )
@@ -4056,6 +4071,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
             },
             _ => ScalarLimits {
                 result_units: bound,
+                projection_bytes: bound,
                 ..UNLIMITED
             },
         };

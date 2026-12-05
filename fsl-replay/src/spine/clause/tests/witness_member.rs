@@ -62,9 +62,9 @@ fn history_domain_document() -> Vec<u8> {
     envelope.to_string().into_bytes()
 }
 
-fn packages() -> fsl_semantics::model::intake::PackageInput {
+fn packages() -> fsl_semantics::model::intake::ModelPackageInput {
     let document = history_domain_document();
-    fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap()
+    fsl_model_intake::package_input([document.as_slice()]).unwrap()
 }
 
 fn unit_text() -> String {
@@ -163,7 +163,7 @@ pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> 
     let unit = unit_for(unit_text(), history_domain_document());
     let graph = unit.compiled.package.graph();
     let declaration = graph.state_clause(clause).expect("the clause is declared");
-    let packages = fsl_semantics::model::intake::package_input([unit.domain_document.as_slice()])
+    let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()])
         .expect("the model package admits");
     let observations = admit_clause_observations(
         graph,

@@ -24,6 +24,7 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// `declarations` compiled as one complete-V1 unit into a checked package.
@@ -169,15 +170,16 @@ pub fn jitted_call(
     function: &str,
     arguments: &[Value],
 ) -> Result<Evaluation, CallFailure> {
+    let cancel = Cancel::new();
     prepared.call(
         &name(function),
         arguments,
         &ObjectEnvironment::default(),
         &fsl_eval::execution::CallLimits {
-            accounting: UNLIMITED,
             session: Default::default(),
         },
-        &mut SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).expect("a run"),
-        &Cancel::new(),
+        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
+        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run"),
+        &cancel,
     )
 }

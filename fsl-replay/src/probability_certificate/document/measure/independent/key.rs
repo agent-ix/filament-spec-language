@@ -59,22 +59,25 @@ pub(super) fn validate_descriptor(
         max_bytes: u64,
     }
     impl Encode for Descriptor<'_, '_, '_> {
+        #[implements("FR-196-AC-9")]
         fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
             if self.unit {
                 fsl_foundation::scalar_wire::unit(
                     self.reward.unit.as_ref(),
                     writer,
                     |value, writer| {
-                        let mut budget = self.budget.borrow_mut();
-                        budget
-                            .integer(value)
-                            .map_err(|_| Error::ReservationDenied { requested: 0 })?;
-                        fsl_foundation::scalar_wire::integer(
-                            value,
-                            self.max_bytes,
-                            Some(&mut **budget),
-                            writer,
-                        )
+                        let text = {
+                            let mut budget = self.budget.borrow_mut();
+                            budget
+                                .integer(value)
+                                .map_err(|_| Error::ReservationDenied { requested: 0 })?;
+                            fsl_foundation::scalar_wire::integer_text(
+                                value,
+                                self.max_bytes,
+                                Some(&mut **budget),
+                            )?
+                        };
+                        writer.string(&text)
                     },
                 )
             } else {
@@ -237,16 +240,20 @@ impl Encode for Encoding<'_, '_, '_> {
     }
 }
 
+#[implements("FR-196-AC-6", "FR-196-AC-7", "FR-196-AC-9")]
 fn integer<S: Sink + ?Sized>(
     key: &MeasureProductKey<'_, '_>,
     value: &Integer,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
-    let mut budget = key.budget.borrow_mut();
-    budget
-        .integer(value)
-        .map_err(|_| Error::ReservationDenied { requested: 0 })?;
-    fsl_foundation::scalar_wire::integer(value, key.max_bytes, Some(&mut **budget), writer)
+    let text = {
+        let mut budget = key.budget.borrow_mut();
+        budget
+            .integer(value)
+            .map_err(|_| Error::ReservationDenied { requested: 0 })?;
+        fsl_foundation::scalar_wire::integer_text(value, key.max_bytes, Some(&mut **budget))?
+    };
+    writer.string(&text)
 }
 
 fn rational<S: Sink + ?Sized>(

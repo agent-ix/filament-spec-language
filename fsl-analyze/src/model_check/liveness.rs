@@ -260,7 +260,7 @@ pub(super) fn check<'a>(
         let claim = claim_bindings(&system, &clause.over().1)?;
         let empty = claim.empty();
         let instances = claim.into_instances();
-        refuse_capture_read(request.item)?;
+        refuse_capture_read(request.item, false)?;
         let bindings: Vec<Binding> = if symmetric {
             reduce::instance_groups(Some(&instances), &group)
                 .into_iter()
@@ -456,7 +456,7 @@ where
             applied: None,
         })
         .collect();
-    refuse_capture_read(item)?;
+    refuse_capture_read(item, false)?;
     decide_bindings(
         system,
         Bound {
@@ -2419,6 +2419,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .successors(from, letter)
             .map_err(|error| match error {
                 AutomatonError::StateLimit { limit } => self.record(Halt::Automaton(limit)),
+                AutomatonError::Cancelled(cause) => self.record(Halt::Cancelled(cause)),
+                AutomatonError::Work { limit_kind, .. } => self.record(Halt::Meter(limit_kind)),
                 other => self.record(Halt::Refusal(LivenessRefusal::Automaton(other).into())),
             })?;
         Ok(targets.into_iter().map(Property::After).collect())
@@ -3936,6 +3938,37 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         })
     }
 
+    /// The end of a run whose automaton did not build or start: a state limit,
+    /// the work refusal and a cancellation stop the run with their own cause;
+    /// any other refusal is the clause's.
+    fn automaton_end(
+        &self,
+        error: AutomatonError,
+        totals: &mut Totals,
+    ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
+        let stats = totals.stats(self.system);
+        match error {
+            AutomatonError::StateLimit { limit } => Ok(Err(exhausted(
+                ModelCheckLimit::MaxAutomatonStates,
+                limit,
+                stats,
+            ))),
+            AutomatonError::Work { limit_kind, limit } => Ok(Err(exhausted(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                limit,
+                stats,
+            ))),
+            AutomatonError::Cancelled(source) => Ok(Err(stopped(
+                IncompleteCause::Cancelled { source },
+                None,
+                stats,
+            ))),
+            other => Err(LivenessRefusal::from(other).into()),
+        }
+    }
+
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
     #[implements("FR-126-AC-35")]
@@ -3948,12 +3981,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause.evaluator_view();
-        let mut automaton = if S::COUNTED_STEPS {
-            translate_counted(&evaluator_clause, self.request.limits.max_automaton_states)
+        let max_automaton_states = self.request.limits.max_automaton_states;
+        let meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
+        let translated = if S::COUNTED_STEPS {
+            translate_counted(&evaluator_clause, max_automaton_states, meter)
         } else {
-            translate(&evaluator_clause, self.request.limits.max_automaton_states)
-        }
-        .map_err(LivenessRefusal::from)?;
+            translate(&evaluator_clause, max_automaton_states, meter)
+        };
+        let mut automaton = match translated {
+            Ok(automaton) => automaton,
+            Err(error) => return self.automaton_end(error, totals),
+        };
         if automaton.kind() != AutomatonKind::Liveness {
             return Err(fault(
                 "a-liveness-clause-translates-to-a-liveness-automaton",
@@ -3961,14 +3999,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         }
         let start = match automaton.initial() {
             Ok(start) => start,
-            Err(AutomatonError::StateLimit { limit }) => {
-                return Ok(Err(exhausted(
-                    ModelCheckLimit::MaxAutomatonStates,
-                    limit,
-                    totals.stats(self.system),
-                )));
-            }
-            Err(other) => return Err(LivenessRefusal::from(other).into()),
+            Err(error) => return self.automaton_end(error, totals),
         };
         let atoms = automaton.atoms().to_vec();
         let source_atoms: Vec<_> = atoms

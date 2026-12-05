@@ -58,7 +58,8 @@ fn operation_site(
             "clause-run-config-version.native",
             unit.as_bytes(),
         ),
-        [document.as_slice()],
+        &fsl_model_intake::package_input([document.as_slice()])
+            .expect("fixture model packages admit"),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         &operation,
@@ -106,7 +107,7 @@ fn two_operation_unit(clauses: bool) -> (String, Vec<u8>) {
 fn private_call_site_operation_variants_keep_format_identity() {
     for clauses in [false, true] {
         let (unit, document) = two_operation_unit(clauses);
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         compile_config_version_unit(&unit, &packages);
     }
     for (unit, packages) in [
@@ -117,7 +118,7 @@ fn private_call_site_operation_variants_keep_format_identity() {
     }
 }
 
-fn sub_field_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn sub_field_unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (unit, packages) = config_version_unit_and_packages_for(sub_with_fields_document());
     let unit = insert_clause_after(
         &unit,
@@ -127,7 +128,7 @@ fn sub_field_unit_and_packages() -> (String, fsl_semantics::model::intake::Packa
     (unit, packages)
 }
 
-fn two_population_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn two_population_unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (unit, packages) = config_version_unit_and_packages_for(two_population_document());
     (unit, packages)
 }
@@ -142,7 +143,7 @@ fn locate<S: crate::CallSiteSelection>(
         &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
-        [document],
+        &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         selection,
@@ -324,7 +325,7 @@ fn call_site_refuses_an_operation_no_clause_names() {
 #[test]
 fn call_site_locates_a_state_clause_by_name() {
     let (unit, document) = two_operation_unit(true);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let compiled = compose(
         source(),
         "call-site.native",
@@ -427,7 +428,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
             &fsl_cst::ParserContext::new(),
             source(),
             crate::CallSiteUnit::new("fixture".to_owned(), "pq.native", unit.as_bytes()),
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             &crate::RequestClocks::default(),
             &crate::QualifiedName::new(vec![identifier(name)]).unwrap(),
@@ -439,7 +440,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
         source(),
         "pq.native",
         PQ.as_bytes(),
-        &fsl_semantics::model::intake::package_input([]).unwrap(),
+        &fsl_model_intake::package_input([]).unwrap(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -530,7 +531,7 @@ fn call_site_refuses_an_unsupplied_domain_package_as_model_intake() {
         &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         &ClauseName(identifier("ParentOrder")),
@@ -569,7 +570,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
         &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &crate::RequestClocks::default(),
         &ClauseName(identifier("ParentOrder")),
@@ -594,7 +595,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
     wire.invocation = Some(crate::test_invocation_ref());
     wire.source_invocation = Some(crate::test_invocation_ref());
     wire.documents.clear();
-    let replayed = crate::replay(wire, crate::ReplayLimits::default())
+    let replayed = crate::replay_with_fixture_packages(wire, crate::ReplayLimits::default())
         .expect_err("no domain package is provided");
     assert!(
         matches!(replayed, crate::ReplayRefusal::Recompile { .. }),
@@ -681,10 +682,14 @@ fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
         panic!("one supplied document");
     };
     let key = |object: &str, name: &str| {
-        locate(&unit, document, &field("Config", object, name))
-            .unwrap_or_else(|refusal| panic!("{object}.{name} resolves: {refusal:?}"))
-            .site
-            .domain
+        locate(
+            &unit,
+            &document.to_json_bytes(),
+            &field("Config", object, name),
+        )
+        .unwrap_or_else(|refusal| panic!("{object}.{name} resolves: {refusal:?}"))
+        .site
+        .domain
     };
     assert_eq!(
         key("ConfigVersion", "parent"),
@@ -730,7 +735,7 @@ fn call_site_keys_a_state_field_under_its_declaring_type_by_name_ordinal() {
         field("Config", "Nope", "parent"),
         field("Nope", "Sub", "alpha"),
     ] {
-        let refusal = locate(&unit, document, &selection)
+        let refusal = locate(&unit, &document.to_json_bytes(), &selection)
             .expect_err("the selection names no field of the package");
         assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
         match *refusal {
@@ -761,14 +766,22 @@ fn call_site_keys_a_field_of_a_type_no_clause_names() {
         "VersionUnchanged",
         "invariant SubAlpha using v on Config::Sub at current { self.alpha <= self.zeta }",
     );
-    let unminted = locate(&unit, document, &field("Config", "Sub", "alpha"))
-        .expect("Sub.alpha resolves")
-        .site
-        .domain;
-    let minted = locate(&with_clause, document, &field("Config", "Sub", "alpha"))
-        .expect("Sub.alpha resolves")
-        .site
-        .domain;
+    let unminted = locate(
+        &unit,
+        &document.to_json_bytes(),
+        &field("Config", "Sub", "alpha"),
+    )
+    .expect("Sub.alpha resolves")
+    .site
+    .domain;
+    let minted = locate(
+        &with_clause,
+        &document.to_json_bytes(),
+        &field("Config", "Sub", "alpha"),
+    )
+    .expect("Sub.alpha resolves")
+    .site
+    .domain;
     let crate::DomainKey::Node { node: ref sub, .. } = unminted else {
         panic!("a field key is a node key: {unminted:?}");
     };
@@ -892,10 +905,14 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
         })
         .flat_map(|domains| domains.iter().map(|(key, _)| key))
         .collect();
-    let history = locate(&unit, document, &population("Config", "config_history"))
-        .expect("config_history resolves")
-        .site
-        .domain;
+    let history = locate(
+        &unit,
+        &document.to_json_bytes(),
+        &population("Config", "config_history"),
+    )
+    .expect("config_history resolves")
+    .site
+    .domain;
     assert_eq!(recorded, BTreeSet::from([&history]));
     let config_version = wire(config_version_node_key(graph));
     assert_eq!(
@@ -906,15 +923,22 @@ fn call_site_keys_a_population_as_its_requirement_records_do() {
         }
     );
 
-    let subs = locate(&unit, document, &population("Config", "aaa_subs"))
-        .expect("aaa_subs resolves")
-        .site
-        .domain;
-    let crate::DomainKey::Node { node: sub, .. } =
-        locate(&unit, document, &field("Config", "Sub", "alpha"))
-            .expect("Sub.alpha resolves")
-            .site
-            .domain
+    let subs = locate(
+        &unit,
+        &document.to_json_bytes(),
+        &population("Config", "aaa_subs"),
+    )
+    .expect("aaa_subs resolves")
+    .site
+    .domain;
+    let crate::DomainKey::Node { node: sub, .. } = locate(
+        &unit,
+        &document.to_json_bytes(),
+        &field("Config", "Sub", "alpha"),
+    )
+    .expect("Sub.alpha resolves")
+    .site
+    .domain
     else {
         panic!("a field key is a node key");
     };
@@ -942,7 +966,7 @@ fn call_site_refuses_an_unknown_population_paired_with_its_package() {
         population("Nope", "config_history"),
         population("Config", "ConfigVersion"),
     ] {
-        let refusal = locate(&unit, document, &selection)
+        let refusal = locate(&unit, &document.to_json_bytes(), &selection)
             .expect_err("the selection names no population of the package");
         assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
         match *refusal {

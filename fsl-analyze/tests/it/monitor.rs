@@ -11,6 +11,7 @@ use fsl_analyze::monitor::{
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_replay::spine::{
     run_clause, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
@@ -19,7 +20,6 @@ use fsl_replay::spine::{
 };
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -639,7 +639,8 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
             bytes: unit_text(&clause_text(name, "", formula)).into_bytes(),
         },
         package_name: "package".to_owned(),
-        packages: package_input([world.documents.document.as_slice()]).expect("packages"),
+        packages: fsl_model_intake::package_input([world.documents.document.as_slice()])
+            .expect("packages"),
         dependencies: DependencyInput::default(),
         snapshots: world.documents.snapshots.clone(),
         invocations: std::collections::BTreeMap::new(),

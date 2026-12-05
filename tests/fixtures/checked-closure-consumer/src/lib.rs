@@ -58,7 +58,7 @@ pub fn run() {
             "consumer.native",
             SOURCE.as_bytes(),
         ),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &name,
@@ -71,7 +71,7 @@ pub fn run() {
             path: "consumer.native",
             bytes: SOURCE.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -100,6 +100,7 @@ pub fn run() {
         value_occurrences: limit,
         work_units: limit,
         result_units: limit,
+        projection_bytes: limit,
     });
     let session = registry
         .begin_call_default(

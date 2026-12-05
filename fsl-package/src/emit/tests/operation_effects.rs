@@ -47,7 +47,7 @@ fn unit(clauses: &str) -> String {
 
 fn compile(document: &Value, clauses: &str) -> (CheckedPackage, Vec<u8>) {
     let bytes = crate::emit::tests::wire_bytes(document).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let graph = assemble_with_models(unit(clauses).as_bytes(), &packages)
         .expect("the unit assembles")
         .check(

@@ -93,7 +93,7 @@ fn replay_selecting(
         "P"
     };
     let subject = case.subject(protocol);
-    replay_protocol_trace_with_temporal_selections(
+    crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
         request(
             &case.checked,
             &case.temporal_clock_selections,
@@ -325,7 +325,10 @@ fn tp4_interval_proof_uses_protocol_counted_transitions() {
         matches!(outcome, ModelCheckOutcome::Violated { .. }),
         "a fair zero-counted loop never reaches interval distance one: {outcome:?}"
     );
-    assert_eq!(case.label("P", &CellV(is_zero), &outcome), ResultLabel::Refuted);
+    assert_eq!(
+        case.label("P", &CellV(is_zero), &outcome),
+        ResultLabel::Refuted
+    );
 }
 
 /// The body of a protocol whose loop takes one counted step per pass.

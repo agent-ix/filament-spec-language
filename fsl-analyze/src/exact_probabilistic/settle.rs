@@ -133,6 +133,7 @@ mod tests {
             value_occurrences: 64,
             work_units: 4_096,
             result_units: 64,
+            projection_bytes: 64,
         };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
@@ -188,6 +189,7 @@ mod tests {
             value_occurrences: 64,
             work_units: 4_096,
             result_units: 64,
+            projection_bytes: 64,
         };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
@@ -228,6 +230,7 @@ mod tests {
             value_occurrences: 64,
             work_units: 4_096,
             result_units: 64,
+            projection_bytes: 64,
         };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
@@ -288,6 +291,7 @@ mod tests {
             value_occurrences: 64,
             work_units: 4_096,
             result_units: 64,
+            projection_bytes: 64,
         };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },

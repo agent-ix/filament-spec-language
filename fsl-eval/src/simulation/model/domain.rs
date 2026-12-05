@@ -2292,6 +2292,7 @@ pub(super) fn admitted_text_value(text_type: &TextType, text: &str) -> Option<Va
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     match admit_text(&payload, text_type, &mut Meter::new(unlimited)) {
         Outcome::Completed(value) => Some(Value::Text(value)),
@@ -2449,7 +2450,7 @@ mod tests {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
-        use fsl_semantics::model::intake::{admit_unit, package_input};
+        use fsl_semantics::model::intake::admit_unit;
         use fsl_semantics::model::state::StateModel;
 
         let source = "language \"ix:native\" edition \"1-draft\";\n\
@@ -2467,8 +2468,8 @@ mod tests {
         .expect("source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("forms build");
-        let packages =
-            package_input(std::iter::empty::<&[u8]>()).expect("source-only package input");
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("source-only package input");
         let models = admit_unit(
             &unit.selections().models,
             &packages,

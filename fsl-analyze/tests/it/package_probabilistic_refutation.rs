@@ -55,11 +55,9 @@ fn enum_fixture() -> (String, Vec<u8>) {
         cst::Limits::default(),
     )
     .expect("the enum model source parses");
-    let compiled = fsl_semantics::model::intake::compile_model_unit(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the enum model unit compiles");
+    let compiled =
+        fsl_model_intake::compile_model_unit(&parsed, ModelNormalizationLimits::default())
+            .expect("the enum model unit compiles");
     let enum_document: serde_json::Value =
         serde_json::from_slice(compiled.bytes()).expect("compiled enum model JSON");
     let enum_declaration = enum_document["types"]
@@ -579,8 +577,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source handoff compiles for evaluator comparison");
-    let packages =
-        fsl_semantics::model::intake::package_input([model]).expect("the Link model admits");
+    let packages = fsl_model_intake::package_input([model]).expect("the Link model admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");

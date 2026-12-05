@@ -186,10 +186,14 @@ fn bounded(
     state: &ProtocolState<Sc>,
 ) -> ClaimReads {
     let clause = &unit.checked.graph().temporal_clauses()[0];
-    let atoms = translate(&clause.clause().evaluator_view(), 1 << 20)
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+    let atoms = translate(
+        &clause.clause().evaluator_view(),
+        1 << 20,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+    )
+    .expect("the clause translates")
+    .atoms()
+    .to_vec();
     system
         .claim_reads(clause, &atoms, &instance(over), state)
         .expect("the atoms have footprints")
@@ -341,7 +345,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     }
     let domain = serde_json::to_vec(&domain).expect("domain serializes");
     let mut documents = Documents {
-        packages: fsl_semantics::model::intake::package_input([domain.as_slice()])
+        packages: fsl_model_intake::package_input([domain.as_slice()])
             .expect("checked domain package"),
         snapshots: BTreeMap::new(),
     };

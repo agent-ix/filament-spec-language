@@ -1017,6 +1017,7 @@ fn lockstep(
 /// them by the witness product (FR-177's rule, under `max_witness_set`). The
 /// counterexample reproduces when `X_position` is empty and every earlier set
 /// is not.
+#[implements("FR-183-AC-1", "FR-183-AC-4")]
 fn witness_exhausted(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -1028,7 +1029,7 @@ fn witness_exhausted(
         return Ok(no_value());
     }
     let evaluator_clause = &replay.evaluator_clause;
-    let mut product = WitnessProduct::new(WitnessInputs {
+    let mut product = match WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
         universal: evaluator_clause
             .quantifiers()
@@ -1047,8 +1048,14 @@ fn witness_exhausted(
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
         cancel: replay.cancel,
-    })
-    .map_err(|_| fault("the-recompiled-body-translates"))?;
+    }) {
+        Ok(product) => product,
+        Err(
+            fsl_eval::automaton::AutomatonError::Work { .. }
+            | fsl_eval::automaton::AutomatonError::Cancelled(_),
+        ) => return Ok(no_value()),
+        Err(_) => return Err(fault("the-recompiled-body-translates")),
+    };
     if product.start().is_err() {
         return halted(replay, &product);
     }

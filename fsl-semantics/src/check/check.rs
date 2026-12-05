@@ -2902,6 +2902,10 @@ pub(crate) struct Typer<'a> {
     /// Whether a step identity read (FSpec FR-828) is legal here: only in a
     /// temporal clause's `holds` atom, capture initialiser and `when` guard.
     step_reads: bool,
+    /// The reads of a step the unit does not hold, in the order they were met
+    /// (FSpec FR-828-AC-10): the typing continues past each so a clause reports
+    /// all of them.
+    step_misses: std::cell::RefCell<Vec<SemanticCheckRefusal>>,
 }
 
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
@@ -3144,6 +3148,7 @@ pub(super) const NO_CHARGE: filament_exact::ScalarLimits = filament_exact::Scala
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
@@ -3639,6 +3644,7 @@ impl<'a> Typer<'a> {
             presence_places: Vec::new(),
             step_targets: None,
             step_reads: false,
+            step_misses: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -3736,6 +3742,11 @@ impl<'a> Typer<'a> {
         self.step_targets = Some(targets);
         self.step_reads = true;
         self
+    }
+
+    /// The refusals of the reads of a missing step met so far, taken.
+    pub(crate) fn take_step_misses(&self) -> Vec<SemanticCheckRefusal> {
+        std::mem::take(&mut *self.step_misses.borrow_mut())
     }
 
     /// This pass typing a population position (FR-391): `M::P` names a
@@ -6496,9 +6507,10 @@ impl<'a> Typer<'a> {
         false
     }
 
-    /// `e.f` over the typed record `e`.
+    /// `e.f` over a typed record or a Delivery identity.
     #[implements("FR-230-AC-67")]
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
     fn field(
         &mut self,
         operand: Node,
@@ -6512,6 +6524,32 @@ impl<'a> Typer<'a> {
         let ValueType::Composite(key) = &operand.value_type else {
             return Err(mismatch(location));
         };
+        if let Some(kind) = super::step_read::identity_of_key(key) {
+            use filament_checked::node::StepIdentityMember;
+            if kind != filament_contract_model::StepIdentityKind::Delivery {
+                return Err(ineligible(location));
+            }
+            let (member, value_type) = match field {
+                "index" => (StepIdentityMember::Index, ValueType::Integer),
+                "message" => (
+                    StepIdentityMember::Message,
+                    super::step_read::identity_value_type(
+                        filament_contract_model::StepIdentityKind::Message,
+                        key.package(),
+                    )
+                    .ok_or_else(|| mismatch(location))?,
+                ),
+                _ => return Err(ineligible(location)),
+            };
+            return Ok(node(
+                NodeKind::StepIdentityProject {
+                    operand: self.push(operand),
+                    member,
+                },
+                value_type,
+                location,
+            ));
+        }
         let Some(declaration) = self.scope.types.composite(key.clone()) else {
             return Err(mismatch(location));
         };

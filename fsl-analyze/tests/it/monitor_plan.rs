@@ -79,8 +79,7 @@ pub(crate) fn checked_clause_on(
     activation: &str,
 ) -> (CheckedPackage, usize) {
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let unit = unit_source(formula, extra, real_time, activation);
     let parsed = fsl_cst::parse(
@@ -157,7 +156,7 @@ pub(crate) fn checked_clause_on(
     (CheckedPackage::link(graph), atom_count)
 }
 
-#[trace("TC-706")]
+#[trace("TC-706", "FSpec-FR-828-AC-7")]
 #[test]
 fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     let (package, atom_count) = checked_clause(
@@ -185,6 +184,57 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     .expect("checked timed clause derives a plan");
 
     assert_eq!(plan.program().atoms().len(), 2);
+    assert_eq!(
+        plan.step_reads(),
+        &fsl_eval::simulation::protocol::StepReads::Unread,
+        "a clause with no identity reads has the canonical unread plan"
+    );
+    assert_eq!(
+        plan.id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unread)
+            .id(),
+        "producer and constructor agree on the no-read identity"
+    );
+    let reads = fsl_semantics::source::ClauseStepReads {
+        message: std::collections::BTreeSet::from([fsl_semantics::check::ProtocolNodeId(1)]),
+        ..Default::default()
+    };
+    let other_reads = fsl_semantics::source::ClauseStepReads {
+        message: std::collections::BTreeSet::from([fsl_semantics::check::ProtocolNodeId(2)]),
+        ..Default::default()
+    };
+    assert_ne!(
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                reads.clone()
+            ))
+            .id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                other_reads
+            ))
+            .id(),
+        "distinct non-empty read sets change the immutable plan identity"
+    );
+    assert_eq!(
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+                reads.clone()
+            ))
+            .id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(reads))
+            .id(),
+        "equal read sets preserve the immutable plan identity"
+    );
+    assert_ne!(
+        plan.id(),
+        plan.clone()
+            .with_step_reads(fsl_eval::simulation::protocol::StepReads::Unknown)
+            .id(),
+        "unknown reads differ from the canonical no-read identity"
+    );
     assert_eq!(plan.intervals().len(), 1);
     assert_eq!(plan.intervals()[0].1.lower(), &ratio(0, 1));
     assert_eq!(plan.intervals()[0].1.upper(), Some(&ratio(3, 1)));
@@ -818,7 +868,7 @@ fn spine_plan(
     dependencies: &fsl_replay::DependencyInput,
 ) -> Result<fsl_replay::TimedMonitorPlan, MonitorPlanRefusal> {
     use fsl_replay::spine::{self, ParseRequest, SpineLimits};
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let cancel = filament_exact::Cancel::new();
     let limits = SpineLimits::default();
@@ -918,8 +968,7 @@ fn a_swapped_imported_callee_body_changes_the_plan_id() {
 /// under `profile` and `clock "model-steps"`, activated at every position.
 fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
     let domain = Domain::config_version();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-plan-positions");
     let unit = unit_source(formula, "", false, EACH)
         .replace("filament.temporal.timed/v1", profile)

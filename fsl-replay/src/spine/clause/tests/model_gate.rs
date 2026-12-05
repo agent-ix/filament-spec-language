@@ -66,12 +66,12 @@ fn size_operation() -> serde_json::Value {
 fn header(
     profiles: &[(&str, &str)],
     imports: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = config_version_domain_document_with_operations(vec![
         size_operation(),
         config_version_probe_operation(),
     ]);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let profiles: String = profiles
         .iter()
         .map(|(alias, identity)| format!("profile {alias} = \"{identity}\";\n"))

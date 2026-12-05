@@ -15,7 +15,7 @@ use fsl_package::{
 };
 use fsl_semantics::check::{CheckedProbabilisticModel, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -88,8 +88,8 @@ fn checked(body: &str) -> CheckedPackage {
     checked_units("source-object-probabilistic", &[("test:source", body)])
 }
 
-fn packages() -> PackageInput {
-    package_input(std::iter::empty::<&[u8]>()).expect("an empty package input")
+fn packages() -> ModelPackageInput {
+    fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("an empty package input")
 }
 
 /// Runs `check` over `package`'s bytes read back with no source package given.

@@ -138,7 +138,7 @@ pub struct Item<'a> {
     /// The caller's exact limit operands for the driver invocation.
     pub overrides: &'a [String],
     /// The domain packages the request names; the replay's model subject reads them.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The snapshot documents the request provisions; the replay's model subject reads them.
     pub documents: &'a fsl_semantics::model::observation::DocumentProvision,
 }

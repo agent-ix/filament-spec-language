@@ -33,7 +33,7 @@ pub struct PreparedPackageRun {
     equality: Option<fsl_package::ReadEqualityRows>,
     budget: filament_contract_model::NativeJoinBudget,
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     work: Work,
     /// FR-1052: which of a call's item proofs settle `proved`.
@@ -124,7 +124,7 @@ pub(super) struct AdmittedPackage {
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
     pub(super) budget: filament_contract_model::NativeJoinBudget,
     pub(super) definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
-    pub(super) packages: fsl_semantics::model::intake::PackageInput,
+    pub(super) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(super) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     pub(super) relationship_navigation: Option<std::collections::BTreeSet<String>>,
     pub(super) snapshot: Option<Vec<u8>>,
@@ -691,7 +691,7 @@ fn prepare_clause(
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     sources: &[fsl_foundation::Source],
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -770,7 +770,7 @@ fn execute_clause(
 #[implements("FR-1039-AC-14")]
 fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     sources: &[fsl_foundation::Source],
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -1098,7 +1098,7 @@ struct AdmissionCore {
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
     definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     selection: serde_json::Value,
     models: Vec<fsl_foundation::Source>,
     sources: Vec<fsl_foundation::Source>,
@@ -1430,7 +1430,7 @@ fn read_equality_file(
 /// propagates before any projection row is built.
 fn selected_identities(
     package: &filament_contract_model::CheckedPackageV2,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     identities: Option<fsl_package::ReadIdentityRows>,
 ) -> Result<fsl_package::ReadIdentityRows> {
@@ -1806,7 +1806,7 @@ struct ValueCall<'a> {
     bytes: &'a [u8],
     dependencies: &'a [fsl_package::DependencyArtifact],
     identities: &'a fsl_package::ReadIdentityRows,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     function: &'a str,
     requirements: &'a super::requirements::Requirements,
     settle: &'a super::settle::Settle<'a>,
@@ -1883,7 +1883,7 @@ pub(super) struct PreparedValueInvariants {
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
     budget: filament_contract_model::NativeJoinBudget,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }

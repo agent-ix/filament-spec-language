@@ -130,7 +130,8 @@ fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     )
     .unwrap();
     assert_eq!(report.units, 1);
-    assert_eq!(report.not_selected, 1);
+    // Includes the authored refusal vector the capability requires.
+    assert_eq!(report.not_selected, 2);
     assert_eq!(report.backends[0].compared, 1);
     assert_eq!(report.backends[0].total_findings, 0);
     assert!(report.unbuildable.is_empty());

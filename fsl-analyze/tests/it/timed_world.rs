@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -340,7 +340,7 @@ pub(crate) fn is_window_origin(key: &[u8]) -> bool {
 /// false).
 pub(crate) struct World {
     pub(crate) package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     initials: Vec<DocumentRef>,
     keys: Vec<String>,
@@ -374,7 +374,7 @@ pub(crate) fn try_refusals(
     profiles: &str,
     body: &str,
 ) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = unit_text(PACKAGE, profiles, body);
     check_unit(
         &packages,
@@ -603,7 +603,7 @@ fn world_built_in_with_protocol_selection(
 /// The S1-S3 pipeline over `unit`: the checked graph, or the refusals the
 /// check returns.
 fn check_unit(
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     unit: &str,
     select_protocol_profile: bool,
     mode: CheckMode,
@@ -684,7 +684,7 @@ fn world_built_in_with_protocol_selection_and_source(
     source_identity: &str,
     checked_package: &str,
 ) -> World {
-    let packages = package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let unit = unit_text(package, profiles, body);
     let mut emission_owner = fsl_package::UseEmissionBudget::new(
         fsl_package::EmitLimits::fixture(),
@@ -758,6 +758,7 @@ pub(crate) const METER: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 impl World {
@@ -885,7 +886,7 @@ pub(crate) fn renamed_package(document: &[u8], package: &str) -> Vec<u8> {
 /// one object `c` (`phase` 0, every Boolean false).
 pub(crate) struct Refining {
     pub(crate) package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     /// `M`'s initial states, in index order.
     concrete_initials: Vec<DocumentRef>,
@@ -916,7 +917,7 @@ pub(crate) fn refining_from(
     abstract_inflight: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input([abstract_document, concrete_document]).unwrap();
+    let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
         .as_str()

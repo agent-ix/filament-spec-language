@@ -1258,6 +1258,9 @@ impl StateGraphInstance {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct OutcomeItem {
     request_index: usize,
+    /// Whether a result or a disposition settled this terminal item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<OutcomeItemRecord>,
     /// The record's `result`; absent on a record settled by an
     /// `invalid-request` disposition, which carries no result (FSpec
     /// FR-331, FR-621).
@@ -1285,8 +1288,8 @@ pub struct OutcomeItem {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    #[serde(flatten)]
-    accounting: accounting::FlatAccounting,
+    #[serde(skip_serializing_if = "accounting::OutcomeAccounting::is_empty")]
+    accounting: accounting::OutcomeAccounting,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1344,6 +1347,24 @@ pub struct OutcomeItem {
     protocol_conformance: Option<ProtocolConformanceOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
+}
+
+/// The settlement member of a terminal outcome item's `record` envelope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+struct OutcomeItemRecord {
+    settled_by: accounting::AccountingSettlement,
+}
+
+impl OutcomeItemRecord {
+    #[implements("FR-286-AC-3")]
+    fn from_terminal(record: &TerminalRecord) -> Self {
+        let settled_by = if record.settled_by_disposition() {
+            accounting::AccountingSettlement::Disposition
+        } else {
+            accounting::AccountingSettlement::Result
+        };
+        Self { settled_by }
+    }
 }
 
 /// The extra FSpec FR-059 result members of a `global-conformance` item.
@@ -1439,6 +1460,7 @@ pub struct ConformanceReplayOutput {
 }
 
 /// One FR-990 verdict and its evidence.
+#[implements("FR-990-AC-15")]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformanceObligationOutput {
     /// The obligation's typed protocol identity.
@@ -1453,6 +1475,12 @@ pub struct ConformanceObligationOutput {
     /// The witness index or recording observations supporting a result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub witness: Option<serde_json::Value>,
+    /// FR-059 compensation ordering and retry violations, when any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<String>,
+    /// FR-059 inputs still expected on an open compensation entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub awaiting: Vec<String>,
 }
 
 /// The independent FR-990 closure record.
@@ -1553,6 +1581,7 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
+    #[implements("FR-286-AC-3")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
@@ -1830,6 +1859,7 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
+            record: Some(OutcomeItemRecord::from_terminal(record)),
             result: (!invalid_request).then_some(result),
             label: result,
             cause: if invalid_request
@@ -1850,7 +1880,7 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            accounting: accounting::FlatAccounting::from_terminal(record),
+            accounting: accounting::OutcomeAccounting::from_terminal(record),
             measured,
             verdict,
             notes,
@@ -1882,6 +1912,7 @@ impl OutcomeItem {
     ///
     /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record
     /// given no counterexample; no item is built.
+    #[implements("FR-286-AC-14")]
     pub fn from_analyze(
         record: &TerminalRecord,
         counterexample: Option<serde_json::Value>,
@@ -1889,7 +1920,9 @@ impl OutcomeItem {
     ) -> Result<Self, OutcomeItemError> {
         let mut item = match undefined {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                Self::undefined_evaluation(record.request_index(), at, cause)
+                let mut item = Self::undefined_evaluation(record.request_index(), at, cause);
+                item.accounting = accounting::OutcomeAccounting::from_terminal(record);
+                item
             }
             _ => Self::from_terminal(record),
         };
@@ -1913,7 +1946,7 @@ impl OutcomeItem {
     pub fn from_state_graph(request_index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
         let terminal = TerminalRecord::from_value(request_index, record.value.clone());
         let mut item = Self::from_terminal(&terminal);
-        item.accounting = accounting::FlatAccounting::from_graph(request_index, record);
+        item.accounting = accounting::OutcomeAccounting::from_graph(request_index, record);
         item.limit_reached = record.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -1975,6 +2008,7 @@ impl OutcomeItem {
 
     /// The item whose claim evaluated to an undefined value at `at` for
     /// `cause`: refuted, category violation, never labelled `undefined`.
+    #[implements("FR-286-AC-3")]
     pub fn undefined_evaluation(
         request_index: RequestIndex,
         at: impl Into<String>,
@@ -1982,6 +2016,9 @@ impl OutcomeItem {
     ) -> Self {
         Self {
             request_index: request_index.get(),
+            record: Some(OutcomeItemRecord {
+                settled_by: accounting::AccountingSettlement::Result,
+            }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
             cause: ItemCauseMember::Present {
@@ -1992,7 +2029,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::FlatAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::from_identity(
+                request_index,
+                accounting::AccountingSettlement::Result,
+            ),
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -2051,6 +2091,7 @@ impl OutcomeItem {
         let record = item_record(report)?;
         Ok(Self {
             request_index: request_index.get(),
+            record: None,
             result: Some(result),
             label: result,
             diagnostic: clause_run_diagnostic(report),
@@ -2070,7 +2111,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::FlatAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -5084,6 +5125,52 @@ mod tests {
     use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
 
+    #[trace("FR-621-AC-38", "FR-286-AC-3")]
+    #[test]
+    fn state_graph_outcome_accounting_strict_reads_with_optional_horizon() {
+        let record = |max_depth| crate::StateGraphRecord {
+            value: TerminalValue::Refuted,
+            state_constraint: false,
+            label: crate::model_check::settle::ResultLabel::Refuted,
+            basis: crate::SettlementBasis::DecisiveCounterexample,
+            execution: crate::model_check::settle::Execution::Completed,
+            truth: crate::model_check::settle::Truth::Violated,
+            method: crate::EXPLICIT_STATE,
+            max_depth,
+            limits: [
+                (crate::ModelCheckLimit::MaxStates, 0),
+                (crate::ModelCheckLimit::MaxTransitions, 0),
+                (crate::ModelCheckLimit::MaxAutomatonStates, 0),
+            ],
+            limit_reached: None,
+            seed: 0,
+            witness_samples: 0,
+            walks_stopped: 0,
+            end: None,
+            undefined: None,
+        };
+        let document = OutcomeDocument::settled(
+            Operation::Analyze,
+            None,
+            [Some(5), None]
+                .into_iter()
+                .enumerate()
+                .map(|(index, max_depth)| {
+                    OutcomeItem::from_state_graph(RequestIndex::new(index), &record(max_depth))
+                })
+                .collect(),
+        )
+        .with_empty_analyze_members();
+
+        let bytes = document.to_bytes().expect("state-graph outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
+        assert_eq!(wire["items"][0]["accounting"]["method"], "exploration");
+        assert_eq!(wire["items"][0]["accounting"]["max_depth"], 5);
+        assert_eq!(wire["items"][1]["accounting"]["method"], "exploration");
+        assert!(wire["items"][1]["accounting"].get("max_depth").is_none());
+        read_outcome_document(&bytes).expect("the writer's state-graph outcomes strict-read");
+    }
+
     /// FR-621-AC-38: an item that names a dependency package resolves its
     /// accounting references in that dependency's graph, not the request's own.
     #[test]
@@ -5915,7 +6002,7 @@ mod tests {
             .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &cancel,
         )
@@ -6099,7 +6186,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6627,6 +6714,8 @@ mod tests {
                     cause: None,
                     basis: "explored".to_owned(),
                     witness: None,
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 }],
                 closure: ConformanceClosureOutput {
                     state: "closed".to_owned(),
@@ -7577,6 +7666,7 @@ mod tests {
                                 value_occurrences: 1,
                                 work_units: 1,
                                 result_units: 1,
+                                projection_bytes: 1,
                             },
                             occurrence_key: None,
                             supplied:
@@ -7810,7 +7900,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &fsl_semantics::model::intake::PackageInput::new(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -7855,7 +7945,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -7887,7 +7977,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -7924,7 +8014,7 @@ mod tests {
             .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &live,
         )
@@ -8115,6 +8205,7 @@ mod tests {
             value_occurrences: 16,
             work_units: 100,
             result_units: 10,
+            projection_bytes: 10,
         };
         let success = Verdict::from_category(Category::Success);
         let arm = InputArmResult::settle(
@@ -8208,7 +8299,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {

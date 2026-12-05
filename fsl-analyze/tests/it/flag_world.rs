@@ -45,7 +45,7 @@ use fsl_replay::{
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{meaning, package_input};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -302,7 +302,7 @@ pub(crate) struct World {
     clauses: Vec<CheckedTemporalClause>,
     document: Vec<u8>,
     text: String,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
 }
@@ -324,7 +324,7 @@ impl World {
             &format!("{}{}", subject.contracts(), clause(over, fairness, formula)),
         );
         let (package, clauses) = checked(&domain, &text);
-        let packages = package_input([domain.document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
         let header = json!({"identity": subject.package()});
         let mut snapshots = BTreeMap::new();
         let mut initial = Vec::new();
@@ -522,10 +522,14 @@ struct AllTrue {
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
         let evaluator_clause = clause.evaluator_view();
-        let atoms = translate(&evaluator_clause, 1 << 20)
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let atoms = translate(
+            &evaluator_clause,
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         let [atom] = atoms.as_slice() else {
             panic!("one `holds` atom");
         };

@@ -261,13 +261,38 @@ fn workspace_dependencies() -> Vec<PackageDependencies> {
 /// This test retains the source-boundary and canonical-encoder checks.
 #[trace("FR-090-AC-5", "FR-090-AC-9", "FR-091-AC-11")]
 #[test]
-fn model_intake_and_identity_encoding_stay_in_the_check_core() {
+fn model_intake_adapter_stays_outside_the_qualified_core() {
     let packages = workspace_dependencies();
     let semantics = packages
         .iter()
         .find(|package| package.name == "fsl-semantics")
         .expect("workspace includes fsl-semantics");
-    fcd_is_named_by_model_intake_only(&semantics.normal);
+    let adapter = packages
+        .iter()
+        .find(|package| package.name == "fsl-model-intake")
+        .expect("workspace includes the outer model-intake adapter");
+    fcd_is_named_by_adapter_only(&adapter.normal);
+    assert!(
+        semantics
+            .normal
+            .iter()
+            .all(|dependency| !dependency.starts_with("agent-ix-")),
+        "fsl-semantics has no FCD dependency"
+    );
+    for core in qualified_core_crates() {
+        let package = packages
+            .iter()
+            .find(|package| package.name == core)
+            .unwrap_or_else(|| panic!("workspace includes qualified-core crate {core}"));
+        for (kind, dependencies) in [("normal", &package.normal), ("build", &package.build)] {
+            assert!(
+                !dependencies
+                    .iter()
+                    .any(|dependency| dependency == "fsl-model-intake"),
+                "qualified-core crate {core} has a {kind} dependency on the adapter"
+            );
+        }
+    }
     assert!(semantics
         .normal
         .iter()
@@ -278,19 +303,18 @@ fn model_intake_and_identity_encoding_stay_in_the_check_core() {
         .any(|dependency| dependency == "sha2"));
 }
 
-/// The FCD crates `fsl-semantics` depends on are named by
-/// `fsl-semantics/src/model/intake.rs` and its child modules only
-/// (ADR-011 §6.1: FCD from `model::intake` only). A plain text search for
+/// The FCD crates the adapter depends on are named by its source modules only.
+/// A plain text search for
 /// each crate's Rust name, so a `use`, an inline path and a macro argument
 /// are all caught.
-fn fcd_is_named_by_model_intake_only(dependencies: &[String]) {
+fn fcd_is_named_by_adapter_only(dependencies: &[String]) {
     let fcd: Vec<String> = dependencies
         .iter()
         .filter(|dependency| dependency.starts_with("agent-ix-"))
         .map(|dependency| dependency.replace('-', "_"))
         .collect();
-    assert!(!fcd.is_empty(), "fsl-semantics names no FCD crate");
-    let root = workspace_root().join("fsl-semantics/src");
+    assert!(!fcd.is_empty(), "fsl-model-intake names no FCD crate");
+    let root = workspace_root().join("fsl-model-intake/src");
     let mut pending = vec![root.clone()];
     let mut naming = std::collections::BTreeSet::new();
     while let Some(dir) = pending.pop() {
@@ -309,15 +333,15 @@ fn fcd_is_named_by_model_intake_only(dependencies: &[String]) {
     }
     assert!(
         !naming.is_empty(),
-        "the source scan finds no model intake use of an FCD crate"
+        "the source scan finds no FCD use in the adapter"
     );
     let outside_intake: Vec<_> = naming
         .iter()
-        .filter(|path| path.as_str() != "model/intake.rs" && !path.starts_with("model/intake/"))
+        .filter(|path| !["lib.rs", "inventory.rs", "model_unit.rs"].contains(&path.as_str()))
         .collect();
     assert!(
         outside_intake.is_empty(),
-        "files outside model::intake name an FCD crate: {outside_intake:?}"
+        "adapter files outside its intake modules name an FCD crate: {outside_intake:?}"
     );
 }
 

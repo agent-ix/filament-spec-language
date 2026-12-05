@@ -257,7 +257,6 @@ const CLASSES: Classes = Classes {
         "fsl-semantics",
         "fsl-package",
         "fsl-route",
-        "fsl-walk-grow",
         "fsl-eval",
     ],
     producer_crates: &[
@@ -334,7 +333,6 @@ const BASE: &[BaseRow] = &[
             "filament_walk",
             "filament_observation",
             "fsl_route",
-            "fsl_walk_grow",
             "thiserror",
             "ix_trace_rs",
             "std",

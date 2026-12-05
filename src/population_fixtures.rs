@@ -228,7 +228,7 @@ fn with_population_package<T>(
         None,
         Expression::boolean(true),
     );
-    let packages = fsl_semantics::model::intake::package_input([DOMAIN_PACKAGE])
+    let packages = fsl_model_intake::package_input([DOMAIN_PACKAGE])
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
     let mut declarations = assemble(&packages)?;
     declarations.functions.extend([pop]);
@@ -245,7 +245,7 @@ fn with_population_package<T>(
 /// The spine-model unit run S1, S2, I1 (against `packages`) and the
 /// assembler, as spine `compile` runs it.
 fn assemble(
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<PackageDeclarations, Error> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let stage = |stage| move |detail: String| Error::Assemble { stage, detail };
@@ -351,7 +351,7 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     }
     let library = LibraryName::new("spine-model")
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
-    let domain_packages = fsl_semantics::model::intake::package_input([DOMAIN_PACKAGE])
+    let domain_packages = fsl_model_intake::package_input([DOMAIN_PACKAGE])
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
     let mut admitted = AdmittedPackages::default();
     read_import_view(

@@ -84,6 +84,7 @@ const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// TC-1121 FR-403-AC-5: evaluate the recorded three-member population through

@@ -768,7 +768,7 @@ mod plan_schedule_tests {
         )
         .expect("the genuine plan source parses")
         .into_value();
-        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let packages = fsl_semantics::model::intake::ModelPackageInput::new();
         let selected = crate::spine::select(&parsed, &packages, limits.model, &cancel)
             .expect("the plan needs no external model")
             .into_value();

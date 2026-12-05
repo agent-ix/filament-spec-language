@@ -18,7 +18,7 @@ use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest};
 use fsl_replay::value_check::{ValueTarget, Verdict};
 use fsl_route::Registry;
 use fsl_semantics::check::Capability;
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -361,7 +361,7 @@ struct CompiledVector {
     claims: Vec<fsl_analyze::analyze::document::ResolvedClaim>,
     request: Value,
     unresolved: Vec<Entry>,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     documents: DocumentProvision,
 }
 
@@ -513,7 +513,7 @@ fn compile(
     )
     .map_err(compile_error)?
     .into_value();
-    let packages = package_input(
+    let packages = fsl_model_intake::package_input(
         inputs
             .iter()
             .filter(|(input, _, _)| input.kind == InputKind::Model)
@@ -767,7 +767,7 @@ mod tests {
         // This decoder fixture is an explicit native analyze request. A pure
         // Boolean function has no automatic scalar proof obligation.
         let documents = DocumentProvision::default();
-        let packages = fsl_semantics::model::intake::PackageInput::default();
+        let packages = fsl_semantics::model::intake::ModelPackageInput::default();
         let subject = SubjectSelection::default_over(&documents);
         let binding = SubjectBinding {
             packages: &packages,
@@ -850,7 +850,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         )
         .unwrap()
         .into_value();
-        let packages = package_input([COUNTER_PACKAGE]).unwrap();
+        let packages = fsl_model_intake::package_input([COUNTER_PACKAGE]).unwrap();
         let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
             .unwrap()
             .into_value();
@@ -955,7 +955,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         .unwrap()
         .into_value();
         let limits = fsl_replay::CallerLimits::default();
-        let packages = package_input([COUNTER_PACKAGE]).unwrap();
+        let packages = fsl_model_intake::package_input([COUNTER_PACKAGE]).unwrap();
         let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
             .unwrap()
             .into_value();

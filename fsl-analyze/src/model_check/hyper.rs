@@ -1927,6 +1927,23 @@ impl<'a> Run<'_, 'a> {
                     totals,
                 )));
             }
+            Err(AutomatonError::Work { limit_kind, limit }) => {
+                return Ok(Err(exhausted(
+                    ModelCheckLimit::EvaluationMeter {
+                        counter: limit_kind,
+                    },
+                    limit,
+                    totals,
+                )));
+            }
+            Err(AutomatonError::Cancelled(source)) => {
+                return Ok(Err(stopped(
+                    IncompleteCause::Cancelled { source },
+                    None,
+                    None,
+                    totals,
+                )));
+            }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
         let started = match &mut built {

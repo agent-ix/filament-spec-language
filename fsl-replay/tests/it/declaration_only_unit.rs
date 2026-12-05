@@ -4,7 +4,6 @@
 //! node-bearing declaration is written when nothing names it; a package with
 //! no node refuses at check as `missing_declaration`/`empty-package`.
 
-
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
@@ -37,7 +36,7 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -247,7 +246,7 @@ fn alias_only_unit_resolves_in_another_unit_and_refuses_alone() {
         let limits = SpineLimits::default();
         let models = spine::select_units(
             &admitted,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             limits.source,
             &Cancel::new(),

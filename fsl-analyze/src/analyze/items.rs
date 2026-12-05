@@ -1461,6 +1461,9 @@ pub(super) fn zone_refusal(refusal: &ZoneCheckRefusal) -> Refusal {
         | ZoneCheckRefusal::CarriedClocks
         | ZoneCheckRefusal::HiddenCandidateClockBlocks
         | ZoneCheckRefusal::TimedAbstractLivenessTickSource => Refusal::Unsupported(NOT_YET),
+        ZoneCheckRefusal::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(source)) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+        }
         // A request defect: an obligation that is not the item's.
         ZoneCheckRefusal::ObligationMismatch => Refusal::Failed(INVALID_VALUE),
         // Engine defects, and refusals whose types name no catalog code:
@@ -1532,9 +1535,17 @@ pub(crate) fn instance_stop(
         NoClaimInstances::NoInstance => {
             InstanceStop::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
         }
-        NoClaimInstances::NotSimulated(
-            NotSimulated::RequiresBound(_) | NotSimulated::UnboundCapacity(_),
-        ) => InstanceStop::Refused(Refusal::RequiresBound),
+        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(bound))
+            if !bound.capacities.is_empty() =>
+        {
+            InstanceStop::Refused(Refusal::UnboundProtocolCapacity(bound.capacities))
+        }
+        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
+            InstanceStop::Refused(Refusal::RequiresBound)
+        }
+        NoClaimInstances::NotSimulated(NotSimulated::UnboundCapacity(capacities)) => {
+            InstanceStop::Refused(Refusal::UnboundProtocolCapacity(capacities))
+        }
         NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
             InstanceStop::Refused(conflicting_identity(&conflict))
         }
@@ -1640,6 +1651,7 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FSpec-FR-785-AC-2")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
@@ -1682,8 +1694,12 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             }
             admission(failure)
         }
-        ModelCheckRefusal::RequiresBound(_) | ModelCheckRefusal::UnboundCapacity(_) => {
-            Refusal::RequiresBound
+        ModelCheckRefusal::RequiresBound(bound) if !bound.capacities.is_empty() => {
+            Refusal::UnboundProtocolCapacity(bound.capacities.clone())
+        }
+        ModelCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
+        ModelCheckRefusal::UnboundCapacity(capacities) => {
+            Refusal::UnboundProtocolCapacity(capacities.clone())
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
@@ -1732,6 +1748,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         // they do not claim those settlements are required by FR-281.
         ModelCheckRefusal::CaptureRead { .. }
         | ModelCheckRefusal::StepReadInstanceScope { .. }
+        | ModelCheckRefusal::StepReadNoPosition { .. }
         | ModelCheckRefusal::FormNotDecided { form: None }
         | ModelCheckRefusal::Hyper(
             HyperRefusal::ConstraintUndefined { .. } | HyperRefusal::FormNotDecided { form: None },
@@ -1747,6 +1764,23 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             HyperRefusal::FormNotDecided { .. } | HyperRefusal::NotSingleExistential { .. },
         ) => Refusal::Failed(BROKEN),
         // Clauses and operations the engine cannot read: unsupported forms.
+        ModelCheckRefusal::Translation(fsl_eval::automaton::AutomatonError::Cancelled(source))
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(
+            fsl_eval::automaton::AutomatonError::Cancelled(source),
+        )) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
+        ModelCheckRefusal::Translation(fsl_eval::automaton::AutomatonError::Work {
+            limit_kind,
+            limit,
+        })
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(
+            fsl_eval::automaton::AutomatonError::Work { limit_kind, limit },
+        )) => Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                counter: *limit_kind,
+            },
+            value: *limit,
+            required: None,
+        }),
         ModelCheckRefusal::Translation(_) | ModelCheckRefusal::Footprint(_) => {
             Refusal::Unsupported(EXPRESSION_FORM)
         }
@@ -2106,6 +2140,49 @@ mod tests {
             )),
             BROKEN
         );
+    }
+
+    /// QSL-4271 FND-007: a translation the caller cancelled settles as the
+    /// cancelled `incomplete` of FR-127-AC-4, naming the handle's source, not as
+    /// an unsupported form or an internal fault. No owning AC: FR-127-AC-4
+    /// states the whole run's settlement, and this asserts only the mapping step.
+    #[test]
+    fn a_cancelled_translation_settles_as_incomplete_cancelled() {
+        let cancelled =
+            fsl_eval::automaton::AutomatonError::Cancelled(filament_exact::CancelCause::Requested);
+        for refusal in [
+            model_refusal(ModelCheckRefusal::Translation(cancelled)),
+            model_refusal(ModelCheckRefusal::Item(ItemRefusal::Automaton(cancelled))),
+        ] {
+            assert!(matches!(
+                refusal,
+                Refusal::Incomplete(IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested
+                })
+            ));
+        }
+    }
+
+    /// QSL-4271 FND-007: a translation the work limit stopped settles as the
+    /// `LimitReached` of the evaluation meter (FR-127-AC-4 names `work_units`
+    /// for a meter run), carrying the counter's bound. No owning AC (see above).
+    #[test]
+    fn a_work_stopped_translation_settles_as_the_evaluation_meter_limit() {
+        let work = fsl_eval::automaton::AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 7,
+        };
+        match model_refusal(ModelCheckRefusal::Translation(work)) {
+            Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter },
+                value,
+                ..
+            }) => {
+                assert_eq!(counter, filament_exact::LimitKind::WorkUnits);
+                assert_eq!(value, 7);
+            }
+            _ => panic!("not the evaluation-meter limit"),
+        }
     }
 
     /// FR-281's table: only a refusal whose own code is `unsupported_*` is

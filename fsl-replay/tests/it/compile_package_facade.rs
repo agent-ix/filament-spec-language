@@ -5,12 +5,12 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::Setting;
+use fsl_model_intake::package_input;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{
     compile_package, Code, DependencyInput, ReplayLimits, ReplayRefusal, SourceIdentity,
     StageLimits, SuppliedLibrary,
 };
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const HEADER: &str =
@@ -31,7 +31,7 @@ fn limits(source_bytes: u64) -> StageLimits {
 /// The spine's own run over `text`: its package bytes, or its refusal.
 fn spine_run(
     text: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<Vec<u8>, Box<CompileRefusal>> {
     let source = identity();
     let limits = SpineLimits::default();
@@ -77,7 +77,7 @@ fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackag
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),
@@ -91,8 +91,11 @@ fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackag
 fn recursive_records_compile_to_the_spine_bytes() {
     for record in [LIST, TREE] {
         let text = format!("{HEADER}{record}");
-        let bytes = spine_run(&text, &fsl_semantics::model::intake::PackageInput::new())
-            .expect("the spine compiles the record");
+        let bytes = spine_run(
+            &text,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+        )
+        .expect("the spine compiles the record");
         let compiled = compile(&text, limits(1 << 20)).expect("the facade compiles the record");
         assert!(!bytes.is_empty());
         assert_eq!(compiled.bytes(), bytes.as_slice());
@@ -107,8 +110,11 @@ fn recursive_records_compile_to_the_spine_bytes() {
 #[test]
 fn a_malformed_source_refuses_as_the_spine_does() {
     let text = format!("{HEADER}record {{ ");
-    let expected = spine_run(&text, &fsl_semantics::model::intake::PackageInput::new())
-        .expect_err("the spine refuses the source");
+    let expected = spine_run(
+        &text,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    )
+    .expect_err("the spine refuses the source");
     let Err(ReplayRefusal::Recompile { refusal, .. }) = compile(&text, limits(1 << 20)) else {
         panic!("the facade refuses the source at the recompile");
     };
@@ -135,7 +141,7 @@ fn a_library_with_the_units_owner_refuses() {
             path: "unit.native",
             bytes: format!("{HEADER}{LIST}").as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         limits(1 << 20),
         ReplayLimits::default(),
@@ -175,7 +181,7 @@ fn a_raised_replay_input_bound_admits_an_s1_limit_the_default_refuses() {
                 path: "unit.native",
                 bytes: text.as_bytes(),
             },
-            [],
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             limits(above),
             replay,
@@ -199,7 +205,7 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
         "/../tests/fixtures/spine-model.semantic-ir.json"
     ))
     .unwrap();
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "{HEADER}model M = \"acme/orders\";\n\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
@@ -212,7 +218,8 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        [document.as_slice()],
+        &fsl_model_intake::package_input([document.as_slice()])
+            .expect("fixture model packages admit"),
         &DependencyInput::default(),
         limits(1 << 20),
         ReplayLimits::default(),
@@ -220,8 +227,11 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
     .expect("the facade compiles the unit");
     assert_eq!(compiled.bytes(), bytes.as_slice());
 
-    let expected = spine_run(&text, &fsl_semantics::model::intake::PackageInput::new())
-        .expect_err("the spine refuses at I1");
+    let expected = spine_run(
+        &text,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+    )
+    .expect_err("the spine refuses at I1");
     let Err(ReplayRefusal::Recompile { refusal, .. }) = compile(&text, limits(1 << 20)) else {
         panic!("the facade refuses the unit at the recompile");
     };

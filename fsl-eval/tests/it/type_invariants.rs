@@ -255,7 +255,7 @@ enum Compiled {
 
 const UNIT_BODY: &str = "function same using v(a: Boolean): Boolean pure { a }";
 
-type Packages = fsl_semantics::model::intake::PackageInput;
+type Packages = fsl_semantics::model::intake::ModelPackageInput;
 
 /// Compile `document` in a `1-draft` unit holding only a function.
 fn compile(document: &Value) -> Compiled {

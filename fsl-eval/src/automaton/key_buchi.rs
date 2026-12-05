@@ -123,7 +123,9 @@ impl BuchiStates {
             ContextActivation::EachWhen => (BuchiForm::Guarded, Activation::Each { guarded: true }),
             ContextActivation::Each => (BuchiForm::Each, Activation::Each { guarded: false }),
             ContextActivation::Infinite => (BuchiForm::Origin, Activation::Origin),
-            ContextActivation::Origin => return Err(not_translated()),
+            ContextActivation::Origin | ContextActivation::EachActivate => {
+                return Err(not_translated())
+            }
         };
         if clause.profile() != TemporalProfile::InfiniteTrace
             || context.profile != clause.profile()
@@ -205,6 +207,7 @@ impl BuchiStates {
     /// The Büchi state `body` encodes. `#[string_edge]`: reads an imported
     /// key's state tag and phase by their wire spelling.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-338-AC-5", "FR-338-AC-23")]
     fn state(&self, body: NodeRef<'_>) -> Result<BuchiState, KeyRefusal> {
         let Node::Array(mut items) = body.node() else {
             return Err(KeyRefusal::Members);

@@ -324,6 +324,9 @@ pub mod value;
 pub(crate) mod test_ids;
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 pub(crate) mod test_clock_reference;
 
 #[cfg(test)]

@@ -203,8 +203,8 @@ mod tests {
         let model = include_bytes!(
             "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
-            .expect("the Link model admits");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
         let text = format!(
             "{}\nprobabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
              {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}",

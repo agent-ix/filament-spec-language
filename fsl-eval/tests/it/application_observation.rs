@@ -31,6 +31,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 fn options() -> ApplicationObservationOptions {
@@ -696,7 +697,7 @@ fn family_refusal_is_owned_without_projecting_its_cause() {
     use filament_eval::FamilyResult;
     use filament_exact::{ObjectId, ObjectReference};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+    use fsl_semantics::model::intake::{admit_unit, meaning};
     use serde_json::json;
 
     let document = k2::domain_document(
@@ -711,7 +712,7 @@ fn family_refusal_is_owned_without_projecting_its_cause() {
         vec![k2::construct("thing", meaning::OBJECT_TYPE)],
     );
     let bytes = serde_json::to_vec(&document).expect("model document");
-    let packages = package_input([bytes.as_slice()]).expect("model input");
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).expect("model input");
     let mut reference = None;
     let package = package_with(
         "profile m = \"filament.model.complete/v1\";\nmodel M = \"test/orders\";\nfunction f using m(a: M::Obj): Integer pure { deref(a).n }",

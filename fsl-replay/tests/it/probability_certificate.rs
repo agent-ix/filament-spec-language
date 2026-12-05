@@ -377,6 +377,7 @@ fn package_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_
                     package: package.as_bytes(),
                     package_name: None,
                     provision: &provision,
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
                     item: &item,
                     initial: Vec::new(),
                     universes: Vec::new(),
@@ -407,8 +408,8 @@ fn package_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_
 fn source_package_node_count(unit: &str) -> usize {
     use filament_exact::Cancel;
     use fsl_foundation::SourceIdentity;
+    use fsl_model_intake::package_input;
     use fsl_replay::spine::{DependencyInput, ParseRequest, SpineLimits};
-    use fsl_semantics::model::intake::package_input;
 
     let limits = SpineLimits::default();
     let identity = SourceIdentity::new("test", "link.native");
@@ -424,7 +425,7 @@ fn source_package_node_count(unit: &str) -> usize {
     )
     .expect("the deep source parses")
     .into_value();
-    let packages = package_input(std::iter::once(include_bytes!(
+    let packages = fsl_model_intake::package_input(std::iter::once(include_bytes!(
         "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
     ) as &[u8]))
     .expect("the Link model package is admitted");
@@ -536,6 +537,7 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
                     expected_source: &expected_source,
                     package_name: "source-probe",
                     provision: &provision,
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
                     item: &item,
                     initial: vec![DocumentRef {
                         authority: "test".to_owned(),

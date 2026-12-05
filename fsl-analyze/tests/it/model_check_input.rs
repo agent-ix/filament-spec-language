@@ -88,7 +88,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             &json!({"p": initial_union}),
         );
         let request = world.request();
-        let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+        let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
             .expect("emit source checked package");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
@@ -264,7 +264,8 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         DIRECT_DENSE,
     );
     let request = world.request();
-    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture()).expect("emit");
+    let emission =
+        fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture()).expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         request.packages,
@@ -397,8 +398,8 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             &body,
         );
         let request = world.request();
-        let emission =
-            fsl_package::emit_checked(&world.package, EmitLimits::fixture()).expect("emit");
+        let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
+            .expect("emit");
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             request.packages,
@@ -521,7 +522,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         ),
     );
     let request = world.request();
-    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture()).expect("emit");
+    let emission =
+        fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture()).expect("emit");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         request.packages,
@@ -678,7 +680,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 bytes,
             );
         }
-        fsl_replay::replay_model_graph(
+        crate::model_intake_support::replay_model_graph(
             wire,
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {
@@ -1868,7 +1870,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         wire.backend = "en-1".to_owned();
         wire.accounting_limits = request.meter;
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
-        let replayed = fsl_replay::replay_model_graph(
+        let replayed = crate::model_intake_support::replay_model_graph(
             wire,
             &fsl_replay::ModelTraceSubject {
                 timed: Some(fsl_replay::TimedReplay {

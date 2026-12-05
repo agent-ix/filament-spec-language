@@ -46,7 +46,7 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
         identity(),
         "unit.native",
         UNIT.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the unit compiles and emits");
@@ -67,7 +67,7 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
             path: "unit.native",
             bytes: original.sources()[0].text().as_bytes(),
         },
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),
@@ -88,7 +88,7 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
         identity(),
         "unit.native",
         UNIT.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the unit compiles and emits");

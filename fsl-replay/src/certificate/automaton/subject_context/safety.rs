@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned safety keys, state reading and formula-aware admission.
 use super::super::shape::invariant_atom;
-use super::algebra::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
+use super::algebra::{
+    normal, safety_enc, Configuration, ConfigurationOps, FormulaShape, Obligation, Polarity,
+    Reader, Window,
+};
 use super::context::{
     self, admit_envelope, ascending, canonical, canonical_state_key, decimal, exactly, text,
     AutomatonStateKey, ContextActivation, KeyRefusal, NotTranslated, StateContext, SubjectKind,
@@ -12,6 +15,7 @@ use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::automaton::CapturedLane;
 pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use ix_trace_rs::implements;
@@ -381,6 +385,135 @@ pub(crate) struct SafetyKeys {
 }
 
 impl SafetyKeys {
+    /// Encode independently rebuilt activation lanes as a conjunction.
+    #[implements("FR-338-AC-27")]
+    pub(crate) fn key_lanes(
+        &self,
+        lanes: &[CapturedLane],
+    ) -> Result<AutomatonStateKey, KeyRefusal> {
+        let mut combined = vec![vec![Vec::new(), Vec::new(), Vec::new(), Vec::new()]];
+        for lane in lanes {
+            let bytes = lane.captures.key_bytes(self.max_bytes)?;
+            let cv: Enc = serde_json::from_slice(&bytes).map_err(|_| KeyRefusal::Malformed)?;
+            let carried = lane
+                .branches
+                .iter()
+                .map(|branch| capture_configuration(branch, &self.shape))
+                .collect::<Result<Vec<_>, _>>()?;
+            let alternatives = normal(&carried, self.max_bytes)?;
+            let mut next = Vec::new();
+            for before in &combined {
+                for branch in &alternatives {
+                    if u64::try_from(next.len()).unwrap_or(u64::MAX) >= self.max_bytes
+                        || u64::try_from(before[0].len().saturating_add(branch.obligations.len()))
+                            .unwrap_or(u64::MAX)
+                            > self.max_bytes
+                    {
+                        return Err(KeyRefusal::Encoding);
+                    }
+                    if branch.obligations.is_empty()
+                        || !branch.past.is_empty()
+                        || !branch.windows.is_empty()
+                        || !branch.acceptance.is_empty()
+                    {
+                        return Err(KeyRefusal::Unresolved);
+                    }
+                    let Enc::Array(members) = branch.checker_enc(self.max_bytes)? else {
+                        return Err(KeyRefusal::Members);
+                    };
+                    let mut joined = before.clone();
+                    for (index, member) in members.into_iter().enumerate() {
+                        let Enc::Array(entries) = member else {
+                            return Err(KeyRefusal::Members);
+                        };
+                        for mut entry in entries {
+                            if index == 0 {
+                                entry
+                                    .as_array_mut()
+                                    .ok_or(KeyRefusal::Members)?
+                                    .push(cv.clone());
+                            }
+                            joined[index].push(entry);
+                        }
+                    }
+                    next.push(joined);
+                }
+            }
+            combined = next;
+        }
+        let mut branches = Vec::new();
+        for members in combined {
+            let members = members
+                .into_iter()
+                .map(|entries| capture_set(entries, self.max_bytes))
+                .collect::<Result<Vec<_>, _>>()?;
+            branches.push(Enc::Array(members));
+        }
+        let state = Enc::Array(vec![text("safety"), capture_set(branches, self.max_bytes)?]);
+        canonical_state_key(&self.context, state, self.max_bytes)
+            .map_err(|error| super::context::canonical_error(&error, self.max_bytes))
+    }
+
+    /// Admit the closed capture-vector shape before exploration. Its values
+    /// are checked against independently re-derived activations by the run.
+    #[implements("FR-338-AC-27")]
+    pub(crate) fn admit_lanes(&self, octets: &[u8]) -> Result<(), KeyRefusal> {
+        admit_envelope(&self.context_octets, self.max_bytes, octets, |_| Ok(()))?;
+        let mut key: Enc = serde_json::from_slice(octets).map_err(|_| KeyRefusal::Malformed)?;
+        let state = key
+            .as_array_mut()
+            .and_then(|key| key.get_mut(2))
+            .ok_or(KeyRefusal::Members)?;
+        let members = state.as_array_mut().ok_or(KeyRefusal::Members)?;
+        if members.len() != 2 || members[0].as_str() != Some("safety") {
+            return Err(KeyRefusal::Members);
+        }
+        let branches = members[1].as_array_mut().ok_or(KeyRefusal::Members)?;
+        for branch in branches.iter_mut() {
+            let members = branch.as_array_mut().ok_or(KeyRefusal::Members)?;
+            if members.len() != 4 {
+                return Err(KeyRefusal::Members);
+            }
+            let obligations = members[0].as_array_mut().ok_or(KeyRefusal::Members)?;
+            for obligation in obligations.iter_mut() {
+                let parts = obligation.as_array_mut().ok_or(KeyRefusal::Members)?;
+                if !matches!(parts.len(), 3 | 5) {
+                    return Err(KeyRefusal::Members);
+                }
+                let vector = parts.pop().ok_or(KeyRefusal::Members)?;
+                let vector = vector.as_array().ok_or(KeyRefusal::Members)?;
+                if vector.len() != 3
+                    || vector[0].as_str() != Some("captures")
+                    || !vector[1].is_array()
+                {
+                    return Err(KeyRefusal::Members);
+                }
+                if !vector[2].is_null() {
+                    let bound = vector[2].as_array().ok_or(KeyRefusal::Members)?;
+                    if bound.len() != 3
+                        || bound[0].as_str() != Some("instance")
+                        || !matches!(bound[2].as_str(), Some("live" | "removed"))
+                    {
+                        return Err(KeyRefusal::Members);
+                    }
+                    decimal(bound[1].as_str().ok_or(KeyRefusal::Members)?)?;
+                }
+            }
+            // Obligations from different vectors can have equal formula
+            // occurrences. Validate their formula shape once after erasure.
+            let entries = std::mem::take(obligations);
+            members[0] = capture_set(entries, self.max_bytes)?;
+        }
+        // Validate each stripped branch separately: branches with different
+        // capture vectors can erase to the same formula branch.
+        for branch in branches.iter() {
+            let state = Enc::Array(vec![text("safety"), Enc::Array(vec![branch.clone()])]);
+            let plain = canonical_state_key(&self.context, state, self.max_bytes)
+                .map_err(|error| super::context::canonical_error(&error, self.max_bytes))?;
+            self.admit(plain.as_bytes())?;
+        }
+        Ok(())
+    }
     /// The states of the unbounded-profile clause `clause` over a `subject`
     /// under `context`.
     ///
@@ -528,6 +661,53 @@ impl SafetyKeys {
         }
         .branches(branches)
     }
+}
+
+/// Open lower shifts are obligations of this activation. The raw monitor
+/// stores their delay before the next letter, while the certificate's
+/// interval is measured from the last observed position.
+#[implements("FR-338-AC-27")]
+fn capture_configuration(
+    branch: &Configuration,
+    shape: &FormulaShape,
+) -> Result<Configuration, KeyRefusal> {
+    let mut carried = branch.clone();
+    carried.obligations.retain(|obligation| match obligation {
+        Obligation::Current(occurrence) | Obligation::Interval { occurrence, .. } => {
+            shape.capture_future(occurrence)
+        }
+    });
+    for window in std::mem::take(&mut carried.windows) {
+        match window {
+            Window::Shift(occurrence, delay) => {
+                if shape.capture_shift(&occurrence) {
+                    carried.obligations.push(Obligation::Interval {
+                        occurrence,
+                        lower: delay.checked_add(1).ok_or(KeyRefusal::Unresolved)?,
+                        upper: None,
+                    });
+                }
+            }
+            _ => return Err(KeyRefusal::Unresolved),
+        }
+    }
+    Ok(carried)
+}
+
+fn capture_set(entries: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
+    let mut ordered = entries
+        .into_iter()
+        .map(|entry| {
+            filament_canonical::to_vec(&entry, filament_canonical::Limits::new(max_bytes))
+                .map(|bytes| (bytes, entry))
+                .map_err(|error| super::context::canonical_error(&error, max_bytes))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    ordered.sort_by(|a, b| a.0.cmp(&b.0));
+    ordered.dedup_by(|a, b| a.0 == b.0);
+    Ok(Enc::Array(
+        ordered.into_iter().map(|(_, entry)| entry).collect(),
+    ))
 }
 
 fn read_state(before: Option<SafetyState>, holds: bool) -> SafetyState {

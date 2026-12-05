@@ -626,6 +626,28 @@ pub fn translate_counted(
     )
 }
 
+/// Rebuild one activation, without an unguarded `on each` closure.
+#[implements("FR-338-AC-27")]
+pub(crate) fn translate_per_activation(
+    clause: &CheckedTemporalClause,
+    by_kind: bool,
+    max_states: u64,
+) -> Result<PropertyAutomaton, AutomatonError> {
+    translate_formula(
+        clause.formula(),
+        clause.profile(),
+        Activation::Origin,
+        Selection::Clause,
+        if by_kind {
+            Counting::ByKind
+        } else {
+            Counting::Every
+        },
+        max_states,
+        None,
+    )
+}
+
 /// Translate the negation of a hyper clause's `body` to a generalized Büchi
 /// automaton, whatever the body's fragment (ADR-023 HC-4): a safety body's
 /// violation is a fair accepting cycle through the automaton's rejecting

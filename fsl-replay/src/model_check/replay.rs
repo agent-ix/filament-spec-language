@@ -31,8 +31,9 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
-use crate::model_check::trace_engine::letters::{replayed_letters, ReplayedLetters};
+use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_exact::NodeKey;
+use letters::{replayed_letters, ReplayedLetters};
 use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
@@ -50,18 +51,17 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{
     ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
-    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ProtocolDefinition,
-    ReferenceBudget, TerminalClass,
+    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ReferenceBudget,
+    TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
-    CapacityRefusal, CarriedComponent, MemoryModel, PackageProtocolProgram, ProtocolFairness,
-    ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
-    ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, SendRecord, StepKind, SubjectMemory,
+    live_instance_bound, CarriedComponent, MemoryModel, ProtocolFairness, ProtocolFairnessError,
+    ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem,
+    ProtocolTransition, ResolvedMemory, Sc, SendRecord, StepKind, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem, SubjectTransition,
-    TransitionSystem, BOUND_POSITIONS,
+    TransitionSystem,
 };
 use fsl_eval::temporal::{
     evaluate_open_prefix, evaluate_with_enabledness, TemporalOutcome, TemporalTrace, UndefinedCause,
@@ -70,12 +70,14 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 #[cfg(test)]
 mod handoff_supply_tests;
 pub(crate) mod identity;
+mod letters;
 mod native_wire;
 mod task_product;
 mod timed;
@@ -650,6 +652,10 @@ impl ModelTraceRefusal {
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 Code::ResourceExhausted
             }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => Code::Cancelled,
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
+                Code::ResourceExhausted
+            }
             Self::Automaton(fsl_eval::automaton::AutomatonError::UnknownState { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::AtomOutOfRange { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::NotSafetyAutomaton { .. })
@@ -718,6 +724,12 @@ impl ModelTraceRefusal {
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 "insufficient-next-charge"
+            }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
+                "insufficient-next-charge"
+            }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
+                "caller-cancelled"
             }
             Self::Automaton(_) => "established-invariant-broken",
             Self::InitialState { .. }
@@ -974,6 +986,7 @@ fn no_value() -> ModelTraceSettlement {
 #[implements("FR-128-AC-20")]
 pub fn replay_model_trace(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
     reference_budget: Option<ReferenceBudget>,
@@ -983,6 +996,7 @@ pub fn replay_model_trace(
     poll_cancel(cancel)?;
     replay_model_trace_with_temporal_selections(
         wire,
+        packages,
         subject,
         envelope,
         reference_budget,
@@ -1011,7 +1025,7 @@ impl HandoffSupply<'_> {
     pub(super) fn admit_package(
         self,
         bytes: &[u8],
-        documents: &fsl_semantics::model::intake::PackageInput,
+        documents: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_package::V2ReadLimits,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
@@ -1043,7 +1057,7 @@ impl HandoffSupply<'_> {
     fn admit_package_with_reader(
         self,
         bytes: &[u8],
-        documents: &fsl_semantics::model::intake::PackageInput,
+        documents: &fsl_semantics::model::intake::ModelPackageInput,
         limits: fsl_package::V2ReadLimits,
         budget: &mut filament_contract_model::NativeJoinBudget,
         mut read: impl FnMut(
@@ -1235,7 +1249,7 @@ mod host_allocation_admission_tests {
         let refusal = supply
             .admit_package_with_reader(
                 b"injected bytes",
-                &fsl_semantics::model::intake::PackageInput::new(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 fsl_package::V2ReadLimits::bounded(100),
                 &mut budget,
                 move |_bytes, _evidence, _limits, _budget| {
@@ -1419,6 +1433,7 @@ mod host_allocation_admission_tests {
 #[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_from_package(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
@@ -1428,6 +1443,7 @@ pub fn replay_model_trace_from_package(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_model_trace_from_package_with_target(
         wire,
+        packages,
         None,
         supply,
         subject,
@@ -1442,6 +1458,7 @@ pub fn replay_model_trace_from_package(
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
 pub fn replay_model_subject_from_package(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     target: ModelSubjectTarget,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
@@ -1454,6 +1471,7 @@ pub fn replay_model_subject_from_package(
     validate_model_subject_target(&target, envelope)?;
     replay_model_trace_from_package_with_target(
         wire,
+        packages,
         Some(target),
         supply,
         subject,
@@ -1467,6 +1485,7 @@ pub fn replay_model_subject_from_package(
 #[implements("FR-940-AC-6", "FR-850-AC-2")]
 fn replay_model_trace_from_package_with_target(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     model_subject_target: Option<ModelSubjectTarget>,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
@@ -1493,10 +1512,6 @@ fn replay_model_trace_from_package_with_target(
                 .iter()
                 .map(|artifact| artifact.bytes.len()),
         )?;
-        let packages = fsl_semantics::model::intake::package_input_shared(
-            request.byte_provision().package_documents(),
-        )
-        .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
         // The request's own `i2.*` stage limits bound this read (FR-255).
         let read_limits = limits.spine.imports;
         let mut budget = read_limits
@@ -1547,6 +1562,7 @@ fn replay_model_trace_from_package_with_target(
                 &subject.universes,
             );
             validate_model_subject_selection(target, &read)?;
+
         }
         refuse_model_alphabet_for_a_task_item(names_package_task_product_item(
             &bare,
@@ -1742,6 +1758,7 @@ fn replay_model_trace_from_package_with_target(
 #[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
     reference_budget: Option<ReferenceBudget>,
@@ -1751,6 +1768,7 @@ pub fn replay_model_trace_with_temporal_selections(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_model_trace_with_target(
         wire,
+        packages,
         None,
         subject,
         envelope,
@@ -1765,6 +1783,7 @@ pub fn replay_model_trace_with_temporal_selections(
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
 pub fn replay_model_subject(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     target: ModelSubjectTarget,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
@@ -1774,6 +1793,7 @@ pub fn replay_model_subject(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_model_trace_with_target(
         wire,
+        packages,
         Some(target),
         subject,
         envelope,
@@ -1786,6 +1806,7 @@ pub fn replay_model_subject(
 
 fn replay_model_trace_with_target(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     model_target: Option<ModelSubjectTarget>,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
@@ -1801,6 +1822,7 @@ fn replay_model_trace_with_target(
     let result = (|| {
         replay_on(
             wire,
+            packages,
             reference_budget,
             model_target,
             Some(subject),
@@ -1826,6 +1848,7 @@ fn replay_model_trace_with_target(
                 let clause = resolve_item(
                     envelope.clause_node(),
                     envelope.occurrence_key(),
+
                     envelope.family_payload(),
                     package.0,
                     DerivedAnchors::Model,
@@ -2233,6 +2256,7 @@ pub fn replay_timed_counterexample(
 )]
 pub fn replay_protocol_trace(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
     reference_budget: Option<ReferenceBudget>,
@@ -2240,6 +2264,7 @@ pub fn replay_protocol_trace(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_protocol_trace_with_temporal_selections(
         wire,
+        packages,
         subject,
         envelope,
         reference_budget,
@@ -2259,6 +2284,7 @@ pub fn replay_protocol_trace(
 #[implements("FR-1051-AC-20")]
 pub fn replay_protocol_trace_with_temporal_selections(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
     reference_budget: Option<ReferenceBudget>,
@@ -2267,6 +2293,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_on(
         wire,
+        packages,
         reference_budget,
         None,
         None,
@@ -2382,6 +2409,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     supply: HandoffSupply<'_>,
     subject: &ProtocolTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
@@ -2401,10 +2429,6 @@ pub fn replay_protocol_trace_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages = fsl_semantics::model::intake::package_input_shared(
-        request.byte_provision().package_documents(),
-    )
-    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
     let mut budget = read_limits
@@ -2855,6 +2879,7 @@ type PackageWithLibrary<'p> = (&'p CheckedPackage, LibraryName);
 #[implements("FR-531-AC-69")]
 fn replay_on(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     reference_budget: Option<ReferenceBudget>,
     model_subject_target: Option<ModelSubjectTarget>,
     model_subject: Option<&ModelTraceSubject>,
@@ -2875,7 +2900,8 @@ fn replay_on(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile_with_temporal_selections(&request, &limits, temporal_selections)?;
+    let compiled =
+        recompile_with_temporal_selections(&request, packages, &limits, temporal_selections)?;
     if let Some(target) = request.model_subject_target() {
         let selections = compiled.checked.package().graph().model_selections();
         let selected = selections
@@ -3012,46 +3038,28 @@ fn refuse_model_alphabet_for_a_task_item(task_item: bool) -> Result<(), ReplayRe
     Ok(())
 }
 
-/// FSpec FR-785-AC-5: a protocol counterexample's subject binds every capacity
-/// its protocol names and satisfies every `requires` bound, whether the
-/// protocol was read from source or from package bytes.
-#[implements("FR-217-AC-10")]
-#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+/// FSpec FR-785-AC-5 over a replayed protocol counterexample's subject.
 fn admit_protocol_capacities(
     model: &ModelSystem<'_>,
     simulation: &ModelSimulationRequest<'_>,
     subject: &ProtocolTraceSubject,
 ) -> Result<(), ReplayRefusal> {
-    let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
-    let not_simulated = |refusal| refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)));
-    let input = &simulation.input;
-    let capacities =
-        Capacities::admit_input(input, &subject.protocol, &subject.capacities).map_err(built)?;
-    // A subject without a capacity its clause names lacks `capacities`.
-    if let Some(unbound) = capacities.unbound().first() {
-        return Err(built(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
-            name: unbound.name.clone(),
-        })));
-    }
-    match input.protocol_definition(&subject.protocol) {
-        Some(ProtocolDefinition::Source(protocol)) => check_protocol_bounds(
-            model,
-            protocol,
-            &capacities,
-            input.evaluator,
-            BOUND_POSITIONS,
-        )
-        .map_err(not_simulated),
-        Some(ProtocolDefinition::Package(form)) => {
-            let program = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-                .map_err(|refusal| built(refusal.into_protocol()))?;
-            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
-                .map_err(not_simulated)
+    admit_capacity_rule(
+        model,
+        &simulation.input,
+        &subject.protocol,
+        &subject.capacities,
+        &subject.memory,
+    )
+    .map(|_| ())
+    .map_err(|refusal| match refusal {
+        CapacityAdmissionRefusal::Protocol(refusal) => {
+            refused(ModelTraceRefusal::Protocol(refusal))
         }
-        None => Err(built(ProtocolRefusal::UnknownProtocol {
-            protocol: subject.protocol.clone(),
-        })),
-    }
+        CapacityAdmissionRefusal::NotSimulated(refusal) => {
+            refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+        }
+    })
 }
 
 fn resolve_item<'p, T: SubjectTransition>(
@@ -3328,7 +3336,11 @@ pub(super) fn fault(invariant: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(InternalFault::new("replay-model-trace", invariant))
 }
 
-pub(super) use crate::model_check::trace_engine::prefix::Position;
+/// One replayed position: its state and state key.
+pub(super) struct Position<State = ModelSimState> {
+    pub(super) state: State,
+    pub(super) state_key: fsl_eval::simulation::StateKey,
+}
 
 /// One expansion of a subject's state.
 type SubjectExpansion<S> = Expansion<

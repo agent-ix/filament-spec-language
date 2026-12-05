@@ -1465,7 +1465,12 @@ impl<'c> Form<'c> {
                 ],
             }),
             ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } => {
-                let (plan, reads) = super::plan::Plan::of(claim, 1).map_err(|_| shape())?;
+                let (plan, reads) = super::plan::Plan::of(
+                    claim,
+                    1,
+                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                )
+                .map_err(|_| shape())?;
                 drop(plan);
                 Ok(Self::Labels(reads))
             }
@@ -7282,6 +7287,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// handled by the running clock moves until a discrete race is admitted.
     #[implements("FR-204-AC-21", "FR-204-AC-29")]
     #[implements("FR-877-AC-14", "FR-877-AC-17")]
+    #[implements("FR-204-AC-32")]
     fn every_discrete_moves(
         &mut self,
         at: usize,
@@ -8644,6 +8650,7 @@ impl<'c> Builder<'_, '_, 'c> {
     ) -> Step<()> {
         let mut histories: Vec<(Rational, ObservedChain)> = Vec::new();
         let mut candidate = None;
+        let mut candidate_representative = None;
         for (delay, tied, probability) in outcomes {
             if probability.is_zero() {
                 continue;
@@ -8672,6 +8679,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     .ok_or_else(|| fault("original-given-racer-is-in-ready"))?;
                 identities.push(self.copy_schedule(identity)?);
             }
+            let due_representative = identities
+                .first()
+                .ok_or_else(|| fault("a-race-has-a-tied-identity"))?;
             let mut additional = self.source_buffer(0)?;
             self.collect_observed_due(
                 at,
@@ -8680,7 +8690,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 &identities,
                 probability,
                 *delay,
-                representative,
+                due_representative,
                 None,
                 reference,
                 &mut additional,
@@ -8693,9 +8703,15 @@ impl<'c> Builder<'_, '_, 'c> {
             histories.extend(additional);
             if candidate.is_none() {
                 candidate = histories.iter().position(|(_, chain)| chain.0.is_err());
+                if candidate.is_some() {
+                    candidate_representative = Some(self.copy_schedule(due_representative)?);
+                }
             }
         }
         if let Some(candidate) = candidate {
+            let representative = candidate_representative
+                .as_ref()
+                .ok_or_else(|| fault("undefined-race-has-a-representative"))?;
             let (taken, key, hit) =
                 self.marginal_undefined(at, representative, None, histories, candidate)?;
             return Err(self.undefined(
@@ -8818,7 +8834,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.validate_current_posts(&current.model, action)?;
                 }
             }
-            for (selected, share) in shares.iter().enumerate() {
+            // `frontier` is consumed as a stack; push branches in reverse so
+            // canonical tie order remains the observed order.
+            for selected in (0..shares.len()).rev() {
+                let share = &shares[selected];
                 if share.is_zero() {
                     continue;
                 }
@@ -8827,7 +8846,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     .iter()
                     .find(|action| action.identity == *identity)
                     .ok_or_else(|| fault("positive-due-share-has-a-current-native-action"))?;
-                for draw in &action.draws {
+                for draw in action.draws.iter().rev() {
                     if draw.probability.is_zero() {
                         continue;
                     }
@@ -9024,17 +9043,28 @@ impl<'c> Builder<'_, '_, 'c> {
         let (observed, mut hops, first_draw, rewards, first) = outcome;
         let mut target = match observed {
             Ok(target) => target,
-            Err((_, key, hit)) => {
+            Err((state, key, hit)) => {
+                let choice = match outer_choice {
+                    Some(choice) => self.copy_source_action(choice)?,
+                    None if hops.len() == 1
+                        && self.nodes[at].state.tied.is_empty()
+                        && state.tied.is_empty() =>
+                    {
+                        let physical = ProductAction::Identity(self.copy_schedule(&first)?);
+                        if let Some(hop) = hops.first_mut() {
+                            hop.choice = Some(self.copy_source_action(&physical)?);
+                        }
+                        physical
+                    }
+                    None => ProductAction::Identity(self.copy_schedule(representative)?),
+                };
                 let taken = TraceStep {
                     choice_source: if outer_choice.is_some() {
                         self.scheduler_choice_source(at)?
                     } else {
                         None
                     },
-                    choice: Some(match outer_choice {
-                        Some(choice) => self.copy_source_action(choice)?,
-                        None => ProductAction::Identity(self.copy_schedule(representative)?),
-                    }),
+                    choice: Some(choice),
                     action: Some(first),
                     draw: Some(first_draw),
                     probability: mass,

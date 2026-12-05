@@ -20,7 +20,7 @@ use fsl_replay::{
 use fsl_route::Mode;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{Capability, CheckedHybridModel, DeclarationFamily};
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
@@ -43,7 +43,7 @@ pub(crate) struct HybridReport {
 /// The package and request context a hybrid item reads to spell a locus.
 #[derive(Clone, Copy)]
 pub(super) struct Spelling<'a> {
-    pub(super) packages: &'a PackageInput,
+    pub(super) packages: &'a ModelPackageInput,
     pub(super) emit: EmitLimits,
     pub(super) read: fsl_package::V2ReadLimits,
     /// The run's one strict read of its package, when it holds it.

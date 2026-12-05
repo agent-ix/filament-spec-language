@@ -25,6 +25,16 @@ use tempfile::TempDir;
 const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(x: Int[0,9], y: Int[0,9]): Integer pure { x * 10 + y }\n";
 const FALSE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction negative using v(x: Int[0,9]): Boolean pure { x < 0 }\n";
 
+fn replay_with_packages(
+    request: fsl_replay::ReplayRequestWire,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages =
+        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
+            .expect("qualification replay package inputs admit");
+    fsl_replay::replay(request, &packages, limits)
+}
+
 /// Encoding failure retains its original error and the observed categories.
 #[test]
 #[trace("FR-350-AC-30")]
@@ -143,6 +153,11 @@ fn fspec_repository() -> TempDir {
     xtask::published_fspec::directory("proposals/")
 }
 
+/// A refusal whose applicability excludes the synthetic capability subject.
+fn authored_refusal(subject: &str, operation: &str) -> Value {
+    json!({"id":"V1-TOOL-004-authored-refusal", "capability_id":"V1-TOOL-004", "class":"refusal", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":["monitor"]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":{"disposition":"refusal","code":"invalid_syntax","cause":"unexpected-token"}})
+}
+
 impl Fixture {
     fn new(subject: &str, operation: &str, source: &str, expected: Value) -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -160,29 +175,33 @@ impl Fixture {
         let published = fspec.join("proposals/conformance-corpus-v1/fixtures");
         let published_corpus: Value =
             serde_json::from_slice(&fs::read(published.join("complete-v1.json")).unwrap()).unwrap();
-        let mut refusal = published_corpus["vectors"]
+        let formatter_refusal = published_corpus["vectors"]
             .as_array()
             .unwrap()
             .iter()
             .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
-            .expect("the pinned corpus has a real formatter refusal vector")
+            .expect("the pinned corpus has the formatter refusal case")
             .clone();
-        refusal["expected"]["details"]["locus"]["source"]["identity"] =
-            json!("inputs/tool-invalid.native");
-        fs::copy(
-            published.join("inputs/tool-invalid.native"),
-            corpus.join("inputs/tool-invalid.native"),
-        )
-        .unwrap();
+        for file in formatter_refusal["input"]["files"].as_array().unwrap() {
+            let path = file["path"].as_str().expect("published input path");
+            let from = published.join(path);
+            let to = corpus.join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(from, to).unwrap();
+        }
         let mut consumer_types = vec![subject];
         if subject != "tool" {
             consumer_types.push("tool");
         }
-        let value = json!({
+        let mut value = json!({
             "contract_version":"filament.conformance-corpus/v1",
-            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}, refusal],
+            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}],
             "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":consumer_types,"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
         });
+        value["vectors"]
+            .as_array_mut()
+            .unwrap()
+            .push(formatter_refusal);
         Self {
             _temp: temp,
             _fspec_temp: fspec_temp,
@@ -195,9 +214,18 @@ impl Fixture {
     }
 
     fn write(&self) {
+        // The formatter refusal belongs to whichever capability the test
+        // relabels the executed vector to.
+        let mut value = self.value.clone();
+        let capability = value["vectors"][0]["capability_id"].clone();
+        for vector in value["vectors"].as_array_mut().unwrap() {
+            if vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax" {
+                vector["capability_id"] = capability.clone();
+            }
+        }
         fs::write(
             self.corpus.join("complete-v1.json"),
-            serde_json_canonicalizer::to_vec(&self.value).unwrap(),
+            serde_json_canonicalizer::to_vec(&value).unwrap(),
         )
         .unwrap();
     }
@@ -755,6 +783,14 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
             vectors.push(refusal);
         }
     }
+    // Each covered capability authors the refusal vector it requires, which
+    // no subject selects (FSpec-FR-311-AC-5, FR-350-AC-48).
+    for capability in ["CAP-A", "CAP-B", "CAP-C"] {
+        let mut refusal = authored_refusal("runtime", "run");
+        refusal["id"] = json!(format!("{capability}-authored-refusal"));
+        refusal["capability_id"] = json!(capability);
+        vectors.push(refusal);
+    }
     fixture.value["vectors"] = json!(vectors);
     let first = fixture.execute(&[]);
     assert_eq!(first.outcome.code, 1, "{}", first.outcome.stdout);
@@ -1018,7 +1054,11 @@ fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_valu
         counts["upper-boundary"],
         selected_class_counts(1, 0, 1, [0, 0, 0, 0, 1])
     );
-    assert_eq!(counts["refusal"], selected_class_counts(0, 0, 0, [0; 5]));
+    // The fixture's formatter refusal vector (FR-350-AC-48) is selected and passes.
+    assert_eq!(
+        counts["refusal"],
+        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0])
+    );
     for class in counts.as_object().unwrap().values() {
         let sum: u64 = class["outcomes"]
             .as_object()
@@ -1159,7 +1199,7 @@ fn compiler_vectors_admit_the_actual_model_documents() {
             path: "inputs/unit.native",
             bytes: source.as_bytes(),
         },
-        [model.as_slice()],
+        &fsl_model_intake::package_input([model.as_slice()]).expect("fixture model packages admit"),
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
@@ -1217,6 +1257,17 @@ fn compiler_refusal_vectors_distinguish_unit_mismatch_from_type_mismatch() {
         include_bytes!("../../fsl-conformance/cases/service-package.json"),
     );
     fixture.value["vectors"][0]["class"] = json!("refusal");
+    // The capability also requires a positive vector (FSpec-FR-311-AC-5); the
+    // test authors one that no subject selects.
+    let mut positive = fixture.value["vectors"][0].clone();
+    positive["id"] = json!("V1-TOOL-004-authored-positive");
+    positive["class"] = json!("positive");
+    positive["expected"] = json!({"disposition":"value", "value":null});
+    positive["applicability"] = json!({"consumer_types":["monitor"]});
+    fixture.value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .push(positive);
 
     let passed = fixture.execute(&[]);
     let result = report(&passed);
@@ -1288,7 +1339,7 @@ fn replay_fixture_source(source: &str) -> Fixture {
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
         fsl_replay::CallSiteUnit::new("qualification", "inputs/unit.native", source.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &fsl_replay::QualifiedName::new(vec![fsl_replay::Identifier::new("negative").unwrap()])
@@ -1364,7 +1415,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.spine.model,
         &cancel,
     )
@@ -1482,7 +1533,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         "invocation":{"authority":invocation.authority,"identity":invocation.identity,"revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
         "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
     });
-    let native = fsl_replay::replay(native_request.clone(), fsl_replay::ReplayLimits::default())
+    let native = replay_with_packages(native_request.clone(), fsl_replay::ReplayLimits::default())
         .expect("the actual public function replay completes");
     let fsl_replay::ReplayResult::Input(input) = &native else {
         panic!("an input replay");
@@ -1629,7 +1680,7 @@ fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
             path: "inputs/unit.native",
             bytes: COUNTER.as_bytes(),
         },
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
@@ -1850,7 +1901,7 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let mut direct = fixture.native_replay.as_ref().unwrap().clone();
     direct.supplied_limits = Some(supplied);
-    let native = fsl_replay::replay(direct, fsl_replay::ReplayLimits::default()).unwrap();
+    let native = replay_with_packages(direct, fsl_replay::ReplayLimits::default()).unwrap();
     let stop = native
         .pre_call_limit()
         .expect("the native caller budget stops before evaluation");
@@ -2057,7 +2108,8 @@ fn use_witness(fixture: &mut Fixture) -> fsl_replay::ReplayResult {
     );
     request.source =
         fsl_replay::ReplaySource::Witness(fsl_replay::Witness::parse(&transcript).unwrap());
-    let result = fsl_replay::replay(request.clone(), fsl_replay::ReplayLimits::default()).unwrap();
+    let result =
+        replay_with_packages(request.clone(), fsl_replay::ReplayLimits::default()).unwrap();
     let path = fixture.corpus.join("inputs/request.json");
     let mut wire: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let invocation = wire["source"]["invocation"].clone();
@@ -2151,7 +2203,7 @@ fn genuine_witness_replay_retains_record_absence_regions_and_disagreement() {
             "inputs/unit.native",
             undefined_source.as_bytes(),
         ),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &fsl_replay::QualifiedName::new(vec![fsl_replay::Identifier::new("negative").unwrap()])
@@ -2522,17 +2574,16 @@ fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
 #[test]
 #[trace("FR-350-AC-26")]
 fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
+    // `verification_plan`, `synthesis` and `model_based_test` select the
+    // specialized-run route (FR-350-AC-37, FR-350-AC-42), not an excluded family.
     for (member, value) in [
         ("items", json!([])),
-        ("verification_plan", json!({})),
         (
             "export",
             json!({"observer":"symbolic-transition-system/v1"}),
         ),
         ("requirements", json!({"backend":"not-a-backend"})),
-        ("synthesis", json!({})),
         ("tl_lowering", json!({})),
-        ("model_based_test", json!({})),
         ("refinement_transfer", json!({})),
         ("export_evidence", json!({})),
         ("future_route", json!({})),

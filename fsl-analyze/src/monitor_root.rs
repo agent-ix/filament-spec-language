@@ -28,7 +28,7 @@ use fsl_replay::{
     TimingObligationSettings,
 };
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 use crate::monitor_entries::{names, render, spec_from_plan, WIRE_FIELD_NAMES};
 use crate::monitor_plan::produce;
@@ -52,7 +52,7 @@ pub struct PlanRootRequest<'a> {
     /// temporal profile its clause needs to emit already declared.
     pub bytes: &'a [u8],
     /// The domain package documents the unit's `model` declarations select.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The manifest name of the emitted package.
     pub package_name: &'a LibraryName,
     /// The compile limits.
@@ -242,7 +242,8 @@ pub fn emit_plan_root(
     for (identity, document) in request.packages {
         // A document the evidence already holds is the same document: the
         // reader refuses a conflicting one when the base is read back.
-        let _ = evidence.insert_domain_package_document(identity.as_str(), document.as_slice());
+        let _ =
+            evidence.insert_domain_package_document(identity.as_str(), document.to_json_bytes());
     }
     let premises = plan.root_premises();
     let buffers: Vec<(usize, u64)> = plan

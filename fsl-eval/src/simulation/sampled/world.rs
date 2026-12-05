@@ -17,7 +17,7 @@ use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use fsl_semantics::PackageDeclarations;
 use serde_json::{json, Value as Json};
@@ -212,7 +212,7 @@ impl Model {
 /// A checked fixture model with its initial snapshot.
 pub(crate) struct World {
     pub(crate) package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: DocumentRef,
     universe: PopulationUniverse,
@@ -230,6 +230,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 impl World {
@@ -281,7 +282,7 @@ impl World {
             .map(|(name, identity)| format!("profile {name} = \"{identity}\";\n"))
             .collect::<String>();
         let document = model.document_with(queries);
-        let packages = package_input([document.as_slice()]).expect("one model");
+        let packages = fsl_model_intake::package_input([document.as_slice()]).expect("one model");
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\
              model M = \"{}\";\n{}\n",
@@ -411,7 +412,7 @@ impl World {
 
     /// The workload declared `name`.
     /// The domain packages the world's unit selects.
-    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::PackageInput {
+    pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
         &self.packages
     }
 

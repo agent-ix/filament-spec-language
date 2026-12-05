@@ -565,6 +565,7 @@ const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// `function.call`: one work unit per checked call.
@@ -3473,6 +3474,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // `Task::Apply`.
             NodeKind::Case { .. } => return Err(invariant("evaluation-apply-node-invalid")),
             NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -3560,10 +3562,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
     #[implements("FSpec-FR-144-AC-35")]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
+            NodeKind::StepIdentityProject { member, .. } => {
+                let operand = self.pop()?;
+                filament_eval::project_step_identity(&operand, *member, node.value_type())
+                    .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?
+            }
             NodeKind::TupleProject {
                 operand,
                 declaration,
@@ -4291,6 +4299,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -4658,6 +4667,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -5129,6 +5139,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }
@@ -5402,6 +5413,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Pre(_)
             | NodeKind::Case { .. }
             | NodeKind::TupleProject { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Index { .. }
             | NodeKind::ConvertText(..)
             | NodeKind::UnionValue { .. }

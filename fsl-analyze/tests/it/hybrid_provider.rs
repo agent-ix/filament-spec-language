@@ -26,7 +26,7 @@ use fsl_replay::{
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
 use fsl_semantics::check::{Capability, ModeIndex, PackageDeclarations, VariableIndex};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -52,7 +52,7 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// provision of its one source.
 struct World {
     package: CheckedPackage,
-    packages: PackageInput,
+    packages: ModelPackageInput,
     snapshots: DocumentProvision,
     provision: SourceProvision,
 }
@@ -63,7 +63,8 @@ fn world() -> World {
 
 fn world_of(unit_text: &str) -> World {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input(std::iter::empty::<&[u8]>()).expect("no model documents");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model documents");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:hybrid-provider"),

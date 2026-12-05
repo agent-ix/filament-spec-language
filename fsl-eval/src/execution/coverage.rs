@@ -458,6 +458,9 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         NodeKind::Contains(..) => CoverageOperator::Other("contains".to_owned()),
         NodeKind::Index { .. } => CoverageOperator::Other("index".to_owned()),
         NodeKind::TupleProject { .. } => CoverageOperator::Other("tuple-project".to_owned()),
+        NodeKind::StepIdentityProject { .. } => {
+            CoverageOperator::Other("step-identity-project".to_owned())
+        }
         NodeKind::DropFirst(_) => CoverageOperator::Other("drop-first".to_owned()),
         NodeKind::RemoveOne(..) => CoverageOperator::Other("remove-one".to_owned()),
         NodeKind::Flatten(_) => CoverageOperator::Other("flatten".to_owned()),

@@ -538,6 +538,9 @@ fn replay_product_trap(
         Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
             return Ok(stopped_result(ModelCheckLimit::MaxAutomatonStates, limit));
         }
+        Err(fsl_eval::automaton::AutomatonError::Cancelled(cause)) => {
+            return Err(ReplayRefusal::Cancelled(cause));
+        }
         Err(_) => return Err(fault("the-HP-5-body-translates")),
     };
     if product.start().is_err() {
@@ -973,6 +976,7 @@ fn accounting_value(limits: ScalarLimits, counter: LimitKind) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         // The live-occurrence cap is session-level and is not in ScalarLimits.
         LimitKind::LiveOccurrences => 1_048_576,
     }

@@ -49,8 +49,13 @@ where
     /// identity of its original Ready is still legal there is therefore a
     /// dead corner behind a mandatory proposal: the source is incomplete,
     /// and no lock or payoff may be derived from it (FR-204-AC-44).
-    /// Workload races fix every identity's delay and are not affected.
-    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    /// With a free racer in the original Ready, a dropped wait that ends
+    /// where no wait or step remains under a strict upper bound, which time
+    /// only approaches, is such a corner too: it is no lock, and dropping it
+    /// would leave the zero-time cycle with no delay exit, read as a lock
+    /// paying 0. Workload races fix every identity's delay and are not
+    /// affected.
+    #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
     fn refuse_dead_corner_behind_mandatory_proposal(
         &mut self,
         eligible: &[bool],
@@ -73,6 +78,23 @@ where
             // windows are regions of the live clocks alone.
             let region = self.source.positions[at].geometry.region.without_timer();
             let windows = self.current_windows(ready)?;
+            // The same rule as the checker's `qualify_with`: a free racer in
+            // the original Ready (non-empty windows) and a dropped wait with no
+            // outgoing edge that ends at a time-lock whose binding bound is
+            // strict. `time_lock_attained` reads the dead position's own point,
+            // so a strict bound on a clock far from its bound does not count.
+            if !windows.is_empty() && self.source.dead.contains(&ProbStateId(at)) {
+                let model = Rc::clone(&self.source.positions[at].model);
+                let mut geometry = self.cloned_geometry(at)?;
+                geometry.region = geometry.region.without_timer();
+                let point = self.representative_of(&model, &geometry)?;
+                if self.timed.time_lock_attained(&point)? == Some(false) {
+                    return Err(
+                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage
+                            .into(),
+                    );
+                }
+            }
             for window in windows.iter() {
                 self.work(1)?;
                 let declared = self
