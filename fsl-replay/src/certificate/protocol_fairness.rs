@@ -31,8 +31,8 @@ use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
 use crate::certificate::subject::SubjectPackage;
-use fsl_semantics::model::object_environment::StepPosition;
 use crate::refinement::ProtocolClassKey;
+use fsl_semantics::model::object_environment::StepPosition;
 
 /// Whether `member` is the visibility member of the `ra` model.
 fn is_ra_visibility(member: &ProtocolFairness) -> bool {
@@ -583,7 +583,7 @@ pub(crate) trait ClauseConstraints: SubjectSystem {
 
     /// FSpec FR-828: the protocol position the step into a state gives an
     /// identity read, derived by the checker from the step and its own
-    /// `package` (FR-921-AC-33); `None` when the subject has no protocol
+    /// `package` (FSpec FR-828-AC-3); `None` when the subject has no protocol
     /// position to give.
     fn read_position(
         &self,

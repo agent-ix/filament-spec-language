@@ -2938,11 +2938,11 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
 const READ_TAUTOLOGY: &str = "always holds(present(filament::protocol::effect(Charge::Paid)) \
      or not present(filament::protocol::effect(Charge::Paid)))";
 
-/// FR-205-AC-17 and FR-921-AC-33 through the independent checker: a read
+/// FSpec FR-828-AC-3 through the independent checker: a read
 /// clause over a finite protocol settles `Holds` with a closure certificate,
 /// and the checker, which builds its own letters, derives the protocol
 /// position of each edge from the edge's transition and accepts it.
-#[trace("TC-650", "FR-205-AC-17", "FR-921-AC-33")]
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
 #[test]
 fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
     let run = "sequence Main { \
@@ -2993,14 +2993,14 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
     );
 }
 
-/// FR-205-AC-17 (`Charge3`) and FR-921-AC-33: `Charge` with a second effect
+/// FR-205-AC-17 (`Charge3`) and FSpec FR-828-AC-3: `Charge` with a second effect
 /// node declared after the `repeat`, whose clause reads `effect(Close's
 /// Other)`. `Paid` stays outside the read set, so the loop closes after one
 /// iteration and the production check settles `Holds` with a closure; `Close`
 /// is never enabled, so the read is `none` at every position. The
 /// independent checker derives its own position per edge and accepts the same
 /// certificate; with no position it refuses at the first atom.
-#[trace("TC-650", "FR-205-AC-17", "FR-921-AC-33")]
+#[trace("TC-650", "FR-205-AC-17", "FSpec-FR-828-AC-3")]
 #[test]
 fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect() {
     let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
@@ -3189,4 +3189,339 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
     assert_eq!(text(&at_receive, Message, send), None);
     let initial = system.step_position(None).expect("a position");
     assert_eq!(text(&initial, Message, send), None);
+}
+
+/// Complete a closure certificate for `case`'s claim by asking the checker for
+/// each missing product state, until it accepts or rejects for another
+/// reason. The checker reads the clause with its own letters.
+fn checker_completes(case: &Case, protocol: &str) -> TemporalCertificateCheck {
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject(protocol).model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let mut certificate = ClosureCertificate { states: Vec::new() };
+    for _ in 0..500 {
+        let checked = closure_check_over(case, protocol, &letters, &certificate);
+        match checked {
+            TemporalCertificateCheck::Rejected(CertificateRejection {
+                rule: CertificateRule::InitialMissing | CertificateRule::SuccessorMissing,
+                at: CertificateLocus::ProductState(at),
+            }) => certificate.states.push(at),
+            other => return other,
+        }
+    }
+    panic!("the certificate did not converge")
+}
+
+fn assert_bad_state(checked: &TemporalCertificateCheck, why: &str) {
+    assert!(
+        matches!(
+            checked,
+            TemporalCertificateCheck::Rejected(CertificateRejection {
+                rule: CertificateRule::BadState,
+                ..
+            })
+        ),
+        "{why}: {checked:?}"
+    );
+}
+
+/// FSpec FR-828-AC-3 (negative): over the plain `Charge` with one `Paid`
+/// effect, the effect read is present at the `Paid` event, so `always
+/// holds(not present(effect(Paid)))` is false and the checker rejects it
+/// `BadState`; a checker that gave every edge the empty position would read
+/// `none` throughout and accept.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn the_closure_checker_rejects_a_read_clause_false_at_the_effect_step() {
+    let run = "sequence Main { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
+    let case = Case::new(
+        &(contracts("self.v = 0")
+            + &protocol("Charge", "", run, "d")
+            + &claim("always holds(not present(filament::protocol::effect(Charge::Paid)))")
+                .replace("using tb over", "using t0 over")),
+    );
+    assert_bad_state(
+        &checker_completes(&case, "Charge"),
+        "the effect is present at its own step",
+    );
+}
+
+/// The `Race` run: a branch `Pay; Paid` beside a branch that takes `Inc`
+/// inside a nested `parallel`, so `Inc` is enabled only after a `fork` step.
+/// The state after both is entered by two different steps: the `Paid` event
+/// (which reads present, with `k.v = 1`) and the `Inc` step (which reads
+/// none).
+///
+/// The checker orders the steps out of a state by their canonical bytes, which
+/// puts an attempt, then an event, then a fork. The nested fork delays the
+/// `Inc` route, so the checker reaches the shared state first through `Inc`
+/// (reading none) and meets `Paid` (reading present) at it later.
+fn race_run(pay_first: bool) -> String {
+    let touch =
+        "attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; ";
+    let pay_branch = format!(
+        "branch left sequence L {{ {touch} \
+         effect Paid of Main::Both::left::L::Pay as (paid: M::Cell) {{ true }}; }}"
+    );
+    let inc_branch = "branch right sequence R { parallel Inner { \
+         branch x attempt Inc by w on M::Cell::inc contracts [IncPre, IncPost] \
+         as (a: Boolean) { true }; \
+         branch y attempt Idle by w on M::Cell::touch contracts [TouchPre] \
+         as (i: Boolean) { true }; } join all [x, y]; }"
+        .to_owned();
+    let (first, second) = if pay_first {
+        (pay_branch, inc_branch)
+    } else {
+        (inc_branch, pay_branch)
+    };
+    format!("sequence Main {{ parallel Both {{ {first} {second} }} join all [left, right]; }}")
+}
+
+/// FSpec FR-828-AC-3 (soundness): a clause that reads a step identity is
+/// read at every edge into a state, not only the first, so a violation at a
+/// later edge into an already-reached state is rejected. The clause is false
+/// only when the `Paid` event follows the `Inc` step (`k.v = 1`); the state
+/// after both is also entered by the `Inc` step last, which reads none, and
+/// the checker reaches it that way first.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn the_closure_checker_reads_every_edge_into_a_state_for_a_read_clause() {
+    let false_read = "not present(filament::protocol::effect(Race::Paid)) or k.v = 0";
+    let mut missed = Vec::new();
+    for pay_first in [true, false] {
+        for formula in [
+            format!("always holds({false_read})"),
+            format!("always[0,6] holds({false_read})"),
+        ] {
+            let clause = claim(&formula);
+            let clause = if formula.starts_with("always[") {
+                clause
+            } else {
+                clause.replace("using tb over", "using t0 over")
+            };
+            let case = Case::new(
+                &(contracts("self.v = 0")
+                    + &protocol("Race", "", &race_run(pay_first), "d")
+                    + &clause),
+            );
+            let checked = checker_completes(&case, "Race");
+            if !matches!(
+                checked,
+                TemporalCertificateCheck::Rejected(CertificateRejection {
+                    rule: CertificateRule::BadState,
+                    ..
+                })
+            ) {
+                missed.push(format!("{formula} pay_first={pay_first}: {checked:?}"));
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "the checker accepted a false read clause: {missed:#?}"
+    );
+}
+
+/// The `P` case of the send and receive tests: `S1` sends, `R1` receives it
+/// over a channel with the `delivery` guarantee.
+fn send_receive_case(formula: &str, delivery: &str) -> Case {
+    let members = format!(
+        "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
+         {{ true }} delivery {delivery} capacity 2 overflow block;"
+    );
+    let run = "sequence Main { send S1 via ch as (s1: Boolean) { s1 }; \
+         receive R1 via ch of S1 as (r1: Boolean) { true }; }";
+    let unit = contracts("self.v <= 1") + &protocol("P", &members, run, "d");
+    Case::new(&(unit + &claim(formula).replace("using tb over", "using t0 over")))
+}
+
+/// FSpec FR-828-AC-3 through the checker's own positions: a `send` step reads
+/// its message at the send node, a `receive` step its message and its
+/// delivery at the receive node, and no other step reads either. Each clause
+/// below is false at exactly one of those reads, so the checker rejects it
+/// `BadState`; the last holds because the reads are `none` at every other
+/// step, and is accepted.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn the_closure_checker_reads_a_send_and_a_receive_at_their_own_steps() {
+    for read in ["message(P::S1)", "message(P::R1)", "delivery(P::R1)"] {
+        let case = send_receive_case(
+            &format!("always holds(not present(filament::protocol::{read}))"),
+            "exactly-once-premise",
+        );
+        assert_bad_state(
+            &checker_completes(&case, "P"),
+            &format!("{read} is present at its own step"),
+        );
+    }
+    // A read at the wrong node is `none` at every step.
+    let case = send_receive_case(
+        "always holds(not present(filament::protocol::delivery(P::R1)) \
+         or not present(filament::protocol::message(P::S1)))",
+        "exactly-once-premise",
+    );
+    assert_eq!(
+        checker_completes(&case, "P"),
+        TemporalCertificateCheck::Accepted,
+        "the send's message and the receive's delivery are never read at one step"
+    );
+}
+
+/// FSpec FR-828-AC-3: the checker's `step_position` is the position of the
+/// step into a state. The initial position carries nothing, a send carries
+/// its message at the send node, a receive its message and delivery at the
+/// receive node, an effect its occurrence, and any other step carries none.
+#[trace("TC-650", "FSpec-FR-828-AC-3")]
+#[test]
+fn the_checkers_step_position_carries_each_arms_identities() {
+    use filament_checked::node::StepIdentityField::{Delivery, Effect, Message};
+    let case = send_receive_case("always holds(k.v >= 0)", "unknown");
+    let node_of = |kind| {
+        case.checked
+            .graph()
+            .protocol("P")
+            .expect("the protocol checks")
+            .controls
+            .controls
+            .iter()
+            .find(|control| control.kind == kind)
+            .expect("the node checks")
+            .node
+            .0
+    };
+    let send = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Send);
+    let receive = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Receive);
+    let package = fsl_replay::SubjectPackage::Source {
+        package: &case.checked,
+        read: None,
+    };
+    let position = |step: Option<&ProtocolTransition>| {
+        fsl_replay::checker_step_position(&package, "P", step, 4096).expect("a position")
+    };
+    let subject = case.subject("P");
+    let system = crate::fill::concrete_sc_system(&subject);
+    let mut state = system
+        .try_initial()
+        .expect("initial states settle")
+        .remove(0);
+    let mut steps = Vec::new();
+    for kind in [StepKind::Send, StepKind::Duplicate, StepKind::Receive] {
+        let (transition, next) = system
+            .successors(&state)
+            .expect("expansion")
+            .successors
+            .into_iter()
+            .find(|(step, _)| step.kind() == kind)
+            .expect("the step is enabled");
+        state = next;
+        steps.push(transition);
+    }
+    let [sent, duplicated, received] = &steps[..] else {
+        panic!("three steps");
+    };
+    let at = |position: &fsl_semantics::model::object_environment::StepPosition, field, node| {
+        position.identity(field, node).map(<[u8]>::to_vec)
+    };
+    let initial = position(None);
+    for (field, node) in [(Message, send), (Message, receive), (Delivery, receive)] {
+        assert_eq!(at(&initial, field, node), None, "position 0 reads none");
+    }
+    let sent = position(Some(sent));
+    assert!(
+        at(&sent, Message, send).is_some(),
+        "a send reads its message"
+    );
+    assert_eq!(at(&sent, Message, receive), None);
+    assert_eq!(at(&sent, Delivery, receive), None);
+    assert_eq!(at(&sent, Effect, send), None);
+    let duplicated = position(Some(duplicated));
+    for (field, node) in [(Message, send), (Message, receive), (Delivery, receive)] {
+        assert_eq!(at(&duplicated, field, node), None, "a duplicate reads none");
+    }
+    let received = position(Some(received));
+    assert!(at(&received, Message, receive).is_some());
+    assert!(at(&received, Delivery, receive).is_some());
+    assert_ne!(
+        at(&received, Message, receive),
+        at(&received, Delivery, receive),
+        "the message and the delivery are different identities"
+    );
+    assert_eq!(at(&received, Message, send), None);
+    assert_eq!(
+        fsl_replay::checker_step_position(&package, "Missing", None, 4096)
+            .map(|position| position.protocol()),
+        None,
+        "a protocol the package does not declare has no position"
+    );
+}
+
+/// FR-337-AC-12: a `holds` condition that reads a capture is refused by the
+/// checker, as by the search, before any certificate state is read.
+#[trace("TC-650", "FR-337-AC-12")]
+#[test]
+fn the_closure_checker_refuses_a_holds_read_of_a_capture() {
+    let case = charge_case(
+        &claim("capture n: Int[0, 3] = k.v; always holds(k.v >= n)")
+            .replace("using tb over", "using t0 over"),
+    );
+    let refused = checker_refusal(&case, "Charge");
+    let Err(fsl_replay::ClosureRefusal::CaptureRead { clause, capture }) = refused else {
+        panic!("the capture read is refused: {refused:?}");
+    };
+    assert_eq!((clause.as_str(), capture.as_str()), ("Claim", "n"));
+}
+
+/// FSpec FR-828-AC-8: a step read over an `activation on each` subject is
+/// refused by the checker, as by the search, with a typed refusal.
+#[trace("TC-650", "FSpec-FR-828-AC-8")]
+#[test]
+fn the_closure_checker_refuses_a_step_read_over_an_on_each_subject() {
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", CHARGE_RUN, "d")
+            .replace("on origin {", "on each (x: M::Cell) when (true) {");
+    let case =
+        Case::new(&(unit + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over")));
+    let refused = checker_refusal(&case, "Charge");
+    let Err(fsl_replay::ClosureRefusal::StepReadInstanceScope { clause }) = refused else {
+        panic!("the instance-scoped step read is refused: {refused:?}");
+    };
+    assert_eq!(clause, "Claim");
+}
+
+/// The checker's answer to an empty certificate for `case`'s claim.
+fn checker_refusal(
+    case: &Case,
+    protocol: &str,
+) -> Result<TemporalCertificateCheck, fsl_replay::ClosureRefusal> {
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject(protocol).model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    check_protocol_closure(
+        &fsl_analyze::model_check::protocol_certificate_request(
+            case.subject(protocol),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
+        &ClosureCertificate { states: Vec::new() },
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    )
 }

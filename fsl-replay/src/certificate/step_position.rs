@@ -4,7 +4,7 @@
 //! A clause that reads a step identity (`filament::protocol::effect(N)` and
 //! its siblings) is evaluated at the position the step into a state gives
 //! it. The checker derives that position per edge from the edge's transition
-//! and its own checked package (FR-921-AC-33): the protocol is found in the
+//! and its own checked package (FSpec FR-828-AC-3): the protocol is found in the
 //! checker's package by name, a control is found by its declared path in that
 //! package's own control table, and each identity is encoded by this module.
 //! It calls no producer function and reads no producer-resolved table; the
@@ -99,8 +99,8 @@ fn effect_bytes(effect: &BusinessEffectOccurrence, limits: Limits) -> Option<Vec
 /// `None`). `None` when the package route gives no checked protocol to index
 /// or a node or identity does not resolve: the read then refuses rather than
 /// reading `none`.
-#[implements("FR-921-AC-33")]
-pub(crate) fn step_position(
+#[implements("FSpec-FR-828-AC-3")]
+pub fn step_position(
     package: &SubjectPackage<'_>,
     protocol: &str,
     step: Option<&ProtocolTransition>,

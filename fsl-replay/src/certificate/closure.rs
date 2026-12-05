@@ -282,6 +282,24 @@ pub enum ClosureRefusal {
         "unsupported_construct/not-yet-implemented: a refinement over an abstract protocol subject is not decided yet"
     )]
     ProtocolAbstractSide,
+    /// A `holds` condition of the clause reads a capture (FR-337 "Capture
+    /// observation"): FR-338's automaton-state keys carry no capture vector,
+    /// so the checker, like the search, certifies no such clause.
+    #[error("a `holds` condition of clause `{clause}` reads the capture `{capture}`")]
+    CaptureRead {
+        /// The clause's name.
+        clause: String,
+        /// The first capture, in source order, that a `holds` condition reads.
+        capture: String,
+    },
+    /// A clause that reads a protocol step identity runs over an
+    /// `activation on each` subject (FSpec FR-828 "Instance scope of an
+    /// obligation"), whose per-instance reads the checker does not evaluate.
+    #[error("clause `{clause}` reads a step identity over an `activation on each` subject")]
+    StepReadInstanceScope {
+        /// The clause's name.
+        clause: String,
+    },
     /// An invariant of the subject broke.
     #[error("the closure check broke invariant {0:?}")]
     Fault(InternalFault),
@@ -755,6 +773,36 @@ fn check_protocol_system<M: MemoryModel>(
     )
 }
 
+/// The two reads the checker refuses before it explores a state, as the
+/// search does, each by its own reading of the checked clause: a `holds`
+/// condition that reads a capture (FR-337 "Capture observation"; FR-338's
+/// automaton-state keys carry no capture vector), and a step identity read
+/// over an `activation on each` subject (FSpec FR-828 "Instance scope of an
+/// obligation"; an `activation on each` subject has an instance bound).
+#[implements("FR-337-AC-12", "FSpec-FR-828-AC-8")]
+fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<(), ClosureRefusal> {
+    let ModelCheckItem::Clause { clause, letters } = item else {
+        return Ok(());
+    };
+    if let Some(index) = letters.captured_read() {
+        let capture = clause
+            .captures()
+            .nth(index)
+            .map(|(name, _)| name.to_owned())
+            .ok_or_else(|| fault("a-read-capture-is-declared"))?;
+        return Err(ClosureRefusal::CaptureRead {
+            clause: clause.name().to_owned(),
+            capture,
+        });
+    }
+    if bounds.instance.is_some() && !matches!(letters.step_reads(), StepReads::Unread) {
+        return Err(ClosureRefusal::StepReadInstanceScope {
+            clause: clause.name().to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// The method bounds a checked subject runs under (ADR-025 MB-2, ADR-027
 /// AE-4); `None` for a bound the subject has none of.
 #[derive(Clone, Copy, Default)]
@@ -787,6 +835,7 @@ fn check_system<S: ClauseConstraints>(
     cancel: &Cancel,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    refuse_unscoped_reads(item, bounds)?;
     let meter = subject.simulation.meter;
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
@@ -1097,7 +1146,7 @@ struct Check<'c, S: ClauseConstraints> {
     /// What the subject's clause constraints are resolved from beside it.
     context: &'c S::Context,
     /// The checker's own package, which its step positions are read from
-    /// (FR-921-AC-33).
+    /// (FR-921 item on independent reconstruction; FSpec FR-828).
     package: &'c SubjectPackage<'c>,
     /// The subject's model system, which reads an invariant item's letter
     /// over each reached state's model state (FR-951).
@@ -1133,7 +1182,17 @@ impl<S: ClauseConstraints> Check<'_, S> {
         poll(self.cancel)
     }
 
-    /// FSpec FR-828, FR-921-AC-33: fix the protocol position the next
+    /// Whether the item is a clause that reads a step identity, whose letter
+    /// then depends on the edge into a state and not on the state alone.
+    fn reads_steps(&self) -> bool {
+        matches!(
+            self.item,
+            ModelCheckItem::Clause { letters, .. }
+                if !matches!(letters.step_reads(), StepReads::Unread)
+        )
+    }
+
+    /// FSpec FR-828-AC-3: fix the protocol position the next
     /// readings of the clause's letters are taken at, derived here from the
     /// transition `step` into the state (`None` for an initial state or a
     /// stutter) and the checker's own package. A clause that reads no step
@@ -1142,7 +1201,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let ModelCheckItem::Clause { letters, .. } = self.item else {
             return;
         };
-        if matches!(letters.step_reads(), StepReads::Unread) {
+        if !self.reads_steps() {
             return;
         }
         letters.at_step(self.system.read_position(
@@ -2105,8 +2164,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if clause.activation() != (fsl_semantics::check::Activation::Each { guarded: true }) {
             return Ok(Some(true));
         }
-        if let Some(reading) = run.guards.get(state_key) {
-            return Ok(*reading);
+        if !self.reads_steps() {
+            if let Some(reading) = run.guards.get(state_key) {
+                return Ok(*reading);
+            }
         }
         self.poll()?;
         let mut meter = Meter::new(self.meter);
@@ -2206,8 +2267,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 let at = self.product_of(state_key.clone(), key)?;
                 return Err(Self::reject(CertificateRule::BadState, at));
             }
-            let reading = match run.readings.get(&state_key) {
-                Some(reading) => *reading,
+            // A reading that depends on the edge into the state is not kept
+            // by state (FSpec FR-828-AC-3).
+            let cached = if self.reads_steps() {
+                None
+            } else {
+                run.readings.get(&state_key).copied()
+            };
+            let reading = match cached {
+                Some(reading) => reading,
                 None => {
                     let reading = self.atom(
                         run.letters,
@@ -2328,7 +2396,11 @@ impl<S: ClauseConstraints> Check<'_, S> {
             let at = self.product(translation, state_key, SafetyState::Rejected)?;
             return Err(Self::reject(CertificateRule::BadState, at));
         }
-        if visited.contains(&state_key) {
+        // A clause that reads a step identity reads a state at each edge into
+        // it (FSpec FR-828-AC-3): a state reached before is read again, so a
+        // violation at a later edge is not hidden by the first.
+        let seen = visited.contains(&state_key);
+        if seen && !self.reads_steps() {
             return Ok(None);
         }
         let (after, expansion) = match translation.item() {
@@ -2414,6 +2486,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let at = self.product(translation, state_key.clone(), after)?;
         if after.is_rejecting() {
             return Err(Self::reject(CertificateRule::BadState, at));
+        }
+        if seen {
+            return Ok(None);
         }
         if self.reached >= self.limits.limits.max_states {
             return Err(stopped(
