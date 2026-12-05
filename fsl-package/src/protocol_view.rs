@@ -326,6 +326,7 @@ pub struct ProtocolExecutionView<'p> {
 /// # Errors
 /// Returns a view refusal if a listed template or its declaration provenance
 /// is absent. Source files are not read.
+#[implements("FR-212-AC-3", "FR-940-AC-74")]
 pub fn compensation_declarations<'p>(
     package: &'p CheckedPackageV2,
     view: &ProtocolExecutionView<'_>,

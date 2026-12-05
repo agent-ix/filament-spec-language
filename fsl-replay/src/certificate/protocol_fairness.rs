@@ -291,7 +291,7 @@ fn branch_target(parallel: &str, branch: &str) -> ProtocolTarget {
 /// [`ProtocolFairnessError`] when an authored operation is not one the model
 /// applies, a protocol target does not resolve, or a member has no canonical
 /// encoding.
-#[implements("FR-212-AC-3", "FR-217-AC-4", "FR-217-AC-7")]
+#[implements("FR-212-AC-3", "FR-217-AC-4", "FR-217-AC-7", "FR-940-AC-74")]
 pub(crate) fn fairness_set<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     inputs: &FairnessInputs,
@@ -377,6 +377,7 @@ pub(crate) fn fairness_set<M: MemoryModel>(
     Ok(keyed.into_values().collect())
 }
 
+#[implements("FR-212-AC-3", "FR-940-AC-74")]
 fn package_target(
     view: &ProtocolExecutionView<'_>,
     admitted: Option<&fsl_package::CheckedPackageV2>,

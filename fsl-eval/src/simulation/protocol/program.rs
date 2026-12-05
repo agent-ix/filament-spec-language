@@ -542,7 +542,7 @@ fn templates<'p>(
 }
 
 /// Project admitted compensation facts and each stage's explicit binder frame.
-#[implements("FR-1048-AC-3", "FR-1048-AC-5")]
+#[implements("FR-1048-AC-3", "FR-1048-AC-5", "FR-940-AC-74")]
 pub(super) fn package_templates<'a>(
     package: &super::PackageProtocolProgram<'a>,
     admitted: &fsl_package::CheckedPackageV2,

@@ -2569,7 +2569,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Build the same fairness set from the admitted package protocol form.
     /// Package controls use checked-package node identities, so each admitted
     /// target is resolved through the package program's control map.
-    #[implements("FR-212-AC-3")]
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],

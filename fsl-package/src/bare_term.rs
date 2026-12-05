@@ -467,7 +467,7 @@ impl<'p> BarePackage<'p> {
         })
     }
 
-    #[implements("FR-212-AC-3")]
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn read_clause_fairness_with<'a, W: FairnessWork, T>(
         &'a self,
         declaration: &CheckedNodeId,
@@ -559,7 +559,7 @@ impl<'p> BarePackage<'p> {
         Ok(fairness)
     }
 
-    #[implements("FR-212-AC-3")]
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn read_clause_protocol_fairness<W: FairnessWork>(
         &self,
         declaration: &CheckedNodeId,
@@ -708,7 +708,7 @@ impl<'p> BarePackage<'p> {
         Ok((protocols, order))
     }
 
-    #[implements("FR-212-AC-3")]
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn protocol_fairness_owners<W: FairnessWork>(
         &self,
         targets: &BTreeSet<CheckedNodeId>,
