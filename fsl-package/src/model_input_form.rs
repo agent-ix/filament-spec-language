@@ -330,7 +330,13 @@ fn transition_is_covered(
     for refinement in refinements {
         for row in refinement.steps() {
             transition_work(budget)?;
-            if row.source_node.as_ref() == Some(anchor)
+            let catalogued_operation = row.source_node.as_ref() == Some(context)
+                && row.source_class.rsplit_once("::").is_some_and(|(_, name)| name == operation_name)
+                && refinement.class_catalog().is_some_and(|catalog| catalog.concrete.iter().any(|entry| {
+                    matches!(entry, filament_contract_model::RefinementConcreteClass::Declared { class, node, .. }
+                        if class == &row.source_class && node == context)
+                }));
+            if (row.source_node.as_ref() == Some(anchor) || catalogued_operation)
                 && refinement
                     .objects()
                     .iter()

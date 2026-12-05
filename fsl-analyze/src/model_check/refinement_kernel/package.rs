@@ -122,6 +122,34 @@ fn operation<'a>(
         .ok_or_else(unsupported)
 }
 
+fn source_operation<'a>(
+    view: RefinementView<'_>,
+    package: &BarePackage<'_>,
+    input: &'a PackageModelInput<'_>,
+    row: &filament_contract_model::RefinementStep,
+) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
+{
+    let unsupported =
+        || PackageRefinementRefusal::Unsupported("selected operation class declaration");
+    let node = row.source_node.as_ref().ok_or_else(unsupported)?;
+    let Some(catalog) = view.class_catalog() else {
+        return operation(package, input, node);
+    };
+    if !catalog.concrete.iter().any(|entry| {
+        matches!(entry,
+        filament_contract_model::RefinementConcreteClass::Declared { class, node: declared, .. }
+            if class == &row.source_class && declared == node)
+    }) {
+        return Err(unsupported());
+    }
+    let owner = object_key(package, node)?;
+    let (_, name) = row.source_class.rsplit_once("::").ok_or_else(unsupported)?;
+    input
+        .refinement_model()
+        .operation_declaration(&owner, name)
+        .ok_or_else(unsupported)
+}
+
 /// Read original mapping rows, retaining actual model keys and byte expressions.
 ///
 /// # Errors
@@ -209,11 +237,7 @@ pub fn read_package_refinement<'a>(
     }
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
-        let source_node = row
-            .source_node
-            .as_ref()
-            .ok_or_else(|| unsupported("protocol step"))?;
-        let concrete = operation(package, input, source_node)?;
+        let concrete = source_operation(view, package, input, row)?;
         let step_region = view
             .step_region(ordinal)
             .ok_or_else(|| unsupported("authored step source"))?;
