@@ -1177,8 +1177,20 @@ fn compensation_entries_publish_ordered_violations_and_retry_cause() {
 #[trace("FR-895-AC-47")]
 #[test]
 fn conflicting_registration_binding_is_refused_before_assessment() {
-    let package = paid_protocol();
+    let first_effect = "effect Paid of Main::C as (pd: M::Cell) { true };";
+    let second_effect = "effect PaidOther of Main::C as (other: M::Cell) { true };";
+    let second_definition =
+        crate::protocol_compensation::refund("Main::PaidOther", "dec", 1, "false", "never", "true")
+            .replace("compensate Refund", "compensate RefundOther");
+    let body = crate::protocol_compensation::pay("true")
+        .replace(first_effect, &format!("{first_effect} {second_effect}"))
+        .replace(
+            "compensate Refund for Main::Paid",
+            &format!("{second_definition}\ncompensate Refund for Main::Paid"),
+        );
+    let package = crate::fill::package(&body);
     let mut second = paid_effect_at("effect-2", "operation-2", 1);
+    second["node"] = json!("Pay::Main::PaidOther");
     second["keys"]["registration"] = json!("registration-1");
     let run = paid_recording(json!([
         paid_effect_at("effect-1", "operation-1", 0),
@@ -1186,7 +1198,7 @@ fn conflicting_registration_binding_is_refused_before_assessment() {
     ]));
 
     let refusal = assess_recording(&package, run.to_string().as_bytes())
-        .expect_err("a registration cannot bind two forward effects");
+        .expect_err("a registration cannot bind two compensation effect nodes");
     assert_eq!(refusal.cause(), "invalid-value");
     assert_eq!(refusal.position(), Some(1));
     assert!(refusal.to_string().contains("registration key"));
@@ -1887,8 +1899,8 @@ fn native_compensation_publication_retains_earliest_registration_and_window_occu
         .filter(|row| row["obligation"]["kind"] == "compensation")
         .collect();
     assert_eq!(registrations.len(), 2);
-    assert_eq!(registrations[0]["witness"], json!([0]));
-    assert_eq!(registrations[1]["witness"], json!([3]));
+    assert_eq!(registrations[0]["witness"], json!([2, 0]));
+    assert_eq!(registrations[1]["witness"], json!([1, 3]));
     let windows: Vec<_> = rows
         .iter()
         .filter(|row| row["obligation"]["kind"] == "window")

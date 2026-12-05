@@ -923,7 +923,7 @@ fn assess_admitted_input(
     }
     validate_local_order(protocol, &document)?;
     validate_correlations(&document)?;
-    validate_identities(&document)?;
+    validate_identities(protocol, &document)?;
     validate_observed_population_members(protocol, &document, population)?;
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
@@ -1890,10 +1890,18 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
 }
 
 #[implements("FR-895-AC-47")]
-fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefusal> {
+fn validate_identities(
+    protocol: &CheckedProtocol<'_>,
+    document: &RecordingDocument,
+) -> Result<(), RecordingRefusal> {
     let mut facts = BTreeMap::<(String, String), serde_json::Value>::new();
-    let mut registration_instances = BTreeMap::<String, Option<String>>::new();
-    let mut registration_effects = BTreeMap::<String, serde_json::Value>::new();
+    let compensation_effect_nodes = protocol
+        .obligations
+        .compensations
+        .iter()
+        .map(|template| protocol_node_name(protocol, template.effect.0))
+        .collect::<BTreeSet<_>>();
+    let mut registration_effects = BTreeMap::<(Option<String>, String), serde_json::Value>::new();
     let mut messages = BTreeMap::<String, (Option<String>, Option<serde_json::Value>)>::new();
     let mut deliveries = BTreeMap::<String, (String, Option<String>)>::new();
     for (position, observation) in document.observations.iter().enumerate() {
@@ -1967,37 +1975,15 @@ fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefu
             }
             _ => {}
         }
-        if let Some(registration) = observation.keys.get("registration") {
-            let key = registration.to_string();
-            if matches!(
-                observation.kind,
-                ObservationKind::Effect
-                    | ObservationKind::CompensationAttempt
-                    | ObservationKind::Recovery
-            ) {
-                if let Some(instance) = registration_instances.get(&key) {
-                    if instance != &observation.instance {
-                        return Err(RecordingRefusal::new(
-                            "invalid-value",
-                            "registration key is reused with conflicting binding facts",
-                            Some(position),
-                        ));
-                    }
-                } else {
-                    registration_instances.insert(key.clone(), observation.instance.clone());
-                }
-            }
-            if observation.kind == ObservationKind::Effect {
+        if observation.kind == ObservationKind::Effect
+            && compensation_effect_nodes.contains(&observation.node)
+        {
+            if let Some(registration) = observation.keys.get("registration") {
+                let key = (observation.instance.clone(), registration.to_string());
                 let binding = serde_json::json!({
-                    "instance": observation.instance,
                     "node": observation.node,
                     "role": observation.role,
                     "role_instance": observation.role_instance,
-                    "record": observation.record,
-                    "occurrence": observation.occurrence,
-                    "outcome": observation.outcome,
-                    "clocks": observation.clocks,
-                    "keys": observation.keys,
                 });
                 if registration_effects
                     .get(&key)
@@ -2917,7 +2903,8 @@ fn compensation_registration_obligations(
             if !matches!(
                 observation.kind,
                 ObservationKind::CompensationAttempt | ObservationKind::Recovery
-            ) {
+            ) || observation.node != effect_name
+            {
                 continue;
             }
             let Some(registration) = observation.keys.get("registration") else {
