@@ -1391,6 +1391,20 @@ mod persisted_analyze {
                         assert!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS).is_err(),
                             "invalid nested accounting {member} is refused before provider execution");
                     }
+                    for (member, value) in [
+                        ("constraint", json!({"ordinal":0,"package":"foreign","path":["missing"]})),
+                        ("record", json!({"settled_by":"disposition"})),
+                        ("record", json!({"settled_by":"result","surprise":true})),
+                    ] {
+                        let mut changed: Value = serde_json::from_slice(&bytes).unwrap();
+                        if member == "constraint" {
+                            changed["outcome"]["items"][0]["record"]["accounting"][member] = value;
+                        } else {
+                            changed["outcome"]["items"][0]["record"][member] = value;
+                        }
+                        assert!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS).is_err(),
+                            "foreign accounting reference or invalid shared settlement envelope is refused");
+                    }
                     bytes
                 },
             )
