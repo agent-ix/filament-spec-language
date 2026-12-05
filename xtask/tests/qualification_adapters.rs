@@ -159,13 +159,15 @@ impl Fixture {
         let published = fspec.join("proposals/conformance-corpus-v1/fixtures");
         let published_corpus: Value =
             serde_json::from_slice(&fs::read(published.join("complete-v1.json")).unwrap()).unwrap();
-        let refusal = published_corpus["vectors"]
+        let mut refusal = published_corpus["vectors"]
             .as_array()
             .unwrap()
             .iter()
             .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
             .expect("the pinned corpus has a real formatter refusal vector")
             .clone();
+        refusal["expected"]["details"]["locus"]["source"]["identity"] =
+            json!("inputs/tool-invalid.native");
         fs::copy(
             published.join("inputs/tool-invalid.native"),
             corpus.join("inputs/tool-invalid.native"),
@@ -297,7 +299,9 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
     let actual = report(&first);
     assert_eq!(
         actual["counts"],
-        json!({"passed":2,"failed":1,"tool-failure":0,"unsupported":0,"incomplete":0,"uncovered":1})
+        json!({"passed":2,"failed":1,"tool-failure":0,"unsupported":0,"incomplete":0,"uncovered":1}),
+        "CAP-A report: {:?}",
+        actual["capabilities"][0]
     );
     assert_eq!(
         actual["coverage"],

@@ -31,6 +31,13 @@ pub(super) fn retain_formatter_case(fixtures: &Path) {
         2,
         "the pinned corpus has both formatter classes"
     );
+    let mut formatters = formatters;
+    let refusal = formatters
+        .iter_mut()
+        .find(|vector| vector["class"] == "refusal")
+        .expect("the pinned corpus has the formatter refusal vector");
+    refusal["expected"]["details"]["locus"]["source"]["identity"] =
+        serde_json::json!("inputs/tool-invalid.native");
     let capability = corpus["coverage"]["primary"]
         .as_array()
         .expect("primary coverage rows")
