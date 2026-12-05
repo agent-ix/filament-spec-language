@@ -1511,7 +1511,7 @@ fn a_model_based_test_over_a_package_refuses_typed() {
 
 /// FR-1039-AC-21: a compiled package carries its (here empty) type-invariant
 /// table, so a `value_invariants` item over it is decided and writes an empty
-/// items document; the source route does not refuse it either.
+/// items document; the source route writes the same items.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-21")]
 fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_document() {
@@ -1525,13 +1525,18 @@ fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_documen
         from_source.1["code"], "unknown_required_feature",
         "{from_source:?}"
     );
+    assert_eq!(from_source.0, 0, "{from_source:?}");
     assert_eq!(from_package.0, 0, "{from_package:?}");
-    assert_eq!(from_package.1["format"], "native-run-items/1", "{from_package:?}");
     assert_eq!(
-        from_package.1["items"],
-        json!([]),
+        from_package.1["format"], "native-run-items/1",
         "{from_package:?}"
     );
+    assert_eq!(from_package.1["items"], json!([]), "{from_package:?}");
+    assert_eq!(
+        from_package.1["items"], from_source.1["items"],
+        "the package route writes the source route's items"
+    );
+    assert_eq!(from_package.1["selections"], from_source.1["selections"]);
 }
 
 /// FR-1039-AC-20: the same typed refusal for a `verification_plan` run.

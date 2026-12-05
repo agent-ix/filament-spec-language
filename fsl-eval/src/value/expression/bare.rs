@@ -239,7 +239,10 @@ pub enum BareValueInvariantFailure {
     /// The provider's funded table read was denied or cancelled by the
     /// caller's original ledger and handle.
     Funding(fsl_package::BareFundingFailure),
-    /// The invariants were unavailable or did not read, or the evaluator
+    /// The package carries no type-invariant table at all (FR-940-AC-65): a
+    /// complete empty table is not this failure.
+    TypeInvariantsUnavailable,
+    /// The invariants did not read, or the evaluator
     /// failed.
     Call(CallFailure),
 }
@@ -252,7 +255,8 @@ pub enum BareValueInvariantFailure {
 /// # Errors
 ///
 /// [`BareValueInvariantFailure::Funding`] for the original denial or
-/// cancellation of the table read; otherwise the typed unavailable, unread or
+/// cancellation of the table read; [`BareValueInvariantFailure::TypeInvariantsUnavailable`]
+/// for a package with no table; otherwise the typed unread or
 /// evaluator failure as [`BareValueInvariantFailure::Call`].
 #[implements("FR-366-AC-4", "FR-940-AC-65")]
 pub fn evaluate_bare_value_invariant_selection(
@@ -268,9 +272,7 @@ pub fn evaluate_bare_value_invariant_selection(
         .type_invariants(budget, cancel)
         .map_err(|failure| match failure {
             Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
-            Read::Unavailable => {
-                BareValueInvariantFailure::Call(unmet(package, "type-invariants-unavailable"))
-            }
+            Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
             Read::Selection(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
         })?;
     super::value_invariants::evaluate_selection_over_package(

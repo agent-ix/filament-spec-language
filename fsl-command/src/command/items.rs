@@ -959,6 +959,7 @@ fn set_compilation(
     Ok(())
 }
 
+#[implements("FR-1039-AC-21")]
 fn value_invariant_items(
     result: std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,
@@ -1017,6 +1018,13 @@ fn value_invariant_items(
         )) => Err(cancelled_cause(cause)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable) => {
+            Err(super::package_run::unsupported_over_package(
+                "/request/items/selections",
+                "value-invariants-type-invariant-rows",
+                "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
+            ))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
             Err(funding_cause(&failure))
@@ -1623,5 +1631,34 @@ mod tests {
             .join()
             .expect("the small-stack thread finishes");
         assert_eq!(found, (1, true));
+    }
+
+    /// FR-1039-AC-21: a package with no type-invariant table refuses the
+    /// `value_invariants` selection as the AC states: `unknown_required_feature`
+    /// at the selections pointer, naming `value-invariants-type-invariant-rows`.
+    #[trace("TC-3019", "FR-1039-AC-21")]
+    #[test]
+    fn an_absent_type_invariant_table_refuses_the_selection_typed() {
+        let refusal = value_invariant_items(
+            Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable),
+            None,
+        )
+        .expect_err("an absent table is a refusal");
+        let RunCause::AnalyzePackage {
+            code,
+            cause,
+            pointer,
+            message,
+        } = refusal
+        else {
+            panic!("expected the package refusal: {refusal:?}");
+        };
+        assert_eq!(code, fsl_foundation::Code::UnknownRequiredFeature);
+        assert_eq!(cause.as_deref(), Some("unsupported-feature"));
+        assert_eq!(pointer.as_deref(), Some("/request/items/selections"));
+        assert!(
+            message.contains("value-invariants-type-invariant-rows"),
+            "{message}"
+        );
     }
 }
