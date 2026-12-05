@@ -200,12 +200,12 @@ impl Fixture {
     }
 
     fn write(&self) {
-        // The authored refusal belongs to whichever capability the test
+        // The formatter refusal belongs to whichever capability the test
         // relabels the executed vector to.
         let mut value = self.value.clone();
         let capability = value["vectors"][0]["capability_id"].clone();
         for vector in value["vectors"].as_array_mut().unwrap() {
-            if vector["id"] == "V1-TOOL-004-authored-refusal" {
+            if vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax" {
                 vector["capability_id"] = capability.clone();
             }
         }
@@ -1040,7 +1040,11 @@ fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_valu
         counts["upper-boundary"],
         selected_class_counts(1, 0, 1, [0, 0, 0, 0, 1])
     );
-    assert_eq!(counts["refusal"], selected_class_counts(0, 0, 0, [0; 5]));
+    // The fixture's formatter refusal vector (FR-350-AC-48) is selected and passes.
+    assert_eq!(
+        counts["refusal"],
+        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0])
+    );
     for class in counts.as_object().unwrap().values() {
         let sum: u64 = class["outcomes"]
             .as_object()
@@ -1239,6 +1243,16 @@ fn compiler_refusal_vectors_distinguish_unit_mismatch_from_type_mismatch() {
         include_bytes!("../../fsl-conformance/cases/service-package.json"),
     );
     fixture.value["vectors"][0]["class"] = json!("refusal");
+    // The capability also requires a positive vector (FSpec-FR-311-AC-5); the
+    // test authors one that no subject selects.
+    let mut positive = fixture.value["vectors"][0].clone();
+    positive["id"] = json!("V1-TOOL-004-authored-positive");
+    positive["class"] = json!("positive");
+    positive["applicability"] = json!({"consumer_types":["monitor"]});
+    fixture.value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .push(positive);
 
     let passed = fixture.execute(&[]);
     let result = report(&passed);
@@ -2543,9 +2557,9 @@ fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
 
 #[test]
 #[trace("FR-350-AC-26")]
+fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
     // `verification_plan`, `synthesis` and `model_based_test` select the
     // specialized-run route (FR-350-AC-37, FR-350-AC-42), not an excluded family.
-fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
     for (member, value) in [
         ("items", json!([])),
         (
