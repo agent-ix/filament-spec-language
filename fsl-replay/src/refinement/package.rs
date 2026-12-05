@@ -749,7 +749,10 @@ step Impl::Counter::retryA -> stutter;
 step Impl::Counter::retryB -> stutter;
 }"#;
         let world = World::with_internals(
-            Variant::CAS,
+            Variant {
+                peek: false,
+                ..Variant::CAS
+            },
             source,
             serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
         );
@@ -927,6 +930,43 @@ step Impl::Counter::retryB -> stutter;
                 assert!(
                     !expanded.successors.is_empty(),
                     "the admitted protocol has an executable first attempt"
+                );
+                let model = ModelSystem::new(systems.abstract_request.clone())
+                    .expect("the original abstract model");
+                let mut current = initial[0].clone();
+                let mut distinct_control = false;
+                for _ in 0..8 {
+                    let Some((_, next)) = protocol
+                        .successors(&current)
+                        .expect("the genuine protocol successor")
+                        .successors
+                        .into_iter()
+                        .next()
+                    else {
+                        break;
+                    };
+                    let model_key = |state| {
+                        model
+                            .state_key(
+                                protocol.model_state(state).expect("same protocol owner"),
+                                model.identity_limits(),
+                            )
+                            .unwrap()
+                            .0
+                    };
+                    if model_key(&current) == model_key(&next) {
+                        assert_ne!(
+                            protocol.state_key(&current).unwrap().0,
+                            protocol.state_key(&next).unwrap().0,
+                            "equal model states retain distinct protocol control in full keys"
+                        );
+                        distinct_control = true;
+                    }
+                    current = next;
+                }
+                assert!(
+                    distinct_control,
+                    "the genuine finish changes protocol control without changing the model"
                 );
             },
         )
