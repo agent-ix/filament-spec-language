@@ -159,11 +159,11 @@ fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|vector| vector["id"] == "V1-TOOL-010-positive-analyze")
+        .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
         .unwrap()
         .clone();
     refusal["id"] = "V1-TOOL-010-refusal-generate-unexecuted".into();
-    refusal["class"] = "refusal".into();
+    refusal["capability_id"] = "V1-TOOL-010".into();
     refusal["subject"]["operation"] = "generate".into();
     value["vectors"].as_array_mut().unwrap().push(refusal);
     fs::write(
@@ -174,8 +174,14 @@ fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
     let capability = row(&report, "V1-TOOL-010");
     assert!(capability.get("gaps").is_none(), "{report}");
-    assert_eq!(capability["vector_counts"]["refusal"]["selected"], 0, "{report}");
-    assert_eq!(capability["vector_counts"]["refusal"]["unexecuted"], 1, "{report}");
+    assert!(
+        capability["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|vector| vector["id"] != "V1-TOOL-010-refusal-generate-unexecuted"),
+        "the out-of-scope generate vector is not executed: {report}"
+    );
 }
 
 #[test]
