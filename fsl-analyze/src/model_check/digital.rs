@@ -194,11 +194,44 @@ pub fn check_digital<L: ModelLetters>(
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
     let evaluator_clause = request.clause.evaluator_view();
-    let mut automaton = position_automaton(&evaluator_clause, request.limits.max_automaton_states)
-        .map_err(|error| match error {
-            AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
-            _ => DigitalRefusal::UnsupportedForm,
-        })?;
+    let meter = request.subject.system().meter_limits();
+    let mut automaton = match position_automaton(
+        &evaluator_clause,
+        request.limits.max_automaton_states,
+        Meter::new(meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(automaton) => automaton,
+        // The run has no state yet, so its stop carries no counts.
+        Err(AutomatonError::Cancelled(source)) => {
+            return Ok(DigitalCheckOutcome {
+                outcome: ModelCheckOutcome::Stopped {
+                    cause: IncompleteCause::Cancelled { source },
+                    limit: None,
+                    stats: RunStats::default(),
+                },
+                non_zeno: None,
+            })
+        }
+        Err(AutomatonError::Work { limit_kind, limit }) => {
+            return Ok(DigitalCheckOutcome {
+                outcome: ModelCheckOutcome::Stopped {
+                    cause: IncompleteCause::ResourceExhausted,
+                    limit: Some(ReachedLimit {
+                        limit: ModelCheckLimit::EvaluationMeter {
+                            counter: limit_kind,
+                        },
+                        value: limit,
+                    }),
+                    stats: RunStats::default(),
+                },
+                non_zeno: None,
+            })
+        }
+        Err(AutomatonError::StateLimit { .. }) => {
+            return Err(DigitalRefusal::Fault("automaton-initial"))
+        }
+        Err(_) => return Err(DigitalRefusal::UnsupportedForm),
+    };
     let mut run = Digital::new(request, &automaton, cancel)?;
     let outcome = match run.decide(&mut automaton) {
         Ok(outcome) => outcome,
@@ -480,6 +513,13 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             AutomatonError::StateLimit { limit } => {
                 self.limit(ModelCheckLimit::MaxAutomatonStates, limit)
             }
+            AutomatonError::Cancelled(_) => self.cancelled(),
+            AutomatonError::Work { limit_kind, limit } => self.limit(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                limit,
+            ),
             _ => DigitalRefusal::UnsupportedForm.into(),
         })
     }
@@ -1147,6 +1187,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         let property = match translate_position_clause(
             &evaluator_clause,
             self.request.limits.max_automaton_states,
+            Meter::new(self.timed().system().meter_limits()).with_cancel(self.cancel.clone()),
         ) {
             Ok(property) => property,
             Err(AutomatonError::ProfileNotTranslated { .. }) => return Ok(None),
@@ -1268,12 +1309,20 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
         let evaluator_clause = self.request.clause.evaluator_view();
-        let mut automaton =
-            position_automaton(&evaluator_clause, self.request.limits.max_automaton_states)
-                .map_err(|error| match error {
-                    AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
-                    _ => DigitalRefusal::UnsupportedForm,
-                })?;
+        let mut automaton = match position_automaton(
+            &evaluator_clause,
+            self.request.limits.max_automaton_states,
+            Meter::new(self.timed().system().meter_limits()).with_cancel(self.cancel.clone()),
+        ) {
+            Ok(automaton) => automaton,
+            Err(error @ (AutomatonError::Cancelled(_) | AutomatonError::Work { .. })) => {
+                return Err(self.automaton_stop::<()>(Err(error)).unwrap_err())
+            }
+            Err(AutomatonError::StateLimit { .. }) => {
+                return Err(DigitalRefusal::Fault("automaton-initial").into())
+            }
+            Err(_) => return Err(DigitalRefusal::UnsupportedForm.into()),
+        };
         let automaton = &mut automaton;
         if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
             return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));

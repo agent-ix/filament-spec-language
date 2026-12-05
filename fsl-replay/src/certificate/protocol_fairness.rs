@@ -30,7 +30,9 @@ use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, Pro
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
+use crate::certificate::subject::SubjectPackage;
 use crate::refinement::ProtocolClassKey;
+use fsl_semantics::model::object_environment::StepPosition;
 
 /// Whether `member` is the visibility member of the `ra` model.
 fn is_ra_visibility(member: &ProtocolFairness) -> bool {
@@ -578,6 +580,18 @@ pub(crate) trait ClauseConstraints: SubjectSystem {
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError>;
+
+    /// FSpec FR-828: the protocol position the step into a state gives an
+    /// identity read, derived by the checker from the step and its own
+    /// `package` (FSpec FR-828-AC-3); `None` when the subject has no protocol
+    /// position to give.
+    fn read_position(
+        &self,
+        context: &Self::Context,
+        package: &SubjectPackage<'_>,
+        step: Option<&Self::TransitionId>,
+        identity_bytes: u64,
+    ) -> Option<StepPosition>;
 }
 
 impl ClauseConstraints for ModelSystem<'_> {
@@ -592,6 +606,16 @@ impl ClauseConstraints for ModelSystem<'_> {
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
         SubjectSystem::clause_constraints(self, authored, authored_targets, transitions, identity)
+    }
+
+    fn read_position(
+        &self,
+        _context: &(),
+        _package: &SubjectPackage<'_>,
+        _step: Option<&Self::TransitionId>,
+        _identity_bytes: u64,
+    ) -> Option<StepPosition> {
+        None
     }
 }
 
@@ -613,6 +637,21 @@ impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
         .into_iter()
         .map(|(_, constraint)| constraint)
         .collect())
+    }
+
+    fn read_position(
+        &self,
+        context: &FairnessInputs,
+        package: &SubjectPackage<'_>,
+        step: Option<&Self::TransitionId>,
+        identity_bytes: u64,
+    ) -> Option<StepPosition> {
+        crate::certificate::step_position::step_position(
+            package,
+            &context.protocol,
+            step,
+            identity_bytes,
+        )
     }
 }
 

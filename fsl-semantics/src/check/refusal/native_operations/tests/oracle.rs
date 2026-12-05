@@ -77,6 +77,9 @@ pub enum CheckCause {
         expected: String,
     },
     IllTyped(IllTypedCause),
+    StepReadTargetKind {
+        node_kind: &'static str,
+    },
     DuplicateMapKey,
     NullExpression,
     UndeclaredVariantCase {
@@ -126,9 +129,6 @@ pub enum CheckCause {
     PopulationFormOutsideRefinement,
     PopulationFormNotChecked {
         what: &'static str,
-    },
-    StepReadTargetKind {
-        node_kind: &'static str,
     },
     IntegerOutsideI128(crate::check::type_form::IntegerOutsideI128),
     MalformedUuidLiteral {

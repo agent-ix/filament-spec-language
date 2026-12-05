@@ -9,9 +9,25 @@ use filament_exact::{
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 use ix_trace_rs::implements;
 
+/// A cumulative storage count taken from one admission view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StorageMark(u64);
+
+impl StorageMark {
+    /// The mark that keeps `bytes` of the storage reserved after it.
+    pub(super) fn retaining(self, bytes: usize) -> Self {
+        Self(
+            self.0
+                .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX)),
+        )
+    }
+}
+
 /// Admission borrowed from an existing caller meter and cumulative storage count.
 /// Recreating the view never resets either counter or changes the cancellation
 /// handle. Identity byte limits remain the owner operation's separate argument.
+/// Transient working storage may be refunded back to a `StorageMark` taken from
+/// this view; a refund never raises the count or refunds earlier reservations.
 pub struct ProbabilityKeyAdmission<'a> {
     meter: &'a mut Meter,
     storage: &'a mut u64,
@@ -58,6 +74,18 @@ impl<'a> ProbabilityKeyAdmission<'a> {
             }));
         }
         Ok(())
+    }
+
+    /// The cumulative storage count now, to release transient working storage to.
+    pub(super) fn storage_mark(&self) -> StorageMark {
+        StorageMark(*self.storage)
+    }
+
+    /// Refund transient working storage back to an earlier mark. Never raises
+    /// the count, so a refund cannot hide storage reserved before the mark.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn release_to(&mut self, mark: StorageMark) {
+        *self.storage = (*self.storage).min(mark.0);
     }
 
     /// Reserve working storage in the same prefix as model identity storage.
@@ -181,5 +209,35 @@ impl ModelKeyBudget for ProbabilityKeyAdmission<'_> {
 impl fsl_eval::simulation::model::ModelRestoreBudget for ProbabilityKeyAdmission<'_> {
     fn meter(&mut self) -> &mut filament_exact::Meter {
         self.meter
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn release_to_refunds_to_an_earlier_mark_and_never_raises_the_count() {
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(crate::AccountingLimits::default().0);
+        let mut storage = 0;
+        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1000, &cancel);
+        admission.reserve_storage(100).unwrap();
+        let low = admission.storage_mark();
+        admission.reserve_storage(50).unwrap();
+        let high = admission.storage_mark();
+        admission.reserve_storage(25).unwrap();
+        admission.release_to(low.retaining(10));
+        assert_eq!(admission.storage_mark(), low.retaining(10));
+        admission.release_to(high);
+        assert_eq!(
+            admission.storage_mark(),
+            low.retaining(10),
+            "a mark above the current count leaves it unchanged"
+        );
+        admission.release_to(low);
+        assert_eq!(*admission.storage, 100);
     }
 }

@@ -514,23 +514,11 @@ fn timed_document_has_no_component_member() {
     let mut doc = document(&settle(&world, "Deadline"));
     doc["components"] = json!([]);
     assert!(!accepted(&world, "Deadline", &doc));
-    // Retx's random parameter is checked but not yet emitted by this S4
-    // profile; use a deterministic timed package to test that the certificate
-    // profile itself is not part of package source.
-    let emission_world = timed_world::world(
-        &timed_world::document(&["x"], &[("send", &["late", "x"])]),
-        PROFILES,
-        &format!(
-            "{}\
-             pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
-             post Sent using v on M::Call::send {{ self.late = true and self.x = 0 ms }}\n\
-             time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n",
-            timed_world::DENSE,
-        ),
-    );
-    let emission =
-        fsl_package::emit_checked(&emission_world.package, fsl_package::EmitLimits::fixture())
-            .expect("S4 emits the deterministic timed unit");
+    let emission = fsl_package::emit_checked_for_fixture(
+        &world.package,
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("S4 emits the Retx unit");
     let text = String::from_utf8_lossy(emission.package().bytes()).into_owned();
     assert!(!text.contains("timed-product/v1"));
 }
@@ -1450,13 +1438,13 @@ fn a_timed_witness_with_another_binding_is_refused() {
     }
 }
 
-/// FR-921: the clock valuation a digital key names is placed by clock identity
-/// in the model's place order, never by the position of the clock in the key.
-/// The same two-clock key with its clocks listed in the opposite order names
-/// the same valuation, and each value is the one its clock holds.
-#[trace("TC-2490", "FR-921-AC-2", "FR-196-AC-9")]
+/// FR-196-AC-9: a timed model key retains every declared digital clock and the
+/// claim's deadline fact, and the two clocks of the world differ in some key.
+/// (The order-independent placement of clocks is covered in the crate by
+/// `digital_key_clock_tests`, which has no owning AC.)
+#[trace("FR-196-AC-9")]
 #[test]
-fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
+fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     let world = retx_over(
         &["x", "a"],
         &[("send", &["late", "x", "a"])],
@@ -1474,18 +1462,6 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
         .claim("Deadline")
         .expect("the claim checks");
     let system = world.system();
-    let valuation = |key: &Value| {
-        fsl_replay::digital_key_clocks(
-            &system,
-            claim,
-            &fsl_replay::ProbabilityProductKey::from_canonical_bytes(
-                serde_json::to_vec(key).expect("serializes"),
-            ),
-        )
-        .expect("a digital key")
-        .values()
-        .to_vec()
-    };
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
         .expect("a timed subject");
     let places: Vec<String> = timed
@@ -1553,15 +1529,6 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
                 .expect("whole ticks")
         };
         distinct |= whole("x") != whole("a");
-        let mut reversed = key.clone();
-        reversed[4][1][4] = Value::Array(clocks.iter().rev().cloned().collect());
-        let straight = valuation(&key);
-        assert_eq!(straight, valuation(&reversed));
-        let held: Vec<_> = places
-            .iter()
-            .map(|name| ratio(whole(name), scale))
-            .collect();
-        assert_eq!(straight, held, "each place holds its own clock's ticks");
     }
     assert!(distinct, "some state must tell the two clocks apart");
 }

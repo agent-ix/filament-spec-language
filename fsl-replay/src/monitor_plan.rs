@@ -342,7 +342,8 @@ impl FormulaToken {
 
 /// The unique key for one immutable plan in its driver's ownership scope.
 ///
-/// It covers everything the plan fixes (FR-251 "Build inputs and identity"):
+/// It covers everything the plan fixes (FR-251 "Build inputs and identity"),
+/// including the protocol step identities read by the clause (FSpec FR-828):
 /// the subject, the formula topology and root, the activation, the checked
 /// body and admitted input slots of every atom and of the activation guard,
 /// the tick intervals, the buffer capacities and every target premise.
@@ -368,6 +369,7 @@ pub struct PlanId {
     buffers: Vec<(SubformulaId, u64)>,
     activation_capacity: u64,
     exact_positions: bool,
+    step_reads: fsl_eval::simulation::protocol::StepReads,
 }
 
 /// `Eq` rests on reflexivity of `CheckedBody` equality, which is not total
@@ -406,6 +408,7 @@ pub struct TimedMonitorPlan {
     rate_limit: Rational,
     activation_capacity: u64,
     exact_positions: bool,
+    step_reads: fsl_eval::simulation::protocol::StepReads,
 }
 
 impl TimedMonitorPlan {
@@ -433,7 +436,18 @@ impl TimedMonitorPlan {
             rate_limit,
             activation_capacity,
             exact_positions: false,
+            step_reads: fsl_eval::simulation::protocol::StepReads::Unread,
         }
+    }
+    /// Attach the checked identity reads held by this clause.
+    #[must_use]
+    pub fn with_step_reads(mut self, reads: fsl_eval::simulation::protocol::StepReads) -> Self {
+        self.step_reads = reads;
+        self
+    }
+    /// The identity reads retained from the checked clause.
+    pub fn step_reads(&self) -> &fsl_eval::simulation::protocol::StepReads {
+        &self.step_reads
     }
     /// Mark the plan's counter as a position counter, whose reading is the
     /// exact instant (FR-251 "Exact position readings"), not a tick covered
@@ -512,6 +526,7 @@ impl TimedMonitorPlan {
             buffers: self.buffers.clone(),
             activation_capacity: self.activation_capacity,
             exact_positions: self.exact_positions,
+            step_reads: self.step_reads.clone(),
         }
     }
 }

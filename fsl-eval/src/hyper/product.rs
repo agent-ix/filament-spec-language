@@ -37,7 +37,7 @@ use std::rc::Rc;
 
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -793,10 +793,14 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 inputs.profile,
                 inputs.max_automaton_states,
                 symmetry.as_ref(),
+                Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
             )?,
-            BodySense::Itself => {
-                translate_itself(inputs.body, inputs.profile, inputs.max_automaton_states)?
-            }
+            BodySense::Itself => translate_itself(
+                inputs.body,
+                inputs.profile,
+                inputs.max_automaton_states,
+                Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+            )?,
         };
         let start = automaton.initial()?;
         let symmetric = automaton.is_symmetric();
@@ -981,6 +985,10 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .successors(from, letter)
             .map_err(|error| match error {
                 AutomatonError::StateLimit { limit } => self.joint.record(Halt::Automaton(limit)),
+                AutomatonError::Cancelled(cause) => self.joint.record(Halt::Cancelled(cause)),
+                AutomatonError::Work { limit_kind, .. } => {
+                    self.joint.record(Halt::Meter(limit_kind))
+                }
                 _ => self.joint.record(Halt::Fault(InternalFault::new(
                     "hyper-product",
                     "a-reached-automaton-state-expands",

@@ -236,6 +236,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
             _ => panic!("unexpected timed undefined fixture: {name}"),
         };
         assert_eq!(product_key[5], expected_monitor, "{name} monitor key");
+        assert!(product_key[7].is_null(), "{name} has no pending tie");
         assert_eq!(undefined.evaluation.site.position, 1, "{name}");
         assert_eq!(
             undefined.evaluation.site.time.as_ref().unwrap().stamp,
@@ -281,17 +282,32 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
                 | "UndefinedEveryWeightedLongRun"
                 | "UndefinedMeanTime"
         );
+        // A scheduler row is emitted only for a genuine scheduler choice.
+        // These claims' undefined path has a uniquely earliest due identity.
+        let unique_due_winner = matches!(
+            *name,
+            "UndefinedElapsed"
+                | "UndefinedElapsedRegion"
+                | "UndefinedEvery"
+                | "UndefinedEveryWeightedLongRun"
+                | "UndefinedMeanTime"
+        );
         assert_eq!(
             undefined.path.scheduler.len(),
-            usize::from(every_scheduler),
+            usize::from(every_scheduler && !unique_due_winner),
             "{name} scheduler rows"
         );
-        if every_scheduler {
+        if every_scheduler && !unique_due_winner {
+            let first_choice = undefined
+                .path
+                .paths
+                .iter()
+                .find_map(|path| path.steps.first())
+                .map(|step| step.choice.clone())
+                .expect("a scheduler row has an observed first step");
             assert_eq!(
                 undefined.path.scheduler[0].1,
-                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
-                    undefined.path.paths[0].steps[0].choice.clone()
-                ),
+                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(first_choice),
                 "{name} selected scheduler action"
             );
         }
@@ -317,10 +333,8 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .find(|action| action.identity.operation.contains("/keep"))
         .expect("keep is enabled beside drop");
     let mut forged_keep = every_undefined.clone();
-    forged_keep.path.scheduler[0].1 = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
-        fsl_replay::ProductAction::Identity(
-            fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
-        ),
+    forged_keep.path.paths[0].steps[0].choice = fsl_replay::ProductAction::Identity(
+        fsl_replay::Schedule::of(&system, &keep.identity).unwrap(),
     );
     assert!(matches!(
         subject.replay_undefined(
@@ -478,7 +492,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     ));
 }
 
-/// A tied digital race retains and replays every identity in its exact order.
+/// A tied digital race stops at and replays its first undefined selected hop.
 #[trace(
     "FR-196-AC-13",
     "FR-203-AC-5",
@@ -486,14 +500,18 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     "FSpec-FR-413-AC-7"
 )]
 #[test]
-fn timed_undefined_replays_every_hop_of_a_tied_race() {
+fn timed_undefined_replays_first_undefined_hop_of_a_tied_race() {
     let mut document: Value = serde_json::from_slice(&crate::timed_world::document(
         &["x"],
         &[("aa_keep", &[]), ("zz_drop", &[])],
     ))
     .expect("the timed fixture emits JSON");
-    let operation = &mut document["types"][1]["operations"][1];
-    operation["params"] = serde_json::json!([{
+    let operations = document["types"][1]["operations"].as_array_mut().unwrap();
+    let zz_drop = operations
+        .iter_mut()
+        .find(|operation| operation["identity"] == crate::timed_world::ident("Call/zz_drop"))
+        .expect("the undefined-producing operation is present");
+    zz_drop["params"] = serde_json::json!([{
         "identity": crate::timed_world::ident("Call/zz_drop/b"),
         "name": "b",
         "typeRef": crate::timed_world::ident("Phase"),
@@ -507,7 +525,7 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
             "inputIdentities": [crate::timed_world::ident("Call/zz_drop/b")]
         }}
     }]);
-    operation["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
+    zz_drop["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
     let body = format!(
         "{}\
          post Drop using v on M::Call::zz_drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 1) }}\n\
@@ -554,38 +572,40 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
         .as_ref()
         .expect("the first undefined read has a positive path");
     let undefined = witness.undefined().expect("the tied path replays");
-    let steps = &undefined.path.paths[0].steps;
-    assert_eq!(steps.len(), 2);
+    let first_undefined = undefined
+        .path
+        .paths
+        .iter()
+        .find(|path| path.steps.len() == 1);
+    assert!(
+        first_undefined.is_some(),
+        "tied paths: {:#?}",
+        undefined.path.paths
+    );
+    let steps = &first_undefined.unwrap().steps;
     assert_eq!(
         steps[0].action.as_ref().unwrap().operation,
-        AA_KEEP_OPERATION
-    );
-    assert_eq!(
-        steps[1].action.as_ref().unwrap().operation,
         ZZ_DROP_OPERATION
     );
     assert_eq!(steps[0].elapsed, ratio(1, 1));
-    assert_eq!(steps[1].elapsed, ratio(0, 1));
-    assert_eq!(undefined.evaluation.site.position, 2);
+    assert_eq!(undefined.evaluation.site.position, 1);
     assert_eq!(
         undefined.evaluation.site.time.as_ref().unwrap().stamp,
         ratio(1, 1)
     );
+    let witness_mass = witness.mass().expect("replayed path-set mass");
+    assert!(witness_mass > &ratio(0, 1));
+    let post_key: Value = serde_json::from_slice(steps[0].post_key.as_bytes()).unwrap();
+    assert_eq!(post_key[7][0], "tied");
+    assert_eq!(post_key[7][1].as_array().unwrap().len(), 1);
     assert_eq!(
-        witness.mass().expect("replayed path-set mass"),
-        &ratio(1, 8)
+        post_key[7][1][0][0],
+        serde_json::from_str::<Value>(AA_KEEP_OPERATION).unwrap()
     );
-    let intermediate: Value = serde_json::from_slice(steps[0].post_key.as_bytes()).unwrap();
-    let final_key: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
     assert_eq!(
-        intermediate[5],
+        post_key[5],
         serde_json::json!(["deadline", "always", "pending"])
     );
-    assert_eq!(
-        final_key[5],
-        serde_json::json!(["deadline", "always", "pending"])
-    );
-    assert_eq!(final_key[4][1][4][0][1], "1");
     assert_eq!(
         witness.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
         "absent-key"
@@ -782,6 +802,14 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         AA_DROP_OPERATION
     );
     assert_eq!(undefined.evaluation.site.position, 1);
+    let first_post: Value =
+        serde_json::from_slice(undefined.path.paths[0].steps[0].post_key.as_bytes()).unwrap();
+    assert_eq!(first_post[7][0], "tied");
+    assert_eq!(first_post[7][1].as_array().unwrap().len(), 1);
+    assert_eq!(
+        first_post[7][1][0][0],
+        serde_json::from_str::<Value>(ZZ_KEEP_OPERATION).unwrap()
+    );
     assert_eq!(
         undefined.evaluation.site.time.as_ref().unwrap().stamp,
         ratio(1, 1)
@@ -880,6 +908,7 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
         ratio(1, 2)
     );
     let key: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
+    assert!(key[7].is_null(), "region replay has no pending tie");
     assert_eq!(key[4][1][0], "region");
     assert_eq!(key[4][1][4][0][1], "1");
     assert_eq!(
@@ -989,6 +1018,8 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         .expect("the deletion read is undefined")
         .clone();
     let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
+    assert_eq!(pre_read[7][0], "tied");
+    assert_eq!(pre_read[7][1].as_array().unwrap().len(), 1);
     assert_eq!(pre_read[4][1][0], "digital");
     assert_eq!(
         pre_read[5],

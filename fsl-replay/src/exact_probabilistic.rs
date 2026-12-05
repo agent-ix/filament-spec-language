@@ -27,6 +27,9 @@ impl From<fsl_eval::automaton::QualifiedBoundedError> for crate::ProbabilityWitn
                 limit: ModelCheckLimit::ExactProbMaxAutomatonStates,
                 value: limit,
             },
+            QualifiedBoundedError::Automaton(AutomatonError::Cancelled(cause)) => {
+                crate::ExactProbabilityGraphError::Cancelled(cause).into()
+            }
             QualifiedBoundedError::Automaton(_) | QualifiedBoundedError::Key(_) => {
                 crate::ExactProbabilityGraphError::ExpansionRefused.into()
             }

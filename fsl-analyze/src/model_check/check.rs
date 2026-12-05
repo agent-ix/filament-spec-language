@@ -1404,8 +1404,15 @@ fn check_safety<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    let (mut item, automaton, certified) =
-        prepare(request.item, max_automaton_states, Counting::Every)?;
+    let (mut item, automaton, certified) = match prepare(
+        request.item,
+        max_automaton_states,
+        Counting::Every,
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
+    };
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -1433,6 +1440,9 @@ fn check_safety<'a>(
                 Ok(instances) => (instances, None),
                 Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
                     (Vec::new(), Some(cause))
+                }
+                Err(refusal @ ItemRefusal::Automaton(_)) => {
+                    return prepare_stop(ModelCheckRefusal::Item(refusal));
                 }
                 Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
                 Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
@@ -1766,8 +1776,15 @@ fn check_protocol_reading(
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
-    let (mut item, automaton, certified) =
-        prepare(request.item, max_automaton_states, Counting::ByKind)?;
+    let (mut item, automaton, certified) = match prepare(
+        request.item,
+        max_automaton_states,
+        Counting::ByKind,
+        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal),
+    };
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
     let meter = simulation.meter;
@@ -1837,6 +1854,9 @@ fn check_protocol_reading(
             Ok(instances) => (instances, None),
             Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
                 (Vec::new(), Some(cause))
+            }
+            Err(refusal @ ItemRefusal::Automaton(_)) => {
+                return prepare_stop(ModelCheckRefusal::Item(refusal));
             }
             Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
             Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
@@ -2492,7 +2512,14 @@ fn check_reduced<'a>(
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    prepare(request.item, max_automaton_states, Counting::Every)?;
+    if let Err(refusal) = prepare(
+        request.item,
+        max_automaton_states,
+        Counting::Every,
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        return prepare_stop(refusal).map(ModelCheckRun::without_system);
+    }
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -2570,8 +2597,15 @@ fn check_reduced<'a>(
         let mut horizon = false;
         let mut applied = Vec::new();
         for plan in plans {
-            let (mut item, automaton, _) =
-                prepare(request.item, max_automaton_states, Counting::Every)?;
+            let (mut item, automaton, _) = match prepare(
+                request.item,
+                max_automaton_states,
+                Counting::Every,
+                Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+            ) {
+                Ok(prepared) => prepared,
+                Err(refusal) => return prepare_stop(refusal),
+            };
             if let Item::Clause { bindings, .. } = &mut item {
                 *bindings = plan.bindings;
             }
@@ -3405,12 +3439,46 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
     }
 }
 
+/// The outcome of a run whose translation was stopped by the caller's
+/// cancellation or by the work limit, which settles as the run's own stop and
+/// not as a refusal of the clause; any other refusal stays one.
+fn prepare_stop<T: SubjectTransition>(
+    refusal: ModelCheckRefusal,
+) -> Result<ModelCheckOutcome<T>, ModelCheckRefusal> {
+    match refusal {
+        ModelCheckRefusal::Translation(AutomatonError::Cancelled(source))
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(source))) => {
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+                stats: RunStats::default(),
+            })
+        }
+        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit })
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+            limit_kind,
+            limit,
+        })) => Ok(ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                value: limit,
+            }),
+            stats: RunStats::default(),
+        }),
+        other => Err(other),
+    }
+}
+
 /// Read the item: a TP-1, TP-2 or TP-3 clause's translation, or the
 /// deadlock-freedom item's monitor of `always holds(not deadlocked)`.
 fn prepare(
     item: ModelCheckItem<'_>,
     max_automaton_states: u64,
     counting: Counting,
+    meter: Meter,
 ) -> Result<Prepared<'_>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         // The derived items read one atom, true at every position, so they
@@ -3449,8 +3517,8 @@ fn prepare(
     };
     let evaluator_clause = clause.evaluator_view();
     let automaton = match counting {
-        Counting::Every => translate(&evaluator_clause, max_automaton_states),
-        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states),
+        Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
+        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states, meter),
     }
     .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
@@ -4215,6 +4283,16 @@ where
         match error {
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
+            }
+            AutomatonError::Work { limit_kind, limit } => Self::stopped(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                limit,
+            )
+            .into(),
+            AutomatonError::Cancelled(source) => {
+                Finish::Stopped(IncompleteCause::Cancelled { source }, None).into()
             }
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
@@ -6828,7 +6906,8 @@ mod atom_reading_cache_tests {
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind)?;
+    let meter = Meter::new(fsl_replay::spine::default_accounting(u64::MAX));
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, meter)?;
     Ok(matches!(
         prepared,
         Item::Clause {
@@ -6836,4 +6915,36 @@ pub fn every_protocol_step_is_visible_for_test(
             ..
         }
     ))
+}
+
+#[cfg(test)]
+mod prepare_stop_tests {
+    use super::*;
+
+    /// QSL-4271 FND-007: a cancel or work stop of a TP-4 instance translation
+    /// settles as the run's own stop, like `prepare`'s. No owning AC.
+    #[test]
+    fn an_instance_translation_stop_settles_as_the_runs_stop() {
+        let cancelled = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested,
+        )));
+        assert!(matches!(
+            prepare_stop::<ModelTransition>(cancelled),
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { .. },
+                ..
+            })
+        ));
+        let work = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 3,
+        }));
+        assert!(matches!(
+            prepare_stop::<ModelTransition>(work),
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                ..
+            })
+        ));
+    }
 }

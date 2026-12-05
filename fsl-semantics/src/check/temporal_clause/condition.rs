@@ -31,6 +31,7 @@ use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
+use ix_trace_rs::implements;
 
 /// A slot no local carries: a condition has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -160,6 +161,7 @@ pub(crate) fn check_conditions(
 
 /// [`check_conditions`], pushing a refusal that precedes the one it returns
 /// onto `refused`.
+#[implements("FSpec-FR-828-AC-10")]
 fn check_conditions_into(
     clause: usize,
     form: &fsl_forms::TemporalClauseForm,
@@ -201,6 +203,7 @@ fn check_conditions_into(
             &named,
             &mut nodes,
             cx,
+            refused,
         )?);
     }
     // Then the captures in source order, each over the binders before it.
@@ -218,6 +221,7 @@ fn check_conditions_into(
             &named,
             &mut nodes,
             cx,
+            refused,
         )?;
         conditions.captures.push(typed);
         visible.push((name.to_owned(), declared.clone()));
@@ -243,30 +247,33 @@ fn check_conditions_into(
                     &named,
                     &mut nodes,
                     cx,
+                    refused,
                 )?;
                 conditions.holds.insert(id.index(), typed);
             }
             TemporalNodeForm::AggregateAtom(atom) => {
                 let at =
                     |part| temporal_location(clause, TemporalSite::Aggregate(id.index(), part));
-                let mut typed = |goal, expression, part| {
-                    type_condition(
-                        goal,
-                        expression,
-                        &bound,
-                        &at(part),
-                        input,
-                        step_targets,
-                        &named,
-                        &mut nodes,
-                        cx,
-                    )
-                };
+                let mut typed =
+                    |goal, expression, part, refused: &mut Vec<SemanticCheckRefusal>| {
+                        type_condition(
+                            goal,
+                            expression,
+                            &bound,
+                            &at(part),
+                            input,
+                            step_targets,
+                            &named,
+                            &mut nodes,
+                            cx,
+                            refused,
+                        )
+                    };
                 let value = atom
                     .term
                     .value
                     .as_ref()
-                    .map(|value| typed(Goal::Any, value, AggregatePart::Value))
+                    .map(|value| typed(Goal::Any, value, AggregatePart::Value, refused))
                     .transpose()?;
                 // FSpec FR-370 "Window aggregate atom": a value is of
                 // family `integer`, `rational` or `quantity`. A carried
@@ -305,12 +312,15 @@ fn check_conditions_into(
                     .term
                     .filter
                     .as_ref()
-                    .map(|filter| typed(Goal::Boolean, filter, AggregatePart::Filter))
+                    .map(|filter| typed(Goal::Boolean, filter, AggregatePart::Filter, refused))
                     .transpose()?;
                 let predicate = match &atom.term.kind {
-                    fsl_forms::AggregateKindForm::Fraction(predicate) => {
-                        Some(typed(Goal::Boolean, predicate, AggregatePart::Predicate)?)
-                    }
+                    fsl_forms::AggregateKindForm::Fraction(predicate) => Some(typed(
+                        Goal::Boolean,
+                        predicate,
+                        AggregatePart::Predicate,
+                        refused,
+                    )?),
                     fsl_forms::AggregateKindForm::Count
                     | fsl_forms::AggregateKindForm::Sum
                     | fsl_forms::AggregateKindForm::Min
@@ -325,13 +335,17 @@ fn check_conditions_into(
                     input.checking_limits.rational_bits(),
                     &at(AggregatePart::Threshold),
                 )? {
-                    Some((form, point)) => {
-                        typed(Goal::Declared(&point), &form, AggregatePart::Threshold)?
-                    }
+                    Some((form, point)) => typed(
+                        Goal::Declared(&point),
+                        &form,
+                        AggregatePart::Threshold,
+                        refused,
+                    )?,
                     None => typed(
                         Goal::Threshold(aggregate_value_type.as_ref()),
                         &atom.threshold,
                         AggregatePart::Threshold,
+                        refused,
                     )?,
                 };
                 // FSpec FR-370: the threshold is of the aggregate's result
@@ -394,21 +408,23 @@ fn check_conditions_into(
 /// FR-337 "`on each` activation at S3": the activation is checked before the
 /// clause's body, so a guard defect refuses ahead of a body refusal. For a
 /// clause with a `when` guard whose binder types resolve alike, the refusal of
-/// typing the guard; `None` when the clause has no guard, its binder types
-/// are refused by the clause check itself, or the guard types.
+/// typing the guard (the reads of a missing step first); empty when the
+/// clause has no guard, its binder types are refused by the clause check
+/// itself, or the guard types.
+#[implements("FSpec-FR-828-AC-10")]
 pub(crate) fn guard_refusal(
     clause: usize,
     form: &fsl_forms::TemporalClauseForm,
     input: &ClauseDeclarations<'_>,
     step_targets: &super::super::step_read::StepReadTargets,
     cx: &mut CheckContext<'_, Scope>,
-) -> Option<SemanticCheckRefusal> {
+) -> Vec<SemanticCheckRefusal> {
     let ActivationForm::Each {
         parameter,
         when: Some(when),
     } = &form.activation
     else {
-        return None;
+        return Vec::new();
     };
     let resolve = |type_form| {
         crate::check::type_form::resolve_form(
@@ -418,10 +434,14 @@ pub(crate) fn guard_refusal(
         .ok()
         .filter(|resolved| !matches!(resolved, ValueType::Population(_)))
     };
-    let over = resolve(&form.over.value_type)?;
-    let trigger = resolve(&parameter.value_type)?;
+    let (Some(over), Some(trigger)) = (
+        resolve(&form.over.value_type),
+        resolve(&parameter.value_type),
+    ) else {
+        return Vec::new();
+    };
     if trigger != over || parameter.name.name == form.over.name.name {
-        return None;
+        return Vec::new();
     }
     let bound = [
         (form.over.name.name.clone(), over),
@@ -430,7 +450,8 @@ pub(crate) fn guard_refusal(
     let named = crate::check::check::NamedScope::of(input.models, input.scope, input.unit);
     let mut nodes = input.nodes_used;
     let location = temporal_location(clause, TemporalSite::Guard);
-    type_condition(
+    let mut refused = Vec::new();
+    if let Err(refusal) = type_condition(
         Goal::Boolean,
         when,
         &bound,
@@ -440,8 +461,11 @@ pub(crate) fn guard_refusal(
         &named,
         &mut nodes,
         cx,
-    )
-    .err()
+        &mut refused,
+    ) {
+        refused.push(refusal);
+    }
+    refused
 }
 
 /// What a condition is typed against.
@@ -552,6 +576,7 @@ fn is_integer_literal(node: crate::check::ir::CheckedNode<'_>) -> bool {
 
 /// Type `condition` against `goal` over `bound`, bound from slot 0, at
 /// `location`, and check its definedness over the current-state observation.
+#[implements("FSpec-FR-828-AC-10")]
 #[allow(clippy::too_many_arguments)]
 fn type_condition(
     goal: Goal<'_>,
@@ -563,6 +588,7 @@ fn type_condition(
     named: &crate::check::check::NamedScope,
     nodes: &mut u64,
     cx: &mut CheckContext<'_, Scope>,
+    refused: &mut Vec<SemanticCheckRefusal>,
 ) -> Result<TypedCondition, SemanticCheckRefusal> {
     let location = location.clone();
     {
@@ -589,28 +615,30 @@ fn type_condition(
             self_slot: NO_SLOT,
             result_slot: None,
         });
-        let body = match goal {
-            Goal::Boolean => {
-                let body =
-                    typer.infer(&condition.expression, Some(&ValueType::Boolean), &location)?;
-                if body.root().value_type() != &ValueType::Boolean {
-                    return Err(SemanticCheckRefusal {
-                        location,
-                        cause: Box::new(CheckCause::NonBooleanRoot),
-                    });
-                }
-                body
-            }
-            Goal::Declared(declared) => {
-                typer.check_as(&condition.expression, declared, &location)?
-            }
+        let typed = match goal {
+            Goal::Boolean => typer
+                .infer(&condition.expression, Some(&ValueType::Boolean), &location)
+                .and_then(|body| {
+                    if body.root().value_type() == &ValueType::Boolean {
+                        Ok(body)
+                    } else {
+                        Err(SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::NonBooleanRoot),
+                        })
+                    }
+                }),
+            Goal::Declared(declared) => typer.check_as(&condition.expression, declared, &location),
             Goal::Any | Goal::Threshold(None) => {
-                typer.infer(&condition.expression, None, &location)?
+                typer.infer(&condition.expression, None, &location)
             }
             Goal::Threshold(Some(value)) => {
-                typer.infer_in_unit_of(&condition.expression, value, &location)?
+                typer.infer_in_unit_of(&condition.expression, value, &location)
             }
         };
+        // FSpec FR-828-AC-10: the misses met precede a later refusal.
+        refused.extend(typer.take_step_misses());
+        let body = typed?;
         let slots = typer.slots();
         let slot_names = typer.slot_names().to_vec();
         let formed_units = typer.into_formed_units();

@@ -28,6 +28,21 @@ use ix_trace_rs::implements;
 /// One binding's product states written as the checker writes them.
 type Refs = Vec<ProductStateRef>;
 
+/// The instances of a certified run, or the cancellation that stopped their
+/// translation, which stops the run as one in the search does. (The translation
+/// meter bounds no work, so no work stop reaches here.)
+fn certified_instances(
+    instances: Result<Vec<Instance>, ItemRefusal>,
+) -> Result<Result<Vec<Instance>, CancelCause>, ModelCheckRefusal> {
+    match instances {
+        Ok(instances) => Ok(Ok(instances)),
+        Err(ItemRefusal::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(source))) => {
+            Ok(Err(source))
+        }
+        Err(refusal) => Err(ModelCheckRefusal::Item(refusal)),
+    }
+}
+
 impl<S: LiveSubject> Run<'_, S> {
     /// The component certificate of the fully explored `explored` products,
     /// one per binding in canonical instance order; the cancellation that
@@ -37,7 +52,10 @@ impl<S: LiveSubject> Run<'_, S> {
         &self,
         explored: &[Explored<'_, S>],
     ) -> Result<Result<ComponentCertificate, CancelCause>, ModelCheckRefusal> {
-        let instances = (self.certify.instances)().map_err(ModelCheckRefusal::Item)?;
+        let instances = match certified_instances((self.certify.instances)())? {
+            Ok(instances) => instances,
+            Err(source) => return Ok(Err(source)),
+        };
         if instances.len() != explored.len() {
             return Err(fault("every-binding-is-an-instance"));
         }
@@ -381,6 +399,19 @@ struct Universe<S: LiveSubject> {
 
 #[cfg(test)]
 mod tests {
+    /// QSL-4271 FND-014: a cancel during the certified run's instance
+    /// translation stops the run. No owning AC.
+    #[test]
+    fn a_cancel_during_instance_translation_stops_the_certified_run() {
+        let cancelled = ItemRefusal::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(
+            CancelCause::Requested,
+        ));
+        assert!(matches!(
+            certified_instances(Err(cancelled)),
+            Ok(Err(CancelCause::Requested))
+        ));
+    }
+
     use fsl_eval::automaton::AutomatonStateKey;
     use fsl_eval::fairness::Graph;
     use ix_trace_rs::trace;
