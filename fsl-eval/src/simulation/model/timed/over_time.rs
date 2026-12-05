@@ -388,6 +388,20 @@ impl TimedSystem<'_, '_> {
         ))
     }
 
+    /// Whether the delay bound of `state` is attained: time can flow to its
+    /// last admissible instant. A strict invariant bound is approached and
+    /// never reached, so a flow to it ends at no lock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admissible_delays`].
+    pub fn delay_bound_attained(&self, state: &TimedState) -> Result<bool, TimedStop> {
+        Ok(self
+            .admissible_delays(state)?
+            .upper
+            .is_some_and(|(_, included)| included))
+    }
+
     /// FR-124's `deadlocked` over time: `state` is terminal after every
     /// admissible delay, is quiescent, and no `terminal` declaration
     /// intends it.

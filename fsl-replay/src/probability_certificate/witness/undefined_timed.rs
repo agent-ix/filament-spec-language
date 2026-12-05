@@ -69,6 +69,7 @@ pub(super) fn replay(
     if binding.as_ref().map(|binding| &binding.reference) != evidence.binding.as_ref() {
         return Err(ProbabilityWitnessError::Refused);
     }
+    let activation = activation_instance(system, claim, evidence.instance.as_ref())?;
     let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
     let initial = timed.initial()?;
@@ -181,6 +182,14 @@ pub(super) fn replay(
         }
     }
     let mut current = current.clone();
+    let mut activated = activation_holds(
+        system,
+        claim,
+        activation,
+        binding.as_ref().map(|binding| &binding.reference),
+        current.discrete(),
+        cancel,
+    )?;
     let monitor_phase = String::from("pending");
     let mut mass = rational(1);
     let mut edges: usize = 0;
@@ -307,6 +316,15 @@ pub(super) fn replay(
             current_tail = crate::DigitalTail::Running;
             probability
         };
+        activated = activated
+            || activation_holds(
+                system,
+                claim,
+                activation,
+                binding.as_ref().map(|binding| &binding.reference),
+                current.discrete(),
+                cancel,
+            )?;
         bounded::admit_state(&supplied.post_key, &mut seen_product, &mut storage, limits)?;
         if matches!(claim.scheduler, ProbScheduler::Every) && used.contains(&supplied.post_key) {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -402,6 +420,7 @@ pub(super) fn replay(
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )?
+        || !activated
         || !undefined_read_matches(&timed, claim, &current, witness, cancel)?
         || !final_control_undecided(claim, witness, &elapsed_total, elapsed_phase.as_deref())?
         || witness
@@ -426,6 +445,70 @@ pub(super) fn replay(
             undefined: Some(Box::new(witness.clone())),
         },
     )))
+}
+
+/// The `on each` object the witness names, when the claim is `on each`; an
+/// origin claim names none. An object the claim does not range over is refused.
+#[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
+fn activation_instance<'a>(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    named: Option<&'a filament_exact::ObjectReference>,
+) -> Result<Option<&'a filament_exact::ObjectReference>, ProbabilityWitnessError> {
+    match (&claim.activation, named) {
+        (fsl_semantics::check::ClaimActivation::Origin, None) => Ok(None),
+        (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(named)) => {
+            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+                return Err(ProbabilityWitnessError::Refused);
+            };
+            let instances = system
+                .claim_instances(value_type)
+                .map_err(|_| ProbabilityWitnessError::Refused)?;
+            for instance in instances.as_slice() {
+                if system.written_reference(object.clone(), instance).as_ref() == Ok(named) {
+                    return Ok(Some(named));
+                }
+            }
+            Err(ProbabilityWitnessError::Refused)
+        }
+        _ => Err(ProbabilityWitnessError::Refused),
+    }
+}
+
+/// Whether the `on each` guard holds of `state` for `instance`; an origin claim
+/// and an unguarded `on each` claim are always active. An undefined guard read
+/// leaves the claim inactive here: its own witness locus replays it.
+#[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
+fn activation_holds(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    instance: Option<&filament_exact::ObjectReference>,
+    over: Option<&filament_exact::ObjectReference>,
+    state: &fsl_eval::simulation::model::ModelSimState,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityWitnessError> {
+    let Some(instance) = instance else {
+        return Ok(true);
+    };
+    let Some(guard) = claim.activation.guard() else {
+        return Ok(true);
+    };
+    let readings = system
+        .state_predicates_bound_with_cancel(
+            state,
+            &[(
+                &guard,
+                over,
+                vec![filament_exact::Value::Reference(instance.clone())],
+            )],
+            cancel,
+        )
+        .map_err(|_| ProbabilityWitnessError::Refused)?;
+    match readings.as_slice() {
+        [PredicateReading::True] => Ok(true),
+        [PredicateReading::False | PredicateReading::Undefined { .. }] => Ok(false),
+        _ => Err(ProbabilityWitnessError::Refused),
+    }
 }
 
 fn final_control_undecided(

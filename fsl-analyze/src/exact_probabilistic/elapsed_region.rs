@@ -44,6 +44,9 @@ pub(crate) struct SourceGraph {
     choices: Vec<Vec<Choice>>,
     ticks: SourceSet<(usize, usize)>,
     divergent: SourceSet<SourceKey>,
+    /// Keys from which some flow ends in a terminal region that only approaches an
+    /// excluded limit: no locked endpoint is attained.
+    unattained: SourceSet<SourceKey>,
     source_grid: Option<long_run::Grid>,
     clock_identities: Vec<Vec<u8>>,
 }
@@ -784,7 +787,7 @@ impl SourceGraph {
 
     /// A projection without fresh source membership is unavailable, rather
     /// than a source lock.
-    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-44", "FR-204-AC-45")]
     pub(crate) fn is_locked_admitted(
         &self,
         key: &ProbKey,
@@ -814,24 +817,28 @@ impl SourceGraph {
         if !fresh {
             return Ok(None);
         }
-        let found = self
-            .divergent
-            .get_by(&projected, &mut |left, right| {
-                admission
-                    .work(
-                        u64::try_from(left.len().min(right.len()))
-                            .unwrap_or(u64::MAX)
-                            .saturating_add(1),
+        let mut compare = |left: &SourceKey, right: &SourceKey| {
+            admission
+                .work(
+                    u64::try_from(left.len().min(right.len()))
+                        .unwrap_or(u64::MAX)
+                        .saturating_add(1),
+                )
+                .map_err(|_| {
+                    super::source_admission_refusal(
+                        admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
                     )
-                    .map_err(|_| {
-                        super::source_admission_refusal(
-                            admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-                        )
-                    })?;
-                Ok::<_, ProductRefusal>(left.cmp(right))
-            })?
-            .is_some();
-        Ok(Some(!found))
+                })?;
+            Ok::<_, ProductRefusal>(left.cmp(right))
+        };
+        if self.divergent.get_by(&projected, &mut compare)?.is_some() {
+            return Ok(Some(false));
+        }
+        // A flow that only approaches an excluded limit never attains a lock.
+        if self.unattained.get_by(&projected, &mut compare)?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(true))
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
@@ -1166,6 +1173,9 @@ impl SourceGraph {
         traversal_work(admission, Some(keys.len()))?;
         accepting.resize(keys.len(), false);
         let mut poll = || source.poll().map_err(traversal_refusal);
+        let mut open_terminal = traversal_buffer::<bool>(admission, keys.len())?;
+        traversal_work(admission, Some(keys.len()))?;
+        open_terminal.resize(keys.len(), false);
         for component in components_in(
             &adjacency,
             0..keys.len(),
@@ -1188,8 +1198,34 @@ impl SourceGraph {
                     traversal_work(admission, Some(1))?;
                     accepting[state] = true;
                 }
+            } else {
+                // A terminal component that leaves a fresh (boundary) position
+                // is a flow that only approaches an excluded limit.
+                let mut terminal = true;
+                'successors: for &state in &component {
+                    for &next in &adjacency[state] {
+                        traversal_work(admission, Some(1))?;
+                        if traversal_sorted_find(admission, &component, next)?.is_err() {
+                            terminal = false;
+                            break 'successors;
+                        }
+                    }
+                }
+                if terminal && component.iter().any(|&state| !fresh[state]) {
+                    for &state in &component {
+                        traversal_work(admission, Some(1))?;
+                        open_terminal[state] = true;
+                    }
+                }
             }
         }
+        let unattained = backwards_in(
+            &adjacency,
+            0..open_terminal.len(),
+            &mut |state| open_terminal[state],
+            &mut poll,
+            admission,
+        )?;
         let reached = backwards_in(
             &adjacency,
             0..accepting.len(),
@@ -1198,6 +1234,7 @@ impl SourceGraph {
             admission,
         )?;
         let mut divergent = SourceSet::new(admission.is_some());
+        let mut unattained_keys = SourceSet::new(admission.is_some());
         for (state, reached) in reached.into_iter().enumerate() {
             traversal_work(admission, Some(1))?;
             if !reached {
@@ -1206,6 +1243,17 @@ impl SourceGraph {
             let mut key = source.source_buffer::<u8>(keys[state].len())?;
             key.extend_from_slice(&keys[state]);
             divergent.insert_by(key, (), admission, &mut |left, right| {
+                Builder::source_bytes_compare(admission, left, right)
+            })?;
+        }
+        for (state, unattained) in unattained.into_iter().enumerate() {
+            traversal_work(admission, Some(1))?;
+            if !unattained {
+                continue;
+            }
+            let mut key = source.source_buffer::<u8>(keys[state].len())?;
+            key.extend_from_slice(&keys[state]);
+            unattained_keys.insert_by(key, (), admission, &mut |left, right| {
                 Builder::source_bytes_compare(admission, left, right)
             })?;
         }
@@ -1232,6 +1280,7 @@ impl SourceGraph {
             choices,
             ticks,
             divergent,
+            unattained: unattained_keys,
             source_grid,
             clock_identities,
         })
@@ -2127,6 +2176,7 @@ mod tests {
             ],
             ticks: SourceMap::Legacy(BTreeMap::from([((1, 1), ())])),
             divergent: SourceMap::Legacy(BTreeMap::new()),
+            unattained: SourceMap::Legacy(BTreeMap::new()),
             source_grid: None,
             clock_identities: Vec::new(),
         };

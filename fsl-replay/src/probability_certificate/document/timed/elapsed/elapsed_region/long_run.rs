@@ -1178,7 +1178,11 @@ impl SourceGraph {
         if !matches!(
             terminal?,
             fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-        ) {
+        )
+            || !timed
+                .delay_bound_attained(&point)
+                .map_err(reset_long_run::timed_stop)?
+        {
             return Ok(false);
         }
         // Only a fully enumerated Free source position can end a finite

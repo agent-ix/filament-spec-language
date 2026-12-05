@@ -2380,7 +2380,8 @@ where
         if !matches!(
             self.timed.terminal_class(&original)?,
             fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-        ) {
+        ) || !self.timed.delay_bound_attained(&original)?
+        {
             return Ok(false);
         }
         let model = Rc::clone(&self.source.positions[at].model);
