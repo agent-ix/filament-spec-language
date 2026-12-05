@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-4184: no non-test function in the scanned crates spans more than 1,000
-//! lines; `cargo xtask function-size` runs the same scan. The default-crates scan
-//! returns as a test with the last split.
+//! lines; `cargo xtask function-size` runs the same scan.
+
+use std::path::Path;
+
+#[ix_trace_rs::trace("QSL-4184")]
+#[test]
+fn no_non_test_function_in_the_default_crates_is_over_the_limit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask is one level under the workspace root");
+    if let Err(error) = xtask::function_size::run(root, &[]) {
+        panic!("{error}");
+    }
+}
 
 #[ix_trace_rs::trace("QSL-4184")]
 #[test]
