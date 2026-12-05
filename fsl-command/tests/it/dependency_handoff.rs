@@ -584,7 +584,7 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
     let directory = directory.path();
     let mut compile = prepare(directory, false);
     std::fs::remove_dir_all(directory.join("handoff")).unwrap();
-    std::fs::write(directory.join("a.native"), format!("{HEADER}model M = \"test/counter\"; function answer using v(): Integer pure {{ let value: M::Level = 2 in convert<Integer>(value) + 40 }}\n")).unwrap();
+    std::fs::write(directory.join("a.native"), format!("{HEADER}model M = \"test/counter\"; function answer using v(): Integer pure {{ let level: M::Level = 2 in convert<Integer>(level) + 40 }}\n")).unwrap();
     std::fs::write(
         directory.join("counter.json"),
         include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
@@ -604,6 +604,10 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
     assert_eq!(
         exit, 0,
         "library-only selected model is not extraneous: {result}"
+    );
+    assert_eq!(
+        result["outcome"]["value"],
+        json!({"type": "integer", "value": "42"})
     );
     let (exit, result) = run(directory, json!({"directory": "handoff"}));
     assert_eq!(exit, 20, "{result}");
