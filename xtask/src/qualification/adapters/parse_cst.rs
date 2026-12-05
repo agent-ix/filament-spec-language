@@ -11,13 +11,8 @@ use super::{Execution, Failure, InputKind, Inputs, Partition};
 #[derive(Serialize)]
 struct ParsedProjection {
     round_trip_identical: bool,
-    recoveries: Vec<RecoveryRange>,
-}
-
-#[derive(Serialize)]
-struct RecoveryRange {
-    start: usize,
-    end: usize,
+    recovered: bool,
+    recovery_loci_valid: bool,
 }
 
 #[implements("FR-350-AC-68")]
@@ -35,15 +30,14 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: fsl_cst::Limits) -> Result<Ex
     let rendered = parsed.cst().render();
     let projection = ParsedProjection {
         round_trip_identical: rendered == bytes,
-        recoveries: parsed
-            .cst()
-            .recoveries()
-            .iter()
-            .map(|recovery| RecoveryRange {
-                start: recovery.span.start,
-                end: recovery.span.end,
-            })
-            .collect(),
+        recovered: !parsed.cst().recoveries().is_empty(),
+        recovery_loci_valid: recovery_loci_valid(
+            parsed.cst().source(),
+            &SourceIdentity::new("agent-ix", &file.path),
+            &file.path,
+            bytes,
+            parsed.cst().recoveries(),
+        ),
     };
     let actual =
         serde_json::to_value(projection).map_err(|error| Failure::decode("", error.to_string()))?;
@@ -52,6 +46,21 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: fsl_cst::Limits) -> Result<Ex
         bytes: Some(rendered),
         partition: Partition::Result,
     })
+}
+
+fn recovery_loci_valid(
+    source: &fsl_foundation::Source,
+    identity: &SourceIdentity,
+    path: &str,
+    bytes: &[u8],
+    recoveries: &[fsl_cst::Recovery],
+) -> bool {
+    source.identity() == identity
+        && source.path() == path
+        && source.text().as_bytes() == bytes
+        && recoveries.iter().all(|recovery| {
+            recovery.span.start <= recovery.span.end && recovery.span.end <= bytes.len()
+        })
 }
 
 #[cfg(test)]
@@ -63,18 +72,15 @@ mod tests {
 
     #[test]
     #[trace("FR-350-AC-68")]
-    fn recovering_parse_retains_bytes_and_exact_eof_locus() {
+    fn recovering_parse_retains_bytes_and_explicit_valid_loci() {
         let file = InputFile {
             kind: InputKind::Source,
             path: "source.native".to_owned(),
         };
         let complete = b"// retained trivia\nlanguage \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction one using v(): Integer pure { 1 }";
-        for (bytes, recoveries) in [
-            (complete.as_slice(), json!([])),
-            (
-                &complete[..complete.len() - 1],
-                json!([{"start": complete.len() - 1, "end": complete.len() - 1}]),
-            ),
+        for (bytes, recovered) in [
+            (complete.as_slice(), false),
+            (&complete[..complete.len() - 1], true),
         ] {
             let inputs = Inputs {
                 files: vec![(&file, bytes.to_vec())],
@@ -83,10 +89,66 @@ mod tests {
             let result = execute(&inputs, fsl_cst::Limits::default()).expect("parse result");
             assert_eq!(
                 *result.actual,
-                json!({"round_trip_identical":true, "recoveries":recoveries})
+                json!({"round_trip_identical":true, "recovered":recovered,"recovery_loci_valid":true})
             );
             assert_eq!(result.bytes.as_deref(), Some(bytes));
         }
+    }
+
+    #[test]
+    #[trace("FR-350-AC-68")]
+    fn recovery_loci_reject_foreign_source_and_out_of_range_spans() {
+        let bytes = b"language \"ix:native\" edition \"1-draft\";";
+        let identity = SourceIdentity::new("owner", "source");
+        let parsed = fsl_cst::ParserContext::new()
+            .parse(
+                identity.clone(),
+                "source.native",
+                bytes,
+                fsl_cst::Limits::default(),
+            )
+            .unwrap();
+        let source = parsed.cst().source();
+        let recovery = |start, end| fsl_cst::Recovery {
+            kind: fsl_cst::RecoveryKind::Insert,
+            span: fsl_foundation::Span { start, end },
+            expected: "}".to_owned(),
+        };
+        assert!(recovery_loci_valid(
+            source,
+            &identity,
+            "source.native",
+            bytes,
+            &[recovery(bytes.len(), bytes.len())]
+        ));
+        assert!(!recovery_loci_valid(
+            source,
+            &SourceIdentity::new("other", "source"),
+            "source.native",
+            bytes,
+            &[recovery(0, 0)]
+        ));
+        assert!(!recovery_loci_valid(
+            source,
+            &identity,
+            "other.native",
+            bytes,
+            &[recovery(0, 0)]
+        ));
+        assert!(!recovery_loci_valid(
+            source,
+            &identity,
+            "source.native",
+            bytes,
+            &[recovery(bytes.len(), bytes.len() + 1)]
+        ));
+        assert!(!recovery_loci_valid(
+            source,
+            &identity,
+            "source.native",
+            bytes,
+            &[recovery(1, 0)]
+        ));
     }
 
     #[test]

@@ -537,8 +537,13 @@ fn protocol_and_recovery_oracle_mutations_fail_comparison() {
         ),
         (
             "V1-TOOL-003",
-            "/expected/value/recoveries/0/start",
-            json!(0),
+            "/expected/value/recovered",
+            json!(false),
+        ),
+        (
+            "V1-TOOL-003",
+            "/expected/value/recovery_loci_valid",
+            json!(false),
         ),
     ] {
         let (fspec, corpus) = published_corpus();

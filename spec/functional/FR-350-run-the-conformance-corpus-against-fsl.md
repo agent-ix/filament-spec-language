@@ -238,9 +238,12 @@ or absent owner output SHALL be a tool failure, never an all-null result.
 The `tool/parse-cst` subject SHALL parse exactly one listed source through
 `ParserContext::parse`, with its source identity, path, bytes and caller's
 effective syntax limits. Its compared value SHALL contain
-`round_trip_identical` (whether rendering the CST reproduces those bytes)
-and `recoveries`, the ordered proposed edit ranges as numeric `start` and
-`end` byte offsets. The projection SHALL contain no constant checked-package
+`round_trip_identical` (whether rendering the CST reproduces those bytes),
+`recovered` (whether proposed recovery edits exist), and `recovery_loci_valid`
+(whether the CST source retains the supplied identity, path and bytes, and
+each recovery range satisfies `start <= end <= input byte length`). This
+compares explicit source-correspondent loci without fixing the parser's
+choice of insertion or deletion strategy. The projection SHALL contain no constant checked-package
 member and SHALL neither apply the edits nor admit a semantic package.
 
 ### Native batch monitor input
@@ -716,7 +719,7 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-65 | A `tool` vector whose operation is `qualify-corpus` and whose listed `qualify-corpus/1` request has mode `scope-report` supplies, per named scope, each required vector with a status of `passed`, `failed`, `unsupported` or `unexecuted`, and the result lists per scope `complete` (true only when every listed vector is `passed`) and its `gaps` (each non-passed vector with its status), in the request's order, so that a gap in one scope leaves every other scope's completion unchanged (FSpec FR-311-AC-2). A vector the request takes from the corpus (the default) must exist there and list the scope's name among its applicable consumer types; a vector marked `"source": "supplied"` is not looked up. An unknown status, an empty scope, an unknown corpus vector or one not applicable to the scope is a `tool-failure` with cause `corpus-decode` and the pointer of the defect. | Test |
 | FR-350-AC-66 | A `tool/protocol-analysis` vector selecting one local projection reaches the public native analysis operation and compares its result label, counterexample kind, deciding element, decimal trace position and settlement cause as specified above. Independently authored positive, refuted and horizon cases retain their distinct results. Changing an expected witness position makes the vector and capability failed. A missing or duplicate request, more than one requested item, an item kind outside the two protocol-analysis kinds, or an unlisted reference is a corpus-decode tool failure before host execution. | Test |
 | FR-350-AC-67 | A `tool/protocol-analysis` realizability vector compares the same public item projection for independently authored positive, refuted and horizon cases. The request preserves the distinct JSON-encoded strings `null` and `[]` in its realizability-only `options.role_knowledge` and `options.environment`; it neither adds these options to local projection nor substitutes default premises. Changing an expected counterexample kind or cause makes comparison failed. | Test |
-| FR-350-AC-68 | A `tool/parse-cst` vector over a complete source with retained trivia reports byte-identical round trip and no recoveries. Removing its final closing brace preserves byte-identical round trip and reports the independently derived zero-width end-of-input recovery range. Changing an expected recovery offset makes the vector and capability failed. Multiple source inputs fail as corpus-decode, and fatal source or limit diagnostics retain the public parser's typed result. | Test |
+| FR-350-AC-68 | A `tool/parse-cst` vector over a complete source with retained trivia reports byte-identical round trip, recovered false and valid recovery loci. Removing its final closing brace preserves byte-identical round trip, reports recovered true and retains valid recovery loci. Foreign source ownership, an inverted range or a range beyond input bytes makes recovery_loci_valid false. Changing expected recovered or recovery_loci_valid makes the vector and capability failed. Multiple source inputs fail as corpus-decode, and fatal source or limit diagnostics retain the public parser's typed result. | Test |
 
 
 ## Dependencies
