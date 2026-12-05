@@ -4,7 +4,7 @@
 //! The temporal evaluator remains the recorded S-6 shared service.
 
 use crate::execute::ReplayRefusal;
-use crate::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedSite};
+use crate::model_check::counterexample::{TemporalCounterexample, UndefinedSite};
 use crate::model_check::replay::{
     BehaviourValuationEnd, BehaviourValuations, ClosureRule, ModelTraceEnd, ModelTraceRefusal,
     ModelTraceRun, ProtocolTraceEnd, ProtocolTraceRun,
@@ -20,8 +20,8 @@ use fsl_eval::temporal::{evaluate_with_enabledness, LetterStop, TemporalOutcome,
 use ix_trace_rs::implements;
 
 mod fairness;
-mod letters;
-mod prefix;
+pub(crate) mod letters;
+pub(crate) mod prefix;
 use fairness::{close_loop, loop_states_stopped, unfair_constraint};
 use letters::{replayed_letters, ReplayedLetters};
 use prefix::{expand, replay_prefix_stopped, Position, MODEL_STEPS, PROTOCOL_STEPS};
@@ -78,7 +78,8 @@ pub fn evaluate_model_trace(
             {
                 return Err(ReplayRefusal::UnfairLasso { constraint });
             }
-            trace_of(lasso.clone(), false, positions.len())
+            let letters = replayed_letters(system, payload, &positions, letters)?;
+            letters.trace_of(lasso.clone(), false, positions.len())
         }
         None => TemporalTrace::Finite {
             len: position_of(positions.len()),
@@ -96,7 +97,7 @@ pub fn evaluate_model_trace(
         (Some(Ok(Some(atom))), Some(instance)) => {
             let state = usize::try_from(atom.position.index())
                 .ok()
-                .and_then(|index| positions.get(index))
+                .and_then(|index| positions.get(replayed.replayed_index(index)))
                 .ok_or_else(|| fault("the-decisive-position-is-replayed"))?;
             letters
                 .decisive_observation(instance, &system.atom_state(&state.state))
@@ -188,6 +189,9 @@ pub fn behaviour_valuations(
                     positions: &positions,
                     prefix: &prefix,
                     loop_edge_counts: false,
+                    // A model subject has no protocol step to read.
+                    reads_steps: false,
+                    stutter_position: false,
                     undefined: None,
                 };
                 let trace = TemporalTrace::Finite {
@@ -323,18 +327,6 @@ fn claim_instances_for_replay(
                 refused(ModelTraceRefusal::OverBinding)
             }
         })
-}
-
-fn trace_of(lasso: Lasso, closure: bool, positions: usize) -> TemporalTrace {
-    let steps = positions.saturating_sub(1);
-    TemporalTrace::Lasso {
-        prefix: position_of(lasso.entry),
-        loop_len: if lasso.terminal_stutter || closure {
-            1
-        } else {
-            position_of(steps.saturating_sub(lasso.entry))
-        },
-    }
 }
 
 fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
