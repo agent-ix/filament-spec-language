@@ -5979,7 +5979,13 @@ mod tests {
     /// FSpec FR-290-AC-14: an operation-contract refusal preserves the
     /// request's finite-bound availability, while a prior capability
     /// disposition remains unsupported-requested-capability.
-    #[trace("FSpec-TC-950", "FSpec-FR-290-AC-14", "TC-845", "FR-335-AC-2")]
+    #[trace(
+        "FSpec-TC-950",
+        "FSpec-FR-290-AC-14",
+        "TC-845",
+        "FR-335-AC-2",
+        "FR-621-AC-37"
+    )]
     #[test]
     fn operation_contract_requires_bound_uses_finite_bound_availability() {
         use serde_json::json;
@@ -6020,6 +6026,11 @@ mod tests {
             json!({"code": "requires_bound", "cause": "requires-bound", "detail": {}})
         );
         assert_eq!(item["result"], "unsupported");
+        assert_eq!(item["record"], json!({"settled_by": "disposition"}));
+        assert_eq!(
+            item["accounting"],
+            json!({"request_index": 0, "settled_by": "disposition"})
+        );
         let mut members: Vec<&str> = item
             .as_object()
             .expect("an item object")
@@ -6029,7 +6040,14 @@ mod tests {
         members.sort_unstable();
         assert_eq!(
             members,
-            ["category", "diagnostic", "request_index", "result"],
+            [
+                "accounting",
+                "category",
+                "diagnostic",
+                "record",
+                "request_index",
+                "result"
+            ],
             "a disposition carries no verdict, certificate or evidence: {item}"
         );
 
@@ -6051,6 +6069,11 @@ mod tests {
             })
         );
         assert_eq!(item["result"], "unsupported");
+        assert_eq!(item["record"], json!({"settled_by": "disposition"}));
+        assert_eq!(
+            item["accounting"],
+            json!({"request_index": 0, "settled_by": "disposition"})
+        );
         let mut members: Vec<&str> = item
             .as_object()
             .expect("an item object")
@@ -6060,7 +6083,14 @@ mod tests {
         members.sort_unstable();
         assert_eq!(
             members,
-            ["category", "diagnostic", "request_index", "result"],
+            [
+                "accounting",
+                "category",
+                "diagnostic",
+                "record",
+                "request_index",
+                "result"
+            ],
             "a disposition carries no verdict, certificate or evidence: {item}"
         );
     }
@@ -6068,7 +6098,7 @@ mod tests {
     /// FSpec FR-290-AC-14: preserve the pre-negotiated missing-population
     /// disposition through the analyzer request and output path. Candidate
     /// domain negotiation itself belongs to the driver.
-    #[trace("FSpec-TC-950", "FSpec-FR-290-AC-14")]
+    #[trace("FSpec-TC-950", "FSpec-FR-290-AC-14", "FR-621-AC-37")]
     #[test]
     fn operation_contract_preserves_missing_population_disposition() {
         use serde_json::json;
@@ -6112,6 +6142,11 @@ mod tests {
             })
         );
         assert_eq!(item["result"], "unsupported");
+        assert_eq!(item["record"], json!({"settled_by": "disposition"}));
+        assert_eq!(
+            item["accounting"],
+            json!({"request_index": 0, "settled_by": "disposition"})
+        );
         let mut members: Vec<&str> = item
             .as_object()
             .expect("an item object")
@@ -6121,7 +6156,14 @@ mod tests {
         members.sort_unstable();
         assert_eq!(
             members,
-            ["category", "diagnostic", "request_index", "result"],
+            [
+                "accounting",
+                "category",
+                "diagnostic",
+                "record",
+                "request_index",
+                "result"
+            ],
             "a disposition carries no verdict, certificate or evidence: {item}"
         );
     }
