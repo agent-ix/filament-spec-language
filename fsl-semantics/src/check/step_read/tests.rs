@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FSpec FR-828 at check time (TC-2068): the three reads, the identity
+//! types and the refusals, over fixture R of the protocol obligation tests.
+
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_forms::build_unit;
+use fsl_foundation::SourceIdentity;
+use ix_trace_rs::trace;
+
+use crate::check::PackageDeclarations;
+
+mod fixture {
+    use crate as semantics;
+    include!("../../../tests/fixtures/protocol_obligations.rs");
+}
+use fixture::{obligation_model, HEADER};
+
+/// A protocol `name` with one channel, a `send`, a `receive` of it, an
+/// `attempt` and the `effect` of that attempt; `members` follow the channel.
+fn protocol(name: &str, members: &str) -> String {
+    format!(
+        "protocol {name} using p over (k: M::Node) on origin {{\n\
+         role w on M::Node;\n\
+         channel ch from w to w carries M::Flag ordering fifo by (m: M::Flag) {{ m.ready }} \
+         delivery at-least-once capacity 2 overflow reject;\n\
+         {members}\n\
+         run sequence Main {{\n\
+         send Snd via ch as (s: M::Flag) {{ true }};\n\
+         receive Rcv via ch of Snd as (r: M::Flag) {{ true }};\n\
+         attempt Pay by w on M::Node::step contracts [] as (a: M::Flag) {{ true }};\n\
+         effect Paid of Pay as (applied: M::Flag) {{ true }};\n\
+         }}\n\
+         finish Done as (d: M::Receipt) {{ true }};\n\
+         }}\n"
+    )
+}
+
+/// A temporal clause `name` over `M::Node` holding `body`, `on origin`.
+fn temporal(name: &str, body: &str) -> String {
+    format!("temporal {name} using t over (c: M::Node) on origin {{ {body} }}\n")
+}
+
+/// The catalog `(code, cause)` of every refusal of checking `declarations`.
+fn refusals(declarations: &str) -> Vec<(String, Option<String>)> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = match PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    ) {
+        Ok(assembled) => assembled,
+        Err(refusal) => {
+            return refusal
+                .errors
+                .iter()
+                .map(|error| {
+                    let found = error.cause.catalog_code();
+                    (found.code().to_owned(), Some(found.cause().to_owned()))
+                })
+                .collect();
+        }
+    };
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|refusal| {
+            (
+                refusal.cause.code().as_str().to_owned(),
+                refusal.cause.cause().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+fn refused_with(declarations: &str, code: &str, cause: &str) {
+    let found = refusals(declarations);
+    assert!(
+        found
+            .iter()
+            .any(|(c, k)| c == code && k.as_deref() == Some(cause)),
+        "{declarations}: expected {code}/{cause}, got {found:?}"
+    );
+}
+
+/// FSpec FR-828-AC-1: the three reads check to their `Option` identity types
+/// and a capture of an identity type checks.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn the_three_reads_and_an_identity_capture_check() {
+    let unit = format!(
+        "{}{}{}",
+        protocol("P", ""),
+        temporal(
+            "Reads",
+            "always holds(present(filament::protocol::message(P::Snd)) \
+             and present(filament::protocol::message(P::Rcv)) \
+             and present(filament::protocol::delivery(P::Rcv)) \
+             and present(filament::protocol::effect(P::Paid)))"
+        ),
+        "temporal Cap using t over (c: M::Node) on origin {\n\
+         capture d: Option<filament::protocol::Delivery> = filament::protocol::delivery(P::Rcv);\n\
+         capture o: Option<filament::protocol::Message> = filament::protocol::message(P::Snd);\n\
+         always holds(true) }\n\
+         "
+    );
+    assert_eq!(refusals(&unit), Vec::new());
+}
+
+/// FSpec FR-828-AC-2: the refusals of a read at the call, its argument and a
+/// function body, and of an ordering over identities, with no package. An
+/// import-only protocol name and a read in a state clause or protocol check
+/// block are not asserted here.
+#[trace("FSpec-TC-2068", "FSpec-FR-828-AC-2")]
+#[test]
+fn a_misplaced_or_malformed_read_refuses() {
+    let clause = |read: &str| {
+        format!(
+            "{}{}",
+            protocol("P", ""),
+            temporal("Bad", &format!("always holds(present({read}))"))
+        )
+    };
+    for (read, code, cause) in [
+        (
+            "filament::protocol::delivery(P::Snd)",
+            "ill_typed",
+            "operator-ineligible",
+        ),
+        (
+            "filament::protocol::effect(P::Rcv)",
+            "ill_typed",
+            "operator-ineligible",
+        ),
+        (
+            "filament::protocol::message(P::Missing)",
+            "missing_declaration",
+            "missing-name",
+        ),
+        (
+            "filament::protocol::message(Nope::Snd)",
+            "missing_declaration",
+            "missing-name",
+        ),
+        (
+            "filament::protocol::message(1)",
+            "ill_typed",
+            "operator-ineligible",
+        ),
+        (
+            "filament::protocol::message()",
+            "ill_typed",
+            "operator-ineligible",
+        ),
+        (
+            "filament::protocol::message(P::Snd, P::Rcv)",
+            "ill_typed",
+            "operator-ineligible",
+        ),
+    ] {
+        refused_with(&clause(read), code, cause);
+    }
+    // An identity has no order.
+    refused_with(
+        &format!(
+            "{}{}",
+            protocol("P", ""),
+            temporal(
+                "Order",
+                "always holds(filament::protocol::message(P::Snd) < filament::protocol::message(P::Rcv))"
+            )
+        ),
+        "ill_typed",
+        "operator-ineligible",
+    );
+    // A read outside a temporal clause's own expressions.
+    let predicate = format!(
+        "{}function reads using v(): Boolean pure {{ present(filament::protocol::message(P::Snd)) }}\n",
+        protocol("P", "")
+    );
+    refused_with(&predicate, "ill_typed", "operator-ineligible");
+}
+
+/// FSpec FR-828-AC-9: the identity types are admitted only as a capture's
+/// type.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn an_identity_type_outside_a_capture_refuses() {
+    for declaration in [
+        "record Holder { m: filament::protocol::Message; }\n",
+        "function f using v(m: filament::protocol::Delivery): Boolean pure { true }\n",
+        "function f using v(): Set<filament::protocol::EffectOccurrence>[0,3] pure { set[] }\n",
+    ] {
+        refused_with(declaration, "ill_typed", "operator-ineligible");
+    }
+}
+
+/// FSpec FR-828-AC-9: a clause that reads a node of its own protocol and is
+/// required by it is a definition cycle; the same clause required by a
+/// protocol it does not read checks.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn a_required_clause_that_reads_its_protocol_is_a_definition_cycle() {
+    let due = temporal(
+        "Due",
+        "always holds(present(filament::protocol::delivery(P::Rcv)))",
+    );
+    let cyclic = format!("{due}{}", protocol("P", "requires temporal Due;"));
+    refused_with(&cyclic, "invalid_package", "definition-cycle");
+    // Without attempts, so neither protocol's nodes wait on the other's
+    // (a clause that reads an attempt-bearing protocol and is required by a
+    // second protocol is left to QSL-4240's ordering).
+    let plain = |name: &str, members: &str| {
+        protocol(name, members)
+            .replace(
+                "attempt Pay by w on M::Node::step contracts [] as (a: M::Flag) { true };\n",
+                "",
+            )
+            .replace("effect Paid of Pay as (applied: M::Flag) { true };\n", "")
+    };
+    let drain = format!(
+        "{due}{}{}",
+        plain("P", ""),
+        plain("Drain", "requires temporal Due;")
+    );
+    assert_eq!(refusals(&drain), Vec::new());
+}

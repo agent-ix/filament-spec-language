@@ -429,7 +429,7 @@ fn assert_source_and_package_shapes(
         expected
     );
 
-    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
+    let emission = fsl_package::emit_checked_for_fixture(case.checked(), EmitLimits::fixture())
         .expect("fixture package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -673,7 +673,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
             transition.operation().to_owned(),
             Some(receiver),
             transition.arguments().to_vec(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .unwrap();
     };
@@ -693,7 +693,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         load.operation().to_owned(),
         load.receiver().map(str::to_owned),
         arguments,
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
     refuse(vec![grown_load_argument], 1);
@@ -705,7 +705,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         store.operation().to_owned(),
         store.receiver().map(str::to_owned),
         arguments,
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
     let extra = std::mem::size_of::<String>() + load.arguments()[0].len();

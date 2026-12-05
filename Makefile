@@ -170,7 +170,7 @@ external-oracle:
 # FR-080-AC-2: denies the inventory/linkme/ctor crates outright
 # (deny.toml), so a future contributor cannot repopulate the registry through
 # a link-time/plugin-discovery mechanism instead of the ordinary value FR-075
-# requires. ADR-013 §2: deny.toml's `quire-canonical` entry denies a second
+# requires. ADR-013 §2: deny.toml's `filament-canonical` entry denies a second
 # copy of FSL's one RFC 8785 implementation. The recipe runs with
 # `--workspace`, so both checks cover every workspace crate, not only the
 # root package's graph. Scoped to `check bans` -- deny.toml configures no
@@ -224,7 +224,7 @@ cargo-deny-bans:
 
 SIBLINGS ?= $(shell cd "$$(git rev-parse --path-format=absolute --git-common-dir)/../.." && pwd -P)
 LOCAL_PATCHES ?= filament-contract-ir:filament-contract-model:crates/filament-contract-model \
-	quire-canonical:quire-canonical:. \
+	filament-canonical:filament-canonical:. \
 	ix-trace-rs:ix-trace-rs:.
 
 .PHONY: use-local
@@ -627,7 +627,7 @@ IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
+.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base arch-lint-replay-split
 
 arch-lint-layering:
 	cargo run --jobs 4 --locked -p arch-lint -- layering --fsl .
@@ -659,6 +659,15 @@ arch-lint-qualified-core:
 # Needs only this repository, so it is part of `ci:`.
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
+
+# QSL-4182: the planned split of `fsl-replay` into crates. The module graph
+# must not rise above the ratchet in spec/architecture/replay-split.toml, the
+# root surface must equal spec/architecture/replay-root-surface.txt, and the
+# path consumers listed in spec/architecture/replay-path-consumers.txt must
+# still name the crate. Needs only this repository. Run by hand; it is not in
+# CI_CHECKS or `arch-lint` until the split lands (QSL-4182 PR B).
+arch-lint-replay-split:
+	cargo run --locked -p arch-lint -- replay-split --fsl .
 
 # Inventory unclassified recursion and stale exceptions against FR-356.
 .PHONY: recursion-scan

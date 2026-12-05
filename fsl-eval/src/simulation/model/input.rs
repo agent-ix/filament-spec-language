@@ -625,7 +625,7 @@ pub enum PendingClauseForm {
     /// Exact clause-use projection retains its original native or source refusal.
     #[error(transparent)]
     Use(fsl_package::BareClauseFormRefusal),
-    /// The retained invocation ledger cannot be borrowed after poisoning.
+    /// The original invocation ledger is absent or cannot be borrowed after poisoning.
     #[error("the original native join budget is unavailable")]
     BudgetUnavailable,
     /// The clause's facts were not read from the package.
@@ -1209,15 +1209,15 @@ impl<'p> PackageModelInput<'p> {
     /// the package's nodes ([`BarePackage::temporal_clause_run_form`], each operator's
     /// step interval read) with the
     /// population domains of the supplied domain packages, and rebuilt as S3
-    /// builds it ([`fsl_semantics::source::CheckedTemporalClause::of_package_form`]) within S3's
-    /// domain `position_limit`.
+    /// builds it within S3's domain `position_limit`; timed profiles use
+    /// [`fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form`].
     ///
     /// # Errors
     ///
     /// [`PendingClauseForm`] for a clause the package does not select or
     /// whose package form reads a fact the form does not read yet. A clause
-    /// under a profile other than the infinite-trace one is
-    /// refused [`fsl_package::BareClauseRefusal::Pending`] at the clause node
+    /// under a profile other than infinite-trace or timed is refused
+    /// [`fsl_package::BareClauseRefusal::Pending`] at the clause node
     /// (`profile`) before any engine runs.
     pub fn temporal_clause(
         &self,
@@ -1230,7 +1230,8 @@ impl<'p> PackageModelInput<'p> {
 
     /// Rebuild a package temporal clause as its FSL source record and the
     /// paired provider evaluator value.
-    #[implements("FR-337-AC-11", "FR-337-AC-14", "FR-940-AC-6")]
+    #[implements("FR-234-AC-1", "FR-337-AC-11", "FR-337-AC-14", "FR-940-AC-6")]
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn temporal_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -1243,6 +1244,15 @@ impl<'p> PackageModelInput<'p> {
         PendingClauseForm,
     > {
         let clause = claim.node();
+        if self.reference_budget.is_none()
+            && self
+                .package
+                .temporal_clause_profile(clause)
+                .map_err(PendingClauseForm::Read)?
+                == fsl_semantics::source::TemporalProfile::Timed
+        {
+            return Err(PendingClauseForm::BudgetUnavailable);
+        }
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared
                 .lock()
@@ -1267,17 +1277,41 @@ impl<'p> PackageModelInput<'p> {
                 },
             ))
         };
-        if form.profile != fsl_semantics::source::TemporalProfile::InfiniteTrace {
+        if !matches!(
+            form.profile,
+            fsl_semantics::source::TemporalProfile::InfiniteTrace
+                | fsl_semantics::source::TemporalProfile::Timed
+        ) {
             return Err(pending("profile")?);
         }
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        let source = fsl_semantics::source::CheckedTemporalClause::of_package_form(
-            form,
-            self.world.types(),
-            position_limit,
-        )
+        let source = match form.profile {
+            fsl_semantics::source::TemporalProfile::Timed => {
+                let Some(source) = self.time_sources.iter().find(|source| {
+                    matches!(&form.over.1, ValueType::Reference(object)
+                        if self.model.direct_dense_model_context(&source.model_node).as_ref() == Some(object))
+                }) else {
+                    return Err(pending("model-time")?);
+                };
+                fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form(
+                    form,
+                    self.model.type_environment(),
+                    position_limit,
+                    fsl_semantics::check::ModelTimeBinding {
+                        model: source.model.clone(),
+                        source: source.source.clone(),
+                        unit: source.unit.clone(),
+                    },
+                )
+            }
+            _ => fsl_semantics::source::CheckedTemporalClause::of_package_form(
+                form,
+                self.model.type_environment(),
+                position_limit,
+            ),
+        }
         .map_err(PendingClauseForm::Build)?;
         let evaluator = source.evaluator_view();
         Ok((source, evaluator))
@@ -1664,6 +1698,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault>;
 
@@ -1790,6 +1825,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
 
@@ -1868,6 +1904,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut fsl_package::NativeJoinBudget,
@@ -1880,6 +1917,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             captures,
             objects,
             reference_bindings,
+            types,
             meter,
         )
         .map_err(crate::value::TemporalUseFailure::Call)
@@ -2618,6 +2656,7 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        _further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         let found = self
@@ -2685,6 +2724,7 @@ impl ModelEvaluator for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_model_holds(
@@ -2789,6 +2829,7 @@ impl ModelEvaluator for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut fsl_package::NativeJoinBudget,
@@ -3376,10 +3417,11 @@ impl ModelEvaluator for BarePackage<'_> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_probability_predicate(
-            self, types, claim, predicate, objects, over, meter,
+            self, types, claim, predicate, objects, over, further, meter,
         )
     }
 
@@ -3476,9 +3518,10 @@ impl ModelEvaluator for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_model_holds(
+        crate::value::evaluate_bare_model_holds_with_types(
             self,
             atom,
             over,
@@ -3486,6 +3529,7 @@ impl ModelEvaluator for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
+            types,
             meter,
         )
     }
@@ -3580,11 +3624,12 @@ impl ModelEvaluator for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        CheckedPackageEvaluation::evaluate_model_holds_for_use(
+        crate::value::evaluate_bare_model_holds_for_use_with_types(
             self,
             atom,
             over,
@@ -3592,6 +3637,7 @@ impl ModelEvaluator for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
+            types,
             meter,
             claim,
             native_budget,

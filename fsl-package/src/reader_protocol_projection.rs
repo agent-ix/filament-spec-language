@@ -467,6 +467,52 @@ impl ReaderProtocolProjection {
         self.locate_from(self.root, owner);
     }
 
+    /// Name the expression occurrence of each node that structurally equal
+    /// expressions of several clauses share, by the clause that owns this
+    /// projection: the one occurrence whose `source_map` region lies inside
+    /// `declaration`, the clause's own declaration region. A node with no
+    /// such occurrence, or with more than one, keeps none. The source map is
+    /// read once, not once per node.
+    #[implements("FR-1039-AC-14")]
+    pub(crate) fn select_occurrences_within(
+        &mut self,
+        source_map: &[filament_contract_model::CheckedSourceMapEntry],
+        declaration: &filament_contract_model::CheckedSourceRegion,
+    ) {
+        let mut inside: BTreeMap<
+            &CheckedNodeId,
+            Vec<&filament_contract_model::CheckedSourceMapEntry>,
+        > = BTreeMap::new();
+        for entry in source_map {
+            if entry.role == filament_contract_model::CheckedOccurrenceRole::Expression
+                && entry.regions.iter().any(|region| {
+                    region.source == declaration.source
+                        && region.start >= declaration.start
+                        && region.end <= declaration.end
+                })
+            {
+                inside.entry(&entry.node_id).or_default().push(entry);
+            }
+        }
+        for node in &mut self.nodes {
+            if node.occurrence.is_some() || node.captured_body {
+                continue;
+            }
+            let (Some(application), Some(key)) = (&node.term, &node.key) else {
+                continue;
+            };
+            if let Some([only]) = inside.get(application).map(Vec::as_slice) {
+                node.occurrence = Some(filament_semantic_value::provenance::OccurrenceKey::new(
+                    key.clone(),
+                    filament_exact::Origin::new(
+                        filament_exact::Role::new(crate::checked_v2::role_spelling(&only.role)),
+                        only.ordinal,
+                    ),
+                ));
+            }
+        }
+    }
+
     /// Locate each term of every function body from the admitted
     /// `body_locations` rows of its function (FSpec FR-322): visit `k` of an
     /// application in the body's walk takes the application's row `k` of the
@@ -4524,8 +4570,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             {
                 ValueType::JsonObject
             }
-            Err(error) => bounded_rational_literal_type(error, literal.type_id, self.index)
-                .ok_or_else(unsupported)?,
+            // A quantity literal is typed by its declared unit node, which has
+            // no exact-type projection of its own; `project_literal_type`
+            // reads the unit (FR-194-AC-13's `<= 5 ms` threshold).
+            Err(_) => project_literal_type(literal.type_id, self.index).ok_or_else(unsupported)?,
         };
         Ok(self.push(ReaderProjectedNode::leaf(
             NodeKind::Literal(CheckedLiteral(value)),
@@ -5931,7 +5979,7 @@ mod order_tests {
             CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
         };
         use filament_semantic_value::provenance::OccurrenceKey;
-        let (text, checked) = crate::emit::tests::package_from_text(
+        let (text, checked) = crate::emit::tests::package_from_text_prepared(
             "profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
              record Counter { ok: Boolean; }\n\
              temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
@@ -5951,12 +5999,11 @@ mod order_tests {
                 )
             })
             .collect::<Vec<_>>();
-        let emission = crate::emit::emit_checked_with_temporal_selections(
-            &checked,
-            &selections,
-            crate::checked::EmitLimits::new(1 << 20),
-        )
-        .unwrap();
+        let emission = checked
+            .original_source_operation()
+            .unwrap()
+            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -6115,7 +6162,7 @@ mod order_tests {
     fn rooted_control_positions_do_not_supply_missing_source_locations() {
         use filament_contract_model::NativeJoinBudget;
         use filament_semantic_value::provenance::OccurrenceKey;
-        let (_, checked) = crate::emit::tests::package_from_text(
+        let (_, checked) = crate::emit::tests::package_from_text_prepared(
             r#"profile t = "filament.temporal.event-position.false-extension/v1";
 record Counter { ok: Boolean; }
 temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
@@ -6135,12 +6182,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 )
             })
             .collect::<Vec<_>>();
-        let emission = crate::emit::emit_checked_with_temporal_selections(
-            &checked,
-            &selections,
-            crate::checked::EmitLimits::new(1 << 20),
-        )
-        .unwrap();
+        let emission = checked
+            .original_source_operation()
+            .unwrap()
+            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -6270,21 +6316,21 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         )
         .unwrap();
-        let graph = fsl_semantics::check::PackageDeclarations::assemble(
+        let declarations = fsl_semantics::check::PackageDeclarations::assemble(
             raw,
             "pkg".to_owned(),
             unit,
             models,
             Vec::new(),
         )
-        .unwrap()
-        .check(
+        .unwrap();
+        let (graph, owner) = crate::emit::tests::check_prepared(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap();
-        let checked = crate::CheckedPackage::link(graph);
+        let checked = crate::CheckedPackage::link_prepared(graph, owner).unwrap();
         let clocks = checked
             .graph()
             .temporal_clauses()
@@ -6299,12 +6345,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 )
             })
             .collect::<Vec<_>>();
-        let emission = crate::emit::emit_checked_with_temporal_selections(
-            &checked,
-            &clocks,
-            crate::checked::EmitLimits::new(1 << 20),
-        )
-        .unwrap();
+        let emission = checked
+            .original_source_operation()
+            .unwrap()
+            .emit_with_temporal_selections(&clocks, crate::EmitLimits::fixture())
+            .unwrap();
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document("acme/orders", model.as_slice())
@@ -6693,5 +6738,96 @@ mod declared_unit_tests {
             Some(UnitId::declared(key))
         );
         assert_eq!(declared_unit_of(&identities, &declaration, || None), None);
+    }
+}
+
+#[cfg(test)]
+mod select_occurrence_tests {
+    use super::*;
+    use filament_contract_model::{
+        CheckedNodePathSegment, CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRef,
+        CheckedSourceRegion,
+    };
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    fn node_id(name: &str) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "pkg".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 0,
+        }
+    }
+
+    fn region(start: u64, end: u64) -> CheckedSourceRegion {
+        CheckedSourceRegion {
+            source: CheckedSourceRef {
+                authority: "a".into(),
+                identity: "s".into(),
+            },
+            start,
+            end,
+        }
+    }
+
+    fn entry(node: &str, ordinal: u64, start: u64, end: u64) -> CheckedSourceMapEntry {
+        CheckedSourceMapEntry {
+            node_id: node_id(node),
+            role: CheckedOccurrenceRole::Expression,
+            ordinal,
+            regions: vec![region(start, end)],
+            temporal_intervals: None,
+        }
+    }
+
+    fn projection_of(node: &str) -> ReaderProtocolProjection {
+        let mut leaf = ReaderProjectedNode::leaf(
+            NodeKind::Literal(CheckedLiteral(filament_exact::Value::Boolean(true))),
+            ValueType::Boolean,
+        );
+        leaf.term = Some(node_id(node));
+        leaf.key =
+            Some(NodeKey::new("pkg", vec![PathSegment::Text(node.to_owned())], 0).expect("a key"));
+        ReaderProtocolProjection {
+            nodes: vec![leaf],
+            runtime_positions: vec![None],
+            functions: Vec::new(),
+            root: 0,
+            selected_function: None,
+            selected_function_node: None,
+            frame_slots: 0,
+            locals: BTreeMap::new(),
+        }
+    }
+
+    fn selected(
+        source_map: &[CheckedSourceMapEntry],
+        declaration: &CheckedSourceRegion,
+    ) -> Option<u64> {
+        let mut projection = projection_of("shared");
+        projection.select_occurrences_within(source_map, declaration);
+        projection.occurrence(0).map(|key| key.origin().ordinal())
+    }
+
+    #[trace("FR-1039-AC-14")]
+    #[test]
+    fn a_shared_node_takes_the_one_occurrence_inside_the_clause() {
+        let map = [entry("shared", 0, 10, 20), entry("shared", 1, 40, 50)];
+        assert_eq!(selected(&map, &region(30, 60)), Some(1));
+        assert_eq!(selected(&map, &region(0, 25)), Some(0));
+    }
+
+    #[trace("FR-1039-AC-14")]
+    #[test]
+    fn a_shared_node_with_two_occurrences_inside_the_clause_stays_unnamed() {
+        let map = [entry("shared", 0, 10, 20), entry("shared", 1, 22, 28)];
+        assert_eq!(selected(&map, &region(0, 60)), None);
+    }
+
+    #[trace("FR-1039-AC-14")]
+    #[test]
+    fn a_shared_node_with_no_occurrence_inside_the_clause_stays_unnamed() {
+        let map = [entry("shared", 0, 10, 20), entry("other", 0, 40, 50)];
+        assert_eq!(selected(&map, &region(30, 60)), None);
     }
 }

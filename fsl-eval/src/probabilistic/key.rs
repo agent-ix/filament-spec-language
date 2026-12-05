@@ -3,8 +3,8 @@
 
 use super::{Accumulator, Amount, MeasurePhase, MonitorState};
 use crate::simulation::model::ModelKeyBudget;
+use filament_canonical::{Encode, Error, NodeRef, Sink, Writer};
 use filament_exact::{Integer, NodeKey, ObjectReference, UnitId};
-use quire_canonical::{Encode, Error, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
 /// Borrowed, checked reward descriptor used by accumulator identity.
@@ -220,10 +220,10 @@ impl super::MeasurePlan<'_> {
         budget: &mut dyn crate::simulation::model::ModelRestoreBudget,
     ) -> Result<(MonitorState, Accumulator), crate::simulation::model::ModelRestoreError> {
         use crate::simulation::model::ModelRestoreError as Stop;
+        use filament_canonical::Node;
         use filament_exact::{
             OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic,
         };
-        use quire_canonical::Node;
         let malformed = || Stop::Malformed("control");
         fn parts<const N: usize>(node: NodeRef<'_>) -> Result<[NodeRef<'_>; N], Stop> {
             let Node::Array(items) = node.node() else {

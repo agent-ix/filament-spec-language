@@ -1195,6 +1195,12 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .and_then(|own| own.occurrence())
                 .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
         }
+    } else if let CertifiedItem::Clause { claim } = &request.item {
+        own_clause
+            .as_ref()
+            .map_or(ItemIdentity::UnlistedClause, |_| {
+                ItemIdentity::Clause(claim.clone())
+            })
     } else if let CertifiedItem::StateGraph { claim, .. } = request.item {
         package_state_graph_identity(&simulation.input, claim)
     } else {

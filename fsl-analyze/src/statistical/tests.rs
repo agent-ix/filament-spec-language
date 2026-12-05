@@ -60,7 +60,7 @@ fn not_markov() -> NotMarkov {
                 .expect("a receiver"),
         ),
         Vec::new(),
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .expect("a transition");
     NotMarkov {

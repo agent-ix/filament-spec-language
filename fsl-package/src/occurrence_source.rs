@@ -127,6 +127,15 @@ impl UseSourceRefusal {
     pub fn catalog_cause(&self) -> &'static str {
         use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         match self {
+            Self::Source(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
+                    charge,
+                    ..
+                },
+            )) => match charge.resource {
+                filament_contract_model::PackageReadResource::Work => "exhausted_work",
+                filament_contract_model::PackageReadResource::ReadStorage => "exhausted_storage",
+            },
             Self::Native(error) => match error.denied() {
                 Some(denied) => match denied.kind {
                     filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
@@ -150,6 +159,20 @@ impl UseSourceRefusal {
         use fsl_foundation::Code;
         use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         let (code, cause) = match self {
+            Self::Source(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
+                    charge,
+                    ..
+                },
+            )) => (
+                Code::StageLimitExceeded,
+                match charge.resource {
+                    filament_contract_model::PackageReadResource::Work => "exhausted_work",
+                    filament_contract_model::PackageReadResource::ReadStorage => {
+                        "exhausted_storage"
+                    }
+                },
+            ),
             Self::Native(error) => match error.denied() {
                 Some(denied) => (
                     Code::StageLimitExceeded,

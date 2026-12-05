@@ -118,6 +118,7 @@ pub(crate) fn read_object(node: CheckedNode<'_>) -> Option<EffectiveId> {
         | NodeKind::Dispatch { .. }
         | NodeKind::Pre(_)
         | NodeKind::ProtocolReference { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::ConvertText(..)
         | NodeKind::PopulationObjects { .. }
         | NodeKind::NamedPopulation { .. }

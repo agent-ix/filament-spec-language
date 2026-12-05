@@ -809,7 +809,9 @@ impl AssemblyCause {
                 TopologyFault::TargetCycle => "definition-cycle",
             },
             Self::IllFormedBounds(
-                TypeFormFault::UnitArithmetic(_) | TypeFormFault::IneligibleMapKey,
+                TypeFormFault::UnitArithmetic(_)
+                | TypeFormFault::IneligibleMapKey
+                | TypeFormFault::StepIdentityOutsideCapture,
             ) => "operator-ineligible",
             Self::IllFormedBounds(_) | Self::OverNotObjectType { .. } => "type-mismatch",
             Self::ImportedTypeName { .. } => "operator-ineligible",
@@ -1450,9 +1452,11 @@ pub(crate) fn variant_type_declarations(
         )
         .map_err(VariantTypeFault::Handle)?;
         let mut cases = Vec::with_capacity(variant_type.members.len());
-        for entry in view.declarations().iter().filter(|entry| {
-            entry.visible() && entry.owner_effective_type() == Some(identity.clone())
-        }) {
+        for entry in view
+            .declarations()
+            .members_of(identity)
+            .filter(|entry| entry.visible())
+        {
             match by_key.get(entry.original()).copied() {
                 Some(DomainPackageRecord::Variant(case)) => {
                     cases.push((entry.effective_id(), case.case.clone()))
@@ -2167,10 +2171,8 @@ fn model_object_types(
         let mut effective_fields: Vec<_> = model
             .view
             .declarations()
-            .iter()
-            .filter(|entry| {
-                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
-            })
+            .members_of(effective_type)
+            .filter(|entry| entry.visible())
             .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
@@ -2545,10 +2547,8 @@ fn record_renames(
         model
             .view
             .declarations()
-            .iter()
-            .filter(|entry| {
-                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
-            })
+            .members_of(effective_type)
+            .filter(|entry| entry.visible())
             .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
@@ -2842,6 +2842,11 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             .map_err(|_| Unmapped::Unsupported)?,
                     ),
                     ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                    // FSpec FR-322-AC-44: ill bounds or a profile outside the
+                    // six give the member no type.
+                    ScalarValueDomain::UncheckedText { .. } => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
                     ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
                     ScalarValueDomain::Rational {
                         domain: Some(domain),
@@ -3579,6 +3584,16 @@ fn check_names(
                 }
             }
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
+                // FSpec FR-828: a reserved step identity type is admitted only as a
+                // temporal clause's capture type, which this walk does not visit.
+                _ if super::step_read::IdentityKind::named(&name.name).is_some() => {
+                    errors.push(AssemblyError {
+                        cause: AssemblyCause::IllFormedBounds(
+                            TypeFormFault::StepIdentityOutsideCapture,
+                        ),
+                        span: form.span,
+                    });
+                }
                 // FR-091: a native spelling is a candidate beside the unit's
                 // own forms, so it resolves only when the unit declares none.
                 None | Some(0) if is_native_scalar_name(&name.name) => {}
@@ -3675,7 +3690,8 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         | TypeFormFault::EmptyTextBounds
         | TypeFormFault::EmptyCardinality
         | TypeFormFault::UnitArithmetic(_)
-        | TypeFormFault::IneligibleMapKey) => AssemblyCause::IllFormedBounds(fault),
+        | TypeFormFault::IneligibleMapKey
+        | TypeFormFault::StepIdentityOutsideCapture) => AssemblyCause::IllFormedBounds(fault),
         TypeFormFault::UnitIdentity(cause) => {
             AssemblyCause::handle(NodeKeyRefusal::Identity(cause))
         }

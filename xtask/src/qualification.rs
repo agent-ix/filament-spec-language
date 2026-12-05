@@ -17,6 +17,11 @@ use crate::error::{Error, Result};
 use crate::Outcome;
 
 mod adapters;
+pub mod runtime_i11;
+#[cfg(feature = "test-support")]
+pub mod runtime_owner_test_fixture;
+#[cfg(feature = "test-support")]
+pub mod specialized_test_fixture;
 
 #[path = "backend_agreement.rs"]
 pub mod backend_agreement;
@@ -390,9 +395,22 @@ struct CapabilityReport {
     outcome: CapabilityOutcome,
     deciding_vector_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    gaps: Vec<RequiredVectorGap>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     vectors: Vec<VectorReport>,
     vector_counts: BTreeMap<String, ClassVectorCounts>,
 }
+
+/// FR-311-AC-5 / FR-336-AC-18: a required vector class the capability lacks.
+#[derive(Debug, Serialize)]
+struct RequiredVectorGap {
+    capability: String,
+    class: &'static str,
+    code: &'static str,
+}
+
+/// The vector classes every `coverage.primary` capability requires.
+const REQUIRED_VECTOR_CLASSES: [&str; 2] = ["positive", "refusal"];
 
 #[derive(Debug, Default, Serialize)]
 struct ClassVectorCounts {
@@ -519,6 +537,109 @@ pub fn execute_with_fspec(fspec: &Path, operands: &[OsString]) -> Result<Executi
     execute_with_parts(fspec, operands, None)
 }
 
+/// One schema refusal of the corpus preflight: the refused instance, the
+/// schema keyword and, for a missing required member, its name. The CLI
+/// message and the `qualify-corpus` adapter both read this type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SchemaReason {
+    /// JSON pointer of the refused instance (the object lacking a member).
+    pub(crate) instance: String,
+    /// The schema keyword that refused it, such as `required`.
+    pub(crate) keyword: String,
+    /// The missing required member, when the keyword is `required`.
+    pub(crate) missing: Option<String>,
+    schema_path: String,
+}
+
+impl std::fmt::Display for SchemaReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut pointer = self.instance.clone();
+        if let Some(member) = &self.missing {
+            pointer.push('/');
+            pointer.push_str(&member.replace('~', "~0").replace('/', "~1"));
+        }
+        write!(formatter, "{pointer}: fails schema {}", self.schema_path)
+    }
+}
+
+/// Why the corpus bytes are not admitted by the FR-336 preflight.
+#[derive(Debug)]
+pub(crate) enum Refusal {
+    /// The bytes are not unique-member JSON or cannot be canonicalized.
+    Unreadable(String),
+    /// The bytes are valid JSON but not in canonical encoding.
+    NotCanonical,
+    /// The schema refuses the document, in the validator's order.
+    Schema(Vec<SchemaReason>),
+}
+
+/// The unique-member, canonical-encoding and schema checks of the preflight.
+pub(crate) fn admit_bytes(
+    schema: &jsonschema::JSONSchema,
+    bytes: &[u8],
+) -> std::result::Result<Deep, Refusal> {
+    let value = unique_json::read(bytes).map_err(Refusal::Unreadable)?;
+    let document = filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+        .map_err(|error| Refusal::Unreadable(format!("canonicalize: {error}")))?;
+    let canonical =
+        filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| Refusal::Unreadable(format!("canonicalize: {error}")))?;
+    if canonical != bytes {
+        return Err(Refusal::NotCanonical);
+    }
+    if let Err(errors) = schema.validate(&value) {
+        return Err(Refusal::Schema(
+            errors
+                .map(|error| {
+                    let schema_path = error.schema_path.to_string();
+                    let keyword = schema_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let missing = match &error.kind {
+                        jsonschema::error::ValidationErrorKind::Required { property } => {
+                            property.as_str().map(str::to_owned)
+                        }
+                        _ => None,
+                    };
+                    SchemaReason {
+                        instance: error.instance_path.to_string(),
+                        keyword,
+                        missing,
+                        schema_path,
+                    }
+                })
+                .collect(),
+        ));
+    }
+    Ok(value)
+}
+
+/// Whether the decoded corpus fails the preflight's semantic checks.
+pub(crate) fn semantic_refusal(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Corpus>(bytes)
+        .map_or(true, |corpus| validate_semantics(&corpus).is_err())
+}
+
+/// The compiled FR-336 corpus schema of an FSpec checkout.
+pub(crate) fn corpus_schema(fspec: &Path) -> Result<jsonschema::JSONSchema> {
+    let schema_path = fspec.join(SCHEMA_FILE);
+    let schema_bytes = fs::read(&schema_path).map_err(|error| {
+        Error::QualificationRefusal(format!("{}: {error}", schema_path.display()))
+    })?;
+    let schema: Value = serde_json::from_slice(&schema_bytes).map_err(|error| {
+        Error::QualificationRefusal(format!(
+            "{}: invalid schema JSON: {error}",
+            schema_path.display()
+        ))
+    })?;
+    jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .map_err(|error| Error::QualificationRefusal(format!("invalid FR-336 schema: {error}")))
+}
+
 /// Shared corpus, schema, scope and settings preflight. No vector executes here.
 #[implements("FR-353-AC-5")]
 fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
@@ -553,42 +674,17 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let corpus_bytes = fs::read(&corpus_path).map_err(|error| {
         Error::QualificationRefusal(format!("{}: {error}", corpus_path.display()))
     })?;
-    let value = unique_json::read(&corpus_bytes).map_err(|reason| {
-        Error::QualificationRefusal(format!("{}: {reason}", corpus_path.display()))
+    let value = admit_bytes(&schema, &corpus_bytes).map_err(|refusal| {
+        Error::QualificationRefusal(match refusal {
+            Refusal::Unreadable(reason) => format!("{}: {reason}", corpus_path.display()),
+            Refusal::NotCanonical => format!("{} is not canonical JSON", corpus_path.display()),
+            Refusal::Schema(reasons) => reasons
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
+        })
     })?;
-    let document = quire_canonical::read(
-        &corpus_bytes,
-        u64::try_from(corpus_bytes.len()).unwrap_or(u64::MAX),
-    )
-    .map_err(|error| {
-        Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
-    })?;
-    let canonical = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| {
-            Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
-        })?;
-    if canonical != corpus_bytes {
-        return Err(Error::QualificationRefusal(format!(
-            "{} is not canonical JSON",
-            corpus_path.display()
-        )));
-    }
-    if let Err(errors) = schema.validate(&value) {
-        let reasons = errors
-            .map(|error| {
-                let mut pointer = error.instance_path.to_string();
-                if let jsonschema::error::ValidationErrorKind::Required { property } = &error.kind {
-                    if let Some(property) = property.as_str() {
-                        pointer.push('/');
-                        pointer.push_str(&property.replace('~', "~0").replace('/', "~1"));
-                    }
-                }
-                format!("{}: fails schema {}", pointer, error.schema_path)
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(Error::QualificationRefusal(reasons));
-    }
     // Fixed-shape corpus fields decode directly from the bytes. Expected
     // payloads use RawValue below, so serde never builds an internally-tagged
     // recursive Content tree for an arbitrary operation oracle.
@@ -695,6 +791,7 @@ pub(crate) fn execute_with_parts_and_parity(
     "FR-567-AC-9",
     "FR-567-AC-10",
     "FR-353-AC-6",
+    "FR-1061-AC-6",
     "FR-352-AC-4",
     "FR-352-AC-5",
     "FR-352-AC-6"
@@ -706,6 +803,108 @@ pub(crate) fn execute_with_host(
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
+    let prepared = prepare(fspec, operands)?;
+    require_analysis_host(&prepared, analysis)?;
+    if prepared.corpus.vectors.iter().any(|vector| {
+        prepared.scope_ids.contains(&vector.capability_id)
+            && vector
+                .applicability
+                .consumer_types
+                .contains(&vector.subject.consumer_type)
+            && adapters::requires_i11_caller(vector, &prepared.corpus_root)
+    }) {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingI11Caller,
+            locus: crate::error::QualificationLocus::I11Caller,
+        });
+    }
+    execute_prepared(
+        prepared,
+        matrix,
+        parity_runner,
+        |vector, root, limits, overrides, schemas| {
+            execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis)
+        },
+    )
+}
+
+#[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    caller: &C,
+) -> Result<Execution> {
+    let prepared = prepare(fspec, operands)?;
+    require_analysis_host(&prepared, analysis)?;
+    execute_prepared(
+        prepared,
+        matrix,
+        parity_runner,
+        |vector, root, limits, overrides, schemas| {
+            adapters::execute_i11_with_settlement(vector, root, caller, |result| {
+                settle_execution(vector, result)
+            })
+            .unwrap_or_else(|| {
+                execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis)
+            })
+        },
+    )
+}
+
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
+fn require_analysis_host(
+    prepared: &PreparedCorpus,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+) -> Result<()> {
+    if analysis.is_none()
+        && prepared.corpus.vectors.iter().any(|vector| {
+            prepared.scope_ids.contains(&vector.capability_id)
+                && vector
+                    .applicability
+                    .consumer_types
+                    .contains(&vector.subject.consumer_type)
+                && (vector.subject.operation == Operation::Analyze
+                    && matches!(
+                        vector.subject.consumer_type,
+                        ConsumerType::Runtime | ConsumerType::Tool
+                    )
+                    || (vector.subject.consumer_type == ConsumerType::Runtime
+                        && vector.subject.operation == Operation::Run
+                        && adapters::requires_specialized_host(vector, &prepared.corpus_root)))
+        })
+    {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingAnalysisHost,
+            locus: crate::error::QualificationLocus::AnalysisHost,
+        });
+    }
+    Ok(())
+}
+
+#[implements(
+    "FR-350-AC-7",
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-1061-AC-5",
+    "FR-352-AC-4",
+    "FR-352-AC-5",
+    "FR-352-AC-6"
+)]
+fn execute_prepared(
+    prepared: PreparedCorpus,
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    mut run_vector: impl FnMut(
+        &Vector,
+        &Path,
+        &fsl_replay::CallerLimits,
+        &[String],
+        &adapters::Schemas,
+    ) -> (VectorReport, Option<Vec<u8>>),
+) -> Result<Execution> {
     let PreparedCorpus {
         args,
         limits,
@@ -714,23 +913,7 @@ pub(crate) fn execute_with_host(
         corpus,
         scope_ids,
         default_scope,
-    } = prepare(fspec, operands)?;
-    if analysis.is_none()
-        && corpus.vectors.iter().any(|vector| {
-            scope_ids.contains(&vector.capability_id)
-                && vector
-                    .applicability
-                    .consumer_types
-                    .contains(&vector.subject.consumer_type)
-                && vector.subject.consumer_type == ConsumerType::Runtime
-                && vector.subject.operation == Operation::Analyze
-        })
-    {
-        return Err(Error::QualificationHostRefusal {
-            cause: crate::error::QualificationCause::MissingAnalysisHost,
-            locus: crate::error::QualificationLocus::AnalysisHost,
-        });
-    }
+    } = prepared;
     let scope = corpus
         .coverage
         .primary
@@ -751,14 +934,7 @@ pub(crate) fn execute_with_host(
         {
             continue;
         }
-        let (report, bytes) = execute_vector_with_analysis(
-            vector,
-            &corpus_root,
-            &limits,
-            &args.limits,
-            &adapters,
-            analysis,
-        );
+        let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
         vector_counts
             .entry(vector.capability_id.clone())
             .or_insert_with(empty_vector_counts)
@@ -784,7 +960,14 @@ pub(crate) fn execute_with_host(
         let outcomes = vector_outcomes
             .remove(&cap.capability_id)
             .unwrap_or_default();
-        let outcome = settle(&outcomes);
+        let mut outcome = settle(&outcomes);
+        let class_counts = vector_counts
+            .remove(&cap.capability_id)
+            .unwrap_or_else(empty_vector_counts);
+        let gaps = required_vector_gaps(&corpus.vectors, &cap.capability_id);
+        if !gaps.is_empty() && outcome == CapabilityOutcome::Passed {
+            outcome = CapabilityOutcome::Incomplete;
+        }
         let deciding_vector_ids =
             if outcome == CapabilityOutcome::Passed || outcome == CapabilityOutcome::Uncovered {
                 Vec::new()
@@ -804,10 +987,9 @@ pub(crate) fn execute_with_host(
             capability_id: cap.capability_id.clone(),
             outcome,
             deciding_vector_ids,
+            gaps,
             vectors: details,
-            vector_counts: vector_counts
-                .remove(&cap.capability_id)
-                .unwrap_or_else(empty_vector_counts),
+            vector_counts: class_counts,
         });
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
@@ -1054,10 +1236,62 @@ fn is_fsl_subject(subject: &Subject) -> bool {
                 Operation::Run | Operation::Replay | Operation::Analyze
             )
             | (ConsumerType::Tool, Operation::Format)
-    )
+    ) || adapters::claims(subject.consumer_type, &subject.operation)
 }
 
-#[implements("FR-350-AC-27", "FR-567-AC-12")]
+/// How the runner treats one `(consumer_type, operation)` pair of a corpus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SubjectScope {
+    /// An adapter executes the pair.
+    Handled,
+    /// The pair is listed in [`OUT_OF_SCOPE_SUBJECTS`] as not executed.
+    OutOfScope,
+    /// Neither: such a vector would be skipped without any record.
+    Unclaimed,
+}
+
+/// Pairs the runner deliberately does not execute, each with the reason. A
+/// pair absent from here and from the adapters is a defect (FR-350-AC-46).
+pub const OUT_OF_SCOPE_SUBJECTS: &[(&str, &str, &str)] = &[(
+    "tool",
+    "generate",
+    "the generate route needs a driver-owned GenerateExecutor (lowering, backend dispatch); FSL supplies none",
+)];
+
+/// Classify one subject pair by the corpus spellings of its parts.
+#[implements("FR-350-AC-46")]
+pub fn subject_scope(consumer_type: &str, operation: &str) -> SubjectScope {
+    let Ok(consumer) =
+        serde_json::from_value::<ConsumerType>(Value::String(consumer_type.to_owned()))
+    else {
+        return SubjectScope::Unclaimed;
+    };
+    let Ok(operation_kind) = Operation::deserialize(Value::String(operation.to_owned())) else {
+        return SubjectScope::Unclaimed;
+    };
+    let subject = Subject {
+        consumer_type: consumer,
+        operation: operation_kind,
+    };
+    if is_fsl_subject(&subject) {
+        SubjectScope::Handled
+    } else if OUT_OF_SCOPE_SUBJECTS
+        .iter()
+        .any(|(kind, name, _)| *kind == consumer_type && *name == operation)
+    {
+        SubjectScope::OutOfScope
+    } else {
+        SubjectScope::Unclaimed
+    }
+}
+
+#[implements(
+    "FR-350-AC-27",
+    "FR-567-AC-12",
+    "FR-1062-AC-3",
+    "FR-1063-AC-2",
+    "FR-1063-AC-3"
+)]
 fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,
@@ -1066,19 +1300,22 @@ fn execute_vector_with_analysis(
     schemas: &adapters::Schemas,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> (VectorReport, Option<Vec<u8>>) {
-    let parser_context = fsl_cst::ParserContext::new();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapters::execute(
-            vector,
-            root,
-            limits,
-            overrides,
-            schemas,
-            &parser_context,
-            analysis,
-        )
-    }))
-    .unwrap_or_else(|payload| Err(adapters::Failure::panic(payload)));
+    adapters::with_settlement(
+        vector,
+        root,
+        limits,
+        overrides,
+        schemas,
+        analysis,
+        |result| settle_execution(vector, result),
+    )
+}
+
+#[implements("FR-350-AC-27", "FR-567-AC-12", "FR-1061-AC-5", "FR-1061-AC-6")]
+fn settle_execution(
+    vector: &Vector,
+    result: std::result::Result<adapters::Execution, adapters::Failure>,
+) -> (VectorReport, Option<Vec<u8>>) {
     match result {
         Ok(result) => {
             let outcome = match result.partition {
@@ -1184,6 +1421,26 @@ fn settle_vector(expected: &Expected, actual: &Value) -> VectorOutcome {
     }
 }
 
+/// Report each required class for which the corpus authors no vector for the
+/// capability, whether or not any selected subject executes it. The gap is
+/// reported apart from the per-class counts.
+#[implements("FR-311-AC-5", "FR-311-AC-6", "FR-336-AC-18", "FR-350-AC-48")]
+fn required_vector_gaps(vectors: &[Vector], capability_id: &str) -> Vec<RequiredVectorGap> {
+    REQUIRED_VECTOR_CLASSES
+        .into_iter()
+        .filter(|class| {
+            !vectors
+                .iter()
+                .any(|vector| vector.capability_id == capability_id && vector.class == *class)
+        })
+        .map(|class| RequiredVectorGap {
+            capability: capability_id.to_owned(),
+            class,
+            code: "missing-required-vector",
+        })
+        .collect()
+}
+
 fn settle(outcomes: &[(String, VectorOutcome)]) -> CapabilityOutcome {
     if outcomes.is_empty() {
         return CapabilityOutcome::Uncovered;
@@ -1270,6 +1527,12 @@ fn render_text(report: &Report) -> String {
             capability.outcome,
             capability.deciding_vector_ids.join(", ")
         ));
+        for gap in &capability.gaps {
+            output.push_str(&format!(
+                "  gap {} {}: {}\n",
+                gap.capability, gap.class, gap.code
+            ));
+        }
         for (class, counts) in &capability.vector_counts {
             output.push_str(&format!(
                 "  class {class}: selected={} executed={} unexecuted={} passed={} failed={} unsupported={} incomplete={} tool-failure={}\n",
@@ -1509,9 +1772,10 @@ mod tests {
         });
         let bytes = Deep::text_of(&value).expect("existing scalar facts encode");
         assert_eq!(bytes, serde_json::to_vec(&value).unwrap());
-        let document = quire_canonical::read(&bytes, u64::MAX).unwrap();
+        let document = filament_canonical::read(&bytes, u64::MAX).unwrap();
         assert_eq!(
-            quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX)).unwrap(),
+            filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+                .unwrap(),
             serde_json_canonicalizer::to_vec(&value).unwrap(),
         );
         let read = unique_json::read(&bytes).unwrap();

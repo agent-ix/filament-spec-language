@@ -75,7 +75,7 @@ fn run(script: &Value) -> Result<(), String> {
         .ok_or("the request frame has no id")?;
     if let Some(path) = script["record_request"].as_str() {
         let body =
-            quire_canonical::to_vec(&request["body"], quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(&request["body"], filament_canonical::Limits::new(u64::MAX))
                 .map_err(|error| format!("{error:?}"))?;
         std::fs::write(path, body).map_err(|error| error.to_string())?;
     }
@@ -160,7 +160,7 @@ fn frame(id: u64, kind: &str, body: Value) -> Value {
 }
 
 fn write_frame(output: &mut impl Write, frame: &Value) -> Result<(), String> {
-    let bytes = quire_canonical::to_vec(frame, quire_canonical::Limits::new(u64::MAX))
+    let bytes = filament_canonical::to_vec(frame, filament_canonical::Limits::new(u64::MAX))
         .map_err(|error| format!("{error:?}"))?;
     output
         .write_all(&(bytes.len() as u64).to_be_bytes())

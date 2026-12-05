@@ -1,0 +1,66 @@
+{
+  "selectedBase": "bcb809f03d5abae3a7cd46e01b41a2c19dacbea6",
+  "observation": {
+    "old": "1e4c2d27729ca86d614c00e9961ffb6734f23855",
+    "new": "04af8d9b9e62adebc28ec16e5f92fa39aec45e0c",
+    "changedFiles": [
+      "M\tCargo.lock",
+      "M\tCargo.toml"
+    ],
+    "entireSourceTreeEqual": true,
+    "entireTestTreeEqual": true,
+    "proofBlobs": {
+      "src/lib.rs": {
+        "old": "1584bab0ed77e7bb318a74740a8bf31247cf2a7b",
+        "new": "1584bab0ed77e7bb318a74740a8bf31247cf2a7b"
+      },
+      "src/runtime_reference.rs": {
+        "old": "6c656bdf1875787d488fc7690459d7ba555d94ad",
+        "new": "6c656bdf1875787d488fc7690459d7ba555d94ad"
+      },
+      "src/producer.rs": {
+        "old": "7b271cc4150d6abdd0a2c25d609046e1c2017166",
+        "new": "7b271cc4150d6abdd0a2c25d609046e1c2017166"
+      },
+      "src/authority/common.rs": {
+        "old": "944e193e9ca0f5a40d32f64230601cc18b0df7c3",
+        "new": "944e193e9ca0f5a40d32f64230601cc18b0df7c3"
+      },
+      "src/authority/admission.rs": {
+        "old": "5a56426b73937a02f41dc8aa1265f684c846f404",
+        "new": "5a56426b73937a02f41dc8aa1265f684c846f404"
+      },
+      "src/authority/query.rs": {
+        "old": "98cdb886b5daa01153267111b491c9cbe8622d01",
+        "new": "98cdb886b5daa01153267111b491c9cbe8622d01"
+      },
+      "src/authority/bundle.rs": {
+        "old": "7ce77812fbbe888537b10e43bbe4a32cb803f0d4",
+        "new": "7ce77812fbbe888537b10e43bbe4a32cb803f0d4"
+      },
+      "tests/fixtures/fcd-static-bundle-1.2.json": {
+        "old": "deb8e3249daac64eaccb3d4820e1b4bdf961c298",
+        "new": "deb8e3249daac64eaccb3d4820e1b4bdf961c298"
+      }
+    }
+  },
+  "irModel": {
+    "old": "aa1f968fbeee55992d2ecd54abf435968425cfe7",
+    "new": "5e0151e55bebb0145300748c7ccf17d881c22a83",
+    "nativeBudgetOldBlob": "001a05e69378890c36451e6db1eeb2b03160501f",
+    "nativeBudgetNewBlob": "2f5eb26de7c0e3e4f2c90ba2c61dab983bfe2f69",
+    "onlyBudgetFileChange": "PackageReadStage::TypeInvariantForms added; all constructors/defaults/getters byte-identical.",
+    "stablePublicTypeBlobs": {
+      "crates/filament-contract-model/src/checked_package/shared.rs": {
+        "old": "6ca311ee5042599d1253a041d190cc2c33d4e1a3",
+        "new": "6ca311ee5042599d1253a041d190cc2c33d4e1a3"
+      },
+      "crates/filament-contract-model/src/checked_package/v2/monitor_plan.rs": {
+        "old": "e31d5c7686d8157f8cc6e1e312e8376b0cb94896",
+        "new": "e31d5c7686d8157f8cc6e1e312e8376b0cb94896"
+      }
+    }
+  },
+  "scope": "RUN006 empty progress owner decode/authority_error/Usage and all record/reference/producer layouts exactly unchanged. Budget constructors/defaults/getters/control flow exactly unchanged. Full independent expected remains byte-identical; its no-charge proof is valid at new revisions. This is source equivalence, not execution/golden capture. Positive whole-packet gate stays open.",
+  "expectedSha256": "eca5776a9e3ef94e50f6c607373dd1c940c9ef131098c6ea3f499bd8772d7ff9"
+}

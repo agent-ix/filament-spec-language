@@ -14,7 +14,10 @@ use std::fs;
 use std::path::Path;
 
 /// The deferred reason shared by the Worlds of files in open pull requests.
-const OPEN_PR: &str = "in an open PR; merged into the shared World by QSL-4213";
+const OPEN_PR_4737: &str =
+    "file in open PR #4737; merged into the shared World by QSL-4213 once it lands";
+const OPEN_PR_4853: &str =
+    "file in open PR #4853; merged into the shared World by QSL-4213 once it lands";
 /// The deferred reason of the fsl-analyze Worlds with a different field set.
 const ANALYZE_SHAPES: &str =
     "fsl-analyze core-shape World with its own extras, `#[path]`-shared across binaries; merge is QSL-4213";
@@ -28,12 +31,12 @@ const WORLDS: &[(&str, &str)] = &[
     // The shared fsl-eval integration-test World.
     ("fsl-eval/tests/it/support/mod.rs", "the shared fsl-eval World"),
     // Deferred: files in open PRs.
-    ("fsl-analyze/tests/it/closure_certificate.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/flag_world.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/hybrid_provider.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/hyper_world.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR),
-    ("fsl-package/src/emit/tests/composition.rs", OPEN_PR),
+    ("fsl-analyze/tests/it/closure_certificate.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/flag_world.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/hybrid_provider.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/hyper_world.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR_4853),
+    ("fsl-package/src/emit/tests/composition.rs", OPEN_PR_4853),
     // Deferred: fsl-analyze core shapes.
     ("fsl-analyze/tests/it/graph_world.rs", ANALYZE_SHAPES),
     ("fsl-analyze/tests/it/model_instances.rs", ANALYZE_SHAPES),
@@ -108,7 +111,7 @@ const WORLDS: &[(&str, &str)] = &[
     ),
     (
         "tests/it/composition_planner.rs",
-        "the {producer, consumer} twin of an open-PR file; QSL-4213",
+        "a {producer, consumer} dependency pair, not a checked package; twin of fsl-package/src/emit/tests/composition.rs (open PR #4853), whose fixture it shares once that lands (QSL-4213)",
     ),
 ];
 
@@ -136,7 +139,10 @@ fn walk(root: &Path, dir: &Path, found: &mut Found) {
             .and_then(|name| name.to_str())
             .unwrap_or("");
         if path.is_dir() {
-            if matches!(name, "target" | ".git" | "node_modules") {
+            // Dot directories are not this repository's sources: `.git`, and
+            // the gitignored cargo homes (`.task-cargo`, `.cargo-target-*`) whose
+            // git checkouts hold other repositories' `struct World`.
+            if name.starts_with('.') || matches!(name, "target" | "node_modules") {
                 continue;
             }
             walk(root, &path, found);
@@ -173,18 +179,13 @@ fn source_swap_helper(line: &str) -> Option<String> {
 }
 
 /// The source-swap helpers that may exist, as `(file, name)`. `bounded.rs` holds
-/// the shared ones; `roundtrip.rs` keeps its own for its roundtrip
-/// certificates (see the doc on it).
+/// the shared ones.
 const SWAP_HELPERS: &[(&str, &str)] = &[
     (BOUNDED, "replace_source"),
     (BOUNDED, "replace_source_once"),
     (BOUNDED, "swap_source"),
     (BOUNDED, "replace_kernel_source_and_rebind"),
     (BOUNDED, "replace_source_and_rebind_with_mode"),
-    (
-        "tools/fsl-probability-check/tests/it/roundtrip.rs",
-        "replace_checked_source",
-    ),
 ];
 const BOUNDED: &str = "tools/fsl-probability-check/tests/it/bounded.rs";
 
@@ -260,16 +261,22 @@ fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The walk must have seen the workspace: a tree with no world file is an empty
+/// file set, not a clean one.
+fn assert_walked(found: &Found, root: &Path) {
+    assert!(
+        found.world_files.len() > 10,
+        "the file set is empty or too small: the walk found {} world files; is the root right? {}",
+        found.world_files.len(),
+        root.display()
+    );
+}
+
 #[test]
 fn world_and_replace_source_are_defined_where_the_list_says() {
     let mut found = Found::default();
     walk(workspace_root(), workspace_root(), &mut found);
-    assert!(
-        found.world_files.len() > 10,
-        "the walk found {} files; is the root right? {}",
-        found.world_files.len(),
-        workspace_root().display()
-    );
+    assert_walked(&found, workspace_root());
     let findings = findings(&found, WORLDS);
     assert!(findings.is_empty(), "{}", findings.join("\n"));
     assert_eq!(
@@ -292,6 +299,12 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     fs::write(root.join("a/tests/stray.rs"), "struct World<'a> {\n}\n").unwrap();
     fs::write(root.join("a/tests/longer.rs"), "struct WorldView {\n}\n").unwrap();
     fs::write(root.join("target/ignored.rs"), "struct World {}\n").unwrap();
+    fs::create_dir_all(root.join(".task-cargo/git/checkouts/dep/rev/tests/it")).unwrap();
+    fs::write(
+        root.join(".task-cargo/git/checkouts/dep/rev/tests/it/vendored.rs"),
+        "struct World {}\n",
+    )
+    .unwrap();
     fs::write(
         root.join("a/tests/helper.rs"),
         "fn replace_source(x: &mut Value) {}\n",
@@ -324,6 +337,15 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     assert!(has("fn swap_the_source"), "{findings:#?}");
     assert!(has("exactly once"), "{findings:#?}");
     assert_eq!(findings.len(), 7, "{findings:#?}");
-    // `target/` and `WorldView` were not counted.
+    // `target/`, `.task-cargo/` and `WorldView` were not counted.
     assert_eq!(found.world_files.len(), 2);
+}
+
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_walk_fails_on_an_empty_tree() {
+    let root = tempfile::tempdir().expect("an empty directory");
+    let mut found = Found::default();
+    walk(root.path(), root.path(), &mut found);
+    assert_walked(&found, root.path());
 }

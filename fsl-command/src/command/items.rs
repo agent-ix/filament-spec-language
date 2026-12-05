@@ -43,6 +43,7 @@ struct PreparedValueInvariants {
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }
 
+#[implements("FR-1039-AC-16", "FR-1039-AC-21")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -336,6 +337,8 @@ pub(super) fn run_bytes(
     }
 
     let mut prepared = Vec::with_capacity(expanded.len());
+    // FR-1039-AC-16: a package the selections run over is read once.
+    let admission = super::package_run::AdmissionCache::default();
     let mut compilation = None;
     for (index, kind, value, object, missing_population) in expanded {
         if let Some(population) = missing_population {
@@ -425,7 +428,13 @@ pub(super) fn run_bytes(
                 }
             }
         } else {
-            match prepare_run_bytes(directory, &single_bytes, limits.dependent_bytes, overrides) {
+            match prepare_run_bytes(
+                directory,
+                &single_bytes,
+                limits.dependent_bytes,
+                overrides,
+                Some(&admission),
+            ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();
                     if let (Some(parameter), Some(object)) =
@@ -487,8 +496,8 @@ pub(super) fn run_bytes(
                         "tl_lowering is not an item selection",
                     ));
                 }
-                Ok(super::PreparedRun::Package(mut package)) if kind == "call" => {
-                    // FR-1039: each call selection executes from the admitted
+                Ok(super::PreparedRun::Package(mut package)) => {
+                    // FR-1039: each selection executes from the admitted
                     // package bytes. The package route owns admission and
                     // evaluation; this batch layer only preserves selection
                     // order and result framing.
@@ -500,12 +509,6 @@ pub(super) fn run_bytes(
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
                         *package, settle,
                     )))
-                }
-                Ok(super::PreparedRun::Package(_)) => {
-                    return Err(refused(
-                        "items.selections",
-                        "this package item selection has no checked-package execution route",
-                    ));
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
                     return Err(refused(
@@ -956,6 +959,7 @@ fn set_compilation(
     Ok(())
 }
 
+#[implements("FR-1039-AC-21")]
 fn value_invariant_items(
     result: std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,
@@ -1014,6 +1018,13 @@ fn value_invariant_items(
         )) => Err(cancelled_cause(cause)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable) => {
+            Err(super::package_run::unsupported_over_package(
+                "/request/items/selections",
+                "value-invariants-type-invariant-rows",
+                "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
+            ))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
             Err(funding_cause(&failure))
@@ -1620,5 +1631,34 @@ mod tests {
             .join()
             .expect("the small-stack thread finishes");
         assert_eq!(found, (1, true));
+    }
+
+    /// FR-1039-AC-21: a package with no type-invariant table refuses the
+    /// `value_invariants` selection as the AC states: `unknown_required_feature`
+    /// at the selections pointer, naming `value-invariants-type-invariant-rows`.
+    #[trace("TC-3019", "FR-1039-AC-21")]
+    #[test]
+    fn an_absent_type_invariant_table_refuses_the_selection_typed() {
+        let refusal = value_invariant_items(
+            Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable),
+            None,
+        )
+        .expect_err("an absent table is a refusal");
+        let RunCause::AnalyzePackage {
+            code,
+            cause,
+            pointer,
+            message,
+        } = refusal
+        else {
+            panic!("expected the package refusal: {refusal:?}");
+        };
+        assert_eq!(code, fsl_foundation::Code::UnknownRequiredFeature);
+        assert_eq!(cause.as_deref(), Some("unsupported-feature"));
+        assert_eq!(pointer.as_deref(), Some("/request/items/selections"));
+        assert!(
+            message.contains("value-invariants-type-invariant-rows"),
+            "{message}"
+        );
     }
 }

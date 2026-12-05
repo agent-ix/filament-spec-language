@@ -524,7 +524,7 @@ impl Context<'_, '_, '_> {
 
     fn transition_bytes(
         &mut self,
-        transition: &impl quire_canonical::Encode,
+        transition: &impl filament_canonical::Encode,
     ) -> Result<Vec<u8>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,

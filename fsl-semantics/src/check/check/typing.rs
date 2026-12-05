@@ -2994,6 +2994,8 @@ impl<'a> Typer<'a> {
                     hint.as_deref(),
                     &location,
                 )?
+            } else if let Some(field) = crate::check::step_read::field_named(&name.name) {
+                self.identity_read(field, expression, arguments, &location)?
             } else {
                 let arity = arguments.len();
                 let application = match resolve_target(self, &name.name, &location, || {

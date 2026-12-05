@@ -172,9 +172,11 @@ fn assert_read_storage_bound_results(
     minimum: u64,
     expect_admitted: impl Fn(u8, &Value),
 ) {
+    // An I2 reader limit is a refusal, exit 20: `RunCause::PackageReadLimit` has
+    // category Refusal (#4901). No FSL criterion states this exit.
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
-        assert_eq!(exit, 22, "{value}");
+        assert_eq!(exit, 20, "{value}");
         let details = read_storage_details(&value);
         assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
         assert_eq!(details["bound"], bound.to_string(), "{value}");
@@ -300,9 +302,9 @@ fn package_run_and_synthesis_honor_exact_strict_read_storage_bounds() {
         synthesis,
         synthesis_minimum,
         |exit, value| {
-            assert_ne!(
-                exit, 22,
-                "the strict read was admitted before synthesis validation: {value}"
+            assert!(
+                !has_read_storage_refusal(value),
+                "the strict read was admitted before synthesis validation: {exit} {value}"
             );
         },
     );
@@ -1071,6 +1073,205 @@ fn a_package_call_refuses_a_record_argument_beyond_its_unit_bound() {
     }
 }
 
+// FR-1039-AC-14 to AC-17: the state-clause, function, temporal and items
+// members run over a package, and the outcome equals the source route's.
+
+const GRAPH_MODEL: &str = "language \"ix:native\" edition \"1-draft\";
+domain \"example/graph\";
+object Node { rank: Int[0, 9]; relationship next: Node [0, 1]; }
+population nodes: Node;
+";
+
+/// `Low` holds of a node of rank below 2, `Origin` of a node of rank 0 by an
+/// implication; `large` is a Boolean function.
+const GRAPH_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
+profile P = \"filament.model.complete/v1\";
+profile v = \"filament.value.complete/v1\";
+model M = \"example/graph\";
+invariant Low using P on M::Node at current { self.rank < 2 }
+invariant Origin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
+invariant Twin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
+invariant Guarded using P on M::Node at current { self.rank > 5 implies (self.rank = 0 implies self.rank < 1) }
+invariant Every using P on M::Node at current { forall(n in M::nodes : n.rank < 2) }
+invariant EveryTwin using P on M::Node at current { forall(n in M::nodes : n.rank < 2) }
+invariant Forward using P on M::Node at current { exists(n in M::nodes : n.rank = 2 and reaches(self, n, next)) }
+function large using v(x: Int[0, 9]): Boolean pure { x > 4 }
+function high using v(n: M::Node): Boolean pure { deref(n).rank > 1 }
+";
+
+/// The `nodes` snapshot: `a -> b -> c`, with ranks 0, 1 and 2.
+fn graph_snapshot() -> Value {
+    let node = |key: &str, rank: &str| {
+        json!({"key": key, "type": "ix://example/graph/Node",
+            "fields": {"rank": {"integer": rank}}})
+    };
+    let end = |key: &str| json!({"population": "ix://example/graph/nodes", "key": key});
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:graph:current"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/graph"},
+        "populations": [{
+            "population": "ix://example/graph/nodes",
+            "complete": true,
+            "objects": [node("a", "0"), node("b", "1"), node("c", "2")],
+        }],
+        "relationships": [{
+            "relationship": "ix://example/graph/relationship/Node-next-Node",
+            "complete": true,
+            "instances": [
+                {"source": end("a"), "target": end("b")},
+                {"source": end("b"), "target": end("c")},
+            ],
+        }],
+    })
+}
+
+/// Writes the graph model unit, program and snapshot, and compiles the
+/// program to `package.json` and the `handoff` directory under the source
+/// route's package name. The program source stays until a test removes it.
+fn compile_graph(directory: &Path) -> Value {
+    std::fs::write(directory.join("graph.fsl"), GRAPH_MODEL).unwrap();
+    std::fs::write(directory.join("program.fsl"), GRAPH_PROGRAM).unwrap();
+    std::fs::create_dir_all(directory.join("data")).unwrap();
+    std::fs::write(
+        directory.join("data/current.json"),
+        serde_json::to_vec(&graph_snapshot()).unwrap(),
+    )
+    .unwrap();
+    let models = json!([{"format": "native-model-unit/1", "source": source("graph.fsl")}]);
+    let request = json!({"format": "native-compile/1", "request": {
+        "models": models, "program": {"source": source("program.fsl")},
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+    let path = directory.join("compile.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fsl_command::command::compile(&path).expect("the graph unit compiles");
+    models
+}
+
+/// The same `members` over the program source and then, with the program
+/// source removed, over the handoff directory.
+fn from_source_then_package(
+    directory: &Path,
+    models: &Value,
+    members: Value,
+) -> ((u8, Value), (u8, Value)) {
+    let request = |selected: &str, from: Value| {
+        let mut request = members.clone();
+        request["models"] = models.clone();
+        request[selected] = from;
+        request
+    };
+    let from_source = run(
+        directory,
+        request("program", json!({"source": source("program.fsl")})),
+    );
+    std::fs::remove_file(directory.join("program.fsl")).unwrap();
+    let from_package = run(
+        directory,
+        request("package", json!({"directory": "handoff"})),
+    );
+    (from_source, from_package)
+}
+
+fn graph_clause(name: &str, key: &str) -> Value {
+    json!({"selection": {"clause": {"name": name, "observation": "current",
+        "self": {"population": "ix://example/graph/nodes", "key": key},
+        "anchor": {"kind": "handler", "name": "validate"}}},
+        "observations": {"current": "data/current.json"}})
+}
+
+/// FR-1039-AC-14: a state clause over a snapshot runs from the package and
+/// writes the source route's report, in both verdicts.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_state_clause_over_a_package_equals_the_source_report() {
+    for (name, key, holds) in [
+        ("Low", "a", true),
+        ("Low", "c", false),
+        ("Origin", "c", true),
+        ("Origin", "a", true),
+        ("Twin", "a", true),
+        ("Twin", "c", true),
+        ("Guarded", "a", true),
+        ("Guarded", "c", true),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let (from_source, from_package) = from_source_then_package(
+            directory.path(),
+            &models,
+            json!({"clause": graph_clause(name, key)}),
+        );
+        assert_eq!(from_source.0, if holds { 0 } else { 10 }, "{from_source:?}");
+        assert_eq!(from_package, from_source, "{name} over {key}");
+    }
+}
+
+/// FR-1039-AC-14: a `forall` clause refuted at node `c` exits 10 with the
+/// same report, deciding quantifier and witness, from the package as from the
+/// source, also when a second clause carries the same expression.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_forall_clause_over_a_package_equals_the_source_report() {
+    for name in ["Every", "EveryTwin"] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let (from_source, from_package) = from_source_then_package(
+            directory.path(),
+            &models,
+            json!({"clause": graph_clause(name, "a")}),
+        );
+        assert_eq!(from_source.0, 10, "{from_source:?}");
+        assert_eq!(from_package, from_source, "{name}");
+    }
+}
+
+/// FR-1039-AC-18: a clause that reads the `reaches` operation, which the
+/// package carries no projection of, refuses typed and names the operation;
+/// the source route runs it.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-18")]
+fn a_state_clause_reading_reaches_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let (from_source, from_package) = from_source_then_package(
+        directory.path(),
+        &models,
+        json!({"clause": graph_clause("Forward", "a")}),
+    );
+    assert_eq!(from_source.0, 0, "{from_source:?}");
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(message.contains("filament.op.model.reaches"), "{message}");
+}
+/// FR-1039-AC-14: a `{file}` selection builds no model world and refuses.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_state_clause_over_a_package_file_requires_a_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": models, "package": {"file": "package.json"},
+            "clause": graph_clause("Low", "a")}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid-request", "{value}");
+    assert_eq!(
+        value["details"],
+        json!({"member": "clause", "requires": "directory"}),
+        "{value}"
+    );
+}
+
 const RETENTION_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     profile r = \"ext.retention\";\n\
@@ -1158,6 +1359,481 @@ fn a_package_call_reads_an_extension_form_against_the_supplied_definition() {
         json!({"type": "boolean", "value": true}),
         "{value}"
     );
+}
+
+/// FR-1039-AC-15: a Boolean function claim runs from the package and writes
+/// the source route's report.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-15")]
+fn a_function_claim_over_a_package_equals_the_source_report() {
+    for (value, exit) in [("7", 0), ("2", 10)] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let clause = json!({"selection": {"function": {"name": "large",
+            "arguments": [{"parameter": "x", "value": {"type": "integer", "value": value}}],
+            "snapshot": "current"}},
+            "observations": {"current": "data/current.json"}});
+        let (from_source, from_package) =
+            from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+        assert_eq!(from_source.0, exit, "{from_source:?}");
+        assert_eq!(from_package, from_source, "large({value})");
+    }
+}
+
+/// FR-1039-AC-16: an `items` request over a package reads the package once
+/// and writes the source route's items document.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-16")]
+fn items_over_a_package_equal_the_source_items_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let selection = |name: &str, key: &str| {
+        json!({"clause": {"name": name, "observation": "current",
+            "self": {"population": "ix://example/graph/nodes", "key": key},
+            "anchor": {"kind": "handler", "name": "validate"}}})
+    };
+    let items = json!({"items": {"selections": [
+        selection("Low", "a"),
+        selection("Low", "c"),
+        {"function": {"name": "large",
+            "arguments": [{"parameter": "x", "value": {"type": "integer", "value": "7"}}],
+            "snapshot": "current"}},
+        {"call": {"function": "large",
+            "arguments": [{"parameter": "x", "value": {"type": "integer", "value": "3"}}]}},
+    ], "observations": {"current": "data/current.json"}}});
+    let before = fsl_command::command::package_admissions();
+    let (from_source, from_package) = from_source_then_package(directory.path(), &models, items);
+    assert_eq!(
+        from_source.1["items"].as_array().unwrap().len(),
+        4,
+        "{from_source:?}"
+    );
+    // The package is read once for four selections.
+    assert_eq!(fsl_command::command::package_admissions() - before, 1);
+    // A package call echoes the selected package, as FR-1039-AC-1 has it; the
+    // source route's call result names no package. Every other member is equal.
+    let mut from_package = from_package;
+    let echoed = from_package
+        .1
+        .pointer_mut("/items/3/result")
+        .and_then(|result| result.as_object_mut())
+        .and_then(|result| result.remove("package"));
+    assert_eq!(
+        echoed,
+        Some(json!({"directory": "handoff"})),
+        "{from_package:?}"
+    );
+    // A package selection has no program source to name.
+    let mut expected = from_source;
+    assert!(expected.1["source"].is_object(), "{expected:?}");
+    assert!(from_package.1["source"].is_null(), "{from_package:?}");
+    expected.1["source"] = Value::Null;
+    let program = expected
+        .1
+        .pointer_mut("/items/3/result")
+        .and_then(|result| result.as_object_mut())
+        .and_then(|result| result.remove("source"));
+    assert!(
+        program.is_some(),
+        "the source call result names its program: {expected:?}"
+    );
+    assert_eq!(from_package, expected);
+}
+
+/// FR-1039-AC-17: an empty trace or a loop-less lasso refuses as the source
+/// route refuses it, not as unimplemented.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-17")]
+fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        profile m = \"filament.model.complete/v1\";\n\
+        profile t = \"filament.temporal.infinite-trace/v1\";\n\
+        model Config = \"example/config-version\";\n\
+        record Counter { level: Int[0, 9]; }\n\
+        temporal Settles using t over (c: Counter) clock \"steps\" on each (q: Counter) \
+        { eventually always not holds(c.level = 0) }\n";
+    for trace in [
+        json!({"finite": []}),
+        json!({"lasso": {"prefix": [], "loop": []}}),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("model.semantic-ir.json"),
+            crate::config_version_spine::spine::DOMAIN_PACKAGE,
+        )
+        .unwrap();
+        std::fs::write(directory.path().join("program.fsl"), unit).unwrap();
+        let models = json!([{"format": "semantic-ir/2.0.0", "source": {
+            "file": "model.semantic-ir.json", "authority": "agent-ix",
+            "identity": "example/config-version", "document": "ConfigVersion",
+            "formal_revision": 1}}]);
+        let request = json!({"format": "native-compile/1", "request": {
+            "models": models, "program": {"source": source("program.fsl")},
+            "output": {"package": "package.json"},
+            "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
+                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+        let path = directory.path().join("compile.json");
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        fsl_command::command::compile(&path).expect("the record unit compiles");
+        let clause = json!({"selection": {"temporal": {"name": "Settles", "trace": trace}},
+            "observations": {}});
+        let (from_source, from_package) =
+            from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+        assert_eq!(from_source.0, 20, "{trace}: {from_source:?}");
+        assert!(
+            !from_package.1.to_string().contains("not implemented"),
+            "{from_package:?}"
+        );
+        // A checked package holds no source, so its refusal names the clause
+        // and no source region; every other member equals the source's.
+        let mut expected = from_source.clone();
+        let region = expected
+            .1
+            .pointer_mut("/disposition/refusal")
+            .and_then(|refusal| refusal.as_object_mut())
+            .and_then(|refusal| refusal.remove("locus"));
+        assert!(
+            region.is_some(),
+            "the source refusal carries a region: {from_source:?}"
+        );
+        assert_eq!(from_package, expected, "{trace}");
+    }
+}
+
+/// FR-1039-AC-20: a `model_based_test` run over a package refuses typed at
+/// `/request/model_based_test`; the source route runs it.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-20")]
+fn a_model_based_test_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let (from_source, from_package) = from_source_then_package(
+        directory.path(),
+        &models,
+        json!({"model_based_test": {"clause": "Low", "seed": 1, "max_cases": 1,
+            "max_trace_length": 2, "initial": "data/current.json"}}),
+    );
+    assert_ne!(
+        from_source.1["code"], "unknown_required_feature",
+        "{from_source:?}"
+    );
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(
+        message.contains("model-based-test-package-core"),
+        "{message}"
+    );
+}
+
+/// FR-1039-AC-21: a compiled package carries its (here empty) type-invariant
+/// table, so a `value_invariants` item over it is decided and writes an empty
+/// items document; the source route writes the same items.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-21")]
+fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let items = json!({"items": {"selections": [
+        {"value_invariants": {"snapshot": "current"}},
+    ], "observations": {"current": "data/current.json"}}});
+    let (from_source, from_package) = from_source_then_package(directory.path(), &models, items);
+    assert_ne!(
+        from_source.1["code"], "unknown_required_feature",
+        "{from_source:?}"
+    );
+    assert_eq!(from_source.0, 0, "{from_source:?}");
+    assert_eq!(from_package.0, 0, "{from_package:?}");
+    assert_eq!(
+        from_package.1["format"], "native-run-items/1",
+        "{from_package:?}"
+    );
+    assert_eq!(from_package.1["items"], json!([]), "{from_package:?}");
+    assert_eq!(
+        from_package.1["items"], from_source.1["items"],
+        "the package route writes the source route's items"
+    );
+    assert_eq!(from_package.1["selections"], from_source.1["selections"]);
+}
+
+/// FR-1039-AC-20: the same typed refusal for a `verification_plan` run.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-20")]
+fn a_verification_plan_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let (source_exit, from_source) = run(
+        directory.path(),
+        json!({"models": models, "program": {"source": source("program.fsl")},
+            "verification_plan": {"universe_snapshot": "data/current.json", "max_trace_length": 8}}),
+    );
+    assert_ne!(
+        from_source["code"], "unknown_required_feature",
+        "{from_source}"
+    );
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": models, "package": {"directory": "handoff"},
+            "verification_plan": {"universe_snapshot": "data/current.json",
+                "document": {"file": "plan.json"}, "max_trace_length": 8}}),
+    );
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(value["code"], "unknown_required_feature", "{value}");
+    let message = value["message"].as_str().unwrap();
+    assert!(
+        message.contains("verification-plan-package-core"),
+        "{message}"
+    );
+}
+
+/// FR-1039-AC-15: each argument form a function selection reads (a bare
+/// canonical integer, a typed integer, an object reference, an object absent
+/// from the snapshot, a name the function does not declare) writes the
+/// report the source route writes.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-15")]
+fn function_claim_arguments_over_a_package_equal_the_source_report() {
+    let node = |identity: &str| {
+        json!({"type": "reference",
+            "universe": {"package": "example/graph",
+                "path": ["model", "object_type", "ix://example/graph/Node"], "ordinal": 0},
+            "object_type": {"owner_effective_type": null, "original": {
+                "package": "example/graph", "node": "ix://example/graph/Node"}},
+            "identity": identity})
+    };
+    let cases = [
+        ("large", "x", json!(7)),
+        ("large", "x", json!({"type": "integer", "value": "7"})),
+        ("large", "y", json!({"type": "integer", "value": "7"})),
+        ("high", "n", node("63")),
+        ("high", "n", node("61")),
+        ("high", "n", node("6d697373696e67")),
+        (
+            "high",
+            "n",
+            json!({"reference": {"population": "ix://example/graph/nodes", "key": "c"}}),
+        ),
+    ];
+    for (function, parameter, value) in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let clause = json!({"selection": {"function": {"name": function,
+            "arguments": [{"parameter": parameter, "value": value}],
+            "snapshot": "current"}},
+            "observations": {"current": "data/current.json"}});
+        let (from_source, from_package) =
+            from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+        assert_eq!(
+            from_package, from_source,
+            "{function}({parameter}: {value})"
+        );
+    }
+}
+
+/// FR-1039-AC-16: a function item expanded from a population selector binds
+/// each object of the population over a package, as the source route does,
+/// and the items document is the same whatever order the selections run in.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-16")]
+fn population_expanded_function_items_over_a_package_equal_the_source_items() {
+    let function = |name: &str, argument: Value| {
+        json!({"function": {"name": name,
+            "arguments": [{"parameter": if name == "large" { "x" } else { "n" }, "value": argument}],
+            "snapshot": "current"}})
+    };
+    let each = json!({"each": {"population": "ix://example/graph/nodes"}});
+    let seven = json!({"type": "integer", "value": "7"});
+    let observations = json!({"current": "data/current.json"});
+    let mut documents = Vec::new();
+    for selections in [
+        vec![
+            function("high", each.clone()),
+            function("large", seven.clone()),
+        ],
+        vec![
+            function("large", seven.clone()),
+            function("high", each.clone()),
+        ],
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let items = json!({"items": {"selections": selections, "observations": observations}});
+        let (mut from_source, from_package) =
+            from_source_then_package(directory.path(), &models, items);
+        assert_eq!(
+            from_source.1["items"].as_array().unwrap().len(),
+            4,
+            "{from_source:?}"
+        );
+        from_source.1["source"] = Value::Null;
+        assert_eq!(from_package, from_source);
+        documents.push(from_package);
+    }
+    // The same selections in either order report the same results.
+    let mut first: Vec<_> = documents[0].1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["result"].clone())
+        .collect();
+    let mut second: Vec<_> = documents[1].1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["result"].clone())
+        .collect();
+    first.sort_by_key(ToString::to_string);
+    second.sort_by_key(ToString::to_string);
+    assert_eq!(first, second);
+}
+
+/// FR-1039-AC-15: a snapshot FR-106 refuses gives a function claim the
+/// source route's `SnapshotAdmission` report.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-15")]
+fn a_function_claim_over_a_refused_snapshot_equals_the_source_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let mut snapshot = graph_snapshot();
+    snapshot["model"] = json!({"identity": "example/other"});
+    std::fs::write(
+        directory.path().join("data/current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let clause = json!({"selection": {"function": {"name": "large",
+        "arguments": [{"parameter": "x", "value": {"type": "integer", "value": "7"}}],
+        "snapshot": "current"}},
+        "observations": {"current": "data/current.json"}});
+    let (from_source, from_package) =
+        from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+    assert_eq!(
+        from_source.1["disposition"]["stage"], "admit",
+        "{from_source:?}"
+    );
+    assert_eq!(from_package, from_source);
+}
+
+/// The ConfigVersion spine unit (`post VersionAdvances` on `attemptUpdate`,
+/// two invariants) and its documents for `case`, compiled to a package
+/// beside the source.
+fn compile_config_version(
+    directory: &Path,
+    case: crate::config_version_spine::cases::Case,
+) -> Value {
+    use crate::config_version_spine::{cases::Case, spine};
+    spine::write(directory, Case::Healthy).unwrap();
+    spine::write(directory, case).unwrap();
+    std::fs::rename(
+        directory.join("spine-unit.native"),
+        directory.join("program.fsl"),
+    )
+    .unwrap();
+    let models = json!([{"format": "semantic-ir/2.0.0", "source": {
+        "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
+        "identity": "example/config-version", "document": "ConfigVersion",
+        "formal_revision": 1}}]);
+    let request = json!({"format": "native-compile/1", "request": {
+        "models": models, "program": {"source": source("program.fsl")},
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+    let path = directory.join("compile.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fsl_command::command::compile(&path).expect("the ConfigVersion unit compiles");
+    models
+}
+
+/// `selection` run over the ConfigVersion documents of `case`, from the source
+/// and then from the package.
+fn config_version_clause(
+    directory: &Path,
+    case: crate::config_version_spine::cases::Case,
+    selection: Value,
+) -> ((u8, Value), (u8, Value)) {
+    let models = compile_config_version(directory, case);
+    let clause = json!({"selection": selection, "observations": {
+        "current": "spine-snapshot.json", "call": "spine-invocation.json",
+        "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
+    from_source_then_package(directory, &models, json!({"clause": clause}))
+}
+
+/// FR-1039-AC-14: a postcondition over an invocation (plain `Clause`, reading
+/// the pre and the post snapshot) writes the source route's report, for each
+/// verdict the update cases produce.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_postcondition_over_an_invocation_equals_the_source_report() {
+    use crate::config_version_spine::cases::Case;
+    for case in [
+        Case::Unchanged,
+        Case::Advanced,
+        Case::Changed,
+        Case::ForbiddenParent,
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let (from_source, from_package) = config_version_clause(
+            directory.path(),
+            case,
+            json!({"clause": {"name": "VersionAdvances", "observation": "call"}}),
+        );
+        assert_eq!(from_package, from_source, "{case:?}");
+    }
+}
+
+/// FR-1039-AC-14: a `context` selection over an invocation writes the source
+/// route's report (here the missing-name report: the unit declares no
+/// state-machine invariant).
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_context_selection_over_an_invocation_equals_the_source_report() {
+    use crate::config_version_spine::cases::Case;
+    for side in ["pre", "post"] {
+        let directory = tempfile::tempdir().unwrap();
+        let (from_source, from_package) = config_version_clause(
+            directory.path(),
+            Case::Advanced,
+            json!({"context": {"name": "NoSuchInvariant", "invocation": "call", "side": side}}),
+        );
+        assert_eq!(from_package, from_source, "{side}: {from_source:?}");
+    }
+}
+
+/// FR-1039-AC-19: a `frame` run over a package refuses typed once the package
+/// is admitted and names the missing model alias; the source runs the frame.
+/// A package that does not read refuses as every run refuses it.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-19")]
+fn a_frame_run_over_a_package_refuses_typed() {
+    use crate::config_version_spine::cases::Case;
+    let directory = tempfile::tempdir().unwrap();
+    let operation = "Config::ConfigVersion::attemptUpdate";
+    let (from_source, from_package) = config_version_clause(
+        directory.path(),
+        Case::Advanced,
+        json!({"frame": {"operation": operation, "invocation": "call"}}),
+    );
+    assert!(from_source.0 == 0 || from_source.0 == 10, "{from_source:?}");
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(message.contains(operation), "{message}");
+    assert!(message.contains("frame-model-alias"), "{message}");
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [], "package": {"directory": "absent"},
+            "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
+                "observations": {"call": "spine-invocation.json"}}}),
+    );
+    assert_ne!(value["code"], "unknown_required_feature", "{value}");
+    assert_eq!(exit, 20, "{value}");
 }
 
 /// FR-660-AC-10: a `native-run/1` export over `program` reads the package it

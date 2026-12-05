@@ -142,7 +142,9 @@ pub mod imports;
 pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
+mod temporal_source;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
+pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
@@ -179,6 +181,7 @@ mod region;
 mod retaining;
 use retaining::{lower_temporal, original_protocol_index, unlowered, Cx, Late};
 mod reward_validation;
+pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
 /// Test-only helpers for S3 check fixtures.
 pub mod test_support {
@@ -230,10 +233,11 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
     ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
     Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
+    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
+    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
+    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -325,6 +329,7 @@ pub use lowering::{
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
+    StepReadTerm,
 };
 pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
@@ -627,7 +632,8 @@ pub use hyper_clause::{
     CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperCause,
     HyperDeclaration, HyperDeclarations, HyperForm, HyperIdentity, HyperTraceFamily,
     HyperUnsupported, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
-    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, StepRead, STUTTER_TEXT,
+    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
+    PackageMatchConjunct, StepRead, STUTTER_TEXT,
 };
 pub use identity::{
     to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
@@ -2727,6 +2733,7 @@ impl PackageDeclarations {
     )]
     #[implements("FSpec-FR-322-AC-267")]
     #[implements("FR-397-AC-10")]
+    #[implements("FR-212-AC-3")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -2828,8 +2835,8 @@ impl PackageDeclarations {
         .with_node_limit(limits.nodes(), nodes_used);
         checkin!(cx; checked_protocols,checked_temporal,drafts,function_edges,function_parameter_spans,locations,model_clauses,population_targets,protocol_places,refusals,result_population_targets,self_emit_unwritten_protocols,self_protocols,signatures,site_spans,type_spans);
         retaining::stage_lower_in_order(&mut cx, &mut lowering, &models)?;
-        checkout!(cx; checked_protocols,checked_temporal,drafts,function_edges,function_parameter_spans,locations,model_clauses,population_targets,protocol_places,refusals,result_population_targets,self_emit_unwritten_protocols,self_protocols,signatures,site_spans,type_spans,deferred_protocol_fairness,lowered_temporal);
-        checkin!(cx; checked_hyper,checked_protocols,checked_relations,checked_temporal,deferred_protocol_fairness,lowered_temporal,protocol_bindings,protocol_places,refinements,refusals,selected_protocols,self_emit_unwritten_protocols,self_protocols,self_time_sources,state_clause_forms,timed_models,typed_clauses);
+        checkout!(cx; checked_protocols,checked_temporal,drafts,function_edges,function_parameter_spans,locations,model_clauses,population_targets,protocol_places,refusals,result_population_targets,self_emit_unwritten_protocols,self_protocols,signatures,site_spans,type_spans,deferred_protocol_fairness,lowered_temporal,temporal_positions);
+        checkin!(cx; checked_hyper,checked_protocols,checked_relations,checked_temporal,deferred_protocol_fairness,lowered_temporal,temporal_positions,protocol_bindings,protocol_places,refinements,refusals,selected_protocols,self_emit_unwritten_protocols,self_protocols,self_time_sources,state_clause_forms,timed_models,typed_clauses);
         retaining::stage_lower_clauses_and_attempts(&mut cx, &mut lowering, &scope, &models)?;
         checkout!(cx; checked_hyper,checked_protocols,checked_relations,checked_temporal,lowered_temporal,protocol_bindings,protocol_places,refinements,refusals,selected_protocols,self_emit_unwritten_protocols,self_protocols,self_time_sources,state_clause_forms,timed_models,typed_clauses,attempt_locations,clause_locations,hyper_align,lowered_attempts,lowered_clauses,lowered_relations,lowered_templates,template_locations);
         checkin!(cx; checked_extension_forms,checked_finite_hyper,checked_hybrid_claim_list,checked_hybrid_models,checked_hyper,checked_state_graph_claims,clause_locations,hyper_align,package_unit_ids,probabilistic_model,refinements,refusals,self_dimension_equivalences,self_nominal_spans,self_terminals,self_time_sources,self_units,signatures,site_spans,terminals,timed_models,type_invariant_carried,type_invariants,type_nodes,type_spans);
@@ -2841,9 +2848,11 @@ impl PackageDeclarations {
             &checked_syntheses,
         )?;
         checkout!(cx; checked_extension_forms,checked_finite_hyper,checked_hybrid_claim_list,checked_hybrid_models,checked_hyper,checked_state_graph_claims,clause_locations,hyper_align,package_unit_ids,probabilistic_model,refinements,refusals,self_dimension_equivalences,self_nominal_spans,self_terminals,self_time_sources,self_units,signatures,site_spans,terminals,timed_models,type_invariant_carried,type_invariants,type_nodes,type_spans,lowered_finite_hyper,lowered_hybrid_claims,lowered_hyper,lowered_probabilistic,lowered_rewards,lowered_state_graph,lowered_syntheses,lowered_terminals,refinement_booleans);
-        checkin!(cx; checked_protocols,lowered_attempts,lowered_clauses,lowered_templates,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms);
-        retaining::stage_finish_lowering(&mut cx, lowering)?;
-        checkout!(cx; checked_protocols,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms,binders,checked_node_keys,dispatch_producer_decisions,equality_producer_data,equality_producer_identities,identities,lowered_clause_keys,lowered_protocol_members,model_correspondence,operation_frames,parameter_spans,semantic_graph,settled_attempts,settled_clauses,settled_templates,source_parameter_nodes,use_captures);
+        checkin!(cx; lowered_clauses);
+        let lowered = retaining::stage_finish_lowering(&mut cx, lowering, &lowered_temporal)?;
+        checkin!(cx; checked_protocols,lowered_attempts,lowered_templates,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms);
+        retaining::stage_assemble_lowered(&mut cx, lowered)?;
+        checkout!(cx; checked_protocols,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms,settled_temporal_keys,binders,checked_node_keys,dispatch_producer_decisions,equality_producer_data,equality_producer_identities,identities,lowered_clause_keys,lowered_protocol_members,model_correspondence,operation_frames,parameter_spans,semantic_graph,settled_attempts,settled_clauses,settled_templates,source_parameter_nodes,use_captures);
         // ADR-012 §13.5, ADR-011 E7: exactly one record per claim site,
         // keyed by the `expression` occurrence recorded at the site's own
         // location (ADR-013 O-07). A claim that cannot be keyed is a fault,
@@ -3282,10 +3291,12 @@ impl PackageDeclarations {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(unlowered)?;
+        let settled_temporal_keys = settled_temporal_keys.ok_or_else(unlowered)?;
         let temporal_clauses = checked_temporal
             .into_iter()
             .zip(lowered_temporal)
-            .map(|((index, checked, conditions), lowered)| {
+            .zip(settled_temporal_keys)
+            .map(|(((index, checked, conditions), lowered), temporal_key)| {
                 let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
                 let unkeyable = || {
                     vec![SemanticCheckRefusal {
@@ -3296,7 +3307,7 @@ impl PackageDeclarations {
                     }]
                 };
                 let claim = occurrences
-                    .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                    .first_origin(&temporal_key, family::OccurrenceRole::Claim, |at| {
                         *at == location
                     })
                     .ok_or_else(unkeyable)?;
@@ -3333,7 +3344,7 @@ impl PackageDeclarations {
                         .collect::<Result<Vec<_>, _>>()
                         .and_then(|populations| {
                             claimed.requirements(
-                                claims::wire(lowered.key.clone()),
+                                claims::wire(temporal_key.clone()),
                                 &lowered
                                     .parameters
                                     .iter()
@@ -3365,7 +3376,7 @@ impl PackageDeclarations {
                         references::ModelReferences::new(objects.clone(), [], None),
                     );
                     match requirements.entry(OccurrenceKey::new(
-                        claims::wire(lowered.key.clone()),
+                        claims::wire(temporal_key.clone()),
                         claim.clone(),
                     )) {
                         std::collections::hash_map::Entry::Vacant(slot) => {
@@ -3376,7 +3387,7 @@ impl PackageDeclarations {
                 }
                 Ok(TemporalClauseNode {
                     clause: checked,
-                    identity: lowered.key,
+                    identity: temporal_key,
                     claim,
                     over: lowered.over,
                     formula_nodes: lowered.formula_nodes,

@@ -51,6 +51,42 @@ pub struct DeclarationIter<'v> {
     segment: usize,
 }
 
+/// The declarations of one owning effective type, in the list's order.
+#[derive(Clone)]
+pub struct MemberIter<'a, 'v> {
+    declarations: Declarations<'v>,
+    owner: &'a EffectiveId,
+    /// The row segment holding the members; `None` when scanning entries, or
+    /// when the view has no such type.
+    segment: Option<usize>,
+    at: usize,
+    end: usize,
+}
+
+impl<'v> Iterator for MemberIter<'_, 'v> {
+    type Item = DeclarationRef<'v>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.at < self.end {
+            let at = self.at;
+            self.at += 1;
+            match (self.declarations.0, self.segment) {
+                (Backing::Rows(store), Some(segment)) => {
+                    return Some(DeclarationRef::row(store, segment, at));
+                }
+                (Backing::Entries(entries), _) => {
+                    let declaration = DeclarationRef(Item::Entry(entries.get(at)?));
+                    if declaration.has_owner(Some(self.owner)) {
+                        return Some(declaration);
+                    }
+                }
+                (Backing::Rows(_), None) => return None,
+            }
+        }
+        None
+    }
+}
+
 /// What a view keeps its declarations in.
 #[derive(Clone)]
 pub(crate) enum StoredDeclarations {
@@ -131,6 +167,26 @@ impl<'v> Declarations<'v> {
         self.iter().take(leading).filter(DeclarationRef::is_type)
     }
 
+    /// The declarations whose owning effective type is `owner`, in this
+    /// list's order. A view's rows read only the owner's own segment; a list of
+    /// entries reads each entry. Neither builds an identity.
+    pub fn members_of<'a>(&self, owner: &'a EffectiveId) -> MemberIter<'a, 'v> {
+        let (segment, end) = match self.0 {
+            Backing::Rows(store) => match store.member_segment(owner) {
+                Some(segment) => (Some(segment), store.segment_len(segment)),
+                None => (None, 0),
+            },
+            Backing::Entries(entries) => (None, entries.len()),
+        };
+        MemberIter {
+            declarations: *self,
+            owner,
+            segment,
+            at: 0,
+            end,
+        }
+    }
+
     /// Every declaration as an owned value, in order.
     pub fn to_vec(&self) -> Vec<ViewEntry> {
         self.iter()
@@ -177,6 +233,19 @@ impl<'v> DeclarationRef<'v> {
                 position,
             } => store.visible(segment, position),
             Item::Entry(entry) => entry.visible,
+        }
+    }
+
+    /// Whether its owning effective type is `owner`: `None` for an effective
+    /// type. Reads the same value as [`Self::owner_effective_type`] without
+    /// building it.
+    pub fn has_owner(&self, owner: Option<&EffectiveId>) -> bool {
+        match (self.0, owner) {
+            (Item::Row { segment, .. }, None) => segment == 0,
+            (Item::Row { store, segment, .. }, Some(owner)) => segment
+                .checked_sub(1)
+                .is_some_and(|type_index| store.type_is(type_index, owner)),
+            (Item::Entry(entry), owner) => entry.preimage.owner_effective_type.as_ref() == owner,
         }
     }
 

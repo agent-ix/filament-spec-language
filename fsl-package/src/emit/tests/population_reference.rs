@@ -167,8 +167,33 @@ const GROW_C: &str = "pre C using v on M::Widget::grow { \
 /// The `test/counter` unit `declarations` emitted, with the `counters` and
 /// `archive` documents the reader needs, and the full I2 read of it.
 fn counter_unit(archive: bool, declarations: &str) -> (Emission, Read) {
-    let checked = counter::checked(archive, declarations);
-    let emission = emit_checked(&CheckedPackage::link(checked.graph)).expect("the package emits");
+    let mut owner = None;
+    let checked = counter::check_with_checker(archive, "", declarations, |unit, evaluator| {
+        let mut budget = crate::UseEmissionBudget::new(ceiling(), &filament_exact::Cancel::new());
+        let graph = budget
+            .check_source(
+                unit,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                evaluator,
+                false,
+            )
+            .map_err(|refusal| match refusal {
+                fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+                fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                    panic!("the fixture source preparation is admitted: {refusal:?}")
+                }
+            })?;
+        owner = Some(budget);
+        Ok(graph)
+    })
+    .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"));
+    let package = CheckedPackage::link_prepared(
+        checked.graph,
+        owner.expect("the check kept its source-use owner"),
+    )
+    .expect("the original source owner links");
+    let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted, []);
     let mut evidence = read_evidence(&emission);
     for document in checked.packages.values() {
@@ -265,7 +290,7 @@ fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
     assert_eq!(population["owner"]["kind"], "model");
     assert!(population.get("declaration").is_none());
     population["declaration"] = json!({"qualified_name":["orders"]});
-    let bytes = quire_canonical::to_vec(&raw, ceiling().canonical()).unwrap();
+    let bytes = filament_canonical::to_vec(&raw, ceiling().canonical()).unwrap();
     assert!(
         matches!(
             CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence),

@@ -294,7 +294,7 @@ The `TypeEnvironmentLimits` denials above SHALL retain their existing
 `StageFailure::Limit`, limit kind, configured bound, actual counter and
 setting. FSV owns the fallible storage design and reservation measurement;
 FSL owns this consumer mapping. Canonical reader/encoder allocation at the
-calling sites of [FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+calling sites of [FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
 continues to carry requested **bytes** under its own typed cause, with no
 bound or setting. A registry request, even when measured in bytes, SHALL NOT
 be presented as canonical `IdentityRefusal::Allocation`.

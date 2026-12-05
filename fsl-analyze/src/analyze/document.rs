@@ -664,8 +664,8 @@ impl SubjectSelection {
     /// # Errors
     /// Returns the canonical encoder's refusal or the caller's byte limit.
     #[implements("FR-620-AC-19")]
-    pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, quire_canonical::Error> {
-        quire_canonical::to_vec(&self.wire(), quire_canonical::Limits::new(max_bytes))
+    pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, filament_canonical::Error> {
+        filament_canonical::to_vec(&self.wire(), filament_canonical::Limits::new(max_bytes))
     }
 
     fn wire(&self) -> Value {
@@ -2000,6 +2000,41 @@ fn value_clause_extent(
         })
 }
 
+/// The extent classification of a hyper item, read from the checked
+/// requirement record of the clause (ADR-023 section 3, ADR-014 A-3: a clause
+/// over `behaviours` is `temporal-satisfaction` with an `Unbounded` extent
+/// whose domain is its infinite trace). Both the source and package routes
+/// classify this one fact.
+pub(super) fn requirements_extent_classification(
+    requirements: &fsl_semantics::family::Requirements,
+) -> ExtentClassification {
+    ExtentClassification::of(requirements.extent())
+}
+
+/// The extent of the hyper clause assembled at `claim`, from the clause's own
+/// checked requirements. `Ok(None)` when `claim` is no hyper clause; `Err`
+/// when the clause's requirement record does not read (an internal fault, as
+/// the package route treats it).
+fn hyper_clause_extent(
+    package: &CheckedPackage,
+    claim: &OccurrenceKey,
+) -> Result<Option<ExtentClassification>, ()> {
+    let Some(clause) = package
+        .graph()
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.assembled_occurrence() == Some(claim))
+    else {
+        return Ok(None);
+    };
+    let metadata = fsl_semantics::source::hyper_clause_metadata(clause, claim.node());
+    metadata
+        .requirements()
+        .as_ref()
+        .map(|requirements| Some(requirements_extent_classification(requirements)))
+        .map_err(|_| ())
+}
+
 /// The domains of the Boolean value clause `claim` that the function `name`
 /// (declared at `node`) is, as [`value_clause_extent`] classifies them;
 /// `None` when `claim` is not that clause or its parameter types do not
@@ -2682,7 +2717,22 @@ fn resolve_one_at_occurrence(
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
-        None => ExtentClassification::Bounded,
+        None => match hyper_clause_extent(package, &claim) {
+            Ok(extent) => extent.unwrap_or(ExtentClassification::Bounded),
+            Err(()) => {
+                return ResolvedItem::Settled {
+                    claim_name: Some(name.to_owned()),
+                    record: Box::new(TerminalRecord::disposition_failed(
+                        index,
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "hyper-requirements",
+                            "requirement-record-reads",
+                        )
+                        .catalog_code(),
+                    )),
+                };
+            }
+        },
     };
     let candidates = match &probabilistic {
         Some(item) => registry.candidates_for_evidence(
@@ -4538,8 +4588,9 @@ impl ClaimItem {
 fn fairness_wire(
     constraint: &filament_semantic_value::fairness::FairnessConstraint,
 ) -> Result<Value, serde_json::Error> {
-    let bytes = quire_canonical::to_vec(constraint, quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| <serde_json::Error as serde::ser::Error>::custom(error.to_string()))?;
+    let bytes =
+        filament_canonical::to_vec(constraint, filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| <serde_json::Error as serde::ser::Error>::custom(error.to_string()))?;
     serde_json::from_slice(&bytes)
 }
 
@@ -4892,6 +4943,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-620-AC-19")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-290-AC-16")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -5321,15 +5373,31 @@ fn with_settlement<'a, R>(
                                 .into());
                             }
                             Some(
-                                SolverStatus::MissingTool
+                                status @ (SolverStatus::MissingTool
                                 | SolverStatus::StoppedAtInputLimit
                                 | SolverStatus::StoppedAtWallClockLimit
                                 | SolverStatus::StoppedAtOutputLimit
                                 | SolverStatus::MalformedResponse
                                 | SolverStatus::ProcessFailed
-                                | SolverStatus::Cancelled,
-                            )
-                            | None => base_record.clone(),
+                                | SolverStatus::Cancelled),
+                            ) => {
+                                // A stop status proves and refutes nothing: only a
+                                // non-decisive record survives it.
+                                if matches!(
+                                    base_record.value(),
+                                    TerminalValue::Proved { .. } | TerminalValue::Refuted
+                                ) {
+                                    return Err(
+                                        TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                            request_index: index,
+                                            status,
+                                        }
+                                        .into(),
+                                    );
+                                }
+                                base_record.clone()
+                            }
+                            None => base_record.clone(),
                         }
                     };
                     let run = evidence

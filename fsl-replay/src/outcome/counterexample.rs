@@ -944,7 +944,7 @@ fn model_transition(identity: &ModelTransition) -> Result<Json, CounterexampleWi
         .map_err(|_| CounterexampleWireError::Unspelled("transition"))
 }
 
-fn canonical<T: quire_canonical::Encode + ?Sized>(
+fn canonical<T: filament_canonical::Encode + ?Sized>(
     value: &T,
     member: &'static str,
 ) -> Result<Json, CounterexampleWireError> {
@@ -1642,6 +1642,22 @@ pub fn temporal_wire(
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     temporal(counterexample, over, claim, None)
+}
+
+/// [`temporal_wire`] for a behaviour the engine kept without its states: `initial`
+/// is the key of the behaviour's initial state, the terminal state a
+/// terminal-stutter loop repeats when no step precedes it.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] as for [`temporal_wire`].
+pub fn temporal_wire_from_initial(
+    counterexample: &TemporalCounterexample,
+    over: Option<&ObjectReference>,
+    claim: Option<&OccurrenceKey>,
+    initial: &fsl_eval::simulation::StateKey,
+) -> Result<Json, CounterexampleWireError> {
+    temporal(counterexample, over, claim, Some(initial))
 }
 
 /// FSpec FR-190's test-trace counterexample as FR-364 writes it: the model
@@ -2350,7 +2366,7 @@ fn scheduled_transition(
         identity.operation.clone(),
         Some(receiver),
         arguments,
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .map(TransitionIdentity::owned)
     .map_err(|_| unspelled())
@@ -2920,7 +2936,7 @@ mod tests {
                 format!(r#"{{"name":"s{index}"}}"#),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("a canonical transition"),
             post_state: key(index),
@@ -3016,7 +3032,7 @@ mod tests {
             r#""tick""#.to_owned(),
             Some(reference.to_owned()),
             vec![reference.to_owned()],
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical identity");
         let wire = temporal_wire(&found, None, None).expect("lasso spelling");
@@ -3037,7 +3053,7 @@ mod tests {
                 r#""tick""#.to_owned(),
                 Some(format!(r#"{{"identity":"{identity}","type":"reference"}}"#)),
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("a canonical identity")
         };
@@ -3158,7 +3174,7 @@ mod tests {
                 identity.to_owned(),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("a canonical transition");
             found.lasso = Some(Lasso {
@@ -3179,7 +3195,7 @@ mod tests {
             object.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical transition");
         let wire = temporal_wire(&found, None, None).expect("spelling");
@@ -3842,7 +3858,7 @@ mod tests {
             r#"{"name":"release"}"#.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical release identity");
         let identity = |priority| TaskTransitionIdentity {
@@ -4328,7 +4344,7 @@ mod tests {
                 format!(r#""{name}""#),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("a canonical transition")
         };

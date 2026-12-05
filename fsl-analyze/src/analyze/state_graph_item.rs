@@ -1929,9 +1929,8 @@ fn replay_instance(
     let node = occurrence.node().clone();
     let (bytes, dependencies, byte_provision) = match read.source {
         Source::Checked { package, provision } => {
-            let emission =
-                fsl_package::emit_checked_with_temporal_selections(package, &[], read.limits.emit)
-                    .map_err(|_| fault("package-emission"))?;
+            let emission = crate::provider::emit_selected(package, &[], read.limits.emit)
+                .map_err(|_| fault("package-emission"))?;
             (
                 emission.package().bytes().to_vec(),
                 super::request::dependency_wires(package),
@@ -1961,7 +1960,7 @@ fn replay_instance(
     };
     let document =
         evidence_wire(read, &evidence, over.as_ref()).map_err(|_| fault("graph-evidence-wire"))?;
-    let document = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+    let document = filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| fault("graph-evidence-bytes"))?;
     let mut envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),

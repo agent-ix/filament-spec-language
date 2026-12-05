@@ -829,14 +829,14 @@ pub fn canonical_operand_entries(
     bytes: &[u8],
     byte_limit: u64,
 ) -> Result<Vec<CheckedOperandEntry>, OperandIndexError> {
-    use quire_canonical::{Items, Members, Node, NodeRef};
+    use filament_canonical::{Items, Members, Node, NodeRef};
     enum Pending<'a> {
         Value(NodeRef<'a>),
         Members(Members<'a>),
         Items(Items<'a>),
     }
     let document =
-        quire_canonical::read(bytes, byte_limit).map_err(|_| OperandIndexError::Unreadable)?;
+        filament_canonical::read(bytes, byte_limit).map_err(|_| OperandIndexError::Unreadable)?;
     let mut pending = vec![Pending::Value(document.root())];
     let mut indices = Vec::new();
     while let Some(next) = pending.pop() {
@@ -921,7 +921,7 @@ pub fn canonical_operand_entries(
 /// keeps its index segments: they name the dependency's graph.
 pub fn number_index_segments(node: &mut serde_json::Value) -> Vec<u64> {
     use serde_json::Value;
-    let bytes = quire_canonical::to_vec(&*node, quire_canonical::Limits::new(u64::MAX))
+    let bytes = filament_canonical::to_vec(&*node, filament_canonical::Limits::new(u64::MAX))
         .expect("a JSON inspection value has a canonical encoding");
     let mut row = Vec::new();
     let mut slots = HashMap::new();

@@ -5,13 +5,13 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use filament_canonical::Limits;
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{read_hybrids, HybridRead, ReadHybridClaim};
-use quire_canonical::Limits;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -317,7 +317,7 @@ impl HybridProcessRequest {
             "manifest": stage.manifest,
             "request": request,
         });
-        let bytes = quire_canonical::to_vec(&request, Limits::new(u64::MAX))
+        let bytes = filament_canonical::to_vec(&request, Limits::new(u64::MAX))
             .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?;
         let composed = Self(bytes);
         Self::read(composed.bytes(), context)?;

@@ -1,0 +1,64 @@
+[
+  {
+    "case": "first-window",
+    "per_member_five_lengths": [
+      [
+        15,
+        75,
+        36,
+        14,
+        21
+      ],
+      [
+        15,
+        75,
+        36,
+        13,
+        21
+      ]
+    ],
+    "state_bytes_expression": "2 * (J + P) + 642",
+    "J_basis": "query.rs:1562 size_of::<Joined>()",
+    "P_basis": "query.rs:1582 size_of::<Participation>()",
+    "status": "unresolved-independent-ABI-sizes-required"
+  },
+  {
+    "case": "second-window",
+    "per_member_five_lengths": [
+      [
+        15,
+        75,
+        36,
+        17,
+        21
+      ]
+    ],
+    "state_bytes_expression": "1 * (J + P) + 328",
+    "J_basis": "query.rs:1562 size_of::<Joined>()",
+    "P_basis": "query.rs:1582 size_of::<Participation>()",
+    "status": "unresolved-independent-ABI-sizes-required"
+  },
+  {
+    "case": "snapshot",
+    "per_member_five_lengths": [
+      [
+        15,
+        75,
+        36,
+        11,
+        21
+      ],
+      [
+        15,
+        75,
+        36,
+        11,
+        21
+      ]
+    ],
+    "state_bytes_expression": "2 * (J + P) + 632",
+    "J_basis": "query.rs:1562 size_of::<Joined>()",
+    "P_basis": "query.rs:1582 size_of::<Participation>()",
+    "status": "unresolved-independent-ABI-sizes-required"
+  }
+]

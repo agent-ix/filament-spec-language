@@ -42,15 +42,15 @@ impl super::super::ProbabilisticSchedulerChoice {
         let (meter, storage) = accounting;
         charge_work(meter, cancel, 1)?;
         reserve_storage(storage, bytes.len(), limits)?;
-        let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        if quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+        if filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?
             != bytes
         {
             return Err(ProbabilityDocumentError::Noncanonical);
         }
-        if matches!(parsed.root().node(), quire_canonical::Node::Array(_)) {
+        if matches!(parsed.root().node(), filament_canonical::Node::Array(_)) {
             return crate::ProductAction::parse(bytes)
                 .map(Self::Deterministic)
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"));

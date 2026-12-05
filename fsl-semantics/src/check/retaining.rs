@@ -2870,6 +2870,8 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
         &source,
         &package_name,
     );
+    let mut scope = scope;
+    scope.set_step_targets(&package_name, &checked_protocols);
     let temporal_declarations = temporal_clause::TemporalDeclarations {
         scope: &scope,
         selections: &self_temporal_selections,
@@ -3556,7 +3558,12 @@ pub(super) fn stage_lower_in_order(
             &[]
         }
     };
-    lowering.begin_protocols(self_protocols.len());
+    lowering.begin_protocols(
+        self_protocols
+            .iter()
+            .map(|protocol| protocol.name.name.clone())
+            .collect(),
+    );
     let temporal_positions: BTreeMap<usize, usize> = checked_temporal
         .iter()
         .enumerate()
@@ -3622,7 +3629,35 @@ pub(super) fn stage_lower_in_order(
     let deferred_protocol_fairness: BTreeSet<usize> = checked_temporal
         .iter()
         .enumerate()
-        .filter_map(|(dense, (_, checked, _))| {
+        .filter_map(|(dense, (source, checked, conditions))| {
+            // FSpec FR-828: a clause that reads a step of a protocol with
+            // attempts lowers after the protocol's nodes are settled.
+            let reads_attempts = conditions.all().any(|condition| {
+                condition
+                    .body
+                    .root()
+                    .step_read_protocols()
+                    .into_iter()
+                    .any(|read| {
+                        protocol_places
+                            .get(read)
+                            .copied()
+                            .flatten()
+                            .and_then(|place| protocol_list.get(place))
+                            .is_some_and(|protocol| {
+                                protocol
+                                    .checked
+                                    .controls
+                                    .controls
+                                    .iter()
+                                    .any(|control| control.step() == ControlStep::Attempt)
+                                    || !protocol.checked.obligations.compensations.is_empty()
+                            })
+                    })
+            });
+            if reads_attempts {
+                return Some(dense);
+            }
             checked
                 .protocol_fairness()
                 .any(|(fairness, _)| {
@@ -3637,11 +3672,32 @@ pub(super) fn stage_lower_in_order(
                                 .iter()
                                 .any(|control| control.step() == ControlStep::Attempt)
                                 || !protocol.checked.obligations.compensations.is_empty()
+                                // QSL-4214: the protocol lists this clause in
+                                // `requires temporal`, so its clause waits for
+                                // the nodes the targets name.
+                                || protocol
+                                    .checked
+                                    .requirements
+                                    .iter()
+                                    .any(|requirement| requirement.temporal == *source)
                         })
                 })
                 .then_some(dense)
         })
         .collect();
+    lowering.defer_protocols_for_fairness(
+        protocol_list
+            .iter()
+            .filter(|protocol| {
+                protocol.checked.requirements.iter().any(|requirement| {
+                    temporal_positions
+                        .get(&requirement.temporal)
+                        .is_some_and(|dense| deferred_protocol_fairness.contains(dense))
+                })
+            })
+            .map(|protocol| protocol.source_index)
+            .collect(),
+    );
     let order = lowering::dependency_order(&function_edges, &protocol_edges, &temporal_edges);
     let mut lower_protocol = |lowering: &mut lowering::Lowering<'_>,
                               _refusals: &mut Vec<SemanticCheckRefusal>,
@@ -3782,7 +3838,7 @@ pub(super) fn stage_lower_in_order(
             }
         }
     }
-    checkin!(cx; checked_protocols,checked_temporal,drafts,function_edges,function_parameter_spans,locations,model_clauses,population_targets,protocol_check_refusals,protocol_places,refusals,result_population_targets,self_emit_unwritten_protocols,self_protocols,signatures,site_spans,type_spans,deferred_protocol_fairness,lowered_temporal);
+    checkin!(cx; checked_protocols,checked_temporal,drafts,function_edges,function_parameter_spans,locations,model_clauses,population_targets,protocol_check_refusals,protocol_places,refusals,result_population_targets,self_emit_unwritten_protocols,self_protocols,signatures,site_spans,type_spans,deferred_protocol_fairness,lowered_temporal,temporal_positions);
     Ok(())
 }
 
@@ -3827,7 +3883,8 @@ pub(super) fn stage_lower_clauses_and_attempts(
     models: &Vec<AdmittedModel>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
-    checkout!(cx; checked_hyper,checked_protocols,checked_relations,checked_temporal,deferred_protocol_fairness,lowered_temporal,protocol_bindings,protocol_places,refinements,refusals,selected_protocols,self_emit_unwritten_protocols,self_protocols,self_time_sources,state_clause_forms,timed_models,typed_clauses);
+    let mut hooked: BTreeSet<usize> = BTreeSet::new();
+    checkout!(cx; checked_hyper,checked_protocols,checked_relations,checked_temporal,deferred_protocol_fairness,lowered_temporal,temporal_positions,protocol_bindings,protocol_places,refinements,refusals,selected_protocols,self_emit_unwritten_protocols,self_protocols,self_time_sources,state_clause_forms,timed_models,typed_clauses);
     // FR-104 "Requirements" (SR-736 FND-008): mint every named
     // operation's frame occurrence up front, in ascending (declaring,
     // name) order, before any clause is lowered, so its ordinal never
@@ -4486,9 +4543,38 @@ pub(super) fn stage_lower_clauses_and_attempts(
             .collect();
         match protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols) {
             Ok(inputs) => {
-                if let Err(refusal) =
-                    lowering.protocol_nodes_with_attempts(&inputs, &attempts, &compensations)
-                {
+                // QSL-4214: lower a temporal clause with protocol fairness
+                // targets when the protocol that requires it is keyed. It
+                // runs only once every protocol the clause targets has
+                // recorded its nodes. Order limit: if P2 requires a clause
+                // that targets P, declared after P2, the hook does not lower
+                // it for P2 (P2 refuses `MissingName`) and the protocols
+                // after P2 are not keyed. A two-pass order would lift it.
+                let mut lower_required = |lowering: &mut lowering::Lowering<'_>, source: usize| {
+                    let Some(&dense) = temporal_positions.get(&source) else {
+                        return;
+                    };
+                    let ready = checked_temporal.get(dense).is_some_and(|(_, c, _)| {
+                        c.protocol_fairness()
+                            .all(|(fairness, _)| lowering.has_protocol_members(&fairness.protocol))
+                    });
+                    if ready && deferred_protocol_fairness.contains(&dense) && hooked.insert(dense)
+                    {
+                        lower_temporal(
+                            lowering,
+                            &mut refusals,
+                            &checked_temporal,
+                            dense,
+                            &mut lowered_temporal,
+                        );
+                    }
+                };
+                if let Err(refusal) = lowering.protocol_nodes_with_attempts(
+                    &inputs,
+                    &attempts,
+                    &compensations,
+                    &mut lower_required,
+                ) {
                     refusals.push(refusal);
                     if cancel.tripped().is_some() {
                         return Err(refusals);
@@ -4504,6 +4590,9 @@ pub(super) fn stage_lower_clauses_and_attempts(
         }
     }
     for index in deferred_protocol_fairness {
+        if hooked.contains(&index) {
+            continue;
+        }
         lower_temporal(
             lowering,
             &mut refusals,
@@ -5055,8 +5144,9 @@ pub(super) fn stage_lower_remaining<'a>(
 pub(super) fn stage_finish_lowering(
     cx: &mut Cx<'_>,
     mut lowering: lowering::Lowering<'_>,
-) -> Result<(), Vec<SemanticCheckRefusal>> {
-    checkout!(cx; checked_protocols,lowered_attempts,lowered_clauses,lowered_templates,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms);
+    lowered_temporal: &[Option<lowering::LoweredTemporalClause>],
+) -> Result<lowering::Lowered, Vec<SemanticCheckRefusal>> {
+    checkout!(cx; lowered_clauses);
     let generated = lowering::generated_location();
     let lowered = lowering
         .finish(&generated)
@@ -5069,6 +5159,25 @@ pub(super) fn stage_finish_lowering(
                 .and_then(|clause| lowered.resolve_node_ref(&clause.key))
         })
         .collect();
+    let settled_temporal_keys: Option<Vec<filament_exact::NodeKey>> = lowered_temporal
+        .iter()
+        .map(|clause| {
+            clause
+                .as_ref()
+                .and_then(|clause| lowered.resolve_node_ref(&clause.key))
+        })
+        .collect();
+    checkin!(cx; lowered_clauses,settled_clause_keys,settled_temporal_keys);
+    Ok(lowered)
+}
+
+/// Order and key the lowered nodes, then assemble the contract frames, the
+/// semantic graph and the identities the records are built from.
+pub(super) fn stage_assemble_lowered(
+    cx: &mut Cx<'_>,
+    lowered: lowering::Lowered,
+) -> Result<(), Vec<SemanticCheckRefusal>> {
+    checkout!(cx; checked_protocols,lowered_attempts,lowered_clauses,lowered_templates,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms,settled_clause_keys);
     // FR-380: a population node's `Type` occurrences take their ordinals
     // in ascending source order, whichever writer recorded one first.
     occurrences.order_by(

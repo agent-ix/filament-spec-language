@@ -119,9 +119,11 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
     });
     assert!(minimum > 0);
 
+    // An I2 reader limit is a refusal, exit 20: `RunCause::PackageReadLimit` has
+    // category Refusal (#4901). No FSL criterion states this exit.
     for bound in [0, minimum - 1] {
         let outcome = export_with_read_storage_limit(&path, bound);
-        let refusal = outcome.refused("export", 22, "stage_limit_exceeded");
+        let refusal = outcome.refused("export", 20, "stage_limit_exceeded");
         assert_eq!(
             refusal["details"]["setting"], "i2.read_storage_bytes",
             "{}",
@@ -144,11 +146,12 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
     assert!(!has_read_storage_refusal(&exact), "{}", exact.document);
 }
 
-/// A genuine assembled package reaches evidence admission, which reports
-/// the build's pending capability without claiming package or proof verification.
+/// A genuine assembled package binds, then an absent tool settles the typed
+/// `tool-unavailable` evidence result (FR-1022-AC-8, AC-20) naming that package,
+/// without claiming proof verification.
 #[test]
 #[trace("FR-1022-AC-3", "FR-1022-AC-8")]
-fn an_assembled_package_reaches_pending_evidence_admission() {
+fn an_assembled_package_reaches_the_typed_evidence_result() {
     use fsl_command::command::{export_with_limits_and_overrides, ExportSelection, RunLimits};
 
     let (case, path) = braking(COUNTER.as_bytes(), member());
@@ -163,6 +166,12 @@ fn an_assembled_package_reaches_pending_evidence_admission() {
         "artifact": "not-read-until-settlement-is-implemented.cfg"
     });
     let path = case.json("evidence.json", &input);
+    assert!(
+        ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none()),
+        "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
+    );
     let result = export_with_limits_and_overrides(
         &path,
         ExportSelection::Evidence,
@@ -171,42 +180,23 @@ fn an_assembled_package_reaches_pending_evidence_admission() {
     )
     .unwrap();
     assert_eq!(result.exit_code, 21);
-    let document =
-        serde_json::to_value(result.outcome.expect("evidence lifecycle outcome")).unwrap();
-    super::assert_outcome_schema(&document);
-    assert_eq!(document["category"], "unsupported", "{document}");
-    assert!(document["result"].is_null(), "{document}");
-    assert!(document["last_stage"].is_null(), "{document}");
+    assert!(result.outcome.is_none(), "no outcome document");
+    let document = &result.value.as_value()["export_evidence"];
+    assert_eq!(document["value"], "unsupported", "{document}");
+    assert_eq!(document["tool"], "tlc", "{document}");
     assert_eq!(
-        document["diagnostics"][0]["code"],
-        "unimplemented_capability"
+        document["diagnostics"][0]["code"], "tool-unavailable",
+        "{document}"
     );
-    assert_eq!(document["diagnostics"][0]["cause"], "unimplemented-meaning");
-    assert_eq!(
-        document["diagnostics"][0]["details"]["capability"],
-        "export_evidence"
-    );
-    let schema = super::compiled(fsl_replay::outcome::OUTCOME_SCHEMA_1);
-    let mut unknown = document.clone();
-    unknown["diagnostics"][0]["details"]["unrecognized"] = json!(true);
+    assert_eq!(&document["package"], package, "{document}");
     assert!(
-        !schema.is_valid(&unknown),
-        "diagnostic details must remain closed"
-    );
-    let mut wrong_kind = document.clone();
-    wrong_kind["diagnostics"][0]["details"]["capability"] = json!(7);
-    assert!(!schema.is_valid(&wrong_kind), "capability is a string");
-    assert!(
-        !document.to_string().contains("tool-unavailable"),
+        !document.to_string().contains("unimplemented_capability"),
         "{document}"
     );
 
     let generic = fsl_command::command::run(&path, &crate::negotiation::Fr290).unwrap();
     assert_eq!(generic.exit_code, 21);
-    assert_eq!(
-        serde_json::to_value(generic.outcome.unwrap()).unwrap(),
-        document
-    );
+    assert_eq!(generic.value.as_value(), result.value.as_value());
 }
 
 /// Explicit selection retains FSL's dependent bounds, output ownership and stage limits.

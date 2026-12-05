@@ -24,7 +24,7 @@ allocation-counter-tests = ["dep:allocation-counter"]
 # `tests/it/family_outcome_layering.rs`
 # (`no_shipped_dependency_enables_test_support`) refuses any normal or build
 # dependency that does.
-test-support = []
+test-support = ["fsl-forms/test-support"]
 
 # ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; the FCD crates are named by
 # `model::intake` alone. The root crate's `tests/it/family_outcome_layering.rs`
@@ -49,18 +49,14 @@ serde_path_to_error = "0.1.20"
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation. Every FSL
 # normalized identity encodes through it.
 # `std` for `model::key`'s `WriteSink` over `io::sink`.
-quire-canonical = { workspace = true, features = ["std", "serde_json"] }
+filament-canonical = { workspace = true, features = ["std", "serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.20"
 # FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.
 unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
-agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
-agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
-# `model::intake::lift_document` calls FCD's `lift`, which always writes its
-# document to a required output path (FR-099); this is that scratch
-# directory, not test-only.
-tempfile = "3.27.0"
+agent-ix-extraction-frontend = { workspace = true }
+agent-ix-semantic-ir = { workspace = true }
 
 [dev-dependencies]
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
@@ -70,7 +66,7 @@ fsl-cst = { path = "../fsl-cst" }
 # normalization takes per declaration (FR-083).
 filament-specification = { workspace = true }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2ad74523309f1d4b0dc4d174be9953636f5a23c3" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "745d57477e04fc77aad49f4ff01151b1d9716ef4" }
 # `tests/it/{ieee_profiles,quantities}.rs` build expected big-integer values.
 num-bigint = "0.4.8"
 num-traits = "0.2.19"
@@ -90,6 +86,8 @@ filament-checked = { workspace = true, features = ["test-support"] }
 # test-only dependency edge under the dev-dependency allow-list.
 fsl-proptest-policy = { path = "../fsl-proptest-policy" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# `tests/support/lift_document.rs` gives FCD's `lift` the scratch output path it requires.
+tempfile = "3.27.0"
 
 [[test]]
 name = "it"
@@ -99,6 +97,11 @@ path = "tests/it/main.rs"
 name = "it_model_dispatch"
 path = "tests/it/model_dispatch.rs"
 required-features = ["allocation-counter-tests"]
+
+[[test]]
+name = "it_borrowed_owner"
+path = "tests/it/borrowed_owner.rs"
+required-features = ["allocation-counter-tests", "test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"

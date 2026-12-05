@@ -72,16 +72,17 @@ fn compile(unit: &str) -> Compiled {
 
 fn compile_as(unit: &str, source_identity: &str) -> Compiled {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
-    let graph = assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+    let (graph, owner) = check_prepared(
+        assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
+            .expect("the unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let graph_clauses = graph.hyper_clauses().to_vec();
-    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);
     Compiled {
@@ -93,14 +94,13 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
 
 fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
-    let graph = assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+    let (graph, owner) = check_prepared(
+        assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
+            .expect("the unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let graph_clauses = graph.hyper_clauses().to_vec();
     let selections = graph
         .hyper_clauses()
@@ -122,8 +122,8 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
             })
         })
         .collect::<Vec<_>>();
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+    let emission = super::temporal_clause::emit_selected(
+        &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )
@@ -212,14 +212,12 @@ fn emit_finite_with_clock<'a>(
 ) -> Emission {
     let packages =
         fsl_semantics::model::intake::package_input(documents).expect("selected model packages");
-    let graph = assemble_with_models(source.as_bytes(), &packages)
-        .expect("the finite unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the finite clause checks: {refusals:?}\n{source}"));
+    let (graph, owner) = check_prepared(
+        assemble_with_models(source.as_bytes(), &packages).expect("the finite unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the finite clause checks: {refusals:?}\n{source}"));
     assert_eq!(graph.finite_hyper_clauses().len(), 1);
     let selections = graph
         .finite_hyper_clauses()
@@ -232,13 +230,11 @@ fn emit_finite_with_clock<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link(graph);
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &package,
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the finite clause emits");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission =
+        super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
+            .expect("the finite clause emits");
     assert!(emission.omitted.is_empty());
     emission
 }
@@ -895,14 +891,13 @@ struct Built {
 
 fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
     let (text, documents) = world_unit(profile, aliases, declarations);
-    let graph = assemble_with_models(text.as_bytes(), &packages_of(&documents))
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}\n{text}"));
+    let (graph, owner) = check_prepared(
+        assemble_with_models(text.as_bytes(), &packages_of(&documents))
+            .expect("the unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}\n{text}"));
     let mut selections = graph
         .temporal_clauses()
         .iter()
@@ -944,8 +939,8 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
     );
     let clauses = graph.hyper_clauses().to_vec();
     let types = graph.scope().types().clone();
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+    let emission = super::temporal_clause::emit_selected(
+        &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )

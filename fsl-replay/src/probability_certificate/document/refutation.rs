@@ -173,17 +173,16 @@ fn decode(
             size,
         ));
     }
-    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes).map_err(
-        |error| match error {
-            quire_canonical::ReadError::Limit(limit) => exceeded(
+    let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        .map_err(|error| match error {
+            filament_canonical::ReadError::Limit(limit) => exceeded(
                 ProbabilityDocumentLimit::StorageBytes,
                 limit.bound,
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
-    if quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+        })?;
+    if filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
         .map_err(|_| ProbabilityDocumentError::Malformed)?
         != bytes
     {

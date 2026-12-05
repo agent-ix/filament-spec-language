@@ -2,12 +2,12 @@
 //! ADR-018 SM-3, SM-4 and EN-1: a product over the existing transition seam.
 
 use super::graph::{RetainedTransitionSystem, StateRebuildError};
+use filament_canonical as canonical_api;
+use filament_canonical::{Encode, Sink, Writer};
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, OfferedReductions, PackedPayload, TransitionSystem,
 };
 use ix_trace_rs::implements;
-use quire_canonical as canonical_api;
-use quire_canonical::{Encode, Sink, Writer};
 
 /// Both components of a product state, preserved independently.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,9 +46,9 @@ where
 }
 
 impl<S: Sink + ?Sized, M: Encode, P: Encode> ProductKeyWriter<M, P>
-    for quire_canonical::Writer<'_, S>
+    for filament_canonical::Writer<'_, S>
 {
-    type Error = quire_canonical::Error;
+    type Error = filament_canonical::Error;
 
     fn begin_array(&mut self) -> Result<(), Self::Error> {
         Writer::begin_array(self)
@@ -71,7 +71,7 @@ impl<M: Encode, P: Encode> Encode for ProductKey<M, P> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         encode_product_key(writer, &self.model, &self.property)
     }
 }
@@ -95,7 +95,7 @@ impl<P: canonical_api::Encode> ProductKey<canonical_api::CanonicalValue, P> {
         model: &canonical_api::CanonicalValue,
         property: P,
         max_bytes: u64,
-    ) -> Result<Vec<u8>, quire_canonical::Error> {
+    ) -> Result<Vec<u8>, filament_canonical::Error> {
         let key = ProductKey {
             model: CanonicalValueRef(model),
             property,
@@ -117,53 +117,55 @@ impl<P: canonical_api::Encode> ProductKey<canonical_api::CanonicalValue, P> {
     pub(crate) fn read_model_value(
         model: &[u8],
         max_input_bytes: u64,
-    ) -> Result<canonical_api::CanonicalValue, quire_canonical::Error> {
+    ) -> Result<canonical_api::CanonicalValue, filament_canonical::Error> {
         canonical_api::CanonicalValue::new(model, max_input_bytes).map_err(|error| match error {
             canonical_api::CanonicalValueError::Read(canonical_api::ReadError::Limit(limit)) => {
                 legacy_error(canonical_api::Error::Limit(limit))
             }
             canonical_api::CanonicalValueError::Read(canonical_api::ReadError::Allocation {
                 requested,
-            }) => quire_canonical::Error::Allocation { requested },
+            }) => filament_canonical::Error::Allocation { requested },
             canonical_api::CanonicalValueError::Encode(error) => legacy_error(error),
             canonical_api::CanonicalValueError::Read(_)
             | canonical_api::CanonicalValueError::NotCanonical => {
-                quire_canonical::Error::Internal {
+                filament_canonical::Error::Internal {
                     invariant: "canonical-model-key-can-be-read",
                 }
             }
-            _ => quire_canonical::Error::Internal {
+            _ => filament_canonical::Error::Internal {
                 invariant: "canonical-model-key-error-is-classified",
             },
         })
     }
 }
 
-fn legacy_error(error: canonical_api::Error) -> quire_canonical::Error {
+fn legacy_error(error: canonical_api::Error) -> filament_canonical::Error {
     match error {
         canonical_api::Error::Limit(limit) => {
-            quire_canonical::Error::Limit(quire_canonical::LimitExceeded {
+            filament_canonical::Error::Limit(filament_canonical::LimitExceeded {
                 kind: match limit.kind {
                     canonical_api::LimitKind::CanonicalBytes => {
-                        quire_canonical::LimitKind::CanonicalBytes
+                        filament_canonical::LimitKind::CanonicalBytes
                     }
-                    canonical_api::LimitKind::InputBytes => quire_canonical::LimitKind::InputBytes,
+                    canonical_api::LimitKind::InputBytes => {
+                        filament_canonical::LimitKind::InputBytes
+                    }
                     canonical_api::LimitKind::WorkingBytes => {
-                        quire_canonical::LimitKind::WorkingBytes
+                        filament_canonical::LimitKind::WorkingBytes
                     }
                     canonical_api::LimitKind::ObjectBytes => {
-                        quire_canonical::LimitKind::ObjectBytes
+                        filament_canonical::LimitKind::ObjectBytes
                     }
-                    _ => quire_canonical::LimitKind::CanonicalBytes,
+                    _ => filament_canonical::LimitKind::CanonicalBytes,
                 },
                 bound: limit.bound,
                 required: limit.required,
             })
         }
         canonical_api::Error::Allocation { requested } => {
-            quire_canonical::Error::Allocation { requested }
+            filament_canonical::Error::Allocation { requested }
         }
-        _ => quire_canonical::Error::Internal {
+        _ => filament_canonical::Error::Internal {
             invariant: "canonical-api-error-maps-to-legacy-refusal",
         },
     }
@@ -192,7 +194,7 @@ impl<T: Encode> Encode for ProductTransition<T> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
             Self::Model(identity) => {
@@ -427,7 +429,7 @@ where
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         let model = self
             .model
             .packed_state(&state.model)

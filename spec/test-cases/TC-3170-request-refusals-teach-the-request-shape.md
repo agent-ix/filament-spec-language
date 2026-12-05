@@ -38,7 +38,9 @@ test asserts what its criterion states, the exact `message` string and
    its entry (the monitor example through `monitor` with an empty record
    stream; for the replay example, again with an empty `entry.fsl` written
    beside `request.json`); then, for each top-level member of its `request`, write the
-   example without that member and call the entry again.
+   example without that member and call the entry again (for the replay
+   example's `invocation`, with an empty `entry.fsl` beside it, expect the
+   request reader's `missing-member` at `/replay/invocation`).
 5. Call `run_with_providers` over the monitor example with `records`
    absent, as in step 1's empty monitor request, to confirm the
    monitor-run reading lists `/request/records`.
@@ -78,7 +80,8 @@ test asserts what its criterion states, the exact `message` string and
   example refuses at stage `envelope`, by FR-1047, or for an unknown,
   repeated or wrong-kind member. The run, compile, analyze, monitor and
   export examples refuse only at stage `file` naming a file the example
-  names, the evidence example settles `unimplemented-meaning`, and the
+  names, the evidence example binds and settles FR-1022's `unsupported` result
+  `tool-unavailable` on a host with no TLC tool, and the
   replay example refuses at stage `request`, exit 20, with the read
   refusal naming `entry.fsl`; with an empty `entry.fsl` beside it the entry
   is not refused `invalid-request` and not with a read refusal naming `entry.fsl`, and refuses by FR-098's recompile or

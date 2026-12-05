@@ -195,9 +195,10 @@ pub(super) fn read_graph_evidence(
 /// in its RFC 8785 encoding, with the declared members.
 fn decode(bytes: &[u8]) -> Result<GraphEvidenceDocument, ReplayRefusal> {
     let limit = u64::try_from(bytes.len()).map_err(|_| invalid(""))?;
-    let read = quire_canonical::read(bytes, limit).map_err(|_| invalid(""))?;
-    let canonical = quire_canonical::to_vec(&read.root(), quire_canonical::Limits::new(limit))
-        .map_err(|_| invalid(""))?;
+    let read = filament_canonical::read(bytes, limit).map_err(|_| invalid(""))?;
+    let canonical =
+        filament_canonical::to_vec(&read.root(), filament_canonical::Limits::new(limit))
+            .map_err(|_| invalid(""))?;
     if canonical != bytes {
         return Err(invalid(""));
     }
@@ -614,15 +615,15 @@ pub fn read_item_evidence<S>(
     read_one: &ReadOne<'_, S>,
 ) -> Result<Vec<GraphEvidence<S>>, ReplayRefusal> {
     let limit = u64::try_from(evidence.len()).map_err(|_| invalid("/evidence"))?;
-    let limits = quire_canonical::Limits::new(limit);
-    let read = quire_canonical::read(evidence, limit).map_err(|_| invalid("/evidence"))?;
+    let limits = filament_canonical::Limits::new(limit);
+    let read = filament_canonical::read(evidence, limit).map_err(|_| invalid("/evidence"))?;
     let canonical =
-        quire_canonical::to_vec(&read.root(), limits).map_err(|_| invalid("/evidence"))?;
+        filament_canonical::to_vec(&read.root(), limits).map_err(|_| invalid("/evidence"))?;
     if canonical != evidence {
         return Err(invalid("/evidence"));
     }
     let array = item.single_existential && item.outcome == ItemOutcome::Proved;
-    let quire_canonical::Node::Array(elements) = read.root().node() else {
+    let filament_canonical::Node::Array(elements) = read.root().node() else {
         if array {
             return Err(invalid("/evidence"));
         }
@@ -634,7 +635,7 @@ pub fn read_item_evidence<S>(
     let mut values = Vec::with_capacity(elements.len());
     for (index, (element, expected)) in elements.zip(item.instances).enumerate() {
         let pointer = format!("/evidence/{index}");
-        let bytes = quire_canonical::to_vec(&element, limits).map_err(|_| invalid(&pointer))?;
+        let bytes = filament_canonical::to_vec(&element, limits).map_err(|_| invalid(&pointer))?;
         let value = read_one(&bytes).map_err(|refusal| match refusal {
             ReplayRefusal::ModelGraphEvidence { pointer: member } => {
                 invalid(format!("{pointer}{member}"))

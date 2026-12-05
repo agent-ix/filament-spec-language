@@ -6,7 +6,7 @@ use filament_contract_model::CheckedPackageV2;
 use std::sync::Arc;
 
 /// One admitted library, shared by all import paths through the closure.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DependencyArtifact {
     /// Selected library identity.
     pub identity: String,

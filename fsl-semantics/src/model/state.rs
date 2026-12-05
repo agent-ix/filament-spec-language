@@ -913,6 +913,11 @@ fn retain_charge(
 }
 
 impl StateModel {
+    /// The type environment admitted with this model and its selected packages.
+    pub fn type_environment(&self) -> &TypeEnvironment {
+        &self.types
+    }
+
     /// Restore the complete data declarations of dense models from this
     /// model's existing admitted views. Each source has already been joined
     /// to its actual selected object node and source declaration region.

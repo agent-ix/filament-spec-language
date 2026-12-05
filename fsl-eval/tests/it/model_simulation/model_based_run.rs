@@ -399,12 +399,12 @@ fn unbounded_model_roots_report_value_bound_cuts_in_operation_coverage() {
                         .to_owned(),
                     receiver,
                     arguments.iter().map(Json::to_string).collect(),
-                    quire_canonical::Limits::new(1 << 20),
+                    filament_canonical::Limits::new(1 << 20),
                 )
                 .expect("the native transition reader admits the witness");
                 assert_eq!(
                     transition
-                        .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                        .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                         .expect("native canonical transition"),
                     invocation.as_bytes()
                 );

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-154: lift a spec-bundle to Semantic IR 2.0.0 bytes, admit them as a
-//! domain package selection, and read the admitted document's IR nodes into
+//! FR-154: admit Semantic IR 2.0.0 bytes as a domain package selection, and
+//! read the admitted document's IR nodes into
 //! [`super::domain_package::DomainPackageRecord`]s.
 //!
-//! Three parts. [`lift_document`] wraps
-//! `agent_ix_extraction_frontend::lift::lift`, the sole entry point that
-//! turns a spec bundle plus its module roots into IR 2.0.0 document bytes
-//! (FCD FR-091..097). [`admit`] runs FR-154's own four-check admission
+//! Two parts. [`admit`] runs FR-154's own four-check admission
 //! table (`model-complete.md:58`) over a selection and a byte map, and
 //! returns the package parsed once as a [`PackageDocument`], the only place
 //! intake parses package bytes. [`read_records`] is the per-node reader:
@@ -46,7 +43,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 pub use agent_ix_extraction_frontend::ArtifactInput;
 use agent_ix_extraction_frontend::{
     assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
@@ -69,6 +65,7 @@ use crate::model::domain_package::{
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
 use crate::model::refusal::{Inexact, IntakeLimit, MemberPath, MemberRoot};
+use filament_canonical::Node;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Cancel, CancelCause};
@@ -80,7 +77,6 @@ use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::{LocatedSpan, Position};
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
-use quire_canonical::Node;
 
 /// The declared-unit name an `ix://filament/unit/<name>` reference names, `None`
 /// for a reference of any other form.
@@ -361,26 +357,6 @@ pub mod native {
     }
 }
 
-/// FCD `agent_ix_extraction_frontend::lift` did not produce a document.
-///
-/// Wraps FCD's own outcome types rather than stringifying them (matching
-/// `crate::command::extraction::ExtractionError`'s `Context(Vec<SemanticFailure>)`):
-/// the caller's diagnostics stay FCD-owned and typed.
-#[derive(Debug, thiserror::Error)]
-pub enum LiftFailure {
-    /// A scratch directory for `lift`'s required output path could not be
-    /// created.
-    #[error("could not create a scratch directory for lift output: {0}")]
-    Scratch(#[source] std::io::Error),
-    /// FCD refused the bundle outright (parse, manifest or module failure).
-    #[error("bundle refused: {0}")]
-    Refused(Refusal),
-    /// FCD produced at least one blocking diagnostic (schema or rules
-    /// failure); no document was written.
-    #[error("{} blocking diagnostic(s)", .0.len())]
-    Blocked(Vec<Diagnostic>),
-}
-
 /// A supplied inventory could not be lowered to one admitted Semantic IR package.
 #[derive(Debug, thiserror::Error)]
 pub enum InventoryPackageFailure {
@@ -612,33 +588,13 @@ fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure
     Ok(())
 }
 
-/// Lift one spec bundle to Semantic IR 2.0.0 document bytes.
-///
-/// `lift` (FCD FR-099) always writes its document to a required output
-/// path; the diagnostics sidecar is skipped (`None`).
-/// The scratch directory is removed when this function returns.
-pub fn lift_document(bundle_root: &Path, module_roots: &[PathBuf]) -> Result<Vec<u8>, LiftFailure> {
-    let scratch = tempfile::tempdir().map_err(LiftFailure::Scratch)?;
-    let request = LiftRequest {
-        bundle_root: bundle_root.to_path_buf(),
-        module_roots: module_roots.to_vec(),
-        out: scratch.path().join("document.json"),
-        diagnostics: None,
-    };
-    match lift(&request) {
-        LiftOutcome::Refused(refusal) => Err(LiftFailure::Refused(refusal)),
-        LiftOutcome::Blocked { diagnostics } => Err(LiftFailure::Blocked(diagnostics)),
-        LiftOutcome::Written { document, .. } => Ok(document),
-    }
-}
-
 /// One admitted domain-package document.
 ///
 /// Package bytes are read once by FCD's positioned duplicate-rejecting JSON
 /// parser. The source-order tree is used to validate the semantic bundle and
 /// to build the owned semantic read index, then dropped after the public
 /// `serde_json::Value` view and those results have been retained. Parser
-/// refusals use `quire-canonical` only to preserve established refusal detail.
+/// refusals use `filament-canonical` only to preserve established refusal detail.
 /// Number spellings are checked before conversion, and the public tree keeps
 /// the same serde value semantics as before.
 ///
@@ -752,7 +708,7 @@ impl Drop for PackageDocument {
     /// Drops the `serde_json` tree without recursing: `Value`'s own drop uses
     /// one native frame per level.
     fn drop(&mut self) {
-        quire_canonical::drop_value(std::mem::take(&mut self.tree));
+        filament_canonical::drop_value(std::mem::take(&mut self.tree));
     }
 }
 
@@ -892,7 +848,7 @@ fn parse_rejecting_json(bytes: &[u8], max_input_bytes: u64) -> Result<Json, Mode
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => {
-            return match quire_canonical::read(bytes, max_input_bytes) {
+            return match filament_canonical::read(bytes, max_input_bytes) {
                 Err(error) => Err(read_refusal(error, max_input_bytes, length)),
                 Ok(_) => Err(malformed_declaration(
                     "$".to_owned(),
@@ -912,7 +868,7 @@ fn parse_rejecting_json(bytes: &[u8], max_input_bytes: u64) -> Result<Json, Mode
         },
     ) {
         Ok(json) => Ok(json),
-        Err(parser_error) => match quire_canonical::read(bytes, max_input_bytes) {
+        Err(parser_error) => match filament_canonical::read(bytes, max_input_bytes) {
             Err(error) => Err(read_refusal(error, max_input_bytes, length)),
             Ok(_) => Err(malformed_declaration(
                 "$".to_owned(),
@@ -991,8 +947,8 @@ fn inexactness_json(lexeme: &str) -> Option<Inexact> {
         .ok()
         .filter(|value| value.is_finite())?;
     let mut spelled = Spelled::default();
-    let Ok(()) =
-        quire_canonical::Writer::new(&mut spelled, quire_canonical::Limits::new(64)).number(value)
+    let Ok(()) = filament_canonical::Writer::new(&mut spelled, filament_canonical::Limits::new(64))
+        .number(value)
     else {
         return Some(Inexact::Number);
     };
@@ -1105,9 +1061,9 @@ fn limit_exceeded(limit: IntakeLimit, bound: u64, actual: u64) -> ModelRefusal {
 }
 
 /// [`PackageDocument::parse`]'s refusal for a refusal of the shared reader.
-fn read_refusal(error: quire_canonical::ReadError, bound: u64, actual: u64) -> ModelRefusal {
+fn read_refusal(error: filament_canonical::ReadError, bound: u64, actual: u64) -> ModelRefusal {
     match error {
-        quire_canonical::ReadError::Malformed { offset, kind } => malformed_declaration(
+        filament_canonical::ReadError::Malformed { offset, kind } => malformed_declaration(
             "$".to_owned(),
             None,
             None,
@@ -1115,16 +1071,16 @@ fn read_refusal(error: quire_canonical::ReadError, bound: u64, actual: u64) -> M
             format!("package document is malformed JSON at byte {offset}: {kind}"),
         ),
         // A repeated name is malformed I-JSON at the later member's name.
-        quire_canonical::ReadError::DuplicateName { offset, .. } => malformed_declaration(
+        filament_canonical::ReadError::DuplicateName { offset, .. } => malformed_declaration(
             "$".to_owned(),
             None,
             None,
             MemberPath::new(MemberRoot::Package),
             format!("package document is malformed JSON at byte {offset}: duplicate member name"),
         ),
-        quire_canonical::ReadError::Limit(_) => input_bytes_exceeded(bound, actual),
-        quire_canonical::ReadError::Allocation { requested } => allocation_failed(requested),
-        quire_canonical::ReadError::NumberOutOfRange {
+        filament_canonical::ReadError::Limit(_) => input_bytes_exceeded(bound, actual),
+        filament_canonical::ReadError::Allocation { requested } => allocation_failed(requested),
+        filament_canonical::ReadError::NumberOutOfRange {
             pointer, lexeme, ..
         } => match out_of_range_number(&pointer, &lexeme) {
             Some((document_pointer, inexact)) => {
@@ -1317,16 +1273,16 @@ fn count(length: usize) -> i128 {
 /// `0.1000000000000000000001`, `9007199254740993.5` and the underflowing
 /// `1e-400` are [`Inexact::Number`]. Both comparisons are exact decimal
 /// reasoning over digits; no floating-point arithmetic decides either.
-pub(super) fn inexactness(number: quire_canonical::Number<'_>) -> Option<Inexact> {
+pub(super) fn inexactness(number: filament_canonical::Number<'_>) -> Option<Inexact> {
     let written = Decimal::of(number.text());
     if written.is_whole_beyond_2_53() {
         return Some(Inexact::Integer);
     }
-    // The text quire-canonical writes for the double is RFC 8785's: the
+    // The text filament-canonical writes for the double is RFC 8785's: the
     // shortest round-trip text, the closest of those and then the even digit
     // on a tie.
     let mut spelled = Spelled::default();
-    let Ok(()) = quire_canonical::Writer::new(&mut spelled, quire_canonical::Limits::new(64))
+    let Ok(()) = filament_canonical::Writer::new(&mut spelled, filament_canonical::Limits::new(64))
         .number(number.value())
     else {
         return Some(Inexact::Number);
@@ -1337,7 +1293,7 @@ pub(super) fn inexactness(number: quire_canonical::Number<'_>) -> Option<Inexact
     (!exact).then_some(Inexact::Number)
 }
 
-/// A [`quire_canonical::Sink`] holding one number's RFC 8785 text: at most 25
+/// A [`filament_canonical::Sink`] holding one number's RFC 8785 text: at most 25
 /// bytes, so it needs no allocation.
 #[derive(Default)]
 struct Spelled {
@@ -1351,13 +1307,13 @@ impl Spelled {
     }
 }
 
-impl quire_canonical::Sink for Spelled {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+impl filament_canonical::Sink for Spelled {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         let end = self.length + bytes.len();
         let room =
             self.bytes
                 .get_mut(self.length..end)
-                .ok_or(quire_canonical::Error::Internal {
+                .ok_or(filament_canonical::Error::Internal {
                     invariant: "a number's RFC 8785 text fits 32 bytes",
                 })?;
         room.copy_from_slice(bytes);
@@ -1372,7 +1328,7 @@ impl quire_canonical::Sink for Spelled {
 /// explicit heap stack, so a document of any depth is walked on any thread
 /// stack.
 pub(super) fn first_inexact_number(
-    root: quire_canonical::NodeRef<'_>,
+    root: filament_canonical::NodeRef<'_>,
 ) -> Option<(JsonPointer, Inexact, &str)> {
     /// How a value is reached from the container holding it.
     enum Step<'d> {
@@ -1381,8 +1337,8 @@ pub(super) fn first_inexact_number(
     }
     /// The values of one open container not yet walked.
     enum Children<'d> {
-        Items(std::iter::Enumerate<quire_canonical::Items<'d>>),
-        Members(quire_canonical::Members<'d>),
+        Items(std::iter::Enumerate<filament_canonical::Items<'d>>),
+        Members(filament_canonical::Members<'d>),
     }
     // Each open container, with the step that reached it (`None` for the
     // root).
@@ -1479,7 +1435,7 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, Bui
                     lexeme.parse::<serde_json::Number>().ok()
                 };
                 let Some(number) = number else {
-                    values.into_iter().for_each(quire_canonical::drop_value);
+                    values.into_iter().for_each(filament_canonical::drop_value);
                     return Err(BuildFault::Scalar(lexeme));
                 };
                 values.push(Value::Number(number));
@@ -5497,8 +5453,9 @@ const TEXT_MAX_LENGTH_CEILING: u64 = 1_048_576;
 /// and a `format` named `text-profile:<profile>`, each once. The first defect
 /// refuses in the paragraph's order: a constraint outside those three or a
 /// `format` that is no text profile; a keyword given twice; no `format`; no
-/// `minLength`, then no `maxLength`; a profile outside the six; bounds outside
-/// `0 <= min <= max`.
+/// `minLength`, then no `maxLength`. A profile outside the six or bounds
+/// outside `0 <= min <= max` read as [`ScalarValueDomain::UncheckedText`].
+#[implements("FR-056-AC-11")]
 #[ix_trace_rs::string_edge]
 fn read_text_value_type(
     package: &str,
@@ -5587,19 +5544,27 @@ fn read_text_value_type(
     };
     let min = bound("minLength", min)?;
     let max = bound("maxLength", max)?;
-    let Some(profile) = TextProfile::from_code(profile_name) else {
-        return Err(form(format!("profile={profile_name}")));
-    };
     if max > TEXT_MAX_LENGTH_CEILING {
         return Err(form(format!(
             "maxLength={max} exceeds the Contract IR text ceiling {TEXT_MAX_LENGTH_CEILING}"
         )));
     }
-    let text =
-        TextType::new(min, max, profile).map_err(|_| form(format!("bounds={min}..{max}")))?;
+    // A profile outside the six or bounds outside `0 <= min <= max` read: the
+    // value type has no checked type and a member it types refuses at field
+    // typing (FSpec FR-322-AC-44, TC-280 MA-14 and MA-15).
+    let domain = match TextProfile::from_code(profile_name)
+        .and_then(|profile| TextType::new(min, max, profile).ok())
+    {
+        Some(text) => ScalarValueDomain::Text(text),
+        None => ScalarValueDomain::UncheckedText {
+            min,
+            max,
+            profile: profile_name.to_owned(),
+        },
+    };
     Ok(ScalarTypeRecord {
         key: declaration_key(package, node),
-        domain: ScalarValueDomain::Text(text),
+        domain,
     })
 }
 
@@ -8727,7 +8692,7 @@ mod tests {
     enum Scalar<'d> {
         Null,
         Bool(bool),
-        Number(quire_canonical::Number<'d>),
+        Number(filament_canonical::Number<'d>),
         String(&'d str),
     }
 
@@ -8766,14 +8731,14 @@ mod tests {
         A: Fn(Vec<T>) -> T,
         O: Fn(Vec<(String, T)>) -> T,
     {
-        type Node = quire_canonical::NodeRef<'d>;
+        type Node = filament_canonical::NodeRef<'d>;
         type Frame = Shape;
         type Stop = E;
 
         fn enter(
             &mut self,
-            node: quire_canonical::NodeRef<'d>,
-            children: &mut filament_walk::Children<'_, quire_canonical::NodeRef<'d>>,
+            node: filament_canonical::NodeRef<'d>,
+            children: &mut filament_walk::Children<'_, filament_canonical::NodeRef<'d>>,
         ) -> ControlFlow<E, Shape> {
             let leaf = match node.node() {
                 Node::Array(items) => {
@@ -8826,7 +8791,7 @@ mod tests {
     /// `scalar` error ends the build, after `discard` has taken every finished
     /// value the walk holds.
     fn build<'d, T, E>(
-        root: quire_canonical::NodeRef<'d>,
+        root: filament_canonical::NodeRef<'d>,
         scalar: impl FnMut(Scalar<'d>) -> Result<T, E>,
         array: impl Fn(Vec<T>) -> T,
         object: impl Fn(Vec<(String, T)>) -> T,
@@ -8850,7 +8815,7 @@ mod tests {
 
     /// `node` as `agent-ix-semantic-ir`'s `Json`, each number by its lexeme.
     fn json_of(
-        node: quire_canonical::NodeRef<'_>,
+        node: filament_canonical::NodeRef<'_>,
     ) -> Result<agent_ix_semantic_ir::json::Json, BuildFault<std::convert::Infallible>> {
         use agent_ix_semantic_ir::json::Json;
         build(
@@ -8870,9 +8835,9 @@ mod tests {
     }
 
     /// `node` as a `serde_json::Value`, or the first number lexeme `serde_json`
-    /// cannot represent. The tree drops through [`quire_canonical::drop_value`]:
+    /// cannot represent. The tree drops through [`filament_canonical::drop_value`]:
     /// `Value`'s own drop recurses once per level.
-    fn value_of(node: quire_canonical::NodeRef<'_>) -> Result<Value, BuildFault<&str>> {
+    fn value_of(node: filament_canonical::NodeRef<'_>) -> Result<Value, BuildFault<&str>> {
         build(
             node,
             |leaf| {
@@ -8884,7 +8849,7 @@ mod tests {
                         let parsed: serde_json::Number = lexeme.parse().map_err(|_| lexeme)?;
                         // serde_json's float parser can land one unit in the last
                         // place off; the tree takes the correctly rounded double
-                        // `quire_canonical` reads.
+                        // `filament_canonical` reads.
                         Value::Number(if parsed.is_f64() {
                             serde_json::Number::from_f64(number.value()).ok_or(lexeme)?
                         } else {
@@ -8896,7 +8861,7 @@ mod tests {
             },
             Value::Array,
             |members| Value::Object(members.into_iter().collect()),
-            quire_canonical::drop_value,
+            filament_canonical::drop_value,
         )
     }
 
@@ -11962,33 +11927,6 @@ mod tests {
                 Code::InvalidModelBinding,
                 "maxLength: missing",
             ),
-            (
-                "(h) profile nfx",
-                with(&|c| c[2].1 = profile("nfx")),
-                Code::UnsupportedConstruct,
-                ":profile=nfx",
-            ),
-            (
-                "(i) profile NFC",
-                with(&|c| c[2].1 = profile("NFC")),
-                Code::UnsupportedConstruct,
-                ":profile=NFC",
-            ),
-            (
-                "(j) bounds 5 and 2",
-                with(&bounds(5, 2)),
-                Code::UnsupportedConstruct,
-                ":bounds=5..2",
-            ),
-            (
-                "(k) profile before bounds",
-                with(&|c| {
-                    bounds(5, 2)(c);
-                    c[2].1 = profile("nfx");
-                }),
-                Code::UnsupportedConstruct,
-                ":profile=nfx",
-            ),
         ];
         for (row, constraints, code, naming) in cases {
             let refusal = read_title(&constraints).expect_err(row);
@@ -12003,6 +11941,61 @@ mod tests {
                 refusal.detail.starts_with("$.types[0]") && refusal.detail.contains(naming),
                 "{row}: {}",
                 refusal.detail
+            );
+        }
+    }
+
+    /// FSpec FR-322-AC-44, TC-280 MA-14 and MA-15 (FSL FR-056-AC-11): a profile
+    /// outside the six (`nfx`, `NFC`, `casefold`), bounds outside
+    /// `0 <= min <= max`, and both together read as an unchecked Text domain
+    /// carrying the declared bounds and profile; the refusal is at field typing.
+    #[trace("TC-1044", "FR-056-AC-11")]
+    #[test]
+    fn reads_an_ill_bound_or_unsupported_profile_text_value_type() {
+        let with = |edit: &dyn Fn(&mut TitleConstraints)| {
+            let mut constraints = base_title();
+            edit(&mut constraints);
+            constraints
+        };
+        let profile = |name: &str| serde_json::json!({"name": format!("text-profile:{name}")});
+        let bounds = |min: u64, max: u64| {
+            move |constraints: &mut TitleConstraints| {
+                constraints[0].1 = serde_json::json!({"value": min});
+                constraints[1].1 = serde_json::json!({"value": max});
+            }
+        };
+        let cases: Vec<(&str, TitleConstraints, (u64, u64, &str))> = vec![
+            (
+                "(h) profile nfx",
+                with(&|c| c[2].1 = profile("nfx")),
+                (1, 8, "nfx"),
+            ),
+            (
+                "(i) profile NFC",
+                with(&|c| c[2].1 = profile("NFC")),
+                (1, 8, "NFC"),
+            ),
+            ("(j) bounds 5 and 2", with(&bounds(5, 2)), (5, 2, "nfc")),
+            (
+                "(k) bounds 5 and 2, profile nfx",
+                with(&|c| {
+                    bounds(5, 2)(c);
+                    c[2].1 = profile("nfx");
+                }),
+                (5, 2, "nfx"),
+            ),
+        ];
+        for (row, constraints, (min, max, name)) in cases {
+            let record =
+                read_title(&constraints).unwrap_or_else(|refusal| panic!("{row}: {refusal:?}"));
+            assert_eq!(
+                record.domain,
+                ScalarValueDomain::UncheckedText {
+                    min,
+                    max,
+                    profile: name.to_owned(),
+                },
+                "{row}"
             );
         }
     }
@@ -14153,7 +14146,7 @@ mod tests {
     }
 
     /// A double with two equally close shortest round-trip texts is spelled
-    /// by RFC 8785 with the even last digit, as quire-canonical writes it
+    /// by RFC 8785 with the even last digit, as filament-canonical writes it
     /// (`1125899906842624.25` is `1125899906842624.2`, not `.3`). Only that
     /// spelling is exact: the other refuses `inexact-number`, and the exact
     /// one admits with a tree holding its double and the digest of its text.
@@ -14351,7 +14344,7 @@ mod tests {
         assert_eq!(expected.cause.as_str(), "allocation-failed");
         assert_eq!(
             read_refusal(
-                quire_canonical::ReadError::Allocation { requested: 4096 },
+                filament_canonical::ReadError::Allocation { requested: 4096 },
                 1,
                 2
             ),
@@ -14361,8 +14354,8 @@ mod tests {
 
     /// `text` as a reader document, on a 512 KiB thread's behalf: the reader
     /// itself is iterative.
-    fn read_text(text: &str) -> quire_canonical::Document {
-        quire_canonical::read(text.as_bytes(), u64::MAX).expect("the document reads")
+    fn read_text(text: &str) -> filament_canonical::Document {
+        filament_canonical::read(text.as_bytes(), u64::MAX).expect("the document reads")
     }
 
     /// Runs `body` on a 512 KiB thread and fails the test if it overflows.
@@ -14387,7 +14380,7 @@ mod tests {
             on_a_small_stack(move || {
                 let document = read_text(&text);
                 let tree = value_of(document.root()).expect("the deep tree builds");
-                quire_canonical::drop_value(tree);
+                filament_canonical::drop_value(tree);
                 drop(json_of(document.root()).expect("the deep tree builds"));
             });
         }
@@ -14433,7 +14426,7 @@ mod tests {
                 },
                 Value::Array,
                 |members| Value::Object(members.into_iter().collect()),
-                quire_canonical::drop_value,
+                filament_canonical::drop_value,
             );
             assert_eq!(failed, Err(BuildFault::Scalar("stop")));
         });

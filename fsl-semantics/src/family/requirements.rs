@@ -588,6 +588,10 @@ pub fn classify_domains(
             ValueType::Option(payload) => {
                 pending.push(child(&position, 0, payload, None)?);
             }
+            // A step identity type (FSpec FR-828) is checker-local: a leaf with
+            // no declaration and no domain.
+            ValueType::Composite(declaration)
+                if crate::check::step_read::IdentityKind::of_key(declaration).is_some() => {}
             ValueType::Composite(declaration) => {
                 if let Some((_, entered)) = position
                     .composites

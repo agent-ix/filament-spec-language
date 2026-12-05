@@ -246,6 +246,9 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) settled_clause_keys: Late<Option<Vec<NodeKey>>>,
+    pub(in crate::check) temporal_positions: Late<BTreeMap<usize, usize>>,
+    pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) binders: Late<BTreeMap<claims::BinderSite, NodeKey>>,
     pub(in crate::check) checked_node_keys: Late<BTreeMap<usize, lowering::CheckedNodeKeys>>,
     pub(in crate::check) dispatch_producer_decisions:

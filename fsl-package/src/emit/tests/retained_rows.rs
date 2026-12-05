@@ -563,15 +563,14 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         "profile t = \"filament.temporal.complete/v1\";\n",
         "profile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";\n",
     );
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let package = CheckedPackage::link(graph);
+    let (graph, owner) = check_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let mut emission = emit_checked(&package).expect("the package emits");
 
     let wire_before = wire(&emission);

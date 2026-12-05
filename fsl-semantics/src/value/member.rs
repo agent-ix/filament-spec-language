@@ -18,6 +18,7 @@
 //! `filament-exact::identity` landed in S-1 ahead of the checker that will use
 //! them, with tests as their only caller until then.
 
+use crate::check::NodeRef;
 use filament_contract_model::ExecutionPoint;
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
@@ -213,7 +214,7 @@ pub enum FairnessTarget {
     /// A protocol's root thread.
     ProtocolRoot {
         /// The emitted protocol clause node.
-        node: NodeKey,
+        node: NodeRef,
     },
     /// A protocol attempt node.
     AttemptNode {
@@ -425,9 +426,8 @@ impl FairnessTarget {
             Self::Operation { declaration, .. } | Self::HybridTransition { declaration, .. } => {
                 Some(declaration)
             }
-            Self::ProtocolRoot { node }
-            | Self::AttemptNode { node }
-            | Self::CompensationTemplate { node } => Some(node),
+            Self::ProtocolRoot { node } => node.admitted(),
+            Self::AttemptNode { node } | Self::CompensationTemplate { node } => Some(node),
             Self::ParallelBranch { parallel, .. } => Some(parallel),
         }
     }

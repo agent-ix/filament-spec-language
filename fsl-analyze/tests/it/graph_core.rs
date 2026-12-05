@@ -122,7 +122,7 @@ fn retained_state_reconstruction_does_not_repeat_successor_expansion() {
 impl RetainedTransitionSystem for Model {
     type Reconstruction = usize;
 
-    fn reconstruction(&self, state: &usize) -> Result<usize, quire_canonical::Error> {
+    fn reconstruction(&self, state: &usize) -> Result<usize, filament_canonical::Error> {
         Ok(*state)
     }
 
@@ -807,12 +807,12 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
 #[test]
 fn product_keys_are_unambiguous_and_stutter_cannot_alias_model_identity() {
     let key = |model: &str, property: &str| {
-        quire_canonical::to_vec(
+        filament_canonical::to_vec(
             &ProductKey {
                 model: model.to_owned(),
                 property: property.to_owned(),
             },
-            quire_canonical::Limits::new(100),
+            filament_canonical::Limits::new(100),
         )
         .unwrap()
     };
@@ -820,7 +820,7 @@ fn product_keys_are_unambiguous_and_stutter_cannot_alias_model_identity() {
     assert_ne!(key("ab", "c"), key("a", "bc"));
     assert_ne!(key("a", "q0"), key("a", "q1"));
     let encode_step =
-        |step| quire_canonical::to_vec(&step, quire_canonical::Limits::new(100)).unwrap();
+        |step| filament_canonical::to_vec(&step, filament_canonical::Limits::new(100)).unwrap();
     assert_ne!(
         encode_step(ProductTransition::Model("terminal-stutter".to_owned())),
         encode_step(ProductTransition::<String>::TerminalStutter)
@@ -865,7 +865,7 @@ fn canonical_encoding_failures_are_typed_errors() {
     .unwrap_err();
     assert!(matches!(
         error,
-        fsl_analyze::model_check::RetainError::Encoding(quire_canonical::Error::Limit(_))
+        fsl_analyze::model_check::RetainError::Encoding(filament_canonical::Error::Limit(_))
     ));
     let invalid = Model::new(&[usize::MAX], &[]);
     assert!(retain(

@@ -122,6 +122,7 @@ mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
 mod let_binder;
+mod lock_profile_selection;
 mod mapping_support;
 mod native_row_budget;
 mod navigation;
@@ -150,7 +151,6 @@ mod protocol_occurrence;
 mod protocol_recursion;
 mod protocol_reference;
 mod protocol_requirements;
-mod protocol_round_trip;
 mod protocol_terminal;
 mod protocol_view;
 mod reachability;
@@ -175,6 +175,7 @@ mod state_transition;
 mod step_relation;
 mod temporal_aggregate;
 mod temporal_clause;
+mod temporal_interval_sources;
 mod temporal_package_route;
 mod terminal;
 mod timed_clauses;
@@ -347,9 +348,46 @@ fn ceiling() -> crate::EmitLimits {
     crate::EmitLimits::fixture()
 }
 
-/// The entry with the fixture ceiling the caller must state.
+/// The fixture route for a source check: the checked graph and the original
+/// source-use owner that prepared it (FSpec FR-322-AC-666). A package linked
+/// from them emits through its explicit original operation.
+pub(crate) fn check_prepared(
+    declarations: PackageDeclarations,
+    mode: CheckMode,
+    limits: CheckingLimits,
+) -> Result<
+    (fsl_semantics::CheckedGraph, crate::UseEmissionBudget),
+    Vec<fsl_semantics::check::SemanticCheckRefusal>,
+> {
+    let mut owner = crate::UseEmissionBudget::new(ceiling(), &filament_exact::Cancel::new());
+    match owner.check_source(
+        declarations,
+        mode,
+        limits,
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        false,
+    ) {
+        Ok(graph) => Ok((graph, owner)),
+        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals)) => Err(refusals),
+        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal)) => {
+            panic!("the fixture source preparation is admitted: {refusal:?}")
+        }
+    }
+}
+
+/// [`check_prepared`], linked to its original prepared owner.
+pub(crate) fn check_linked_prepared(
+    declarations: PackageDeclarations,
+) -> Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let (graph, owner) =
+        check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())?;
+    Ok(CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"))
+}
+
+/// The entry with the fixture ceiling the caller must state. A package that
+/// carries its original prepared owner emits through that explicit operation.
 fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
-    super::emit_checked(package, ceiling())
+    emit_checked_with_limits(package, ceiling())
 }
 
 fn emit_checked_with_typed_graph(
@@ -381,20 +419,36 @@ fn emit_checked_with_limits(
     package: &CheckedPackage,
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    super::emit_checked(package, limits)
+    if package.has_original_source_operation() {
+        package.original_source_operation()?.emit_checked(limits)
+    } else {
+        super::emit_checked(package, limits)
+    }
 }
 
 fn emit_checked_with_protocol_results(
     package: &CheckedPackage,
 ) -> Result<ProtocolEmission, EmitRefusal> {
-    super::emit_checked_with_protocol_results(package, ceiling())
+    if package.has_original_source_operation() {
+        let mut operation = package.original_source_operation()?;
+        let cancel = operation.cancel();
+        operation.emit_protocol_results(&[], &cancel, ceiling())
+    } else {
+        super::emit_checked_with_protocol_results(package, ceiling())
+    }
 }
 
 fn emit_package(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<Emission, EmitRefusal> {
-    super::emit_package(package, regions, ceiling())
+    if package.has_original_source_operation() {
+        package
+            .original_source_operation()?
+            .emit_package(regions, ceiling())
+    } else {
+        super::emit_package(package, regions, ceiling())
+    }
 }
 
 /// `package` emitted with every occurrence placed at the whole of the unit it
@@ -525,7 +579,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
             "package": "dependency", "ordinal": 0, "path": ["derived", {"node": 99}]
         }}
     });
-    let bytes = quire_canonical::to_vec(&value, ceiling().canonical()).unwrap();
+    let bytes = filament_canonical::to_vec(&value, ceiling().canonical()).unwrap();
     assert_eq!(
         operand_entries(&bytes, ceiling()).unwrap(),
         [7, 2, 7].map(CheckedOperandEntry::Node)
@@ -1425,7 +1479,7 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
     nodes
         .iter()
         .map(|node| {
-            let bytes = quire_canonical::to_vec(node, ceiling().canonical()).unwrap();
+            let bytes = filament_canonical::to_vec(node, ceiling().canonical()).unwrap();
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
         })
         .collect()
@@ -2293,6 +2347,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                 | EmitRefusal::UseLocationEntryAllocation { .. }
                 | EmitRefusal::UseLocationKeyAllocation { .. }
                 | EmitRefusal::UseLocationSizeOverflow { .. }
+                | EmitRefusal::SourceUseOwnerRequired
+                | EmitRefusal::SourceUseContextChanged
+                | EmitRefusal::SourceUseOwnerPoisoned
                 | EmitRefusal::UseLocationInvariant { .. },
             ) => panic!("the fixture's consuming-use producer must remain available"),
             Err(EmitRefusal::Cancelled { .. }) => panic!("no handle was cancelled"),
@@ -4888,6 +4945,36 @@ pub(crate) fn package_from_text(declarations: &str) -> (String, CheckedPackage) 
     (text, CheckedPackage::link(graph))
 }
 
+/// [`package_from_text`] through the explicit original source-use owner: the
+/// package emits through its original operation (FSpec FR-322-AC-666).
+pub(crate) fn package_from_text_prepared(declarations: &str) -> (String, CheckedPackage) {
+    let text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         {declarations}"
+    );
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 admits the unit");
+    assert_eq!(parsed.diagnostics(), []);
+    let raw = parsed.source().reference().clone();
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let declarations =
+        PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new())
+            .expect("the unit assembles");
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
+        .expect("the package checks");
+    (
+        text,
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
+    )
+}
+
 #[trace("TC-416", "FR-093-AC-9")]
 #[test]
 fn function_parameter_occurrences_cover_each_own_declaration_and_each_read() {
@@ -5282,7 +5369,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     models.insert(
         "acme/flow".to_owned(),
         std::sync::Arc::new(
-            quire_canonical::to_vec(&flow, ceiling().canonical())
+            filament_canonical::to_vec(&flow, ceiling().canonical())
                 .expect("the flow model with a derived unit remains canonical"),
         ),
     );
@@ -5553,7 +5640,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         let mut invalid = forward_raw_wire.clone();
         invalid["semantic_graph"]["nodes"][node_position]["body"]["root_scale"] =
             json!({"numerator": numerator, "denominator": denominator});
-        let bytes = quire_canonical::to_vec(&invalid, ceiling().canonical())
+        let bytes = filament_canonical::to_vec(&invalid, ceiling().canonical())
             .expect("the changed ratio remains canonical JSON");
         let evidence = {
             let mut evidence = CheckedPackageEvidence::new();
@@ -5604,7 +5691,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         ["root_scale"] = json!({"numerator": "999", "denominator": "1"});
     let mutated_cycle_node =
         inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position].clone();
-    let bytes = quire_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())
+    let bytes = filament_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())
         .expect("the inconsistent cycle remains canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in inconsistent_cycle["lock"]["required_features"]
@@ -5637,7 +5724,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         .as_object_mut()
         .expect("the equivalence body object")
         .remove("root_scale");
-    let bytes = quire_canonical::to_vec(&missing, ceiling().canonical())
+    let bytes = filament_canonical::to_vec(&missing, ceiling().canonical())
         .expect("the body with missing scale is canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in reverse_wire["lock"]["required_features"]

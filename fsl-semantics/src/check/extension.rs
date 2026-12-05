@@ -609,7 +609,7 @@ impl Builder<'_, '_, '_> {
         match inferred {
             Ok(value_type @ ValueType::Rational(_)) if word == "Rational" => Ok(value_type),
             Ok(value_type @ ValueType::Decimal(_)) if word == "Decimal" => Ok(value_type),
-            Ok(other) => Err(UnboundedMismatch::Inferred(other)),
+            Ok(other) => Err(UnboundedMismatch::Inferred(Box::new(other))),
             Err(_) => Err(UnboundedMismatch::Unknown),
         }
     }
@@ -752,7 +752,7 @@ enum UnboundedMismatch {
     Unknown,
     /// The value has another type, spelled in the core's spelling.
     #[error("{}", spelling(.0))]
-    Inferred(ValueType),
+    Inferred(Box<ValueType>),
 }
 
 /// A checked value type in the core's `type-ref` spelling.
