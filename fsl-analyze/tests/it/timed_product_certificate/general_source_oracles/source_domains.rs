@@ -162,9 +162,18 @@ fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
 }
 
 fn context_source(divergent: bool, strict: bool) -> World {
+    context_source_with(divergent, strict, "")
+}
+
+/// `context_source` with `extra` declarations appended to the body.
+fn context_source_with(divergent: bool, strict: bool, extra: &str) -> World {
     let cmp = if strict { "<" } else { "<=" };
     let mut package: Value = serde_json::from_slice(&timed_world::document(
-        &["x", "v"],
+        if extra.is_empty() {
+            &["x", "v"]
+        } else {
+            &["x", "v", "y"]
+        },
         &[("setup", &["phase", "v"]), ("pulse", &["x"])],
     ))
     .expect("clock package");
@@ -182,6 +191,7 @@ fn context_source(divergent: bool, strict: bool) -> World {
         pre Pulse using v on M::Call::pulse {{ self.phase = 1 and self.x = rational(1, 2) ms }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse}present(self.v) }}\n\
         time invariant Bound when {{ true }} {{ self.x {cmp} 1 ms }}\n\
+        {extra}\
         {}",
         timed_world::DENSE,
         source_claim(divergent),
@@ -308,4 +318,31 @@ fn a_strict_bound_non_divergent_source_never_proves_a_fabricated_zero() {
     ] {
         assert_free_race_source_unavailable(&world, "Source");
     }
+}
+
+/// FR-204-AC-44: the strict bound `x < 1 ms` is only approached, but here the
+/// source has no dropped wait: `pulse` is enabled on every `x > 0 ms`, so no
+/// delay history ends at the bound without an operation and time is never stuck
+/// there. The source is complete, the value 0 is a real answer rather than a
+/// fabricated one, and producer and checker agree on it (FR-921-AC-33).
+#[trace("FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn a_strict_bound_source_whose_pulse_stays_enabled_to_the_bound_keeps_its_value() {
+    assert_source_value(&collection_source(false, false, true), false);
+}
+
+/// The strict-bound refusal reads the clock that binds the dead end. Here `x <= 1 ms`
+/// is closed and ends every wait, while `y < 5 ms` on a second clock is strict but far above any age
+/// the history reaches, so time is never stuck approaching it: the source is not
+/// refused and keeps its value 0, accepted by the checker (FR-204-AC-44,
+/// FR-921-AC-33).
+#[trace("FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn a_far_strict_bound_on_another_clock_does_not_refuse_a_closed_source() {
+    let world = context_source_with(
+        false,
+        false,
+        "time invariant Far when { true } { self.y < 5 ms }\n",
+    );
+    assert_source_value(&world, false);
 }

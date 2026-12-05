@@ -122,6 +122,7 @@ pub(super) fn qualify(
 /// no proven lock (a strict bound only approached), is a dead corner behind a
 /// mandatory earlier proposal. The source is then incomplete and unavailable, never a
 /// lock of payoff zero (FR-204-AC-44). Workload delays are fixed, not free.
+#[implements("FR-204-AC-44", "FR-921-AC-33")]
 fn qualify_with(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,
@@ -194,13 +195,20 @@ fn qualify_with(
             if node.tail != DigitalTail::Running {
                 continue;
             }
-            // A dropped wait with no further wait or step under a strict upper
-            // bound ends where time only approaches the bound: no lock, so the
-            // source is incomplete.
+            // The same rule as the producer's
+            // `refuse_dead_corner_behind_mandatory_proposal`: with a free racer
+            // in the original Ready, a dropped wait that ends at a time-lock
+            // whose binding bound is strict (time only approaches it) is no
+            // lock, so the source is incomplete. The binding bound is read
+            // from the node's own point by `time_lock_attained`, not from every
+            // clock's invariant.
             let raced = !graph.ready_plans.get(original).is_some_and(Vec::is_empty);
             if raced && node.actions.is_empty() {
-                let invariants = budget.invariants(timed, &node.frame.state)?;
-                if !TimedSystem::upper_bounds_attained(&invariants) {
+                let point = node.frame.physical(timed, scale, budget)?;
+                let lock = timed
+                    .time_lock_attained(&point)
+                    .map_err(reset_long_run::timed_stop)?;
+                if lock == Some(false) {
                     return Err(unavailable());
                 }
             }
@@ -496,14 +504,26 @@ mod tests {
     #[trace("FR-204-AC-44", "FR-921-AC-33")]
     #[test]
     fn a_wait_dropped_at_a_strict_bound_is_not_a_complete_source() {
-        for (strict, refused) in [(false, false), (true, true)] {
-            let source = crate::timed_world::document(&["x"], &[("tick", &["phase"])]);
-            let cmp = if strict { "<" } else { "<=" };
+        // (bounds, refused): the second case has a strict bound on another clock far
+        // above where the closed `x <= 2 ms` ends the wait, which must still build.
+        for (strict, clocks, bounds, extra, refused) in [
+            (false, &["x"][..], "self.x <= 2 ms", "", false),
+            (true, &["x"][..], "self.x < 2 ms", "", true),
+            (
+                false,
+                &["x", "y"][..],
+                "self.x <= 2 ms",
+                "time invariant Far when { true } { self.y < 5 ms }\n",
+                false,
+            ),
+        ] {
+            let source = crate::timed_world::document(clocks, &[("tick", &["phase"])]);
             let body = format!(
                 "{}\
                 pre Tick using v on M::Call::tick {{ self.phase = 0 and self.x = 1 ms }}\n\
                 post Ticked using v on M::Call::tick {{ self.phase = 0 }}\n\
-                time invariant Bound when {{ true }} {{ self.x {cmp} 2 ms }}\n\
+                time invariant Bound when {{ true }} {{ {bounds} }}\n\
+                {extra}\
                 probabilistic Zero using inf on M over (c: M::Call) under every scheduler on origin \
                 {{ long_run_fraction holds(true) weighted by delay <= rational(1, 2) }}\n",
                 crate::timed_world::DENSE
