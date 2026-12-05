@@ -482,6 +482,7 @@ impl std::fmt::Debug for ModelPackageDocument {
 impl Drop for ModelPackageDocument {
     /// Drops the `serde_json` tree without recursing: `Value`'s own drop uses
     /// one native frame per level.
+    #[implements("FR-260-AC-7")]
     fn drop(&mut self) {
         filament_canonical::drop_value(std::mem::take(&mut self.tree));
     }
@@ -5053,7 +5054,7 @@ enum DocumentNode<'a> {
 /// every refusal rather than stopping at the first (FR-154,
 /// `model-complete.md`:74-83): `Ok` only when every node read cleanly,
 /// `Err` with every node's refusal, in that same ascending order, otherwise.
-#[implements("FR-056-AC-2")]
+#[implements("FR-056-AC-2", "FR-260-AC-1")]
 pub fn read_records(
     package_identity: &str,
     document: &ModelPackageDocument,
