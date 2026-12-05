@@ -1005,11 +1005,25 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             }
             return Ok(());
         }
+        // The component is resolved only for a node that reads objects. When
+        // it names none and several components exist, the node faults, unless
+        // its operand is an absent parameter and the node pops that operand
+        // before reading: that read ends as the typed Undefined of the
+        // operand's own pop, before any object is read.
+        let objects = match self.context.map(|context| context.objects(node)) {
+            None => self.objects,
+            Some(Ok(objects)) => objects,
+            Some(Err(_)) if !reads_objects(node.kind()) => self.objects,
+            Some(Err(_))
+                if self.provenance.last() == Some(&true) && pops_operand_first(node.kind()) =>
+            {
+                self.objects
+            }
+            Some(Err(halt)) => return Err(halt),
+        };
         let value = super::model::Model {
             world: self.world,
-            objects: self
-                .context
-                .map_or(Ok(self.objects), |context| context.objects(node))?,
+            objects,
             meter: self.meter,
             stack: Stack {
                 values: &mut self.values,
@@ -1101,6 +1115,39 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             _ => Err(invariant("sum-accumulator-value-invalid")),
         }
     }
+}
+
+/// The node kinds `Model::apply` reads an object environment for.
+/// Whether `kind` pops its top operand through `Stack::pop` before it reads any
+/// object, so an absent parameter there ends as its typed Undefined first.
+/// A `Lookup` takes its operand by `forwarded` and may read objects with it, so
+/// it is not among them.
+fn pops_operand_first<C, L>(kind: &NodeKind<C, L>) -> bool {
+    matches!(
+        kind,
+        NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlaceReference { .. }
+    )
+}
+
+fn reads_objects<C, L>(kind: &NodeKind<C, L>) -> bool {
+    matches!(
+        kind,
+        NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+    )
 }
 
 fn sum_admits(value_type: &ValueType, value: &Value) -> bool {

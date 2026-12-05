@@ -1112,7 +1112,7 @@ fn key_matches_timed_state(
     {
         return Ok(false);
     }
-    if let Some(clocks) = crate::digital_key_clocks(system, claim, key) {
+    if let Some(clocks) = crate::probability_certificate::digital_key_clocks(system, claim, key) {
         if clocks.values() != state.clocks().values() {
             return Ok(false);
         }

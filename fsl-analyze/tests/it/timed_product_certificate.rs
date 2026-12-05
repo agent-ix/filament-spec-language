@@ -1450,13 +1450,13 @@ fn a_timed_witness_with_another_binding_is_refused() {
     }
 }
 
-/// FR-921: the clock valuation a digital key names is placed by clock identity
-/// in the model's place order, never by the position of the clock in the key.
-/// The same two-clock key with its clocks listed in the opposite order names
-/// the same valuation, and each value is the one its clock holds.
-#[trace("TC-2490", "FR-921-AC-2", "FR-196-AC-9")]
+/// FR-196-AC-9: a timed model key retains every declared digital clock and the
+/// claim's deadline fact, and the two clocks of the world differ in some key.
+/// (The order-independent placement of clocks is covered in the crate by
+/// `digital_key_clock_tests`, which has no owning AC.)
+#[trace("FR-196-AC-9")]
 #[test]
-fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
+fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     let world = retx_over(
         &["x", "a"],
         &[("send", &["late", "x", "a"])],
@@ -1474,18 +1474,6 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
         .claim("Deadline")
         .expect("the claim checks");
     let system = world.system();
-    let valuation = |key: &Value| {
-        fsl_replay::digital_key_clocks(
-            &system,
-            claim,
-            &fsl_replay::ProbabilityProductKey::from_canonical_bytes(
-                serde_json::to_vec(key).expect("serializes"),
-            ),
-        )
-        .expect("a digital key")
-        .values()
-        .to_vec()
-    };
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
         .expect("a timed subject");
     let places: Vec<String> = timed
@@ -1553,15 +1541,6 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
                 .expect("whole ticks")
         };
         distinct |= whole("x") != whole("a");
-        let mut reversed = key.clone();
-        reversed[4][1][4] = Value::Array(clocks.iter().rev().cloned().collect());
-        let straight = valuation(&key);
-        assert_eq!(straight, valuation(&reversed));
-        let held: Vec<_> = places
-            .iter()
-            .map(|name| ratio(whole(name), scale))
-            .collect();
-        assert_eq!(straight, held, "each place holds its own clock's ticks");
     }
     assert!(distinct, "some state must tell the two clocks apart");
 }

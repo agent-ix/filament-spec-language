@@ -538,6 +538,9 @@ fn replay_product_trap(
         Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
             return Ok(stopped_result(ModelCheckLimit::MaxAutomatonStates, limit));
         }
+        Err(fsl_eval::automaton::AutomatonError::Cancelled(cause)) => {
+            return Err(ReplayRefusal::Cancelled(cause));
+        }
         Err(_) => return Err(fault("the-HP-5-body-translates")),
     };
     if product.start().is_err() {

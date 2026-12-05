@@ -72,13 +72,24 @@ impl<'a> Context<'a> {
         flags
     }
 
+    /// The component a node reads. A node whose reads name no component is
+    /// resolvable only when exactly one environment exists.
     #[implements("FR-487-AC-9")]
-    pub(super) fn objects<C: Cursor<'a>>(&self, node: C) -> Result<&'a ObjectEnvironment, Halt> {
-        let component = node
+    fn component<C: Cursor<'a>>(&self, node: C) -> Result<usize, Halt> {
+        match node
             .location()
             .and_then(|location| self.reads.get(location))
             .copied()
-            .unwrap_or(0);
+        {
+            Some(component) => Ok(component),
+            None if self.environments.len() <= 1 => Ok(0),
+            None => Err(fault("node-names-component-among-several")),
+        }
+    }
+
+    #[implements("FR-487-AC-9")]
+    pub(super) fn objects<C: Cursor<'a>>(&self, node: C) -> Result<&'a ObjectEnvironment, Halt> {
+        let component = self.component(node)?;
         self.environments
             .get(component)
             .copied()
@@ -111,22 +122,11 @@ impl<'a> Context<'a> {
         object_type: &EffectiveId,
         identity: &[u8],
     ) -> Result<Value, Halt> {
-        let component_binding = node
-            .location()
-            .and_then(|location| self.reads.get(location))
-            .and_then(|component| {
-                self.reference_bindings
-                    .and_then(|bindings| bindings.get(*component).copied())
-            })
-            .and_then(|bindings| bindings.get(object_type, identity));
-        let binding = component_binding
-            .or_else(|| {
-                self.reference_bindings.and_then(|bindings| {
-                    bindings
-                        .iter()
-                        .find_map(|bindings| bindings.get(object_type, identity))
-                })
-            })
+        let component = self.component(node)?;
+        let binding = self
+            .reference_bindings
+            .and_then(|bindings| bindings.get(component).copied())
+            .and_then(|bindings| bindings.get(object_type, identity))
             .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?;
         match binding {
             ReferenceBinding::Fixed(reference) => Ok(Value::Reference(reference.clone())),

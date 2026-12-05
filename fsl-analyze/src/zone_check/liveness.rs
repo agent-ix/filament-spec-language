@@ -500,6 +500,7 @@ impl Run<'_, '_, '_> {
             AutomatonError::StateLimit { limit } => self.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxAutomatonStates(limit),
             )),
+            AutomatonError::Cancelled(_) => self.stop(ZoneStop::Cancelled),
             other => ZoneCheckRefusal::Automaton(other).into(),
         })
     }

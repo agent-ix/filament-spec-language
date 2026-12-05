@@ -598,10 +598,14 @@ impl Letters {
     /// for the object under the instance's key. The atoms' node order is the
     /// translation's letter order (`PropertyAutomaton::atoms`).
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
-        let holds = translate(&clause.evaluator_view(), 1 << 20)
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let holds = translate(
+            &clause.evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         Self {
             holds,
