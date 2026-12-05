@@ -190,14 +190,15 @@ fn expected_wire(expected: &ObservedTemporalKind) -> Result<ExpectedWire, CauseC
 
 /// The `observed-temporal` row of `result`.
 pub(super) fn observed(
-    row: &ReplayResult,
+    row_category: &'static str,
     result: &ObservedTemporalResult,
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<String, CauseCodecError> {
-    let outcome = replay_outcome_wire(result.outcome())?;
+    let outcome = replay_outcome_wire(result.outcome(), owner)?;
     let category = if matches!(result.outcome(), TemporalOutcome::Pending) {
         "pending"
     } else {
-        row.category().as_str()
+        row_category
     };
     let parity = result
         .parity()
@@ -265,7 +266,7 @@ impl From<&ReachedLimit> for ReachedWire {
 
 /// The `model-graph` row of `result`.
 pub(super) fn model_graph(
-    row: &ReplayResult,
+    row_category: &'static str,
     result: &GraphReplayResult,
 ) -> Result<String, CauseCodecError> {
     let wire = GraphWire {
@@ -275,7 +276,7 @@ pub(super) fn model_graph(
             GraphReplaySettlement::Inconclusive(_) => INCONCLUSIVE,
             GraphReplaySettlement::Stopped(_) => "incomplete",
         },
-        category: row.category().as_str(),
+        category: row_category,
         evaluated_predicates: result
             .evaluated_predicates
             .iter()
@@ -363,7 +364,7 @@ impl<'a> From<&'a WalkDisagreement> for WalkWire<'a> {
 
 /// The `protocol-analysis` row of `result`.
 pub(super) fn protocol_analysis(
-    row: &ReplayResult,
+    row_category: &'static str,
     result: &ProtocolReplayResult,
 ) -> Result<String, CauseCodecError> {
     let wire = ProtocolWire {
@@ -372,7 +373,7 @@ pub(super) fn protocol_analysis(
             ProtocolReplaySettlement::Reproduced => REPRODUCED,
             ProtocolReplaySettlement::Inconclusive(_) => INCONCLUSIVE,
         },
-        category: row.category().as_str(),
+        category: row_category,
         disagreement: match &result.settlement {
             ProtocolReplaySettlement::Reproduced => None,
             ProtocolReplaySettlement::Inconclusive(walk) => Some(WalkWire::from(walk)),

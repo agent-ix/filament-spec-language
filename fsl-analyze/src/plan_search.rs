@@ -1043,6 +1043,9 @@ pub struct PlanSearchRequest<'r> {
 /// A plan search that could not produce a result.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanSearchError {
+    /// The request owner refused projected fields or path materialization.
+    #[error("plan output materialization stopped: {0}")]
+    Output(#[from] fsl_replay::CauseCodecError),
     /// The original native clause failed, retaining its request and point.
     #[error("native clause evaluation failed: {0:?}")]
     NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),

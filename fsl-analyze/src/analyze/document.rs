@@ -4747,6 +4747,21 @@ pub enum AnalyzeDocumentError {
     /// The actual runtime's reference catalog or output policy refused.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// The request output owner refused semantic-incomplete materialization.
+    #[error("analyze output admission failed: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// A semantic-incomplete result could not be encoded as a typed path.
+    #[error(transparent)]
+    CauseCodec(#[from] fsl_replay::CauseCodecError),
+    /// A semantic-incomplete result reached output without its owner projection.
+    #[error("semantic-incomplete projection is unavailable: {0:?}")]
+    IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
+    /// A funded projection's native allocation failed.
+    #[error("semantic-incomplete projection allocation failed: {requested}")]
+    IncompleteProjectionAllocation { requested: usize },
+    /// A funded projection's native layout exceeded addressable capacity.
+    #[error("semantic-incomplete projection capacity failed: {requested}")]
+    IncompleteProjectionCapacity { requested: usize },
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -5587,6 +5602,13 @@ fn with_settlement<'a, R>(
                 // settles no claim, so it is no aggregate gap, and its category ranks
                 // in the exit code.
                 let mut simulated = Vec::new();
+                let mut simulation_output_owner =
+                    fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: limits.accounting.work_units,
+                            output_bytes: limits.emit.output_bytes,
+                        },
+                    );
                 for item in &simulations {
                     match super::simulation_item::simulate(
                         &source_input,
@@ -5594,6 +5616,7 @@ fn with_settlement<'a, R>(
                         &limits,
                         item,
                         cancel,
+                        &mut simulation_output_owner,
                     ) {
                         Ok(written) => simulated.push(written),
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
@@ -5608,6 +5631,21 @@ fn with_settlement<'a, R>(
                         }
                         Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                             return Err(AnalyzeDocumentError::ReferenceOutput(cause));
+                        }
+                        Err(super::simulation_item::SimulationFault::OutputAdmission(failure)) => {
+                            return Err(AnalyzeDocumentError::OutputAdmission(failure));
+                        }
+                        Err(super::simulation_item::SimulationFault::CauseCodec(error)) => {
+                            return Err(AnalyzeDocumentError::CauseCodec(error));
+                        }
+                        Err(super::simulation_item::SimulationFault::IncompleteProjection(state)) => {
+                            return Err(AnalyzeDocumentError::IncompleteProjection(state));
+                        }
+                        Err(super::simulation_item::SimulationFault::IncompleteProjectionAllocation { requested }) => {
+                            return Err(AnalyzeDocumentError::IncompleteProjectionAllocation { requested });
+                        }
+                        Err(super::simulation_item::SimulationFault::IncompleteProjectionCapacity { requested }) => {
+                            return Err(AnalyzeDocumentError::IncompleteProjectionCapacity { requested });
                         }
                         Err(super::simulation_item::SimulationFault::Fault) => {
                             return Err(AnalyzeDocumentError::Fault);

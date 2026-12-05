@@ -512,7 +512,7 @@ fn run_execute(
         backend: choice,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let result = run_with_backends(
+    let mut result = run_with_backends(
         SourceIdentity::new(parameters.source_authority, parameters.source_identity),
         parameters.package_name.to_owned(),
         input.unit.file_name,
@@ -529,8 +529,9 @@ fn run_execute(
         cancel,
     );
     Ok(Report::Document(Box::new(OutcomeDocument::from_run(
-        &result,
-    ))))
+        &mut result,
+        None,
+    )?)))
 }
 
 /// The snapshot documents by the reference each names itself with.

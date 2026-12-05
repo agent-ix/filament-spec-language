@@ -196,7 +196,8 @@ mod determinism {
             &Default::default(),
             &Cancel::new(),
         );
-        OutcomeDocument::from_run(&result)
+        OutcomeDocument::from_run(&mut result, None)
+            .expect("non-semantic run outcome serializes")
             .to_bytes()
             .expect("encodes")
     }
@@ -233,9 +234,12 @@ mod determinism {
             .items
             .into_iter()
             .map(|item| match item {
-                ProgramBatchItemResult::Call(Ok(call)) => OutcomeDocument::from_call(&call.outcome)
-                    .to_bytes()
-                    .expect("encodes"),
+                ProgramBatchItemResult::Call(Ok(mut call)) => {
+                    OutcomeDocument::from_call(&mut call.outcome, None)
+                        .expect("non-semantic call outcome serializes")
+                        .to_bytes()
+                        .expect("encodes")
+                }
                 ProgramBatchItemResult::Call(Err(refusal)) => {
                     panic!("unexpected generated call refusal: {refusal:?}")
                 }

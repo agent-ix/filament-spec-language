@@ -2036,14 +2036,8 @@ fn settle_plugin_terminal(
             (record, Some(diagnostic))
         }
         fsl_replay::TerminalValue::Failed => {
-            let diagnostic = diagnostic.ok_or_else(|| {
-                Refusal::Failed(
-                    InternalFault::new("external-provider", "failure-diagnostic-missing")
-                        .catalog_code(),
-                )
-            })?;
             let record = TerminalRecord::failed(index, backend);
-            (record, Some(diagnostic))
+            (record, diagnostic)
         }
         fsl_replay::TerminalValue::Unsupported(cause) => (
             TerminalRecord::unsupported(index, backend, cause),

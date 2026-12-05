@@ -336,10 +336,10 @@ pub use native_result::{
 pub(crate) use native_result::{kernel_diagnostic_fields, kernel_diagnostic_pair};
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
-    write_clause_run_result_for_with_extraction, DocumentObject, ExtractionBinding, ExtractionBody,
-    ExtractionMap, ExtractionOriginal, ExtractionOutcome, ExtractionPosition, ExtractionRecord,
-    ExtractionRegion, ExtractionSegment, ExtractionSegments, ExtractionSpan, FieldValue,
-    FieldsView, OperationClause,
+    write_clause_run_result_for_with_admission, write_clause_run_result_for_with_extraction,
+    DocumentObject, ExtractionBinding, ExtractionBody, ExtractionMap, ExtractionOriginal,
+    ExtractionOutcome, ExtractionPosition, ExtractionRecord, ExtractionRegion, ExtractionSegment,
+    ExtractionSegments, ExtractionSpan, FieldValue, FieldsView, OperationClause,
 };
 pub use native_result::{FormatMarker, Label, Labelled, RouteResult};
 pub use protocol_proof::{

@@ -1627,7 +1627,8 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
     assert!(matches!(*refusal, RunRefusal::Unsupported(ref entry) if *entry == expected));
     assert_eq!(refusal.code(), Code::UnimplementedCapability);
     assert_eq!(refusal.category(), Category::Unsupported);
-    let document = OutcomeDocument::from_run(&Err(refusal));
+    let document =
+        OutcomeDocument::from_run(&mut Err(refusal), None).expect("run refusal serializes");
     assert_eq!(document.category(), Category::Unsupported);
     assert_eq!(document.diagnostics()[0].code(), "unimplemented_capability");
     assert_eq!(

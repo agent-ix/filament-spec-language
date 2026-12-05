@@ -70,6 +70,9 @@ pub enum PlanRefusal {
         /// First consumer in source order.
         step: String,
     },
+    /// The simulation output owner refused a path, field or trace charge.
+    #[error("plan simulation output admission failed: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
 }
 
 impl CatalogCoded for PlanRefusal {
@@ -86,6 +89,43 @@ impl CatalogCoded for PlanRefusal {
                 ]))
             }
             Self::Reader(VerificationPlanRefusal::InvalidDocument { .. }) => None,
+            Self::OutputAdmission(failure) => Some(BTreeMap::from([
+                (
+                    "limit",
+                    match failure {
+                        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
+                            "accounting.work_units".to_owned()
+                        }
+                        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
+                            "emit.output_bytes".to_owned()
+                        }
+                    },
+                ),
+                (
+                    "consumed",
+                    match failure {
+                        fsl_foundation::budget::OutputAdmissionFailure::Work {
+                            consumed, ..
+                        }
+                        | fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                            consumed,
+                            ..
+                        } => consumed.to_string(),
+                    },
+                ),
+                (
+                    "requested",
+                    match failure {
+                        fsl_foundation::budget::OutputAdmissionFailure::Work {
+                            requested, ..
+                        }
+                        | fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                            requested,
+                            ..
+                        } => requested.to_string(),
+                    },
+                ),
+            ])),
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
@@ -106,6 +146,9 @@ impl CatalogCoded for PlanRefusal {
                 CatalogCode::new("invalid_runtime_input", "missing-member")
             }
             Self::Reader(_) => CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            Self::OutputAdmission(_) => {
+                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+            }
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
@@ -270,8 +313,14 @@ pub fn execute_plan(
         limits,
         cancel,
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: limits.accounting.work_units,
+            output_bytes: limits.emit.output_bytes,
+        },
+    );
     let dispositions = settle_in_order(plan, &order, |index| {
-        execution.run_step(&plan.nodes[index], index)
+        execution.run_step(&plan.nodes[index], index, &mut output_owner)
     })?;
     Ok(Staged::new(PlanOutcome { dispositions }))
 }
@@ -675,6 +724,7 @@ impl Execution<'_> {
         &self,
         node: &VerificationPlanNode,
         index: usize,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<PlanDisposition, StageFailure<PlanRefusal>> {
         let (package, inputs, engines, registry, negotiate, limits, cancel) = (
             self.package,
@@ -699,7 +749,16 @@ impl Execution<'_> {
             .transpose()
             .map_err(|_| crate::fault::plan("invalid-method-bound"))?;
         if node.method.name == "simulate" {
-            return simulate(package, node, index, binding, bound, limits, cancel);
+            return simulate(
+                package,
+                node,
+                index,
+                binding,
+                bound,
+                limits,
+                cancel,
+                output_owner,
+            );
         }
         let unsettled = |status, code, cause, member| PlanDisposition {
             status,
@@ -959,6 +1018,7 @@ fn simulate(
     bound: Option<u64>,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<PlanDisposition, StageFailure<PlanRefusal>> {
     let item = crate::analyze::SimulationItem {
         index: RequestIndex::new(index),
@@ -981,53 +1041,73 @@ fn simulate(
             std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
             crate::analyze::reference_output::identity_limits(limits),
         );
-    let (runs, category) =
-        match crate::analyze::simulation_item::simulate(&input, binding, limits, &item, cancel) {
-            Ok(done) => done,
-            // The subject did not admit: that step is declined, and its
-            // siblings still run (FSpec FR-824).
-            Err(SimulationFault::Binding(_)) => {
-                return Ok(PlanDisposition {
-                    status: PlanStatus::Declined,
-                    method: node.method.name.clone(),
-                    evidence: None,
-                    blocked_by: None,
-                    result: Some(PlanResult::NotRun {
-                        code: "invalid_runtime_input",
-                        cause: "invalid-value",
-                        member: "initial",
-                        details: None,
-                    }),
-                });
-            }
-            Err(SimulationFault::ReferenceOutput(error)) => {
-                let code = error.catalog_code();
-                let category = fsl_foundation::Code::from_code(code.code())
-                    .map_or(Category::InternalFailure, |code| code.category());
-                return Ok(PlanDisposition {
-                    status: match category {
-                        Category::Incomplete => PlanStatus::Incomplete,
-                        Category::Unsupported => PlanStatus::Unsupported,
-                        Category::InternalFailure => PlanStatus::Failed,
-                        _ => PlanStatus::Declined,
-                    },
-                    method: node.method.name.clone(),
-                    evidence: None,
-                    blocked_by: None,
-                    result: Some(PlanResult::ReferenceOutput(error)),
-                });
-            }
-            Err(SimulationFault::NativeConstruction(original)) => {
-                return Ok(PlanDisposition {
-                    status: PlanStatus::Incomplete,
-                    method: node.method.name.clone(),
-                    evidence: None,
-                    blocked_by: None,
-                    result: Some(PlanResult::NativeEvaluation(original)),
-                });
-            }
-            Err(SimulationFault::Fault) => return Err(crate::fault::plan("simulation-adapter")),
-        };
+    let (runs, category) = match crate::analyze::simulation_item::simulate(
+        &input,
+        binding,
+        limits,
+        &item,
+        cancel,
+        output_owner,
+    ) {
+        Ok(done) => done,
+        // The subject did not admit: that step is declined, and its
+        // siblings still run (FSpec FR-824).
+        Err(SimulationFault::Binding(_)) => {
+            return Ok(PlanDisposition {
+                status: PlanStatus::Declined,
+                method: node.method.name.clone(),
+                evidence: None,
+                blocked_by: None,
+                result: Some(PlanResult::NotRun {
+                    code: "invalid_runtime_input",
+                    cause: "invalid-value",
+                    member: "initial",
+                    details: None,
+                }),
+            });
+        }
+        Err(SimulationFault::ReferenceOutput(error)) => {
+            let code = error.catalog_code();
+            let category = fsl_foundation::Code::from_code(code.code())
+                .map_or(Category::InternalFailure, |code| code.category());
+            return Ok(PlanDisposition {
+                status: match category {
+                    Category::Incomplete => PlanStatus::Incomplete,
+                    Category::Unsupported => PlanStatus::Unsupported,
+                    Category::InternalFailure => PlanStatus::Failed,
+                    _ => PlanStatus::Declined,
+                },
+                method: node.method.name.clone(),
+                evidence: None,
+                blocked_by: None,
+                result: Some(PlanResult::ReferenceOutput(error)),
+            });
+        }
+        Err(SimulationFault::NativeConstruction(original)) => {
+            return Ok(PlanDisposition {
+                status: PlanStatus::Incomplete,
+                method: node.method.name.clone(),
+                evidence: None,
+                blocked_by: None,
+                result: Some(PlanResult::NativeEvaluation(original)),
+            });
+        }
+        Err(SimulationFault::OutputAdmission(failure)) => {
+            return Err(StageFailure::Refused(PlanRefusal::OutputAdmission(failure)));
+        }
+        Err(SimulationFault::CauseCodec(fsl_replay::CauseCodecError::OutputAdmission(failure))) => {
+            return Err(StageFailure::Refused(PlanRefusal::OutputAdmission(failure)));
+        }
+        Err(
+            SimulationFault::IncompleteProjection(_)
+            | SimulationFault::IncompleteProjectionAllocation { .. }
+            | SimulationFault::IncompleteProjectionCapacity { .. }
+            | SimulationFault::CauseCodec(_)
+            | SimulationFault::Fault,
+        ) => {
+            return Err(crate::fault::plan("simulation-adapter"));
+        }
+    };
     // FR-634 simulation enumerates or samples states and never evaluates the
     // step's claim, so an exhausted run is no evidence for it: it settles
     // `inconclusive`, which satisfies no `requires` edge.

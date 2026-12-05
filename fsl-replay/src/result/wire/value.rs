@@ -32,6 +32,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_package::CheckedPackage;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -1132,6 +1133,29 @@ pub(super) fn encode_element(value: &Value) -> Result<Box<RawValue>, CauseCodecE
                 String::from_utf8(bytes).map_err(|_| CauseCodecError::Value("canonical text"))?;
             Ok(RawValue::from_string(text)?)
         }
+        Err(_) if encode.unsupported.get() => Err(CauseCodecError::UnsupportedElement),
+        Err(error) => Err(CauseCodecError::Canonical(error)),
+    }
+}
+
+/// Count a value's canonical wire bytes without allocating the encoded text.
+#[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+pub(super) fn encoded_element_len(value: &Value) -> Result<usize, CauseCodecError> {
+    struct Counter(u64);
+    impl Sink for Counter {
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+            self.0 = self.0.saturating_add(bytes.len() as u64);
+            Ok(())
+        }
+    }
+
+    let encode = ElementEncode {
+        value,
+        unsupported: Cell::new(false),
+    };
+    let mut counter = Counter(0);
+    match filament_canonical::encode(&mut counter, &encode, Limits::new(u64::MAX)) {
+        Ok(_) => usize::try_from(counter.0).map_err(|_| CauseCodecError::Value("canonical size")),
         Err(_) if encode.unsupported.get() => Err(CauseCodecError::UnsupportedElement),
         Err(error) => Err(CauseCodecError::Canonical(error)),
     }

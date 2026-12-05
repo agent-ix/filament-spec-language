@@ -779,11 +779,78 @@ pub(super) fn monitor_outcome<'a>(
 pub(super) fn clause_report(
     mut report: fsl_replay::spine::ClauseRunReport,
     selection: &fsl_replay::spine::ClauseRunSelection,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<RunResult> {
+    project_clause_incomplete(&mut report, output_owner)?;
     settle_correction(&mut report, selection)?;
-    let bytes = fsl_replay::spine::write_clause_run_result_for(&report, Some(selection))
-        .map_err(RunCause::ClauseOutput)?;
+    let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+        &report,
+        Some(selection),
+        None,
+        output_owner,
+    )
+    .map_err(RunCause::ClauseOutput)?;
     clause_result(&report, selection, &bytes)
+}
+
+fn project_clause_incomplete(
+    report: &mut fsl_replay::spine::ClauseRunReport,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> super::Result<()> {
+    let cause = match &mut report.disposition {
+        fsl_replay::spine::ClauseDisposition::Evaluate(
+            fsl_replay::spine::CallOutcome::FamilyIncomplete(cause),
+        )
+        | fsl_replay::spine::ClauseDisposition::Temporal(
+            fsl_replay::spine::TemporalVerdict::FamilyIncomplete(cause),
+        ) => Some(cause),
+        _ => None,
+    };
+    if let Some(cause) = cause {
+        cause
+            .project_fields(&mut |request| output_owner.admit_value_funding(request))
+            .map_err(|failure| {
+                use fsl_foundation::semantic_incomplete::IncompleteProjectionFailure;
+                use filament_exact::ValueFundingError;
+                let error = match failure {
+                    IncompleteProjectionFailure::Pending => {
+                        fsl_replay::spine::NativeRunResultError::IncompleteProjection(
+                            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+                        )
+                    }
+                    IncompleteProjectionFailure::Unavailable => {
+                        fsl_replay::spine::NativeRunResultError::IncompleteProjection(
+                            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+                        )
+                    }
+                    IncompleteProjectionFailure::Funding(ValueFundingError::Policy(failure)) => {
+                        fsl_replay::spine::NativeRunResultError::Witness(
+                            fsl_replay::CauseCodecError::IncompleteProjectionAdmission(failure),
+                        )
+                    }
+                    IncompleteProjectionFailure::Funding(ValueFundingError::Allocation {
+                        requested,
+                    }) => fsl_replay::spine::NativeRunResultError::Witness(
+                        fsl_replay::CauseCodecError::IncompleteProjectionNative(
+                            fsl_replay::IncompleteProjectionNativeFailure::Allocation {
+                                requested,
+                            },
+                        ),
+                    ),
+                    IncompleteProjectionFailure::Funding(ValueFundingError::Capacity {
+                        requested,
+                    }) => fsl_replay::spine::NativeRunResultError::Witness(
+                        fsl_replay::CauseCodecError::IncompleteProjectionNative(
+                            fsl_replay::IncompleteProjectionNativeFailure::Capacity {
+                                requested,
+                            },
+                        ),
+                    ),
+                };
+                RunCause::ClauseOutput(error)
+            })?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -793,15 +860,20 @@ pub(super) fn clause_report_with_extraction(
     selection: &fsl_replay::spine::ClauseRunSelection,
     mut extraction: fsl_replay::spine::ExtractionRecord,
     map: &fsl_foundation::source_map::SourceMap,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<RunResult> {
+    project_clause_incomplete(&mut report, output_owner)?;
     settle_correction(&mut report, selection)?;
-    if let Some(regions) = extraction_original_regions(&report, selection, &extraction, map)? {
+    if let Some(regions) =
+        extraction_original_regions(&report, selection, &extraction, map, output_owner)?
+    {
         extraction.original_regions = Some(regions);
     }
-    let bytes = fsl_replay::spine::write_clause_run_result_for_with_extraction(
+    let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         &report,
         Some(selection),
         Some(extraction),
+        output_owner,
     )
     .map_err(RunCause::ClauseOutput)?;
     clause_result(&report, selection, &bytes)
@@ -842,9 +914,15 @@ fn extraction_original_regions(
     selection: &fsl_replay::spine::ClauseRunSelection,
     record: &fsl_replay::spine::ExtractionRecord,
     map: &fsl_foundation::source_map::SourceMap,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<Option<Vec<fsl_replay::spine::ExtractionRegion>>> {
-    let bytes = fsl_replay::spine::write_clause_run_result_for(report, Some(selection))
-        .map_err(RunCause::ClauseOutput)?;
+    let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+        report,
+        Some(selection),
+        None,
+        output_owner,
+    )
+    .map_err(RunCause::ClauseOutput)?;
     let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Output)?;
     let Some(locus) = document.pointer("/disposition/refusal/locus").cloned() else {
         return Ok(None);
@@ -1137,8 +1215,15 @@ pub(super) fn spine_run_result(
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
+    output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
-    spine_run_result_for_source(source.source(), function, outcome, settled)
+    spine_run_result_for_source(
+        source.source(),
+        function,
+        outcome,
+        settled,
+        output_admission,
+    )
 }
 
 pub(super) fn spine_run_result_for_source(
@@ -1146,6 +1231,7 @@ pub(super) fn spine_run_result_for_source(
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
+    mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     let mut result = spine_run_document(
         RunEcho::Source(types::RunSource {
@@ -1155,6 +1241,7 @@ pub(super) fn spine_run_result_for_source(
         function,
         outcome,
         settled,
+        output_admission.as_mut(),
     )?;
     result.sources = crate::Sources::from_sources([source.clone()]);
     Ok(result)
@@ -1167,8 +1254,15 @@ pub(super) fn spine_run_result_for_package(
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
+    mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
-    spine_run_document(RunEcho::Package(package), function, outcome, None)
+    spine_run_document(
+        RunEcho::Package(package),
+        function,
+        outcome,
+        None,
+        output_admission.as_mut(),
+    )
 }
 
 pub(super) fn spine_run_result_for_package_with_items(
@@ -1176,8 +1270,15 @@ pub(super) fn spine_run_result_for_package_with_items(
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
+    mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
-    spine_run_document(RunEcho::Package(package), function, outcome, settled)
+    spine_run_document(
+        RunEcho::Package(package),
+        function,
+        outcome,
+        settled,
+        output_admission.as_mut(),
+    )
 }
 
 /// What a run result names its run's selection by.
@@ -1189,14 +1290,16 @@ enum RunEcho<'a> {
 fn spine_run_document(
     echo: RunEcho<'_>,
     function: &str,
-    outcome: fsl_replay::spine::CallOutcome,
+    mut outcome: fsl_replay::spine::CallOutcome,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
+    mut output_admission: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let lifecycle = fsl_replay::OutcomeDocument::from_call(&outcome).map_err(|error| {
-        RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
-    })?;
+    let lifecycle = fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission)
+        .map_err(|error| {
+            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
+        })?;
     // FR-963: the run's category is the most severe of the call's and
     // every settled item's, the call's on a tie.
     let category = settled.as_ref().map_or(call_category, |settled| {
@@ -1286,14 +1389,20 @@ fn spine_run_document(
                     )
                 })?
                 .map(|fields| {
-                    fields
-                        .iter()
-                        .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
-                        .collect()
-                });
+                    let owner = output_admission
+                        .as_deref_mut()
+                        .ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
+                    fsl_replay::projected_fields_json(fields, owner)
+                })
+                .transpose()
+                .map_err(|error| {
+                    RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
+                })?;
             let value_path = cause
                 .source_value_path()
-                .map(fsl_replay::runtime_value_path_json)
+                .map(|path| {
+                    fsl_replay::runtime_value_path_json(path, output_admission.as_deref_mut())
+                })
                 .transpose()
                 .map_err(fsl_replay::spine::NativeRunResultError::Witness)?;
             types::SpineOutcome::FamilyIncomplete {
@@ -1508,6 +1617,7 @@ mod tests {
                 location: None,
             },
             None,
+            None,
         )
         .unwrap();
         assert_eq!(result.exit_code, 10, "{reason}");
@@ -1568,7 +1678,7 @@ mod tests {
     }
 
     fn render(outcome: CallOutcome) -> RunResult {
-        spine_run_result(&formal_source(), "seven", outcome, None).unwrap()
+        spine_run_result(&formal_source(), "seven", outcome, None, None).unwrap()
     }
 
     #[test]

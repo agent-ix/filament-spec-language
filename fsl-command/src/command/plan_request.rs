@@ -498,8 +498,9 @@ pub struct OutcomeHeader<'h> {
 #[implements("FR-262-AC-14")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
-    result: &PlanResult,
+    result: &mut PlanResult,
     plan: Option<&RenderedPlan>,
+    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     if let Some(PlanStopCause::NativeFailure(original)) = &result.cause {
         return Err(original.clone());
@@ -589,8 +590,8 @@ pub fn plan_outcome(
         "cause".to_owned(),
         result
             .cause
-            .as_ref()
-            .map(cause_member)
+            .as_mut()
+            .map(|cause| cause_member(cause, output_owner.as_deref_mut()))
             .transpose()?
             .unwrap_or(Value::Null),
     );
@@ -647,7 +648,10 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 
 #[implements("FR-1010-AC-4", "FR-1021-AC-3")]
 #[implements("FR-262-AC-14")]
-fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+fn cause_member(
+    cause: &mut PlanStopCause,
+    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     Ok(match cause {
         PlanStopCause::NativeFailure(original) => return Err(original.clone()),
         PlanStopCause::LimitReached {
@@ -677,18 +681,72 @@ fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search
                 "code": cause.code,
                 "cause": cause.cause,
             });
-            let fields = cause.projected_fields().map_err(|_| {
-                fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending
-            })?;
+            let owner = output_owner
+                .as_deref_mut()
+                .ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
+            let projection =
+                cause.project_fields(&mut |request| owner.admit_value_funding(request));
+            if let Err(failure) = projection {
+                match failure {
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => {}
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
+                        return Err(
+                            fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending,
+                        );
+                    }
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                        filament_exact::ValueFundingError::Policy(error),
+                    ) => {
+                        return Err(fsl_analyze::plan_search::PlanSearchError::Output(
+                            fsl_replay::CauseCodecError::IncompleteProjectionAdmission(error),
+                        ));
+                    }
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                        filament_exact::ValueFundingError::Allocation { requested },
+                    ) => {
+                        return Err(fsl_analyze::plan_search::PlanSearchError::Output(
+                            fsl_replay::CauseCodecError::IncompleteProjectionNative(
+                                fsl_replay::IncompleteProjectionNativeFailure::Allocation {
+                                    requested,
+                                },
+                            ),
+                        ));
+                    }
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                        filament_exact::ValueFundingError::Capacity { requested },
+                    ) => {
+                        return Err(fsl_analyze::plan_search::PlanSearchError::Output(
+                            fsl_replay::CauseCodecError::IncompleteProjectionNative(
+                                fsl_replay::IncompleteProjectionNativeFailure::Capacity {
+                                    requested,
+                                },
+                            ),
+                        ));
+                    }
+                }
+            }
+            let fields = match cause.projected_fields() {
+                Ok(fields) => fields
+                    .map(|fields| fsl_replay::projected_fields_json(fields, owner))
+                    .transpose()?,
+                Err(
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+                ) => None,
+                Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
+                    return Err(
+                        fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending,
+                    )
+                }
+            };
             if let Some(fields) = fields {
-                value["fields"] =
-                    json!(fields.iter().collect::<std::collections::BTreeMap<_, _>>());
+                value["fields"] = fields;
             }
             if let Some(index) = cause.occurrence_index {
                 value["occurrence_index"] = json!(index);
             }
             if let Some(path) = cause.source_value_path() {
-                value["value_path"] = fsl_replay::runtime_value_path_json(path)?;
+                value["value_path"] =
+                    fsl_replay::runtime_value_path_json(path, output_owner.as_deref_mut())?;
             }
             value
         }
@@ -717,12 +775,12 @@ mod tests {
         let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
         let original = PlanSearchError::Expansion(stop);
         assert_eq!(
-            cause_member(&PlanStopCause::NativeFailure(original.clone())),
+            cause_member(&mut PlanStopCause::NativeFailure(original.clone()), None),
             Err(original),
         );
         let original = PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop));
         assert_eq!(
-            cause_member(&PlanStopCause::NativeFailure(original.clone())),
+            cause_member(&mut PlanStopCause::NativeFailure(original.clone()), None),
             Err(original),
         );
     }
@@ -880,8 +938,14 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-090-AC-27")]
     fn family_incomplete_plan_stop_preserves_owned_snapshot() {
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 256,
+                output_bytes: 4096,
+            },
+        );
         let value = cause_member(
-            &fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+            &mut fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
@@ -891,6 +955,7 @@ mod tests {
                     source: None,
                 },
             ),
+            Some(&mut owner),
         )
         .unwrap();
         assert_eq!(

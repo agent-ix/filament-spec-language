@@ -640,6 +640,43 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
     assert_eq!(document["diagnostics"][0]["message"], diagnostic.message());
 }
 
+/// FR-281-AC-27: the owner-valid cause-only `failed` terminal remains failed
+/// without manufacturing a diagnostic.
+#[trace("FR-281-AC-27")]
+#[test]
+fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![(
+                ProviderVerdict::Unknown,
+                Some(ProviderPluginInput::Terminal {
+                    value: Box::new(TerminalValue::Failed),
+                    diagnostic: None,
+                }),
+            )],
+        }),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (outcome, served) = both_entries(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+    );
+
+    for result in [&outcome.records[0], &served.records[0]] {
+        assert_eq!(result.value(), &TerminalValue::Failed);
+        assert_eq!(result.backend().map(BackendId::as_str), Some(EXTERNAL));
+    }
+    let document = serde_json::to_value(outcome.document().expect("analyze document"))
+        .expect("document serializes");
+    assert_eq!(document["diagnostics"], serde_json::json!([]));
+}
+
 /// FR-281-AC-27: provider accounting joins the existing per-item accounting
 /// core and keeps the native request identity after provider-local rebinding.
 #[trace("FR-281-AC-27")]

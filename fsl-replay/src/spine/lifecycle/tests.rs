@@ -3538,7 +3538,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
         (front_end + 1, CancelCause::Deadline, "deadline"),
     ] {
         let gate = gated(Some(at));
-        let result = gate.run(cause, run_under);
+        let mut result = gate.run(cause, run_under);
         gate.assert_stopped_at(at);
         let refusal = result.as_ref().err().map(AsRef::as_ref);
         assert!(
@@ -3550,7 +3550,8 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             Category::Incomplete
         );
         assert_eq!(result.as_ref().unwrap_err().stage(), None);
-        let document = OutcomeDocument::from_run(&result);
+        let document = OutcomeDocument::from_run(&mut result, None)
+            .expect("non-semantic run outcome serializes");
         assert_eq!(document.category().exit_code(), 22);
         let json: serde_json::Value =
             serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON");

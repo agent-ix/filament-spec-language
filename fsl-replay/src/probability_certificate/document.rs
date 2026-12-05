@@ -14,21 +14,16 @@ thread_local! {
     static PRODUCT_KEY_MEMBERSHIP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Test-only access to the product-key membership count on the current thread.
+/// Reset the test-only count of product-key membership checks on this thread.
 #[cfg(feature = "test-support")]
-pub struct ProductKeyMembershipProbe;
+pub fn reset_product_key_membership_checks() {
+    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
+}
 
+/// Return the test-only count of product-key membership checks on this thread.
 #[cfg(feature = "test-support")]
-impl ProductKeyMembershipProbe {
-    /// Reset this thread's count before exercising the actual checker entry.
-    pub fn reset() {
-        PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
-    }
-
-    /// Return this thread's count of checks performed by the actual checker.
-    pub fn checks() -> usize {
-        PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
-    }
+pub fn product_key_membership_checks() -> usize {
+    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
 }
 
 #[cfg(feature = "test-support")]
@@ -117,11 +112,10 @@ pub use refutation::SubsystemBoundKind;
 mod timed;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
-pub use timed::{is_digital_timed_key, timed_certificate_model_state};
-pub(crate) use timed::digital_key_clocks;
 pub(in crate::probability_certificate) use timed::{
     activation_members, first_free_undefined_race, timed_prefix_without_operation,
 };
+pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
     replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,
@@ -935,8 +929,8 @@ impl<N: Emit, M: Emit, O: Emit> Emit for WireIdentity<N, M, O> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "model", &self.model)?;
         member(writer, "node_id", &self.node_id)?;
+        member(writer, "model", &self.model)?;
         member(writer, "ordinal", &self.ordinal)?;
         writer.end_object()
     }
@@ -947,8 +941,8 @@ impl<N: Emit, D: Emit> Emit for WireRational<N, D> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "denominator", &self.denominator)?;
         member(writer, "numerator", &self.numerator)?;
+        member(writer, "denominator", &self.denominator)?;
         writer.end_object()
     }
 }
@@ -969,8 +963,8 @@ impl<St: Emit, R: Emit> Emit for WireRank<St, R> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "rank", &self.rank)?;
         member(writer, "state", &self.state)?;
+        member(writer, "rank", &self.rank)?;
         writer.end_object()
     }
 }
@@ -2743,6 +2737,40 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
     )
 }
 
+/// Reject a formula monitor not reconstructed from this product before the
+/// generic certificate reader performs product-key membership checks.
+#[implements("FR-196-AC-9")]
+fn formula_monitors_belong_to_graph(
+    graph: &CheckerGraph,
+    values: &[ExactProbabilityValue],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let mut expected = BTreeSet::new();
+    for key in graph.states.keys() {
+        poll(cancel)?;
+        if let Some(monitor) = timed::formula_monitor_identity(key, limits)? {
+            timed::reserve_storage(storage, monitor.len(), limits)?;
+            expected.insert(monitor);
+        }
+    }
+    let expects_formula = !expected.is_empty();
+    for row in values {
+        poll(cancel)?;
+        let Some(monitor) = timed::formula_monitor_identity(&row.state, limits)? else {
+            if expects_formula {
+                return Ok(false);
+            }
+            continue;
+        };
+        if !expected.contains(&monitor) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
 fn check_document_with_control(
@@ -2832,9 +2860,6 @@ impl Offer<'_> {
 )]
 #[implements("FR-1042-AC-34")]
 #[implements("FR-921-AC-33")]
-#[implements("FR-201-AC-36", "FR-201-AC-38", "FR-201-AC-91")]
-#[implements("FR-196-AC-9")]
-#[implements("FR-201-AC-21", "FR-201-AC-22")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3093,20 +3118,19 @@ fn check_document_bytes(
     if relation.misplaced(&bound) {
         return Ok(misplaced_kind());
     }
-    let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
-    if bound_side.is_none()
+    if document.cyclic_dtmc
+        && bound_side.is_none()
         && reward.is_some()
         && matches!(claim.form, ProbForm::ExpectedReward { .. })
-        && (document.cyclic_dtmc || graph.initial_states.len() != 1)
     {
         return check_dtmc_expected_reward_exact(
             &graph,
             objective,
             &bound,
             reward.as_ref().ok_or(ProbabilityDocumentError::Malformed)?,
+            &document.ranking,
             &document.values,
             &positive_infinity_values,
-            &ranks,
             bytes,
             limits,
             cancel,
@@ -3114,14 +3138,9 @@ fn check_document_bytes(
             control,
         );
     }
-    if !timed::formula_keys_admitted(
-        &graph,
-        &document.values,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )? {
+    fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
+    let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
+    if !formula_monitors_belong_to_graph(&graph, &document.values, limits, cancel, &mut storage)? {
         return Ok(ExactProbabilityCertificateCheck::Rejected(
             ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::Malformed,
@@ -3129,7 +3148,6 @@ fn check_document_bytes(
             },
         ));
     }
-    fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
@@ -3226,15 +3244,25 @@ fn check_document_bytes(
         if document.cyclic_dtmc && reward.is_some() {
             control.phase(super::reward::RewardProbabilityPhase::Progress)?;
             let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-            let progress = reward_rank_progress(
-                state,
-                *rank,
-                &ranks,
-                partial.then_some(&named),
-                None,
-                &mut meter,
-                cancel,
-            )?;
+            let progress = if state.terminal == Some(true) {
+                *rank == 0
+            } else {
+                let mut progress = false;
+                for edge in state.choices.iter().flatten() {
+                    super::reward::visit(cancel, &mut meter)?;
+                    // A successor a partial `lower` omits has no rank row,
+                    // and progress goes through it: an expected reward
+                    // `lower` is sound without ranks (FR-1042 "Conditions").
+                    let omitted = partial && !named.contains(&edge.target);
+                    if edge.probability > rational(0)
+                        && (omitted || ranks.get(&edge.target).is_some_and(|next| next < rank))
+                    {
+                        progress = true;
+                        break;
+                    }
+                }
+                *rank > 0 && progress
+            };
             if !progress {
                 return Ok(rejected(
                     ProbabilityCertificateRule::RankBroken,
@@ -3299,37 +3327,6 @@ fn malformed_ranking() -> ExactProbabilityCertificateCheck {
         rule: ProbabilityCertificateRule::Malformed,
         at: ProbabilityCertificateLocus::Member("ranking"),
     })
-}
-
-#[implements("FR-201-AC-36", "FR-201-AC-91")]
-fn reward_rank_progress(
-    state: &CheckerState,
-    rank: u64,
-    ranks: &BTreeMap<ProbabilityProductKey, u64>,
-    named: Option<&BTreeSet<ProbabilityProductKey>>,
-    infinite: Option<&BTreeSet<ProbabilityProductKey>>,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
-    if state.terminal == Some(true) {
-        return Ok(rank == 0);
-    }
-    let mut progress = false;
-    for edge in state.choices.iter().flatten() {
-        super::reward::visit(cancel, meter)?;
-        // A partial lower may progress through an omitted state; an exact
-        // finite row must progress within the independently finite region.
-        let omitted = named.is_some_and(|named| !named.contains(&edge.target));
-        let finite = infinite.is_none_or(|infinite| !infinite.contains(&edge.target));
-        if edge.probability > rational(0)
-            && finite
-            && (omitted || ranks.get(&edge.target).is_some_and(|next| *next < rank))
-        {
-            progress = true;
-            break;
-        }
-    }
-    Ok(rank > 0 && progress)
 }
 
 pub(super) fn document_admission_error(
@@ -3439,22 +3436,28 @@ fn action_sum(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
-#[implements("FR-201-AC-36", "FR-201-AC-37", "FR-201-AC-38", "FR-201-AC-91")]
+#[implements(
+    "FSpec-FR-412-AC-45",
+    "FR-203-AC-24",
+    "FR-201-AC-36",
+    "FR-201-AC-37",
+    "FR-201-AC-38"
+)]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
     bound: &Bound,
     reward: &super::reward::RewardGraph,
+    ranking: &[(ProbabilityProductKey, u64)],
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
-    ranks: &BTreeMap<ProbabilityProductKey, u64>,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let ranks = ranking.iter().cloned().collect::<BTreeMap<_, _>>();
     if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
     {
         return Ok(malformed_ranking());
@@ -3567,16 +3570,36 @@ fn check_dtmc_expected_reward_exact(
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
 
+    // FR-201's cyclic expected-reward document proves properness separately
+    // from its Bellman equations. A finite value, including zero, does not
+    // prove target reachability: every live state needs a strictly descending
+    // positive-probability edge, and terminal targets have rank zero.
     for (key, state) in &graph.states {
         control.phase(super::reward::RewardProbabilityPhase::Ranks)?;
         super::reward::visit(cancel, meter)?;
         let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-        if infinite.contains(key) {
-            continue;
-        }
         control.phase(super::reward::RewardProbabilityPhase::Progress)?;
         super::reward::visit(cancel, meter)?;
-        if !reward_rank_progress(state, *rank, ranks, None, Some(&infinite), meter, cancel)? {
+        let progresses = if state.terminal == Some(true) {
+            *rank == 0
+        } else if *rank == 0 {
+            false
+        } else {
+            let mut descends = false;
+            for edge in state.choices.iter().flatten() {
+                super::reward::visit(cancel, meter)?;
+                if edge.probability > rational(0)
+                    && ranks
+                        .get(&edge.target)
+                        .is_some_and(|successor| successor < rank)
+                {
+                    descends = true;
+                    break;
+                }
+            }
+            descends
+        };
+        if !progresses {
             return Ok(rejected(
                 ProbabilityCertificateRule::RankBroken,
                 key.clone(),

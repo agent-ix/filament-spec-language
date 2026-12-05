@@ -484,6 +484,15 @@ impl CommandLimits {
         self.resolved().replay.input_bytes
     }
 
+    /// The caller's canonical output ceiling for replay materialization.
+    #[must_use]
+    pub fn emit_output_bytes(&self) -> u64 {
+        self.stage
+            .get(&Setting::EmitOutputBytes)
+            .copied()
+            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes)
+    }
+
     /// The compile limits: the published defaults with each set stage
     /// setting.
     #[implements("FR-255-AC-51")]
