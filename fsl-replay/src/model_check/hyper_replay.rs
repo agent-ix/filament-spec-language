@@ -1028,7 +1028,7 @@ fn witness_exhausted(
         return Ok(no_value());
     }
     let evaluator_clause = &replay.evaluator_clause;
-    let mut product = WitnessProduct::new(WitnessInputs {
+    let mut product = match WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
         universal: evaluator_clause
             .quantifiers()
@@ -1047,8 +1047,14 @@ fn witness_exhausted(
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
         cancel: replay.cancel,
-    })
-    .map_err(|_| fault("the-recompiled-body-translates"))?;
+    }) {
+        Ok(product) => product,
+        Err(
+            fsl_eval::automaton::AutomatonError::Work { .. }
+            | fsl_eval::automaton::AutomatonError::Cancelled(_),
+        ) => return Ok(no_value()),
+        Err(_) => return Err(fault("the-recompiled-body-translates")),
+    };
     if product.start().is_err() {
         return halted(replay, &product);
     }

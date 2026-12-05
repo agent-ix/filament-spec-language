@@ -4415,6 +4415,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         item.request_index,
                         item.claim.clone(),
                         selection,
+                        item.options.max_cases,
                     ),
                 }
             }
