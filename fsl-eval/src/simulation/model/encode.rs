@@ -2175,6 +2175,48 @@ mod tests {
         ));
     }
 
+    /// The reference object streams in RFC 8785 member order: the in-order
+    /// writer refuses any other order, and the bytes equal the sorted text.
+    #[trace("FR-196-AC-6", "FR-201-AC-9")]
+    #[test]
+    fn borrowed_reference_encoding_is_in_rfc_8785_order() {
+        struct Unmetered;
+        impl filament_canonical::Reservation for Unmetered {
+            fn reserve(&mut self, _bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+                Ok(())
+            }
+        }
+        struct Borrowed<'a>(&'a ObjectReference);
+        impl Encode for Borrowed<'_> {
+            fn encode_into<S: Sink + ?Sized>(
+                &self,
+                writer: &mut Writer<'_, S>,
+            ) -> Result<(), Error> {
+                // As the on-each activation key does: the reference is a member of an array.
+                writer.begin_array()?;
+                encode_reference(self.0, writer)?;
+                writer.end_array()
+            }
+        }
+        let reference = ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            owned_chain(2),
+            filament_exact::ObjectId::new("object").unwrap(),
+        );
+        let mut streamed = Vec::new();
+        filament_canonical::encode_in_order_with_reservation(
+            &mut streamed,
+            &Borrowed(&reference),
+            Limits::new(u64::MAX),
+            &mut Unmetered,
+        )
+        .expect("members arrive in RFC 8785 order");
+        assert_eq!(
+            streamed,
+            format!("[{}]", reference_canonical_text(&reference).unwrap()).as_bytes()
+        );
+    }
+
     /// FR-201: a reference text whose effective identity is malformed has no
     /// reading.
     #[test]
