@@ -2,7 +2,8 @@
 //! Checker-owned safety keys, state reading and formula-aware admission.
 use super::super::shape::invariant_atom;
 use super::algebra::{
-    normal, safety_enc, Configuration, ConfigurationOps, FormulaShape, Polarity, Reader,
+    normal, safety_enc, Configuration, ConfigurationOps, FormulaShape, Obligation, Polarity,
+    Reader, Window,
 };
 use super::context::{
     self, admit_envelope, ascending, canonical, canonical_state_key, decimal, exactly, text,
@@ -394,7 +395,12 @@ impl SafetyKeys {
         for lane in lanes {
             let bytes = lane.captures.key_bytes(self.max_bytes)?;
             let cv: Enc = serde_json::from_slice(&bytes).map_err(|_| KeyRefusal::Malformed)?;
-            let alternatives = normal(&lane.branches, self.max_bytes)?;
+            let carried = lane
+                .branches
+                .iter()
+                .map(capture_configuration)
+                .collect::<Result<Vec<_>, _>>()?;
+            let alternatives = normal(&carried, self.max_bytes)?;
             let mut next = Vec::new();
             for before in &combined {
                 for branch in &alternatives {
@@ -655,6 +661,25 @@ impl SafetyKeys {
         }
         .branches(branches)
     }
+}
+
+/// Open lower shifts are obligations of this activation. The raw monitor
+/// stores their delay before the next letter, while the certificate's
+/// interval is measured from the last observed position.
+#[implements("FR-338-AC-27")]
+fn capture_configuration(branch: &Configuration) -> Result<Configuration, KeyRefusal> {
+    let mut carried = branch.clone();
+    for window in std::mem::take(&mut carried.windows) {
+        match window {
+            Window::Shift(occurrence, delay) => carried.obligations.push(Obligation::Interval {
+                occurrence,
+                lower: delay.checked_add(1).ok_or(KeyRefusal::Unresolved)?,
+                upper: None,
+            }),
+            _ => return Err(KeyRefusal::Unresolved),
+        }
+    }
+    Ok(carried)
 }
 
 fn capture_set(entries: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {

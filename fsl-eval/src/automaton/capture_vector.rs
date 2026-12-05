@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
 use super::key::{canonical, KeyRefusal};
-use super::key_state::{normal, sorted_set, Configuration};
+use super::key_state::{normal, sorted_set, Configuration, Obligation, Window};
 use crate::simulation::model::encode::{untyped_value_enc, Enc};
 
 /// The protocol instance to which an activation belongs, including its
@@ -92,15 +92,18 @@ pub struct CapturedLane {
 }
 
 /// Whether all facts of these activations can be represented by the
-/// specified obligation suffix. Past/window state has no vector slot in
-/// FR-338's existing algebra, and an obligation-free configuration has no
-/// place to preserve a latent capture vector. Such proofs stay uncertified.
+/// specified obligation suffix. An open lower shift becomes an interval
+/// obligation; other window state and past memory have no capture slot.
+/// A configuration with neither obligations nor shifts has no place to
+/// preserve a latent capture vector. Such proofs stay uncertified.
 pub fn capture_lanes_supported(lanes: &[CapturedLane]) -> bool {
     lanes.iter().all(|lane| {
         lane.branches.iter().all(|branch| {
-            !branch.obligations.is_empty()
+            (!branch.obligations.is_empty() || !branch.windows.is_empty())
                 && branch.past.is_empty()
-                && branch.windows.is_empty()
+                && branch.windows.iter().all(|window| {
+                    matches!(window, Window::Shift(_, offset) if offset.checked_add(1).is_some())
+                })
                 && branch.acceptance.is_empty()
         })
     })
@@ -205,7 +208,12 @@ pub(super) fn safety_lanes_enc(lanes: &[CapturedLane], max_bytes: u64) -> Result
     }
     let mut combinations = vec![Vec::<Enc>::new()];
     for lane in lanes {
-        let alternatives = normal(&lane.branches, max_bytes)?;
+        let projected = lane
+            .branches
+            .iter()
+            .map(captured_configuration)
+            .collect::<Result<Vec<_>, _>>()?;
+        let alternatives = normal(&projected, max_bytes)?;
         let mut next = Vec::new();
         for earlier in &combinations {
             for branch in &alternatives {
@@ -245,6 +253,29 @@ pub(super) fn safety_lanes_enc(lanes: &[CapturedLane], max_bytes: u64) -> Result
         Enc::text("safety"),
         sorted_set(branches, max_bytes)?,
     ]))
+}
+
+/// Open shifts in the engine count from the next letter. The closure
+/// interval obligation counts from the position just observed, so its
+/// lower distance is one greater. Keeping the signed occurrence unchanged
+/// lets the checker resolve it in the original checked formula.
+#[implements("FR-338-AC-27")]
+fn captured_configuration(branch: &Configuration) -> Result<Configuration, KeyRefusal> {
+    let mut projected = Configuration {
+        obligations: branch.obligations.clone(),
+        ..Configuration::default()
+    };
+    for window in &branch.windows {
+        let Window::Shift(occurrence, offset) = window else {
+            return Err(KeyRefusal::Unresolved);
+        };
+        projected.obligations.push(Obligation::Interval {
+            occurrence: occurrence.clone(),
+            lower: offset.checked_add(1).ok_or(KeyRefusal::Unresolved)?,
+            upper: None,
+        });
+    }
+    Ok(projected)
 }
 
 #[cfg(test)]
@@ -372,6 +403,50 @@ mod tests {
             safety_lanes_enc(&lanes, 4096),
             Err(KeyRefusal::Unresolved)
         ));
+    }
+
+    #[test]
+    #[trace("FR-338-AC-27")]
+    fn an_open_lower_shift_carries_its_vector_on_an_interval_obligation() {
+        let mut lanes = vec![CapturedLane {
+            branches: vec![Configuration {
+                windows: vec![Window::Shift(
+                    Occurrence::new(vec![0], Polarity::Negative),
+                    0,
+                )],
+                ..Configuration::default()
+            }],
+            captures: capture(
+                Some(serde_json::json!({"type":"integer","value":"0"})),
+                false,
+            ),
+        }];
+        assert!(capture_lanes_supported(&lanes));
+        let bytes = filament_canonical::to_vec(
+            &safety_lanes_enc(&lanes, 4096).expect("an open shift is an interval obligation"),
+            Limits::new(4096),
+        )
+        .expect("canonical captured interval");
+        assert_eq!(
+            bytes,
+            br#"["safety",[[[[["0"],"negative","1","open",["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"type":"integer","value":"0"}]],["instance","0","live"]]]],[],[],[]]]]"#,
+        );
+        lanes[0].branches[0].windows = vec![Window::Deadline(
+            Occurrence::new(vec![0], Polarity::Negative),
+            1,
+        )];
+        assert!(
+            !capture_lanes_supported(&lanes),
+            "a finite deadline has no cv slot"
+        );
+        lanes[0].branches[0].windows = vec![Window::Shift(
+            Occurrence::new(vec![0], Polarity::Negative),
+            u64::MAX,
+        )];
+        assert!(
+            !capture_lanes_supported(&lanes),
+            "an overflowing shift is not encoded"
+        );
     }
 
     #[test]
