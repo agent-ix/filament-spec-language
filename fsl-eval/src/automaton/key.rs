@@ -1148,6 +1148,7 @@ impl SafetyStates {
             max_bytes: self.max_bytes,
             subject: self.subject,
             boolean_obligations: false,
+            finite_acceptance: false,
         }
         .branches(branches)
     }
