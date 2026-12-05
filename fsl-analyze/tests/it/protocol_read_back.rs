@@ -262,12 +262,13 @@ fn loop_proof_items_settle_over_the_program_read_back() {
 
 /// FR-940-AC-65/66: a repeat proof using source-supported `reaches` cannot be
 /// projected from the admitted package, so the item settles over checked
-/// source after the one strict read. This mirrors the emitted reachability
+/// source. Repeat proofs have no `self` slot, so this uses protocol input `k`
+/// as the reference endpoint. The emitted operation mirrors the reachability
 /// term in `fsl-package`'s `reachability` fixture.
 #[trace("FR-940-AC-65", "FR-940-AC-66")]
 #[test]
 fn unreadable_repeat_reachability_proof_stays_on_source_route() {
-    let run_text = bounded_repeat("not reaches(self, self, next)");
+    let run_text = bounded_repeat("not reaches(k, k, next)");
     let model = model_with_next_relationship();
 
     let package_ws = Workspace::new("loop-read-back-unreadable-reaches-package");
@@ -279,7 +280,16 @@ fn unreadable_repeat_reachability_proof_stays_on_source_route() {
         &model,
     );
     let (package, package_reads) = analyze_with_unused_temporal(&package_ws, &path, true);
-    assert_eq!(package_reads, 1, "one strict read before proof projection");
+    assert_ne!(
+        package.document()["category"], "refusal",
+        "the reaches fixture reaches analysis admission: {}",
+        package.document()
+    );
+    assert_eq!(
+        package_reads, 1,
+        "one strict read precedes the unsupported reaches projection: {}",
+        package.document()
+    );
     assert_eq!(label(&package.item(0)), "proved", "{}", package.document());
 
     let source_ws = Workspace::new("loop-read-back-unreadable-reaches-source");
@@ -291,7 +301,11 @@ fn unreadable_repeat_reachability_proof_stays_on_source_route() {
         &model,
     );
     let (source, source_reads) = analyze_with_unused_temporal(&source_ws, &path, false);
-    assert_eq!(source_reads, 0, "the graph-only run uses source settlement");
+    assert_eq!(
+        source_reads, 0,
+        "the graph-only program emission keeps settlement on source: {}",
+        source.document()
+    );
     assert_eq!(source.item(0)["record"], package.item(0)["record"]);
     for member in ["counterexample", "replay", "exploration"] {
         assert_eq!(source.item(0)[member], package.item(0)[member], "{member}");
@@ -299,7 +313,8 @@ fn unreadable_repeat_reachability_proof_stays_on_source_route() {
 }
 
 /// FR-940-AC-65/66: a per-item subject that binds another protocol keeps the
-/// source route's unknown-claim result and never starts a strict read.
+/// source route's unknown-claim result and does not start the loop-proof
+/// read-back.
 #[trace("FR-940-AC-65", "FR-940-AC-66")]
 #[test]
 fn loop_proof_item_with_a_different_temporal_protocol_stays_on_source_route() {
@@ -311,7 +326,13 @@ fn loop_proof_item_with_a_different_temporal_protocol_stays_on_source_route() {
         "loop-invariant",
     );
     let (run, reads) = analyze_with_unused_temporal(&ws, &path, true);
-    assert_eq!(reads, 0, "the mismatched per-item subject excludes read-back");
+    // The shared attempt-call/read path accounts for the one strict read;
+    // the mismatched item subject leaves its loop proof on source.
+    assert_eq!(
+        reads, 1,
+        "one shared strict read; the mismatched loop item stays on source: {}",
+        run.document()
+    );
     assert_eq!(
         run.item(0)["record"]["diagnostic"]["code"],
         "invalid_capability",
