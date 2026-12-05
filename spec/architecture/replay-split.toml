@@ -13,19 +13,17 @@
 # planner (4). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
-# spine; the spine protocol modules by the engine. The result-side modules that
-# read engine and checker types (`outcome::counterexample`, `refinement_query`,
-# `reference_codec::output`) are owned by the engine.
+# `result::wire`, `outcome::accounting`) are owned by settle; `request` by the The result-side module `refinement_query`,
+# which only lib.rs re-exports, is owned by the engine.
 
 version = 1
 
 [ratchet]
-upward = 82
-sideways = 0
+upward = 125
+sideways = 12
 scc_modules = 34
-items_upward = 181
-items_sideways = 0
+items_upward = 429
+items_sideways = 16
 
 [[crates]]
 name = "envelopes"
@@ -58,9 +56,7 @@ paths = [
 name = "engine"
 rank = 3
 paths = [
-    "reference_codec::output",
     "refinement_query",
-    "outcome::counterexample",
     "composite", "contract_check", "execute", "instance_records",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "statistical", "value_check",

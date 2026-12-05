@@ -90,6 +90,8 @@ changes.
   into a higher crate; the cut reads the body.
 - Macro bodies are not read. A reference inside a `macro_rules!` expansion is
   neither counted nor classed.
+- A glob re-export (`pub use module::*`) is not followed, so a path through one is
+  attributed to the module that holds the glob.
 - Field types resolve through the file's `use` bindings or the same module. A
   prelude type, an external type or a glob import is not followed.
 - A name that two modules both define can be reported against the wrong one
