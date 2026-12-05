@@ -772,6 +772,7 @@ mod tests {
                 upper: Some(q(10)),
                 lower_open: false,
                 upper_open: false,
+                source: None,
             }),
             Box::new(value),
         )

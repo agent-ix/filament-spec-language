@@ -344,7 +344,7 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> CheckedGraph {
     );
     let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = fsl_replay::spine::DependencyInput::default();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
