@@ -5,13 +5,7 @@ resolver = "2"
 exclude = ["fuzz"]
 
 [workspace.dependencies]
-<<<<<<< HEAD
 filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "fdfce70e653a0e67854371e80bba31b3f10a9e08" }
-||||||| 2e4a15ded4
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "52874ae8efac81251cb11e2374031c6ee65953ac" }
-=======
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "5686358a45d40b6330724d933edc943ab99cfb6e" }
->>>>>>> b71223c841e6e503ea3ba1dd9b2c648d449ba930
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
