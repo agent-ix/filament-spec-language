@@ -1,19 +1,19 @@
 ---
 id: TC-185
-title: "The replay request carries O-26 and the source-selected function invocation"
+title: "The replay request carries O-26 and independent function identities"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-071
     type: verifies
 ---
-# TC-185: The replay request carries O-26 and the source-selected function invocation
+# TC-185: The replay request carries O-26 and independent function identities
 
 ## Description
 
 Verify that the typed replay request carries exactly the ADR-013 O-26
 members (the O-25 packet plus the FR-070 envelope's state environment,
 accounting limits, and S1-to-S4 stage limits), plus the conditional function
-invocation identity, and
+invocation and independently selected observation identities, and
 that a construct → serialize → read round trip preserves the package
 reference, replay members, byte provision and limits exactly. A wrong
 implementation this test would catch: a request builder that fills a
@@ -52,7 +52,11 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
    label to malformed shape, remove each reference in turn, and substitute a
    well-shaped product reference from another revision. Round-trip a function
    `ClaimFree` source with only the product `invocation`; confirm an added
-   source invocation member is forbidden. Repeat the absent and
+   source invocation member is forbidden. Give each function request an
+   independent two-label `observation` identity, vary it while holding the
+   invocation fixed and vice versa, and confirm only that identity roots the
+   FR-207 parameter path. Remove, null, malform and replace the observation
+   identity; each is refused before evaluation. Repeat the absent and
    forbidden-reference cases for frame-operation and state-clause targets.
 
 ## Expected Results
@@ -72,12 +76,16 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
   `occurrence_key` refuses `invalid_runtime_input`/`missing-member` at
   `/replay/occurrence_key`, the same with the provision entry removed
   (FR-071-AC-15).
-- Step 8: function `Witness`/`Input` sources preserve both exact references
-  and compare them before evaluation; missing and malformed values refuse at
-  their respective source or product pointer, and a well-shaped mismatch
-  refuses `invalid_runtime_input`/`invalid-value` at `/replay/invocation`. A
-  function `ClaimFree` request carries only the product invocation and refuses
-  a source invocation as `unknown-member`. Non-function requests carry neither
-  and refuse either as `unknown-member`. The function parameter path keeps all
-  four labels and compares unequal when only the invocation revision changes
-  (TC-429).
+- Step 8: function `Witness`/`Input` sources preserve both exact invocation
+  references and compare them before evaluation; missing and malformed values
+  refuse at their respective source or product pointer, and a well-shaped
+  mismatch refuses `invalid_runtime_input`/`invalid-value` at
+  `/replay/invocation`. Each function request carries a separate two-label
+  observation identity; changing it changes the FR-207 path root without
+  changing the invocation subject, while changing invocation revision changes
+  the subject without changing the root. Missing observation refuses as
+  `missing-member` and malformed observation as `invalid-value` at
+  `/replay/observation`. A function `ClaimFree` request carries the product
+  invocation plus observation and refuses a source invocation as
+  `unknown-member`. Non-function requests carry neither invocation reference
+  nor observation and refuse each as `unknown-member`.

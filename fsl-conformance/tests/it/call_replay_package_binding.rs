@@ -64,6 +64,10 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         CallerLimits::default(),
         invocation_ref("source"),
         invocation_ref("product"),
+        fsl_foundation::witness::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "selected-observation".to_owned(),
+        },
         &call(),
         &ObjectEnvironment::default(),
         &Cancel::new(),

@@ -71,6 +71,10 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         CallerLimits::default(),
         invocation_ref("source"),
         invocation_ref("product"),
+        fsl_foundation::witness::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "selected-observation".to_owned(),
+        },
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),

@@ -3731,12 +3731,15 @@ fn function_parameter_paths(
     let Some(invocation) = request.invocation() else {
         return Vec::new();
     };
+    let Some(observation) = request.observation() else {
+        return Vec::new();
+    };
     parameter_names
         .iter()
         .map(|parameter| RuntimeValuePath {
             observation: filament_semantic_value::value_path::ObservationIdentity {
-                authority: invocation.authority.clone(),
-                identity: invocation.identity.clone(),
+                authority: observation.authority.clone(),
+                identity: observation.identity.clone(),
             },
             subject: ValuePathSubject::Invocation {
                 invocation: InvocationIdentity::Document(invocation.clone()),
