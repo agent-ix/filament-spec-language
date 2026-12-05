@@ -16,11 +16,13 @@ S2 and is admitted or refused at S3 with a typed cause for each malformed part.
 Catches a missing `base`, `step` or `order` that admits, a repeated member that
 admits, an `order` with a non-integer result that admits, a member whose
 parameter list does not match the property's domain that admits, and a name
-that resolves to nothing that is read as a property.
+that resolves to nothing that is read as a property. Also catches a repeated
+induction name admitted into the package and a source-unit-local lookup that
+rejects names declared in another unit of the same package.
 
 ## Test Procedure
 
-Parse, build and check one unit per row.
+Parse, build and check one or more units per row.
 
 | # | Input | Expected |
 | --- | --- | --- |
@@ -33,6 +35,9 @@ Parse, build and check one unit per row.
 | 7 | `order B;` where `B` is a predicate | `malformed-declaration`, not well-founded |
 | 8 | `step B;` (one parameter) | `malformed-declaration`, step shape |
 | 9 | `induction I of P { base B step S; }` | `invalid_syntax` at `step` |
+| 10 | Two well-formed `induction I` declarations in one package | `conflicting_declaration`/`duplicate-declaration` at the second `I` |
+| 11 | `step S(a: Text[0, 8; nfc], b: Integer)` for property `P(x: Integer)` | `malformed-declaration`, step shape at `S` |
+| 12 | `P`, `B`, `S` and `O` in unit A; induction declaration in unit B | admitted; names resolve package-wide |
 
 ## Expected Results
 

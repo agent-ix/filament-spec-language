@@ -7,8 +7,6 @@ relationships:
     type: implements
   - target: ix://agent-ix/filament-spec-language/FR-091
     type: depends_on
-  - target: ix://agent-ix/filament-spec-language/FR-146
-    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-218
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-382

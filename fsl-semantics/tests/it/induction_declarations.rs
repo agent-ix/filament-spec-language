@@ -258,3 +258,46 @@ fn an_induction_refusal_uses_the_source_unit_that_owns_the_declaration() {
     };
     assert_eq!(refusal.location, location);
 }
+
+#[trace("FR-1064-AC-3", "TC-3304")]
+#[test]
+fn an_induction_resolves_its_names_across_package_units() {
+    let document = config_version_document(
+        attempt_update_modifies_version_number(),
+        Vec::new(),
+        Vec::new(),
+        json!([]),
+    );
+    let primary = format!("profile Complete = \"filament.value.complete/v1\";\n{DEFINITIONS}");
+    let secondary = format!("profile Complete = \"filament.value.complete/v1\";\n{COMPLETE}");
+    let declarations = crate::model_operations::assemble_units(
+        &[("primary", &primary), ("secondary", &secondary)],
+        &[&document],
+    );
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .expect("the induction resolves against declarations across the package");
+    let [induction] = graph.inductions() else {
+        panic!("one checked induction");
+    };
+    assert_eq!(
+        induction.property(),
+        &graph.function_identity("Holds").unwrap()
+    );
+    assert_eq!(
+        induction.base(),
+        &graph.function_identity("IsBase").unwrap()
+    );
+    assert_eq!(
+        induction.step(),
+        &graph.function_identity("Extends").unwrap()
+    );
+    assert_eq!(
+        induction.order(),
+        &graph.function_identity("Measure").unwrap()
+    );
+}
