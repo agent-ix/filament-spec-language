@@ -1511,10 +1511,25 @@ fn direct_compensation_without_attempts_keeps_the_empty_attempt_array() {
     assert_eq!(compensation_count, 1);
 }
 
-#[trace("FR-895-AC-53")]
+#[trace("FR-895-AC-53", "FR-990-AC-17")]
 #[test]
 fn compensation_attempts_require_the_original_closed_outcome_label() {
     let package = paid_protocol();
+    for outcome in ["successful", "failed", "timed-out", "pending"] {
+        let run = paid_recording(json!([compensation_attempt("comp-1", outcome, None)]));
+        let assessment = assess_recording(&package, run.to_string().as_bytes())
+            .expect("admitted FR-236 attempt label");
+        let entry = assessment
+            .obligations
+            .iter()
+            .find(|entry| entry.obligation.kind == "compensation")
+            .expect("compensation row");
+        let direct = serde_json::to_value(entry).expect("original attempt evidence");
+        assert_eq!(
+            direct["attempt_outcomes"],
+            json!([{"observation":0,"outcome":outcome}])
+        );
+    }
     for (label, expected_cause) in [
         (None, "missing-member"),
         (Some("recovered"), "invalid-value"),
