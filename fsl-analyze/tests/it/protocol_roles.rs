@@ -1418,6 +1418,20 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         "{outcome:?}"
     );
     let record = never.settle(item, &outcome, None);
+    if record.label != ResultLabel::Proved {
+        let selections = crate::fill::tcb_01_event_position_selection(&never.checked);
+        let request = fsl_analyze::model_check::protocol_certificate_request(
+            never.subject(), &selections, item, None, None, None, None,
+        ).expect("the protocol item names its package");
+        let checked = match &outcome {
+            ModelCheckOutcome::Holds { certificate: fsl_replay::ProofCertificate::Closure(certificate), .. } =>
+                fsl_replay::check_protocol_closure(&request, certificate, &ModelCheckLimits::default(), &Cancel::new()),
+            ModelCheckOutcome::Holds { certificate: fsl_replay::ProofCertificate::Component(certificate), .. } =>
+                fsl_replay::check_protocol_components(&request, certificate, &ModelCheckLimits::default(), &Cancel::new()),
+            _ => unreachable!("the outcome holds"),
+        };
+        panic!("the protocol certificate failed: {checked:?}");
+    }
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.instance_bound,

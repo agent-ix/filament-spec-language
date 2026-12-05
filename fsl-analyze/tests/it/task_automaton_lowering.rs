@@ -67,7 +67,7 @@ fn request_for_with_task_product_work(
     max_work: u64,
 ) -> std::path::PathBuf {
     let mut items = items;
-    items[0]["temporal"] = json!({"limits": {"max_task_product_work": max_work}});
+    items[0]["temporal"]["limits"]["max_task_product_work"] = json!(max_work);
     request_for(name, tasks, declarations, items)
 }
 
@@ -260,11 +260,12 @@ fn whole(value: i64) -> (String, String) {
 #[test]
 fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
     let declarations = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let run = analyze(&request_for(
+    let run = analyze(&request_for_with_task_product_work(
         "task-product-timing",
         &["a", "b"],
         &declarations,
-        json!([{"claim": "PairFp", "backend": "en-6"}, {"claim": "PairFp"}]),
+        json!([{"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}, {"claim": "PairFp"}]),
+        1,
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     let item = run.item(0);
@@ -839,7 +840,7 @@ fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
 #[test]
 fn a_release_backed_claim_routes_to_en_6_only_when_named() {
     let backed = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
+    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_task_product_work": 1, "max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}]);
     let with = run("release-backed", &["a", "b"], &backed, items.clone());
     assert_eq!(with.exit, 0, "{}", with.document());
     let unnamed = with.item(0);
