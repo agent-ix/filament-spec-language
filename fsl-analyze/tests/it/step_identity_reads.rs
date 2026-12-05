@@ -527,3 +527,68 @@ fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
         "a read whose ordinal never advances is not the identity"
     );
 }
+
+fn real_case(formula: &str) -> Case {
+    Case::new(
+        &(contracts("self.v = 0") + &protocol("Chat", CHANNEL, RUN, "true") + &claim(formula)),
+    )
+}
+
+/// The outcome of `case`'s clause, read through the production letters.
+fn run_real(case: &Case) -> Checked {
+    use fsl_eval::simulation::model::ModelSystem;
+    let model =
+        ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
+    let node = &case.checked.graph().temporal_clauses()[0];
+    let letters = model
+        .clause_letters(node)
+        .expect("the production letters build");
+    assert!(
+        matches!(letters.step_reads(), StepReads::Source(reads) if !reads.targets.is_empty()),
+        "the production letters report the clause's step reads"
+    );
+    run(case, &letters)
+}
+
+fn holds(case: &str) -> bool {
+    match run_real(&real_case(case)).expect("the check runs") {
+        ModelCheckOutcome::Holds { .. } => true,
+        ModelCheckOutcome::Violated { .. } => false,
+        other => panic!("{case}: {other:?}"),
+    }
+}
+
+/// FSpec FR-828-AC-3 (presence half): through the production letters and the
+/// evaluator's `StepRead` arm, every read is `none` at position 0, the `send`
+/// position reads the `Tx` message and not `Rx`'s, and the `receive` position
+/// reads `Rx`'s message and delivery. Windows are `[0,1]` and `[0,2]`: a longer
+/// window is false-extended past the end of a run and refutes every claim.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
+    let never = |kind: &str, node: &str, to: u32| {
+        format!("always[0,{to}] holds(not present({}))", read(kind, node))
+    };
+    assert!(holds(&never("message", "Tx", 0)), "position 0 reads none");
+    assert!(
+        !holds(&never("message", "Tx", 1)),
+        "the send enters position 1"
+    );
+    assert!(
+        holds(&never("message", "Rx", 1)),
+        "the send is not the receive"
+    );
+    assert!(holds(&never("delivery", "Rx", 1)));
+    assert!(
+        !holds(&never("message", "Rx", 2)),
+        "the receive enters position 2"
+    );
+    assert!(!holds(&never("delivery", "Rx", 2)));
+    assert!(
+        holds(
+            "always[0,1] holds(not (present(filament::protocol::message(Chat::Tx)) and \
+               present(filament::protocol::message(Chat::Rx))))"
+        ),
+        "no position reads both"
+    );
+}
