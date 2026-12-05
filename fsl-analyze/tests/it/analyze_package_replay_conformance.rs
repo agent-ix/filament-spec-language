@@ -494,7 +494,7 @@ fn a_required_formula_finite_replay_settles_as_the_source_route() {
     }
 }
 
-#[trace("FR-850-AC-2", "FR-941-AC-5")]
+#[trace("FR-850-AC-2", "FR-941-AC-5", "FR-941-AC-8", "FSpec-FR-520-AC-20")]
 #[test]
 fn an_undefined_protocol_finite_replay_refutes_as_the_source_route() {
     use crate::protocol_composition::{
@@ -548,6 +548,15 @@ fn an_undefined_protocol_finite_replay_refutes_as_the_source_route() {
                 "{item}"
             );
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            assert_eq!(
+                item["disposition"],
+                json!({
+                    "stage":"evaluate", "category":"violation", "truth":false,
+                    "outcome":{"kind":"undefined", "reason":"division-by-zero"},
+                    "basis":"decisive-counterexample"
+                }),
+                "{item}"
+            );
         } else {
             assert_eq!(
                 item["record"]["diagnostic"]["detail"]["position"], 0,
