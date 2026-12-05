@@ -25,6 +25,7 @@ mod exact;
 mod expand;
 mod flow;
 mod interval;
+mod locus;
 mod poly;
 mod poly2;
 mod real;
@@ -637,7 +638,7 @@ impl HybridCounterexampleKind {
         at: &JsonPointer,
         package: &UndefinedPackage<'_>,
     ) -> Result<Self, HybridWireRefusal> {
-        use crate::hybrid::{hybrid_counterexample_locus, hybrid_term_at_locus};
+        use crate::hybrid_replay::locus::{counterexample_locus, term_at_locus};
         use crate::shared_wire::WireDefectKind as Kind;
         let fields = trace::object(value, at, &["cause", "type", "where"], &[])?;
         let cause_at = at.clone().key("cause");
@@ -670,7 +671,7 @@ impl HybridCounterexampleKind {
         }
         let locus_at = where_at.key("locus");
         let invalid_locus = || trace::shape::<ExpressionLocus>(&locus_at, Kind::Invalid);
-        let locus = hybrid_counterexample_locus(
+        let locus = counterexample_locus(
             package.graph,
             package.wire,
             package.claim,
@@ -679,7 +680,7 @@ impl HybridCounterexampleKind {
         .map_or_else(invalid_locus, Ok)?;
         let call = || -> Option<(CheckedFunctionRef, Option<usize>)> {
             let path = &locus.term.term;
-            let term = hybrid_term_at_locus(package.graph, package.claim, &locus)?;
+            let term = term_at_locus(package.graph, package.claim, &locus)?;
             if let fsl_semantics::check::HybridTerm::Call(function, arguments) = term {
                 // A call-node locus names the application, not a child
                 // position: the argument index is recoverable only for a
@@ -692,7 +693,7 @@ impl HybridCounterexampleKind {
                 let mut parent = locus.clone();
                 parent.term.term.truncate(prefix_len);
                 if let Some(fsl_semantics::check::HybridTerm::Call(function, arguments)) =
-                    hybrid_term_at_locus(package.graph, package.claim, &parent)
+                    term_at_locus(package.graph, package.claim, &parent)
                 {
                     let parameter = *path.get(prefix_len)?;
                     return (parameter < arguments.len()).then_some((*function, Some(parameter)));

@@ -413,6 +413,14 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-50"],
     ),
     (
+        "fsl_replay::model_check::replay::native_wire::replay_model_wire",
+        &["R-49", "R-50"],
+    ),
+    (
+        "fsl_replay::model_check::replay::native_wire::replay_protocol_wire",
+        &["R-51"],
+    ),
+    (
         "fsl_replay::model_check::replay::replay_protocol_trace",
         &["R-51"],
     ),
@@ -548,6 +556,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::outcome::counterexample::temporal_wire", "C-1"),
     ("fsl_replay::outcome::counterexample::protocol_temporal_wire", "C-1"),
     ("fsl_replay::outcome::counterexample::binding_wire", "C-1"),
+    ("fsl_replay::hybrid_replay::HybridCounterexample::from_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_transition_wire", "C-1"),
     ("fsl_replay::shared_wire::transition::protocol_send_record_wire", "C-1"),
     ("fsl_replay::fault::smt_proof", "C-4"),
