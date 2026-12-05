@@ -9043,17 +9043,28 @@ impl<'c> Builder<'_, '_, 'c> {
         let (observed, mut hops, first_draw, rewards, first) = outcome;
         let mut target = match observed {
             Ok(target) => target,
-            Err((_, key, hit)) => {
+            Err((state, key, hit)) => {
+                let choice = match outer_choice {
+                    Some(choice) => self.copy_source_action(choice)?,
+                    None if hops.len() == 1
+                        && self.nodes[at].state.tied.is_empty()
+                        && state.tied.is_empty() =>
+                    {
+                        let physical = ProductAction::Identity(self.copy_schedule(&first)?);
+                        if let Some(hop) = hops.first_mut() {
+                            hop.choice = Some(self.copy_source_action(&physical)?);
+                        }
+                        physical
+                    }
+                    None => ProductAction::Identity(self.copy_schedule(representative)?),
+                };
                 let taken = TraceStep {
                     choice_source: if outer_choice.is_some() {
                         self.scheduler_choice_source(at)?
                     } else {
                         None
                     },
-                    choice: Some(match outer_choice {
-                        Some(choice) => self.copy_source_action(choice)?,
-                        None => ProductAction::Identity(self.copy_schedule(representative)?),
-                    }),
+                    choice: Some(choice),
                     action: Some(first),
                     draw: Some(first_draw),
                     probability: mass,

@@ -1538,7 +1538,8 @@ fn decode_state(
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
     if objective.timed.is_some() {
-        super::key::admit_parts(&parts, false)?;
+        super::key::admit_parts(&parts, false)
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?;
         return Ok(ProbabilityProductKey::from_canonical_bytes(bytes));
     }
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
