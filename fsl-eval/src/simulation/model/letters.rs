@@ -400,7 +400,7 @@ impl<'a> ModelSystem<'a> {
     #[must_use]
     #[implements("FR-205-AC-17")]
     pub fn package_clause_step_reads(&self, key: &NodeKey) -> StepReads {
-        let Some(package) = self.admitted_package() else {
+        let Some(package) = self.input().admitted_package() else {
             return StepReads::Unknown;
         };
         let bare = fsl_package::BarePackage::new(package);

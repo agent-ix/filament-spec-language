@@ -2567,3 +2567,49 @@ fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
         ResultLabel::Refuted
     );
 }
+
+/// `claim` over `k: M::Cell` that also captures the identity of the `Paid`
+/// effect of `Charge` (FSpec FR-828), so the clause reads that effect.
+fn effect_reading_claim() -> String {
+    claim(
+        "capture e: Option<filament::protocol::EffectOccurrence> = \
+         filament::protocol::effect(Charge::Paid); always holds(k.v = 0)",
+    )
+}
+
+/// FR-205-AC-17: a clause whose capture reads the identity of an effect
+/// reports exactly that effect node as read, and the clause with no step read
+/// reports none. The expected sets are derived by hand: the clause names one
+/// node, the `Paid` effect, and no message or delivery.
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn a_clause_reports_the_effect_node_its_capture_reads() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let with = |claim: String| {
+        let body = contracts("self.v = 0") + &protocol("Charge", "", run, "d") + &claim;
+        Case::new(&body)
+    };
+    let reading = with(effect_reading_claim().replace("using tb over", "using t0 over"));
+    let paid = reading
+        .checked
+        .graph()
+        .protocol("Charge")
+        .expect("the protocol checks")
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .expect("the Paid effect node checks")
+        .node;
+    let reads = reading.checked.graph().temporal_clauses()[0].step_reads();
+    assert_eq!(reads.effect, std::collections::BTreeSet::from([paid]));
+    assert!(reads.message.is_empty() && reads.delivery.is_empty());
+    let silent = with(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
+    assert_eq!(
+        silent.checked.graph().temporal_clauses()[0].step_reads(),
+        fsl_semantics::source::ClauseStepReads::default()
+    );
+}

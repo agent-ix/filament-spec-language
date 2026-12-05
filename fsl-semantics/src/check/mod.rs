@@ -1837,7 +1837,7 @@ impl TemporalClauseNode {
                         filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
                         filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
                     };
-                    set.insert(*node);
+                    set.insert(ProtocolNodeId(node.index()));
                 }
             }
         }
