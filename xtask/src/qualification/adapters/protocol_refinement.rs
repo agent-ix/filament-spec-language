@@ -65,7 +65,16 @@ pub(super) fn execute(
         ));
     }
     let execution = super::native_analyze::execute(inputs, file, bytes, operands, analysis)?;
-    let items = super::array(&execution.actual["items"], "/items")?;
+    let actual = project(&execution.actual)?;
+    Ok(Execution {
+        actual: Deep::new(actual),
+        bytes: execution.bytes,
+        partition: Partition::Result,
+    })
+}
+
+pub(super) fn project(outcome: &Value) -> Result<Value, Failure> {
+    let items = super::array(&outcome["items"], "/items")?;
     let [item] = items else {
         return Err(Failure::decode(
             "/items",
@@ -137,9 +146,5 @@ pub(super) fn execute(
         replay,
     })
     .map_err(|error| Failure::decode("", error.to_string()))?;
-    Ok(Execution {
-        actual: Deep::new(actual),
-        bytes: execution.bytes,
-        partition: Partition::Result,
-    })
+    Ok(actual)
 }
