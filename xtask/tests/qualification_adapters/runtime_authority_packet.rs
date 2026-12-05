@@ -285,7 +285,8 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     )
     .unwrap();
     assert_eq!(report.units, 1);
-    assert_eq!(report.not_selected, 2);
+    // Includes the authored refusal vector the capability requires.
+    assert_eq!(report.not_selected, 3);
     assert_eq!(report.backends[0].compared, 1);
     assert_eq!(report.backends[0].total_findings, 0);
     assert!(report.unbuildable.is_empty());
