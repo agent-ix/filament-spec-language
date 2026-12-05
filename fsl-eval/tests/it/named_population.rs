@@ -782,6 +782,7 @@ fn assert_incomplete_cause(
     "FR-106-AC-67",
     "FR-391-AC-5",
     "FR-090-AC-21",
+    "FR-406-AC-13",
     "FSpec-TC-198",
     "FSpec-FR-153-AC-14"
 )]
