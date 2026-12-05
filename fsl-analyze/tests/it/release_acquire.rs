@@ -441,8 +441,8 @@ fn the_sc_graph_member_names_events_and_edges_by_depth() {
         .expect("x's messages");
     let first = &messages_x["value"]["elements"][0];
     assert_eq!(first["value"]["value"], "1");
-    // The message was stored after `y` lost its first message: the view's
-    // pointer to it is read at `y`'s earliest live message (FR-222).
+    // The view points at `y`'s first message, which was removed later; it is
+    // encoded at `y`'s earliest live message (FR-222).
     assert_eq!(
         pairs(&first["view"]["at"]),
         owned(&[("x", "0"), ("y", "0")])

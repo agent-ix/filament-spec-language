@@ -485,6 +485,19 @@ fn package_with_provisions(
     internals: Option<serde_json::Value>,
     mode: CheckMode,
 ) -> CheckedPackage {
+    package_with_imports(name, text, body, packages, internals, mode, Vec::new())
+}
+
+/// [`package_with_provisions`] whose unit also imports `imports`.
+fn package_with_imports(
+    name: &str,
+    text: &str,
+    body: &str,
+    packages: fsl_semantics::model::intake::PackageInput,
+    internals: Option<serde_json::Value>,
+    mode: CheckMode,
+    imports: Vec<fsl_semantics::check::AdmittedImport>,
+) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -515,7 +528,7 @@ fn package_with_provisions(
         name.to_owned(),
         built,
         models,
-        Vec::new(),
+        imports,
     )
     .expect("the unit assembles");
     let declarations = match internals {
@@ -795,4 +808,77 @@ pub(crate) fn resulting_document() -> Vec<u8> {
         }
     }
     serde_json::to_vec(&value).expect("the litmus package serializes")
+}
+
+/// The checked package of `body` whose unit imports the library `test/lib`
+/// as `g`; the library declares `function helper using v(x: Int[0, 9]):
+/// Int[0, 10] pure { x + 1 }`, admitted through its emitted import view as a
+/// real dependency would be.
+pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
+    use fsl_package::{emit_checked, read_import_view, AdmittedPackages, EmitLimits, V2ReadLimits};
+    let context = fsl_cst::ParserContext::new();
+    let library_text = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function helper using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
+    let parsed = fsl_cst::parse(
+        &context,
+        SourceIdentity::new("agent-ix", "litmus-lib"),
+        "lib.native",
+        library_text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("the library parses");
+    let built = fsl_forms::build_unit(&parsed).expect("the library builds");
+    let no_models = fsl_semantics::model::intake::PackageInput::new();
+    let selected = admit_unit(
+        &built.selections().models,
+        &no_models,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the library selects no model");
+    let graph = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "test/lib".to_owned(),
+        built,
+        selected,
+        Vec::new(),
+    )
+    .expect("the library assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the library checks");
+    let library = CheckedPackage::link(graph);
+    let emission = emit_checked(&library, EmitLimits::fixture()).expect("the library emits");
+    let identity = fsl_semantics::library::LibraryName::new("test/lib").expect("a library name");
+    let view = read_import_view(
+        &library,
+        &emission,
+        identity.clone(),
+        &no_models,
+        &mut AdmittedPackages::default(),
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .expect("the library's import view is admitted");
+    let text = unit_text_with(PROTOCOL_PROFILE, body).replace(
+        &format!("model M = \"{PACKAGE}\";"),
+        &format!("import \"test/lib\" as g;\nmodel M = \"{PACKAGE}\";"),
+    );
+    let packages = package_input([document().as_slice()]).unwrap();
+    package_with_imports(
+        "package",
+        &text,
+        body,
+        packages,
+        None,
+        CheckMode::Linked,
+        vec![fsl_semantics::check::AdmittedImport {
+            identity,
+            view,
+            graph: library.shared_graph(),
+        }],
+    )
 }

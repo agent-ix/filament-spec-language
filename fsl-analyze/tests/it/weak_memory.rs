@@ -937,18 +937,46 @@ fn a_multi_location_attempt_and_a_reader_explore_under_tso() {
     );
 }
 
-/// A reader constraint that calls a pure function has a footprint: its reads
-/// include the callee body's reads transitively (FSpec FR-383-AC-16), so the
-/// weak `parallel` builds under `tso` as the same protocol does under `sc`.
-#[trace("TC-665", "FSpec-FR-383-AC-16")]
+/// A reader constraint that calls a local pure function whose body reads no
+/// model state adds no read of its own (FSpec FR-383 gives a local call a
+/// footprint rule), so the weak `parallel` builds under `tso` as it does
+/// under `sc`.
+#[trace("TC-665")]
 #[test]
-fn a_reader_constraint_that_calls_a_function_has_a_footprint_rule() {
+fn a_reader_constraint_that_calls_a_local_function_builds_under_tso() {
     let event = "event Seen by c as (s: Boolean) { s and inc(k.v) >= 0 };";
     let unit = "function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n".to_owned()
         + &object_unit("Cell", &sb_with_event(event), "{ d }");
     let case = Case::over_object(&unit, "cells", "x", false);
     let tso = case.system(&[select("SB::Both", MemoryModelName::Tso)], Tso::default());
     assert!(tso.is_ok(), "{:?}", tso.err());
+    assert!(case.system(&[], Sc).is_ok());
+}
+
+/// A reader constraint that calls an imported library function has no
+/// footprint rule (FSpec FR-383 gives the imported call none), so the weak
+/// `parallel` is refused with the clause's own reason, and the same protocol
+/// builds under `sc`.
+#[trace("TC-665")]
+#[test]
+fn a_reader_constraint_with_no_footprint_rule_refuses_with_its_reason() {
+    let event = "event Seen by c as (s: Boolean) { s and g::helper(k.v) >= 0 };";
+    let unit = object_unit("Cell", &sb_with_event(event), "{ d }");
+    let case = Case::over_checked(
+        &unit,
+        crate::litmus::package_importing_helper(&unit),
+        "cells",
+        "x",
+    );
+    let refusal = case
+        .system(&[select("SB::Both", MemoryModelName::Tso)], Tso::default())
+        .err()
+        .expect("refused");
+    let ProtocolRefusal::NodeFootprint { node, refusal } = &refusal else {
+        panic!("{refusal:?}");
+    };
+    assert_eq!(node, "Both/right/R/Seen");
+    assert!(refusal.to_string().contains("function call"), "{refusal}");
     assert!(case.system(&[], Sc).is_ok());
 }
 
