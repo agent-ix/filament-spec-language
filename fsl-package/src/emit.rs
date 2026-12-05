@@ -9601,7 +9601,11 @@ fn emit_package_nodes(
         .filter(|(position, _)| !dropped.contains(position))
         .map(|(_, candidate)| candidate)
         .collect();
-    if kept.is_empty() && graph.refinements().is_empty() && graph.inductions().is_empty() && graph.task_sets().claims().is_empty() {
+    if kept.is_empty()
+        && graph.refinements().is_empty()
+        && graph.inductions().is_empty()
+        && graph.task_sets().claims().is_empty()
+    {
         return Err(EmitRefusal::NothingToEmit { omitted });
     }
     let order = graph_order(&kept);
