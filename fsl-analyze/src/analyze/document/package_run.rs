@@ -521,6 +521,9 @@ pub fn settle_package_call(
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-1048-AC-4")]
+#[implements("FR-621-AC-18")]
+#[implements("FSpec-FR-520-AC-11")]
+#[implements("FSpec-FR-520-AC-12")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1255,12 +1258,28 @@ fn with_package_settlement<R>(
                 analyzed.push(work.item(route, item));
             }
         }
-        let records = super::super::analyze_items(engines, analyzed, cancel, certification);
+        let records = super::super::analyze_items_with_diagnostics(
+            engines,
+            analyzed,
+            cancel,
+            certification,
+            limits.diagnostics,
+        )
+        .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
         let details = records.iter().map(super::super::ItemDetail::of).collect();
         let item_diagnostics = records
             .iter()
             .filter(|record| !record.item_diagnostics.is_empty())
             .map(|record| (record.request_index, record.item_diagnostics.clone()))
+            .collect();
+        let diagnostics = records
+            .iter()
+            .filter_map(|record| {
+                record
+                    .provider_diagnostic
+                    .clone()
+                    .map(|diagnostic| (record.request_index, diagnostic))
+            })
             .collect();
         let protocol_conformance = records
             .iter()
@@ -1339,6 +1358,7 @@ fn with_package_settlement<R>(
                 diagnostic_items,
                 counterexamples,
                 details,
+                diagnostics,
                 item_diagnostics,
                 protocol_conformance,
                 graphs: super::super::DocumentGraphs {
@@ -1438,7 +1458,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-39")]
 fn source_object_probability_route(
     package: &BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    packages: &fsl_semantics::model::intake::PackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     items: &[ItemSelection],
 ) -> Result<bool, PackageRunError> {
@@ -2206,7 +2226,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let (claim, simulation) = input.into_parts();
         let claim = claim.map_err(|_| fault())?;
         if role == Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
-            && crate::contract_check::refusal(&claim).is_none()
+            && claim.refusal().is_none()
         {
             return Err(fault());
         }
@@ -4204,7 +4224,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-54")]
     #[implements("FR-940-AC-55")]
     #[implements("FR-940-AC-64")]
-    #[implements("FR-621-AC-37")]
+    #[implements("FSpec-FR-520-AC-11")]
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
@@ -4331,12 +4351,6 @@ impl<'a> WorkInputs<'_, 'a> {
                                 incremental: item.options.assessment
                                     == Some(super::super::request::AssessmentMode::Incremental),
                                 replay_limits: self.limits.replay,
-                                compensation_limits: match item.form.as_ref() {
-                                    Some(super::super::request::ItemForm::Temporal(form)) => {
-                                        form.recording_compensation_limits
-                                    }
-                                    _ => crate::analyze::request::RecordingCompensationLimits::default(),
-                                },
                             },
                         )
                     }
@@ -4458,7 +4472,6 @@ impl<'a> WorkInputs<'_, 'a> {
                         item.request_index,
                         item.claim.clone(),
                         selection,
-                        item.options.max_cases,
                     ),
                 }
             }
@@ -4602,11 +4615,14 @@ impl<'a> WorkInputs<'_, 'a> {
             (expected, &negotiated.disposition)
         {
             if candidate.id().as_str() != expected {
-                built.work = Some(super::super::ItemWork::Engine(Box::new(move |_, _, _| {
-                    super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                    ))
-                })));
+                built.diagnostic_grant_required = false;
+                built.work = Some(super::super::ItemWork::Engine(Box::new(
+                    move |_, _, _, _| {
+                        super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
+                            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                        ))
+                    },
+                )));
             }
         }
         built.kind = item.kind;
