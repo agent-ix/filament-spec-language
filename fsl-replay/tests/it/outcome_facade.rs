@@ -45,7 +45,7 @@ fn a_driver_writes_a_prove_document_through_the_facade() {
 
 /// TC-774 partial: the typed plugin record's JSON keeps its trusted label.
 /// The separate FR-298 rendering clauses are owned by fsl-inspect.
-#[trace("TC-774")]
+#[trace("TC-774", "FR-290-AC-4")]
 #[test]
 fn plugin_proof_json_keeps_the_trusted_certification() {
     let backend = BackendId::new("acme-prover");
