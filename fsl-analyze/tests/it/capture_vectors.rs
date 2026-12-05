@@ -261,5 +261,4 @@ fn an_obligation_does_not_read_the_message_of_the_next_protocol_instance() {
         !matches!(outcome, ModelCheckOutcome::Violated { .. }),
         "{outcome:?}"
     );
-
 }
