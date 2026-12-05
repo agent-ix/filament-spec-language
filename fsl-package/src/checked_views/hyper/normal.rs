@@ -766,6 +766,7 @@ fn mu_universal(
     Ok((encode(b"conjunction", &operands, budget)?, opaque))
 }
 
+#[implements("FR-174-AC-5")]
 pub(super) fn copy_group(
     inputs: Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
