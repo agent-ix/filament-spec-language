@@ -3938,6 +3938,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
+    #[implements("FR-126-AC-35")]
     #[implements("FR-126-AC-26")]
     #[implements("FR-621-AC-37")]
     fn explore(
