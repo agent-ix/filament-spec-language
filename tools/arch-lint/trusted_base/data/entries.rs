@@ -151,7 +151,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::Schedule::read_transition",
         3,
     ),
-    call("P-11", "fsl_replay::hybrid_replay::trace::admit", 6),
+    call("P-11", "fsl_replay::hybrid_replay::trace::admit", 3),
     call(
         "P-11",
         "fsl_replay::hybrid_replay::class::polynomial_class_gap",
