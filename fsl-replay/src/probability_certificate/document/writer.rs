@@ -442,11 +442,6 @@ impl Encode for Events<'_> {
                 TimedProbabilityRoute::Digital => "digital",
                 TimedProbabilityRoute::Region => "region",
             })?;
-            writer.name("unit")?;
-            writer.begin_array()?;
-            writer.string("declared")?;
-            fsl_foundation::node_wire::encode_node_key(&timed.unit, writer)?;
-            writer.end_array()?;
             writer.name("scale")?;
             writer.string(&timed.scale.to_string())?;
             writer.name("unit")?;
