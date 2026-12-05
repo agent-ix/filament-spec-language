@@ -124,7 +124,8 @@ fn a_repeated_member_is_refused() {
         panic!("duplicate member refusal: {refused:?}");
     };
     assert_eq!(kind.word(), "base");
-    assert_eq!(&source[second.start..second.end], "base IsBase;");
+    let body = format!("{DEFINITIONS}{source}");
+    assert_eq!(&body[second.start..second.end], "base IsBase;");
 }
 
 #[trace("FR-1064-AC-9", "TC-3304")]
@@ -138,7 +139,8 @@ fn a_repeated_induction_name_is_refused_at_the_second_name() {
         panic!("duplicate induction name refusal: {refused:?}");
     };
     assert_eq!(name, "I");
-    assert_eq!(&source[second.start..second.end], "I");
+    let body = format!("{DEFINITIONS}{source}");
+    assert_eq!(&body[second.start..second.end], "I");
 }
 
 #[trace("FR-1064-AC-6", "TC-3304")]
@@ -184,7 +186,7 @@ fn a_member_with_the_wrong_parameters_is_refused() {
 
     let source = "induction I of Holds { base IsBase; step WrongType; order Measure; }";
     let body = format!(
-        "{DEFINITIONS}predicate WrongType(a: Text, b: Integer): Boolean {{ true }}\n{source}"
+        "{DEFINITIONS}predicate WrongType(a: Text[0, 8; nfc], b: Integer): Boolean {{ true }}\n{source}"
     );
     let document = config_version_document(
         attempt_update_modifies_version_number(),
