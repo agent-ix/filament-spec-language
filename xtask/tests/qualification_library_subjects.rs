@@ -76,6 +76,11 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
             let [candidate] = set.candidates() else {
                 panic!("protocol vector selects exactly one native analysis candidate");
             };
+            assert_eq!(
+                candidate.id().as_str(),
+                fsl_analyze::protocol_analysis::manifest::BACKEND_ID,
+                "the singleton is the public native protocol-analysis engine"
+            );
             return (
                 fsl_route::routing::Disposition::Supported(candidate.clone()),
                 None,
