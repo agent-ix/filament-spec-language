@@ -1367,7 +1367,7 @@ fn operation_parameter_quantifier_shadowing_is_allowed() {
         std::fs::copy(fixtures.join(&name), scratch.path().join(&name))
             .unwrap_or_else(|error| panic!("stage {name}: {error}"));
     }
-    stage_parameter_models(scratch.path(), &fixtures)
+    stage_parameter_models(scratch.path(), &fixtures, None)
         .unwrap_or_else(|error| panic!("stage operation parameter model: {error}"));
     let report = run_directory(scratch.path())
         .unwrap_or_else(|error| panic!("operation parameter shadow corpus: {error}"));
