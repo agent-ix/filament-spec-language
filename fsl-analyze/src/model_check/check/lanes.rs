@@ -42,7 +42,7 @@ pub(super) struct Lane {
     /// The values the activation's captures fixed, in source order, and the
     /// canonical bytes that are their identity.
     pub(super) values: Vec<Value>,
-    pub(super) key: Vec<u8>,
+    pub(super) key: CaptureKey,
     /// The protocol instance the lane is bound to, none over a model
     /// subject or a protocol with one instance.
     pub(super) bound: Option<LaneBound>,
@@ -52,11 +52,26 @@ pub(super) struct Lane {
     pub(super) armed: bool,
 }
 
+/// The identity bytes of a lane's capture vector (FR-338 "Capture vectors and
+/// bound instances"): `live` while its bound instance runs, `dead` after the
+/// step that removes it, which keeps a captured step identity by its presence
+/// only (a removed instance's identities are read as `none`), so lanes of two
+/// lifetimes coalesce (FR-338-AC-27).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct CaptureKey {
+    pub(super) live: Vec<u8>,
+    pub(super) dead: Vec<u8>,
+}
+
 type LaneId = (usize, Vec<u8>, Option<LaneBound>, bool);
 
 impl Lane {
     fn id(&self) -> LaneId {
-        (self.state.index(), self.key.clone(), self.bound, self.armed)
+        let key = match self.bound {
+            Some(bound) if bound.removed => self.key.dead.clone(),
+            _ => self.key.live.clone(),
+        };
+        (self.state.index(), key, self.bound, self.armed)
     }
 }
 
@@ -387,7 +402,7 @@ where
         node: &Node<S::State, S::TransitionId>,
         binding: &ModelInstance,
         state: &S::State,
-    ) -> Step<(Result<Vec<Value>, CounterexampleKind>, Vec<u8>)> {
+    ) -> Step<(Result<Vec<Value>, CounterexampleKind>, CaptureKey)> {
         let Item::Clause {
             letters,
             capture_reads,
@@ -404,20 +419,25 @@ where
         if let CaptureReading::Undefined { capture, cause } = reading {
             let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
             let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
-            return Ok((Err(kind), Vec::new()));
+            return Ok((Err(kind), CaptureKey::default()));
         }
         // Only the captures some `holds` reads are part of the vector's
         // identity (FR-338): an unread capture never enters a key.
-        let mut key = Vec::new();
+        let mut key = CaptureKey::default();
         for index in capture_reads {
             let value = values
                 .get(*index)
                 .ok_or_else(|| fault("a-read-capture-is-fixed"))?;
-            let bytes = letters
+            let live = letters
                 .capture_key(value)
                 .map_err(|stop| self.lane_stop(stop))?;
-            key.extend_from_slice(&widen(bytes.len()).to_le_bytes());
-            key.extend_from_slice(&bytes);
+            let dead = letters
+                .capture_dead_key(value)
+                .map_err(|stop| self.lane_stop(stop))?;
+            key.live.extend_from_slice(&widen(live.len()).to_le_bytes());
+            key.live.extend_from_slice(&live);
+            key.dead.extend_from_slice(&widen(dead.len()).to_le_bytes());
+            key.dead.extend_from_slice(&dead);
         }
         Ok((Ok(values), key))
     }
@@ -518,5 +538,84 @@ where
             )
             .into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn lane(state: usize, live: &[u8], dead: &[u8], bound: Option<LaneBound>) -> Lane {
+        Lane {
+            state: StateId::interned(state),
+            values: Vec::new(),
+            key: CaptureKey {
+                live: live.to_vec(),
+                dead: dead.to_vec(),
+            },
+            bound,
+            armed: false,
+        }
+    }
+
+    fn running(instance: u64) -> Option<LaneBound> {
+        Some(LaneBound {
+            instance,
+            removed: false,
+        })
+    }
+
+    fn removed(instance: u64) -> Option<LaneBound> {
+        Some(LaneBound {
+            instance,
+            removed: true,
+        })
+    }
+
+    /// FR-338 "Capture vectors and bound instances": two lane sets that
+    /// differ only in the values their captures fixed are distinct states;
+    /// equal sets are one state, whatever the order the lanes were met in.
+    #[trace("FR-338-AC-27")]
+    #[test]
+    fn lane_sets_differing_only_in_captured_values_have_distinct_keys() {
+        let mut store = LaneStore::default();
+        let one = store
+            .intern(vec![lane(3, b"one", b"", None)], u64::MAX)
+            .expect("interned");
+        let other = store
+            .intern(vec![lane(3, b"other", b"", None)], u64::MAX)
+            .expect("interned");
+        let again = store
+            .intern(vec![lane(3, b"one", b"", None)], u64::MAX)
+            .expect("interned");
+        assert_ne!(one.index(), other.index());
+        assert_eq!(one.index(), again.index());
+        let ab = [lane(1, b"a", b"", None), lane(2, b"b", b"", None)];
+        let ba = [lane(2, b"b", b"", None), lane(1, b"a", b"", None)];
+        assert_eq!(
+            store.intern(ab.to_vec(), u64::MAX).expect("ab").index(),
+            store.intern(ba.to_vec(), u64::MAX).expect("ba").index()
+        );
+    }
+
+    /// FR-338-AC-27 (engine half): a lane whose bound instance was removed
+    /// keys by its dead capture bytes, so the lanes of two lifetimes that
+    /// differ only in the identities they captured coalesce, while a running
+    /// lane keeps them apart and a lane bound elsewhere stays distinct.
+    #[trace("FR-338-AC-27")]
+    #[test]
+    fn lanes_of_two_lifetimes_coalesce_after_the_instance_is_removed() {
+        let mut store = LaneStore::default();
+        let mut intern =
+            |lanes: Vec<Lane>| store.intern(lanes, u64::MAX).expect("interned").index();
+        let first = intern(vec![lane(3, b"message-1", b"some", removed(0))]);
+        let second = intern(vec![lane(3, b"message-2", b"some", removed(0))]);
+        assert_eq!(first, second);
+        let live_one = intern(vec![lane(3, b"message-1", b"some", running(0))]);
+        let live_two = intern(vec![lane(3, b"message-2", b"some", running(0))]);
+        assert_ne!(live_one, live_two);
+        let gone = intern(vec![lane(3, b"message-1", b"none", removed(0))]);
+        assert_ne!(first, gone);
     }
 }

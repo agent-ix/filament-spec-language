@@ -300,6 +300,11 @@ fn an_obligation_does_not_read_the_message_of_the_next_protocol_instance() {
 /// FSpec FR-828-AC-8, `on origin` variant: the same claim written `on
 /// origin` binds one obligation instance per `activate` step (FSL FR-338
 /// activation `"each-activate"`) and settles the same way.
+///
+/// Discrimination lives in the `on each` test above and in the masking
+/// mutants run against it: a capture fixed at the `activate` step is `none`,
+/// so this claim is quiet and FR-828-AC-8 only fixes the outcome of both
+/// variants (no counterexample, `instance-bound-reached`).
 #[trace("TC-2068", "FSpec-FR-828-AC-8")]
 #[test]
 fn an_on_origin_obligation_over_an_on_each_protocol_settles_the_same_way() {

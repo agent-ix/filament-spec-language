@@ -858,7 +858,12 @@ impl ClauseLetters<'_, '_> {
     /// of native byte sequences the model value encoding has no typed form
     /// for (FSpec FR-828), so records and byte sequences are framed here,
     /// options by their presence; every other value has its FR-181 form.
-    fn capture_key_into(&self, value: &Value, key: &mut Vec<u8>) -> Result<(), AtomStop> {
+    fn capture_key_into(
+        &self,
+        value: &Value,
+        key: &mut Vec<u8>,
+        dead: bool,
+    ) -> Result<(), AtomStop> {
         match value {
             Value::Bytes(bytes) => {
                 key.push(b'b');
@@ -866,6 +871,12 @@ impl ClauseLetters<'_, '_> {
                 key.extend_from_slice(bytes);
             }
             Value::Composite(record) => {
+                if dead {
+                    // A removed instance's identity is read as `none`; only
+                    // its presence is kept.
+                    key.push(b'c');
+                    return Ok(());
+                }
                 let declaration = format!("{:?}", record.declaration());
                 key.push(b'c');
                 key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
@@ -874,7 +885,7 @@ impl ClauseLetters<'_, '_> {
                     match slot {
                         filament_exact::FieldValue::Present(inner) => {
                             key.push(b'p');
-                            self.capture_key_into(inner, key)?;
+                            self.capture_key_into(inner, key, dead)?;
                         }
                         _ => key.push(b'a'),
                     }
@@ -883,7 +894,7 @@ impl ClauseLetters<'_, '_> {
             Value::Option(option) => match option.payload() {
                 Some(inner) => {
                     key.push(b's');
-                    self.capture_key_into(inner, key)?;
+                    self.capture_key_into(inner, key, dead)?;
                 }
                 None => key.push(b'n'),
             },
@@ -1245,7 +1256,13 @@ impl ModelLetters for ClauseLetters<'_, '_> {
 
     fn capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
         let mut key = Vec::new();
-        self.capture_key_into(value, &mut key)?;
+        self.capture_key_into(value, &mut key, false)?;
+        Ok(key)
+    }
+
+    fn capture_dead_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
+        let mut key = Vec::new();
+        self.capture_key_into(value, &mut key, true)?;
         Ok(key)
     }
 

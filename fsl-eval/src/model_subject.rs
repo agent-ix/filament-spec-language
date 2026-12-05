@@ -332,6 +332,21 @@ pub trait ModelLetters {
         )))
     }
 
+    /// [`Self::capture_key`] of a lane whose bound protocol instance has been
+    /// removed (FR-338-AC-27): a step identity of a removed instance is read
+    /// as `none` at every later position (FSpec FR-828), so a captured
+    /// identity is kept by its presence only and two lifetimes coalesce.
+    ///
+    /// # Errors
+    ///
+    /// [`AtomStop::Fault`] when `value` has no canonical encoding.
+    fn capture_dead_key(&self, _value: &Value) -> Result<Vec<u8>, AtomStop> {
+        Err(AtomStop::Fault(InternalFault::new(
+            "model-letters",
+            "letters-of-a-captured-clause-key-their-capture-values",
+        )))
+    }
+
     /// FR-205-AC-17: the protocol step identities (FSpec FR-828) the clause
     /// reads, which a protocol check keeps apart in its cycle key. The
     /// default is for letters that read no step identity; letters of a
