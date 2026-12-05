@@ -943,6 +943,9 @@ it SHALL NOT be encoded as this profile.
   for the every-scheduler `<=` `Optimum`. It
   carries no `targets` and no `fairness`: the checker SHALL rederive the
   targets and the activation guard from the checked claim.
+- An `Optimum` document SHALL have the `post` and `reset` parts and checking
+  conditions of "Conditional certificates", rederived for each instance.
+  The numerator/denominator conditions below apply to `Ratio` documents.
 - A `Ratio` document SHALL have exactly `identity`, `objective`, `kind` and
   `conditional`, with `kind` equal to `"conditional"` and `conditional` an
   object of exactly `mode` `"ratio"`, `numerator` and `denominator`. A
