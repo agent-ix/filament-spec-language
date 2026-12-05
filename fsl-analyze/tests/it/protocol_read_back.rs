@@ -114,7 +114,8 @@ fn loop_proof_items_settle_over_the_program_read_back() {
         (
             "unreadable-fold-invariant",
             bounded_repeat(
-                "fold<B>(acc, x in sequence[true]: acc and x, identity: true)",
+                "let xs: Sequence<B>[0, 2] = sequence[true] in \
+                 fold<B>(acc, x in xs: acc and x, identity: true)",
             ),
             "P::Main::Retry",
             "loop-invariant",
