@@ -532,7 +532,11 @@ fn canonical_read_refusal(refusal: Box<fsl_replay::spine::RunRefusal>) -> Refusa
             _ => Refusal::Failed(catalog),
         },
         Category::Unsupported => Refusal::Unsupported(catalog),
-        _ => Refusal::Declined(ProofRefusalCause::InvalidInput, DeclineCode::Fsl(code), catalog),
+        _ => Refusal::Declined(
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(code),
+            catalog,
+        ),
     }
 }
 
@@ -544,9 +548,9 @@ mod refusal_tests {
     #[test]
     #[trace("FR-898-AC-8")]
     fn canonical_value_cancel_refusal_stays_incomplete() {
-        let report = canonical_read_refusal(Box::new(
-            fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Requested),
-        ));
+        let report = canonical_read_refusal(Box::new(fsl_replay::spine::RunRefusal::Cancelled(
+            filament_exact::CancelCause::Requested,
+        )));
         assert!(matches!(
             report,
             Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled {

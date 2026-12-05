@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_canonical::{Node, NodeRef};
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 use quire_rs::semantic::{
     AvailabilityState, ClauseRef, KindAvailability, SemanticDiagnostic, SemanticSeverity,
     SourceLocus,

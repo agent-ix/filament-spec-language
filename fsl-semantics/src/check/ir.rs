@@ -1341,7 +1341,9 @@ impl<'a> CheckedNode<'a> {
         self.descendants()
             .into_iter()
             .filter_map(|node| match node.kind() {
-                NodeKind::ProtocolReference { protocol } => Some(*protocol),
+                NodeKind::ProtocolReference { protocol } | NodeKind::StepRead { protocol, .. } => {
+                    Some(*protocol)
+                }
                 _ => None,
             })
             .collect()

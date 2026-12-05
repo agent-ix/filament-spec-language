@@ -672,7 +672,7 @@ impl From<crate::source_map::SourceMapError> for Diagnostic {
 // its position by T-5's `Locus`. `stage_limit_exceeded` has one cause per
 // `LimitKind`.
 
-/// FR-259 B6: `quire-canonical` could not reserve memory for a read or an
+/// FR-259 B6: `filament-canonical` could not reserve memory for a read or an
 /// encoding. Intake, observation digest admission and the library package
 /// identity read each report this one outcome, carrying the size in bytes of
 /// the reservation that failed (`requested`). Memory is not a configured

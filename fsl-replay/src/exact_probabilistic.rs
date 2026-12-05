@@ -304,7 +304,7 @@ mod tests {
                     .expect("a receiver"),
             ),
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a transition");
         fsl_eval::simulation::model::NotMarkov {

@@ -407,9 +407,9 @@ fn nested_context(atom: FormulaNodeId) -> Result<Vec<u8>, MonitorError> {
 
 #[implements("FR-338-AC-4")]
 fn canonical(value: &Value) -> Result<Vec<u8>, MonitorError> {
-    quire_canonical::to_vec(
+    filament_canonical::to_vec(
         value,
-        quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
     )
     .map_err(|_| MonitorError::Key)
 }

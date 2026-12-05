@@ -43,6 +43,7 @@ struct PreparedValueInvariants {
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }
 
+#[implements("FR-1039-AC-16", "FR-1039-AC-21")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -335,7 +336,24 @@ pub(super) fn run_bytes(
         }
     }
 
+    // FR-1039-AC-21: a value-invariants selection reads the type invariants
+    // of the source; a package carries no rows of them.
+    if request
+        .get("request")
+        .is_some_and(|body| body.get("package").is_some())
+        && expanded
+            .iter()
+            .any(|(_, kind, ..)| kind == "value_invariants")
+    {
+        return Err(super::package_run::unsupported_over_package(
+            "/request/items/selections",
+            "value-invariants-type-invariant-rows",
+            "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
+        ));
+    }
     let mut prepared = Vec::with_capacity(expanded.len());
+    // FR-1039-AC-16: a package the selections run over is read once.
+    let admission = super::package_run::AdmissionCache::default();
     let mut compilation = None;
     for (index, kind, value, object, missing_population) in expanded {
         if let Some(population) = missing_population {
@@ -425,7 +443,13 @@ pub(super) fn run_bytes(
                 }
             }
         } else {
-            match prepare_run_bytes(directory, &single_bytes, limits.dependent_bytes, overrides) {
+            match prepare_run_bytes(
+                directory,
+                &single_bytes,
+                limits.dependent_bytes,
+                overrides,
+                Some(&admission),
+            ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();
                     if let (Some(parameter), Some(object)) =
@@ -487,8 +511,8 @@ pub(super) fn run_bytes(
                         "tl_lowering is not an item selection",
                     ));
                 }
-                Ok(super::PreparedRun::Package(mut package)) if kind == "call" => {
-                    // FR-1039: each call selection executes from the admitted
+                Ok(super::PreparedRun::Package(mut package)) => {
+                    // FR-1039: each selection executes from the admitted
                     // package bytes. The package route owns admission and
                     // evaluation; this batch layer only preserves selection
                     // order and result framing.
@@ -500,12 +524,6 @@ pub(super) fn run_bytes(
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
                         *package, settle,
                     )))
-                }
-                Ok(super::PreparedRun::Package(_)) => {
-                    return Err(refused(
-                        "items.selections",
-                        "this package item selection has no checked-package execution route",
-                    ));
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
                     return Err(refused(

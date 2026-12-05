@@ -386,7 +386,7 @@ pub(super) fn read_document(
     // The one read of the document, through the shared reader at any depth
     // (FR-261): check 1.3 validates this tree, and every later check reads
     // members from it.
-    let read = quire_canonical::read(bytes, limits.document_bytes);
+    let read = filament_canonical::read(bytes, limits.document_bytes);
     // 1.3: document validity, before any member is read.
     check_document_valid(&read, limits)?;
     // Bytes that parsed but are not a JSON object trivially hold no
@@ -643,7 +643,7 @@ fn read_object_ref(
 
 /// The reference a document names itself by, from its root `identity`.
 pub(super) fn reference_of(bytes: &[u8]) -> Option<DocumentRef> {
-    let document = quire_canonical::read(bytes, u64::MAX).ok()?;
+    let document = filament_canonical::read(bytes, u64::MAX).ok()?;
     read_document_ref(Json::of(document.root()), "document").ok()
 }
 
@@ -1555,7 +1555,7 @@ impl<'a> References<'a> {
         let admitted = encode_identity(
             &owner,
             &identity,
-            quire_canonical::Limits::new(limits.input_bytes),
+            filament_canonical::Limits::new(limits.input_bytes),
         )
         .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
         self.clock_references
@@ -2939,7 +2939,7 @@ pub fn admit_record_sample(
     sample: &[u8],
 ) -> Result<Value, AdmissionRecord> {
     let wrong = || admission_record(Code::InvalidRuntimeInput, "wrong-value-kind");
-    let document = quire_canonical::read(sample, u64::MAX).map_err(|_| wrong())?;
+    let document = filament_canonical::read(sample, u64::MAX).map_err(|_| wrong())?;
     let object = Json::of(document.root()).as_object().ok_or_else(wrong)?;
     let mut fields = Vec::new();
     for (name, member) in object.iter() {
@@ -5866,7 +5866,7 @@ mod tests {
         let original = encode_identity(
             &owner,
             &identity,
-            quire_canonical::Limits::new(
+            filament_canonical::Limits::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ),
         )
@@ -5930,7 +5930,7 @@ mod tests {
     /// The value form `text` spells, read as the admission reads it.
     fn snapshot(text: &str) -> SnapshotValue {
         let document =
-            quire_canonical::read(text.as_bytes(), u64::MAX).expect("test fixture is JSON");
+            filament_canonical::read(text.as_bytes(), u64::MAX).expect("test fixture is JSON");
         read_raw_value(Json::of(document.root()), &mut || Ok::<(), ()>(()))
             .expect("an uncharged read does not fail")
             .expect("test fixture is a value form")
@@ -6438,7 +6438,7 @@ mod tests {
     /// The raw value `text` spells, or `None` when it is not a value form.
     fn read(text: &str) -> Option<SnapshotValue> {
         let document =
-            quire_canonical::read(text.as_bytes(), u64::MAX).expect("test fixture is JSON");
+            filament_canonical::read(text.as_bytes(), u64::MAX).expect("test fixture is JSON");
         read_raw_value(Json::of(document.root()), &mut || Ok::<(), ()>(()))
             .expect("an uncharged read does not fail")
     }

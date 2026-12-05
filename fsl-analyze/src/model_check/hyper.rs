@@ -214,7 +214,7 @@ macro_rules! retained_hyper_product {
             fn reconstruction(
                 &self,
                 state: &Self::State,
-            ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+            ) -> Result<Self::Reconstruction, filament_canonical::Error> {
                 self.reconstruction_data(state)
             }
 
@@ -742,10 +742,10 @@ impl RetainedTransitionSystem for Watched<'_, '_> {
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        quire_canonical::to_vec(
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        filament_canonical::to_vec(
             &self.system.key(state),
-            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+            filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
         )
     }
 

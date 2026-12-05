@@ -610,30 +610,30 @@ fn a_source_enum_and_member_carry_structural_ids_path_and_source_owner() {
 #[test]
 fn function_check_modes_spell_the_ids_the_emitted_bytes_record() {
     let emission = emit(&acme_dispatch_package("Order/count"));
-    let document = quire_canonical::read(emission.package().bytes(), u64::MAX).unwrap();
+    let document = filament_canonical::read(emission.package().bytes(), u64::MAX).unwrap();
     let root = document.root();
     let nodes = match member(&root, "semantic_graph")
         .and_then(|graph| member(&graph, "nodes"))
         .map(|nodes| nodes.node())
     {
-        Some(quire_canonical::Node::Array(nodes)) => nodes,
+        Some(filament_canonical::Node::Array(nodes)) => nodes,
         other => panic!("semantic_graph.nodes is an array: {other:?}"),
     };
     let recorded: Vec<(Vec<u8>, Option<String>)> = nodes
         .filter(|node| {
             matches!(
                 member(node, "node_tag").map(|tag| tag.node()),
-                Some(quire_canonical::Node::String("function"))
+                Some(filament_canonical::Node::String("function"))
             )
         })
         .map(|node| {
-            let id = quire_canonical::to_vec(
+            let id = filament_canonical::to_vec(
                 &member(&node, "node_id").expect("a node id"),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .unwrap();
             let mode = member(&node, "check_mode").and_then(|mode| match mode.node() {
-                quire_canonical::Node::String(mode) => Some(mode.to_owned()),
+                filament_canonical::Node::String(mode) => Some(mode.to_owned()),
                 _ => None,
             });
             (id, mode)
@@ -644,7 +644,7 @@ fn function_check_modes_spell_the_ids_the_emitted_bytes_record() {
         .iter()
         .map(|(id, mode)| {
             (
-                quire_canonical::to_vec(id, quire_canonical::Limits::new(u64::MAX)).unwrap(),
+                filament_canonical::to_vec(id, filament_canonical::Limits::new(u64::MAX)).unwrap(),
                 mode.map(str::to_owned),
             )
         })
@@ -712,11 +712,11 @@ fn function_check_modes_key_an_indexed_function_id_by_its_operand_slot() {
 }
 
 fn member<'d>(
-    node: &quire_canonical::NodeRef<'d>,
+    node: &filament_canonical::NodeRef<'d>,
     name: &str,
-) -> Option<quire_canonical::NodeRef<'d>> {
+) -> Option<filament_canonical::NodeRef<'d>> {
     match node.node() {
-        quire_canonical::Node::Object(members) => members
+        filament_canonical::Node::Object(members) => members
             .into_iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value),

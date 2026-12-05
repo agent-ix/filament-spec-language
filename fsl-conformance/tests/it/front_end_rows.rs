@@ -165,14 +165,14 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
                 .expect("the package emits without a byte limit")
                 .into_value();
             // The size is measured here by reading the emitted package back
-            // and re-encoding it with `quire_canonical::to_vec`, the encoder
+            // and re-encoding it with `filament_canonical::to_vec`, the encoder
             // whose byte meter `emit.output_bytes` bounds (FR-255,
             // FR-277-AC-1). The runner measures the same way for the matrix
             // cell, and the real `run_case` edges below keep the two honest.
-            let document = quire_canonical::read(emitted.package().bytes(), u64::MAX)
+            let document = filament_canonical::read(emitted.package().bytes(), u64::MAX)
                 .expect("the emitted package reads back");
             let metered =
-                quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+                filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
                     .expect("the package re-encodes");
             let metered = u64::try_from(metered.len()).expect("the metered count fits u64");
             // The independent edge: the limit one below the measured size is

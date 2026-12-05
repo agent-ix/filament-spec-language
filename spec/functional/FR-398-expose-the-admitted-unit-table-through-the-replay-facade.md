@@ -126,7 +126,7 @@ or builds a key.
   structural `UnitId`; a witness in the id of another unit refuses (AC-5).
 - The context SHALL retain admitted declared-unit identities componentwise,
   including the explicit package name, without imposing a declaration-key
-  encoding limit. [FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+  encoding limit. [FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
   distinguishes structural keys from bounded data encodings. A downstream
   FSV compound identity encoding has its own limit and typed refusal, even
   when every root node came from this context.

@@ -4718,3 +4718,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
+mod quantifier_stop_tests;

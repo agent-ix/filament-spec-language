@@ -9,7 +9,7 @@ filament-specification = { package = "filament-specification-qualification", git
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
-quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", default-features = false }
+filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
@@ -26,9 +26,6 @@ filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "4
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "467bb04b4e3d372bb7f37c784983eaaad78fa32e" }
-# FR-402: the evaluator corpus crate (case record, loader, admission contract,
-# compared record, differential runner), beside `filament-eval`. Only the root
-# crate's test build uses it, with `charge-log`.
 filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "467bb04b4e3d372bb7f37c784983eaaad78fa32e" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
@@ -37,6 +34,11 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "9767204c1a1a656fec28ba9b45bf65a4d81e153a" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "66210f1aa17c5cb5b34bf22d97f1f1b7d0cac73a" }
+# filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
+# extraction frontend's lowering and the semantic IR; the integration tests lift
+# fixtures through the frontend (`tests/support/lift_document.rs`).
+agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 
 [package]
 name = "filament-spec-language"
@@ -72,7 +74,7 @@ filament-semantic-value = { workspace = true }
 # ADR-013 §2 (ADR-013:113): the FR-051/FR-052 checked-handoff and
 # native-temporal document identities encode through the one RFC 8785
 # implementation.
-quire-canonical = { workspace = true }
+filament-canonical = { workspace = true }
 # ADR-011 §7.3 X-2: layer F, extracted out of this crate.
 fsl-foundation = { path = "fsl-foundation" }
 # ADR-011 §7.3 X-3: layer 1, extracted out of this crate.
@@ -122,7 +124,6 @@ serde_json_canonicalizer = "0.3.2"
 # package no emitter produces. Only this dev-dependency enables it.
 fsl-package = { path = "fsl-package", features = ["test-support"] }
 filament-eval = { workspace = true }
-# FR-402: the corpus the evaluator-differential harness loads and compares; `charge-log` keeps the kernel charge log in the compared record. Only this dev-dependency enables it.
 filament-eval-corpus = { workspace = true, features = ["charge-log"] }
 # `fsl-semantics`' test-only fixtures and views (`ReaderAuthority::fixture`,
 # `DeclarationKey::fixture`, `check::family::fixtures`, ...) for this crate's
@@ -151,6 +152,7 @@ fsl-inspect = { path = "fsl-inspect" }
 # FR-356-AC-7's shared deep-input generator drives the actual S1-to-S4 path
 # from the allowed root integration-test lane.
 fsl-bench = { path = "fsl-bench" }
+agent-ix-extraction-frontend = { workspace = true }
 tempfile = "3.27.0"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
@@ -206,7 +208,7 @@ all = "deny"
 opt-level = 3
 [profile.dev.package.serde_json]
 opt-level = 3
-[profile.dev.package.quire-canonical]
+[profile.dev.package.filament-canonical]
 opt-level = 3
 [profile.dev.package.filament-contract-model]
 opt-level = 3

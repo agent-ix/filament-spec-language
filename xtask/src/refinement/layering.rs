@@ -8,11 +8,11 @@ use std::path::{Component, Path, PathBuf};
 
 use fsl_analyze::analyze::Engines;
 use fsl_cst::token::Kind;
-use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
 use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
 use fsl_replay::spine::{
-    self, CheckedUnit, DependencyInput, ParseRequest, RefinementClass, RefusalCause, SpineLimits,
-    SuppliedLibrary,
+    self, CheckedUnit, DependencyInput, DependencyInputRefusal, ParseRequest, RefinementClass,
+    RefusalCause, SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::Cancel;
 use fsl_route::routing::Disposition;
@@ -183,7 +183,7 @@ struct EntryFile {
     limits: BTreeMap<String, u64>,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum EntryKind {
     Case,
@@ -199,6 +199,64 @@ impl std::fmt::Display for EntryKind {
             Self::Witness => "witness",
         })
     }
+}
+
+/// Why a corpus entry could not be loaded into a comparable unit.
+#[derive(Debug, thiserror::Error)]
+enum LoadError {
+    #[error("the unit is not UTF-8")]
+    NotUtf8,
+    #[error("the unit has more than one profile declaration")]
+    MultipleProfiles,
+    #[error("the profile declaration has no quoted identity")]
+    ProfileWithoutIdentity,
+    #[error("the unit has no profile declaration")]
+    NoProfile,
+    #[error("{0} is an absolute path")]
+    AbsolutePath(String),
+    #[error("cannot read {name}: {source}")]
+    ReadFile { name: String, source: io::Error },
+    #[error("{0} resolves outside the entry directory")]
+    OutsideEntryDirectory(String),
+    #[error("invalid source labels: {0}")]
+    InvalidSourceLabels(InvalidProvenance),
+    #[error("profile identity {0:?} is not a header-selectable layer")]
+    NotHeaderSelectable(String),
+    #[error("cannot read entry directory: {0}")]
+    EntryDirectory(io::Error),
+    #[error("entry.json: {0}")]
+    EntryJson(serde_json::Error),
+    #[error("{0}")]
+    Dependencies(DependencyInputRefusal),
+    #[error("limits.{0} is not a setting")]
+    UnknownSetting(String),
+    #[error("limits.{0} is not a compile setting")]
+    NotCompileSetting(String),
+    #[error("{kind} requires {field}")]
+    MissingField {
+        kind: EntryKind,
+        field: &'static str,
+    },
+    #[error("{0} cannot contain unit or layer")]
+    UnexpectedUnitOrLayer(EntryKind),
+    #[error("parent and child differ outside the profile identity string")]
+    DiffersOutsideProfileIdentity,
+    #[error("{parent} and {child} are not an FSpec FR-453 edge")]
+    NotAnEdge {
+        parent: &'static str,
+        child: &'static str,
+    },
+    #[error("witness requires {0}")]
+    WitnessMissing(&'static str),
+    #[error("witness cannot contain parent or child")]
+    WitnessUnexpectedParentOrChild,
+    #[error("unknown witness layer {0:?}")]
+    UnknownWitnessLayer(String),
+    #[error("witness header names {found}, expected {expected}")]
+    WitnessLayerMismatch {
+        found: &'static str,
+        expected: &'static str,
+    },
 }
 
 /// One corpus input, assembled before any compile runs.
@@ -535,8 +593,8 @@ fn classify_failure(failure: spine::FrontEndFailure) -> Compilation {
     }
 }
 
-fn profile_identity_span(bytes: &[u8]) -> Result<(String, usize, usize), String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "the unit is not UTF-8".to_owned())?;
+fn profile_identity_span(bytes: &[u8]) -> Result<(String, usize, usize), LoadError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| LoadError::NotUtf8)?;
     let mut found = None;
     // Read header metadata with the language's token vocabulary. Parsing the
     // whole unit here would turn body syntax/limit results into loader faults.
@@ -546,7 +604,7 @@ fn profile_identity_span(bytes: &[u8]) -> Result<(String, usize, usize), String>
     while let Some((kind, _)) = tokens.next() {
         if kind == Ok(Kind::Profile) {
             if found.is_some() {
-                return Err("the unit has more than one profile declaration".to_owned());
+                return Err(LoadError::MultipleProfiles);
             }
             let (
                 Some((Ok(Kind::Identifier(_)), _)),
@@ -555,15 +613,15 @@ fn profile_identity_span(bytes: &[u8]) -> Result<(String, usize, usize), String>
                 Some((Ok(Kind::Semicolon), _)),
             ) = (tokens.next(), tokens.next(), tokens.next(), tokens.next())
             else {
-                return Err("the profile declaration has no quoted identity".to_owned());
+                return Err(LoadError::ProfileWithoutIdentity);
             };
             found = Some((identity, span.start + 1, span.end - 1));
         }
     }
-    found.ok_or_else(|| "the unit has no profile declaration".to_owned())
+    found.ok_or(LoadError::NoProfile)
 }
 
-fn differs_only_by_profile_identity(parent: &[u8], child: &[u8]) -> Result<bool, String> {
+fn differs_only_by_profile_identity(parent: &[u8], child: &[u8]) -> Result<bool, LoadError> {
     let (parent_identity, parent_start, parent_end) = profile_identity_span(parent)?;
     let (child_identity, child_start, child_end) = profile_identity_span(child)?;
     if parent_identity == child_identity {
@@ -587,29 +645,30 @@ fn corpus_directories(corpus: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(directories)
 }
 
-fn read_entry_file(root: &Path, name: &str) -> Result<Vec<u8>, String> {
+fn read_entry_file(root: &Path, name: &str) -> Result<Vec<u8>, LoadError> {
     let relative = Path::new(name);
     for component in relative.components() {
         match component {
             Component::Prefix(_) | Component::RootDir => {
-                return Err(format!("{name} is an absolute path"));
+                return Err(LoadError::AbsolutePath(name.to_owned()));
             }
             Component::ParentDir | Component::Normal(_) | Component::CurDir => {}
         }
     }
-    let canonical = root
-        .join(relative)
-        .canonicalize()
-        .map_err(|error| format!("cannot read {name}: {error}"))?;
+    let read_failure = |source| LoadError::ReadFile {
+        name: name.to_owned(),
+        source,
+    };
+    let canonical = root.join(relative).canonicalize().map_err(read_failure)?;
     if !canonical.starts_with(root) {
-        return Err(format!("{name} resolves outside the entry directory"));
+        return Err(LoadError::OutsideEntryDirectory(name.to_owned()));
     }
-    fs::read(canonical).map_err(|error| format!("cannot read {name}: {error}"))
+    fs::read(canonical).map_err(read_failure)
 }
 
-fn source_reference(source: &SourceFile) -> Result<RawSourceRef, String> {
+fn source_reference(source: &SourceFile) -> Result<RawSourceRef, LoadError> {
     RawSourceRef::new(source.authority.clone(), source.identity.clone())
-        .map_err(|error| format!("invalid source labels: {error}"))
+        .map_err(LoadError::InvalidSourceLabels)
 }
 
 fn load_unit(
@@ -618,11 +677,11 @@ fn load_unit(
     packages: &[Vec<u8>],
     dependencies: &DependencyInput,
     limits: SpineLimits,
-) -> Result<LoadedUnit, String> {
+) -> Result<LoadedUnit, LoadError> {
     let bytes = read_entry_file(root, &source.path)?;
     let (identity, _, _) = profile_identity_span(&bytes)?;
-    let layer = HeaderLayer::from_identity(&identity)
-        .ok_or_else(|| format!("profile identity {identity:?} is not a header-selectable layer"))?;
+    let layer =
+        HeaderLayer::from_identity(&identity).ok_or(LoadError::NotHeaderSelectable(identity))?;
     let reference = source_reference(&source)?;
     let input = UnitInput {
         identity: SourceIdentity::new(source.authority, source.identity),
@@ -639,13 +698,12 @@ fn load_unit(
     })
 }
 
-fn load_entry(directory: &Path) -> Result<LoadedEntry, String> {
+fn load_entry(directory: &Path) -> Result<LoadedEntry, LoadError> {
     let root = directory
         .canonicalize()
-        .map_err(|error| format!("cannot read entry directory: {error}"))?;
+        .map_err(LoadError::EntryDirectory)?;
     let bytes = read_entry_file(&root, "entry.json")?;
-    let file: EntryFile =
-        serde_json::from_slice(&bytes).map_err(|error| format!("entry.json: {error}"))?;
+    let file: EntryFile = serde_json::from_slice(&bytes).map_err(LoadError::EntryJson)?;
     let packages = file
         .packages
         .iter()
@@ -662,40 +720,37 @@ fn load_entry(directory: &Path) -> Result<LoadedEntry, String> {
                 bytes: read_entry_file(&root, &dependency.path)?,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    let dependencies = DependencyInput::new(libraries).map_err(|error| error.to_string())?;
+        .collect::<Result<Vec<_>, LoadError>>()?;
+    let dependencies = DependencyInput::new(libraries).map_err(LoadError::Dependencies)?;
     let mut limits = SpineLimits::default();
     for (name, bound) in file.limits {
         let setting =
-            Setting::from_name(&name).ok_or_else(|| format!("limits.{name} is not a setting"))?;
+            Setting::from_name(&name).ok_or_else(|| LoadError::UnknownSetting(name.clone()))?;
         if !limits.set_bound(setting, bound) {
-            return Err(format!("limits.{name} is not a compile setting"));
+            return Err(LoadError::NotCompileSetting(name));
         }
     }
     match file.kind {
         EntryKind::Case | EntryKind::Distinguishing => {
-            let parent_file = file
-                .parent
-                .ok_or_else(|| format!("{} requires parent", file.kind))?;
-            let child_file = file
-                .child
-                .ok_or_else(|| format!("{} requires child", file.kind))?;
+            let parent_file = file.parent.ok_or(LoadError::MissingField {
+                kind: file.kind,
+                field: "parent",
+            })?;
+            let child_file = file.child.ok_or(LoadError::MissingField {
+                kind: file.kind,
+                field: "child",
+            })?;
             if file.unit.is_some() || file.layer.is_some() {
-                return Err(format!("{} cannot contain unit or layer", file.kind));
+                return Err(LoadError::UnexpectedUnitOrLayer(file.kind));
             }
             let parent = load_unit(&root, parent_file, &packages, &dependencies, limits)?;
             let child = load_unit(&root, child_file, &packages, &dependencies, limits)?;
             if !differs_only_by_profile_identity(&parent.source.bytes, &child.source.bytes)? {
-                return Err(
-                    "parent and child differ outside the profile identity string".to_owned(),
-                );
+                return Err(LoadError::DiffersOutsideProfileIdentity);
             }
-            let edge = edge(parent.layer, child.layer).ok_or_else(|| {
-                format!(
-                    "{} and {} are not an FSpec FR-453 edge",
-                    parent.layer.identity(),
-                    child.layer.identity()
-                )
+            let edge = edge(parent.layer, child.layer).ok_or_else(|| LoadError::NotAnEdge {
+                parent: parent.layer.identity(),
+                child: child.layer.identity(),
             })?;
             if file.kind == EntryKind::Case {
                 Ok(LoadedEntry::Case {
@@ -712,24 +767,19 @@ fn load_entry(directory: &Path) -> Result<LoadedEntry, String> {
             }
         }
         EntryKind::Witness => {
-            let unit_file = file
-                .unit
-                .ok_or_else(|| "witness requires unit".to_owned())?;
-            let layer_name = file
-                .layer
-                .ok_or_else(|| "witness requires layer".to_owned())?;
+            let unit_file = file.unit.ok_or(LoadError::WitnessMissing("unit"))?;
+            let layer_name = file.layer.ok_or(LoadError::WitnessMissing("layer"))?;
             if file.parent.is_some() || file.child.is_some() {
-                return Err("witness cannot contain parent or child".to_owned());
+                return Err(LoadError::WitnessUnexpectedParentOrChild);
             }
             let layer = HeaderLayer::from_identity(&layer_name)
-                .ok_or_else(|| format!("unknown witness layer {layer_name:?}"))?;
+                .ok_or(LoadError::UnknownWitnessLayer(layer_name))?;
             let unit = load_unit(&root, unit_file, &packages, &dependencies, limits)?;
             if unit.layer != layer {
-                return Err(format!(
-                    "witness header names {}, expected {}",
-                    unit.layer.identity(),
-                    layer.identity()
-                ));
+                return Err(LoadError::WitnessLayerMismatch {
+                    found: unit.layer.identity(),
+                    expected: layer.identity(),
+                });
             }
             Ok(LoadedEntry::Witness { layer, unit })
         }
@@ -780,7 +830,7 @@ pub fn compare(
         let label = directory.join("entry.json").display().to_string();
         match load_entry(&directory) {
             Ok(entry) => loaded.push(entry),
-            Err(defect) => results.push(tool_failure(label, defect)),
+            Err(defect) => results.push(tool_failure(label, defect.to_string())),
         }
     }
 

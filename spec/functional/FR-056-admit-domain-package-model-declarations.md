@@ -90,7 +90,7 @@ intake seam.
 
 ### Package document
 
-The compiler SHALL parse the selected bytes once, with `quire-canonical`'s
+The compiler SHALL parse the selected bytes once, with `filament-canonical`'s
 reader. A document does not parse when its bytes are not UTF-8 or not JSON,
 begin with a byte order mark, carry a lone UTF-16 surrogate escape (a
 `\uD800`-`\uDFFF` escape that is not a high surrogate followed by a low
@@ -107,7 +107,7 @@ classifies it from that text under the two cases below: `1e400`, `-1e400` and
 every other whole value beyond ±2^53 refuse `inexact-integer`; `1e-400`, which
 has a finite double (zero) and is not whole, refuses `inexact-number`. When the
 bytes carry several reader faults, the refusal is the first one
-`quire-canonical`'s read returns. `{"a":1,"a":2,"n":1e400}` refuses
+`filament-canonical`'s read returns. `{"a":1,"a":2,"n":1e400}` refuses
 `noncanonical_wire`/`inexact-integer` at `/n`, and `[1e400` refuses it at `/0`,
 while `{"a":1,"a":2,"n":1e-400}` has a repeated name the reader refuses first,
 so it is refused `malformed-declaration`.
@@ -131,7 +131,7 @@ exponent, in time linear in the text's length:
   decimal value of the text RFC 8785 writes for its nearest double: the
   shortest round-trip text, which is ECMAScript `Number::toString`'s, and
   where two shortest texts are equally close to the double, the one with the
-  even last digit. That is the text quire-canonical writes for the number;
+  even last digit. That is the text filament-canonical writes for the number;
   the compiler takes it from there, not from any other formatter. The two
   texts are compared by their digits and scale, never as doubles. `0.1`,
   `1.0`, `-0` (zero has no sign) and `5e-324` are exact;
@@ -166,7 +166,7 @@ If the selected bytes exceed the intake byte limit (`intake.input_bytes`),
 then the compiler SHALL refuse the package with
 `resource_exhausted`/`intake-limit-exceeded`, naming the limit, its bound and
 its setting. A document of any nesting depth is read through
-`quire-canonical`'s shared reader and judged on its content
+`filament-canonical`'s shared reader and judged on its content
 ([FR-260](FR-260-admit-semantic-ir-documents-at-any-depth.md)).
 This refusal comes after FR-154's check 2.
 
@@ -174,7 +174,7 @@ If reading the selected bytes cannot reserve
 memory, then the compiler SHALL refuse the package with
 `resource_exhausted`/`allocation-failed`, carrying the size in bytes of the
 reservation that failed
-([FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+([FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
 B6). It names no limit and no setting, and comes where the byte-limit
 refusal does.
 
@@ -886,10 +886,14 @@ defect in this order, each at the value type and naming what the row names:
 3. no `format`: `unsupported_construct`/`declaration-form`, naming `profile`;
 4. no `minLength`, then no `maxLength`:
    `invalid_model_binding`/`malformed-declaration`, naming the keyword;
-5. a profile name outside the six: `unsupported_construct`/
-   `declaration-form`, naming the profile;
-6. bounds outside `0 <= min <= max`: `unsupported_construct`/
-   `declaration-form`, naming the bounds.
+5. a profile name outside the six, or bounds outside `0 <= min <= max`: the
+   document reads and no refusal is drawn here (FSpec FR-322-AC-44, TC-280
+   MA-14 and MA-15). The value type is admitted with no checked type, so a
+   field, parameter or result it types has no type and refuses
+   `ill_typed`/`operator-ineligible` at field typing, naming the owner, the
+   member and the member's `typeRef`: `Field.typeRef` for a field,
+   `Operation.params[<n>].typeRef` for a parameter and
+   `Operation.returns.typeRef` for a result.
 
 A field or parameter whose `typeRef` is a native `String` and which carries a
 `textProfile` member passes the validator and refuses
@@ -1300,7 +1304,7 @@ typed `Quantity<u>[min, max]` beyond these.
 | FR-056-AC-7 | The same selection, package input, definition and limits yield byte-identical results from the intake seam and from the bundle entry point,. | Test (TC-145, TC-147) |
 | FR-056-AC-9 | A `1-draft` unit selecting a domain package by its identity assembles with each of the package's object types declared as `M::<artifact id>` with its declared supertypes and fields, a subtype conforming to its declared supertype, and checks with functions over `M::T` and `Reference<M::T>`; inherited field access checks (`deref(g).code` over a `Gadget` whose supertype `Widget` declares `code`), while an absent field such as `deref(g).nope` or the generated model read `deref(book).copy` over `Library::Book` refuses `missing_declaration`/`missing-name` at check and retains its owner, field and field-token span. The unrelated-reference comparison `g = r` over an unrelated `Rock` and a genuine expression mismatch such as `1 + "a"` remain `ill_typed`/`type-mismatch`. A `model` declaration with no admitted package refuses at the assembler as `missing_import`. `Reference<M::Nope>` refuses at the assembler as `missing_declaration` at `M::Nope`; with no package supplied the declaration refuses at intake as `missing_import`, and a clause after the model identity refuses at parse as `invalid_syntax`, each at the `model` declaration. Past the I2 read, a package holding the field access resolves the model member through the domain package selected by identity (IR-285, FSpec STD-100) and returns Verified exporting `code`; one holding `g = w` over conforming references returns Verified exporting `same`, admitted by IR-285's QVC checked-operation catalog (STD-101/102) for `filament.op.reference.eq`. Code that still parses `version ... digest ...` on a `model` line is CODE-LANE QSL-1260 (PR #1852, draft); this Test goes red on current code until #1852 lands. | Test |
 | FR-056-AC-10 | A field's multiplicity `[1, 1]` gives its declared value type outright; any other multiplicity gives the `ordered`/`unique`-selected collection (`Set`, `Bag`, `Sequence` or `OrderedSet`) bounded by it, unbounded only at a lower bound of `0`, and an unbounded upper bound with a lower bound above `0` has no kernel type (FSpec FR-322's "Model-owned members" step 4). The field's own declared `presence` -- never a multiplicity lower bound of `0` -- decides whether it is optional (FSpec's `model-complete.md` Presence row): `required`/`optional` map to the assembled declaration's own presence one to one, and any other value refuses `invalid_model_binding`/`malformed-declaration` at intake, naming the offending value. | Test |
-| FR-056-AC-11 | A domain package whose field `label` is typed by a Text value type `Label` (the form of FR-056-AC-37) with bounds `0` and `64` and profile `nfc` is admitted, and `label`'s value type is `Text[0, 64; nfc]`; each of the other five FSpec FR-141 profiles is admitted the same way. Bounds satisfy `0 <= min <= max`: with `Label`'s bounds `65` and `64`, intake refuses `unsupported_construct`/`declaration-form` at `Label`, naming the bounds; with `minLength` `-1`, the semantic-IR validator refuses `invalid_model_binding`/`malformed-declaration` at `Label` before the Text reader runs. With `Label`'s profile `nfx`, intake refuses `unsupported_construct`/`declaration-form` at `Label`, naming `nfx`. With `label`'s `typeRef` `ix://filament/native/Text`, intake admits the package and `label` has no checked type (FR-056-AC-43); the admitted row and the `nfx` and `65`/`64` rows depend on the applicability change the Text paragraph states; with undeclared `ix://filament/native/UnknownText`, it refuses `invalid_model_binding`/`malformed-declaration` at `label`, naming `ix://filament/native/UnknownText`. K2's declared native `String` is not this unknown-name case and is not substituted by a parameterized `Text` alias. The same outcomes hold for an operation parameter and an operation result. | Test |
+| FR-056-AC-11 | A domain package whose field `label` is typed by a Text value type `Label` (the form of FR-056-AC-37) with bounds `0` and `64` and profile `nfc` is admitted, and `label`'s value type is `Text[0, 64; nfc]`; each of the other five FSpec FR-141 profiles is admitted the same way. Bounds satisfy `0 <= min <= max` for a checked type: with `Label`'s bounds `65` and `64`, the package is admitted and `Label` has no checked type (FSpec FR-322-AC-44, TC-280 MA-14), so a field typed by `Label` refuses `ill_typed`/`operator-ineligible`; with `minLength` `-1`, the semantic-IR validator refuses `invalid_model_binding`/`malformed-declaration` at `Label` before the Text reader runs. With `Label`'s profile `nfx`, the package is admitted and `Label` has no checked type (TC-280 MA-15), so a field typed by `Label` refuses `ill_typed`/`operator-ineligible`. With `label`'s `typeRef` `ix://filament/native/Text`, intake admits the package and `label` has no checked type (FR-056-AC-43); the admitted row and the `nfx` and `65`/`64` rows depend on the applicability change the Text paragraph states; with undeclared `ix://filament/native/UnknownText`, it refuses `invalid_model_binding`/`malformed-declaration` at `label`, naming `ix://filament/native/UnknownText`. K2's declared native `String` is not this unknown-name case and is not substituted by a parameterized `Text` alias. The same outcomes hold for an operation parameter and an operation result. | Test |
 | FR-056-AC-12 | The one parse refuses a document that repeats a member name within one object, at the repeated name's byte offset, and a document that begins with a byte order mark, at byte 0. A document repeating a member name refuses `invalid_model_binding`/`malformed-declaration`. | Test (TC-145) |
 | FR-056-AC-13 | The one parse refuses a document holding `18446744073709551616`, `-18446744073709551616`, `1e20`, `9.007199254740993e15`, `9007199254740993` or `-9007199254740993` at `/package/count` with `noncanonical_wire`/`inexact-integer` and `document_pointer` `/package/count`; one holding `1e20` at member `c~d` of the first element of member `a/b` names `/a~1b/0/c~0d`, and one holding such numbers at `/b` and then `/a/0` names `/b`. The same document holding `9007199254740992` or `-9007199254740992` at `/package/count` is admitted. A document holding `18446744073709551615` or `18446744073709551616` at `/package/count` refuses `noncanonical_wire`/`inexact-integer` at `/package/count`; a field whose multiplicity `upper` is 2^60 + 1 refuses the same way at that bound's pointer. | Test (TC-145) |
 | FR-056-AC-14 | The one parse refuses a document holding `9007199254740993.5`, `0.1000000000000000000001`, `1e-400`, `-1e-400` or `4.9e-324` at `/package/count` with `noncanonical_wire`/`inexact-number` and `document_pointer` `/package/count`; the same document holding `9007199254740993`, which fits both cases, refuses `inexact-integer`, as does `1e20`; and a document holding `0.5` at `/a/0` and `1e-400` at `/a/1` names `/a/1`. The same document holding `0.1`, `1.0`, `-0`, `-0.0`, `5e-324`, `1e15` or `9007199254740991` at `/package/count` is admitted. The double nearest `1125899906842624.25` has two equally close shortest texts: a document holding `1125899906842624.2` (the even digit, RFC 8785's text) at `/package/count` is admitted, as are `1500000000000000.2` and `2.9802322387695312e-8`, and one holding `1125899906842624.3`, `1500000000000000.3` or `2.9802322387695313e-8` refuses `noncanonical_wire`/`inexact-number`. | Test (TC-145) |

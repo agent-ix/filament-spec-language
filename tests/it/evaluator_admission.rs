@@ -4,14 +4,15 @@
 use std::fs;
 
 use filament_eval_corpus::{
-    AdmissionCode, Bundle, CaseAdmission, CaseMembers, CaseRecord, Dependency, PackageId, Source,
+    AdmissionCode, Bundle, CaseAdmission, CaseEvaluator, CaseMembers, CaseRecord, Dependency,
+    PackageId, Source,
 };
 use ix_trace_rs::trace;
 
 use super::evaluator_harness::admission::{compile, source, StdAdmission};
 use super::evaluator_harness::bundle_bytes;
 use super::evaluator_harness::fixed_records;
-use super::evaluator_harness::runner::{run_bundles, AdmittedSet, CaseEvaluator, RunFailure};
+use super::evaluator_harness::runner::{run_bundles, AdmittedSet, RunFailure};
 
 fn count_case() -> CaseRecord {
     fixed_records()
@@ -131,7 +132,7 @@ fn imported_library_admits_and_missing_or_unsorted_dependencies_refuse() {
         "test:consumer",
         "consumer.native",
         &format!(
-            "{HEADER}import \"test/arithmetic\" as A;\nfunction run using v(): Integer pure {{ A::inc(2) }}\n"
+            "{HEADER}import \"test/arithmetic\" as A;\nfunction apply using v(): Integer pure {{ A::inc(2) }}\n"
         ),
     );
     let dependencies = vec![dependency.clone()];
@@ -143,7 +144,7 @@ fn imported_library_admits_and_missing_or_unsorted_dependencies_refuse() {
         unit,
         dependencies,
         package_id,
-        "run",
+        "apply",
         Vec::new(),
     );
     let directory = tempfile::tempdir().expect("a scratch bundle directory");

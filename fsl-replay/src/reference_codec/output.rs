@@ -165,7 +165,7 @@ pub fn with_model_output_context<T>(
         &mut budget,
         cancel,
         usize::MAX,
-        quire_canonical::Limits::new(identity.input_bytes),
+        filament_canonical::Limits::new(identity.input_bytes),
     );
     Ok(Some(action(&mut scope)))
 }
@@ -810,7 +810,7 @@ mod tests {
                 &mut budget,
                 &cancel,
                 64,
-                quire_canonical::Limits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
             );
             let text = scope
                 .encode_output(&native, ReferenceOutputKind::NativeValue)
@@ -860,7 +860,7 @@ mod tests {
                     &mut budget,
                     &cancel,
                     64,
-                    quire_canonical::Limits::new(1_000_000),
+                    filament_canonical::Limits::new(1_000_000),
                 )
                 .encode_output(&input, ReferenceOutputKind::Temporal)
                 .unwrap();
@@ -878,19 +878,25 @@ mod tests {
                 assert_eq!(reference["identity"], "6162");
             }
             let expected =
-                quire_canonical::to_vec(&actual, quire_canonical::Limits::new(1_000_000)).unwrap();
+                filament_canonical::to_vec(&actual, filament_canonical::Limits::new(1_000_000))
+                    .unwrap();
             let bytes = u64::try_from(expected.len()).unwrap();
             let mut exact = Budget::measured();
             assert_eq!(
                 codec
-                    .scope(&mut exact, &cancel, 64, quire_canonical::Limits::new(bytes))
+                    .scope(
+                        &mut exact,
+                        &cancel,
+                        64,
+                        filament_canonical::Limits::new(bytes)
+                    )
                     .encode_output(&input, ReferenceOutputKind::Temporal)
                     .unwrap(),
                 actual
             );
             let mut short = Budget::measured();
             assert!(
-                matches!(codec.scope(&mut short, &cancel, 64, quire_canonical::Limits::new(bytes - 1))
+                matches!(codec.scope(&mut short, &cancel, 64, filament_canonical::Limits::new(bytes - 1))
                 .encode_output(&input, ReferenceOutputKind::Temporal),
                 Err(ReferenceCodecError::Key { source: fsl_eval::simulation::model::ModelKeyError::Encoding(
                     fsl_eval::simulation::EncodingRefusal::Limit(limit)), .. })
@@ -906,7 +912,7 @@ mod tests {
                 &mut shared,
                 &cancel,
                 64,
-                quire_canonical::Limits::new(bytes),
+                filament_canonical::Limits::new(bytes),
             );
             assert_eq!(
                 scope
@@ -949,7 +955,7 @@ mod tests {
                         &mut budget,
                         &cancel,
                         64,
-                        quire_canonical::Limits::new(1_000_000),
+                        filament_canonical::Limits::new(1_000_000),
                     )
                     .retain_output(&native, ReferenceOutputKind::ProofBasis)
                     .unwrap();
@@ -964,22 +970,30 @@ mod tests {
                     assert_eq!(slot["identity"], "6162");
                 }
                 let bytes = u64::try_from(
-                    quire_canonical::to_vec(output.form(), quire_canonical::Limits::new(1_000_000))
-                        .unwrap()
-                        .len(),
+                    filament_canonical::to_vec(
+                        output.form(),
+                        filament_canonical::Limits::new(1_000_000),
+                    )
+                    .unwrap()
+                    .len(),
                 )
                 .unwrap();
                 let mut exact = Budget::measured();
                 assert_eq!(
                     codec
-                        .scope(&mut exact, &cancel, 64, quire_canonical::Limits::new(bytes))
+                        .scope(
+                            &mut exact,
+                            &cancel,
+                            64,
+                            filament_canonical::Limits::new(bytes)
+                        )
                         .retain_output(&native, ReferenceOutputKind::ProofBasis)
                         .unwrap(),
                     output
                 );
                 let mut short = Budget::measured();
                 assert!(matches!(codec.scope(&mut short, &cancel, 64,
-                    quire_canonical::Limits::new(bytes - 1))
+                    filament_canonical::Limits::new(bytes - 1))
                     .retain_output(&native, ReferenceOutputKind::ProofBasis),
                     Err(ReferenceCodecError::Key { source:
                         fsl_eval::simulation::model::ModelKeyError::Encoding(
@@ -1008,7 +1022,7 @@ mod tests {
                 &mut budget,
                 &cancel,
                 64,
-                quire_canonical::Limits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
             );
             let trace = scope
                 .convert_output_at(&trace, ReferenceOutputKind::SimulationTrace, "/traces/0")

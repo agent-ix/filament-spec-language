@@ -13,6 +13,7 @@
 
 use std::cell::RefCell;
 
+use filament_canonical::{Document, Encode, NodeRef, Reservation, ReservationDenied, Sink, Writer};
 use filament_exact::{Cancel, CancelCause, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::AutomatonStateKey;
@@ -23,7 +24,6 @@ use fsl_replay::{
     ProbabilityProductKey,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Document, Encode, NodeRef, Reservation, ReservationDenied, Sink, Writer};
 
 const PRODUCT_KEY: &str = "filament.probability-product-key/v1";
 const STATE_KEY: &str = "filament.simulation.state-key/v1";
@@ -142,7 +142,7 @@ impl Encode for UntimedKey<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         out: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         out.begin_array()?;
         out.string(PRODUCT_KEY)?;
         if let Some(binding) = self.binding {
@@ -190,7 +190,7 @@ pub(super) fn encode_charged(
     value: &impl Encode,
     max_bytes: u64,
     reservation: &mut dyn Reservation,
-) -> Result<Vec<u8>, quire_canonical::Error> {
+) -> Result<Vec<u8>, filament_canonical::Error> {
     let charge = RefCell::new(reservation);
     struct Staging<'a, 'b>(&'a RefCell<&'b mut dyn Reservation>);
     impl Reservation for Staging<'_, '_> {
@@ -203,14 +203,14 @@ pub(super) fn encode_charged(
         charge: &'a RefCell<&'b mut dyn Reservation>,
     }
     impl Sink for Output<'_, '_> {
-        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
             self.charge.borrow_mut().reserve(bytes.len()).map_err(|_| {
-                quire_canonical::Error::ReservationDenied {
+                filament_canonical::Error::ReservationDenied {
                     requested: bytes.len(),
                 }
             })?;
             self.bytes.try_reserve_exact(bytes.len()).map_err(|_| {
-                quire_canonical::Error::Allocation {
+                filament_canonical::Error::Allocation {
                     requested: bytes.len(),
                 }
             })?;
@@ -222,10 +222,10 @@ pub(super) fn encode_charged(
         bytes: Vec::new(),
         charge: &charge,
     };
-    quire_canonical::encode_with_reservation(
+    filament_canonical::encode_with_reservation(
         &mut output,
         value,
-        quire_canonical::Limits::new(max_bytes),
+        filament_canonical::Limits::new(max_bytes),
         &mut Staging(&charge),
     )?;
     Ok(output.bytes)
@@ -279,7 +279,7 @@ fn limited_encode(
         return Err(stop);
     }
     result.map_err(|error| match error {
-        quire_canonical::Error::Limit(limit) => bytes_limit(limit.bound, limit.required),
+        filament_canonical::Error::Limit(limit) => bytes_limit(limit.bound, limit.required),
         _ => ProbabilityDocumentError::Malformed,
     })
 }
@@ -290,12 +290,12 @@ fn limited_parse(
     max_bytes: u64,
     storage: &mut Storage<'_>,
 ) -> Result<Document, ProbabilityDocumentError> {
-    let parsed = quire_canonical::read_with_reservation(bytes, max_bytes, storage);
+    let parsed = filament_canonical::read_with_reservation(bytes, max_bytes, storage);
     if let Some(stop) = storage.stop.take() {
         return Err(stop);
     }
     let document = parsed.map_err(|error| match error {
-        quire_canonical::ReadError::Limit(limit) => bytes_limit(limit.bound, limit.required),
+        filament_canonical::ReadError::Limit(limit) => bytes_limit(limit.bound, limit.required),
         _ => ProbabilityDocumentError::Malformed,
     })?;
     if limited_encode(&document, max_bytes, storage)? != bytes {
@@ -399,7 +399,7 @@ fn budgeted_encode(
     budget: &mut dyn ModelKeyBudget,
 ) -> Result<Vec<u8>, ModelKeyError> {
     encode_charged(value, identity.input_bytes, &mut Charge(budget)).map_err(|error| match error {
-        quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
+        filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
         other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
     })
 }
@@ -414,13 +414,13 @@ fn budgeted_parse(
 ) -> Result<Document, ModelKeyError> {
     budget.work(work).map_err(|_| ModelKeyError::Denied)?;
     let document =
-        quire_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charge(budget))
+        filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charge(budget))
             .map_err(|error| match error {
-                quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-                quire_canonical::ReadError::Allocation { requested } => {
+                filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
+                filament_canonical::ReadError::Allocation { requested } => {
                     ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
                 }
-                quire_canonical::ReadError::Limit(limit) => {
+                filament_canonical::ReadError::Limit(limit) => {
                     identity_limit(identity, limit.required)
                 }
                 other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),

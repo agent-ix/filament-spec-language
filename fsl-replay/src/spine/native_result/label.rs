@@ -13,8 +13,8 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
+use filament_canonical::{Document, Node};
 use fsl_foundation::wire_format::WireFormat;
-use quire_canonical::{Document, Node};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -115,8 +115,8 @@ pub(super) fn open_tree(
     limits: NativeRunLimits,
     budget: &mut WorkingBudget,
 ) -> Result<Document, NativeRunReadError> {
-    match quire_canonical::read_with_reservation(bytes, limits.max_input_bytes, budget) {
-        Err(quire_canonical::ReadError::ReservationDenied { .. }) => Err(budget.denied()),
+    match filament_canonical::read_with_reservation(bytes, limits.max_input_bytes, budget) {
+        Err(filament_canonical::ReadError::ReservationDenied { .. }) => Err(budget.denied()),
         other => Ok(other?),
     }
 }

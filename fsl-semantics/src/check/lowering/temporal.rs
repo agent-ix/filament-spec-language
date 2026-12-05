@@ -672,7 +672,6 @@ impl Lowering<'_> {
                 self.use_captures.edges[capture].interval =
                     Some(super::use_capture::IntervalCapture {
                         location: site.clone(),
-                        source_ordinal,
                     });
                 self.use_captures
                     .operator_intervals

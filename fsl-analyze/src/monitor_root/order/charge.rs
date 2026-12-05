@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use quire_canonical::{Encode, Error, Limits, Reservation, ReservationDenied, Sink};
+use filament_canonical::{Encode, Error, Limits, Reservation, ReservationDenied, Sink};
 
 use crate::monitor_root::progress::charge::Charge;
 use crate::monitor_root::PlanAuthorityRefusal;
@@ -94,7 +94,7 @@ pub(super) fn encode(
         bytes: Vec::new(),
     };
     let result =
-        quire_canonical::encode_with_reservation(&mut output, value, limits, &mut reservation);
+        filament_canonical::encode_with_reservation(&mut output, value, limits, &mut reservation);
     if let Some(error) = accounting.refusal.borrow_mut().take() {
         return Err(error);
     }
@@ -121,7 +121,7 @@ mod tests {
     impl Encode for Value {
         fn encode_into<S: Sink + ?Sized>(
             &self,
-            writer: &mut quire_canonical::Writer<'_, S>,
+            writer: &mut filament_canonical::Writer<'_, S>,
         ) -> Result<(), Error> {
             writer.begin_object()?;
             writer.name("source")?;

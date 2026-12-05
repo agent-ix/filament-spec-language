@@ -85,11 +85,11 @@ impl Budget<'_> {
 }
 
 struct NodeBytes<'a>(&'a filament_exact::NodeKey);
-impl quire_canonical::Encode for NodeBytes<'_> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+impl filament_canonical::Encode for NodeBytes<'_> {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         fsl_foundation::node_wire::encode_node_key(self.0, writer)
     }
 }
@@ -103,18 +103,18 @@ impl Inputs<'_, '_> {
     ) -> Result<Vec<u8>, BareClauseRefusal> {
         let key = self.graph.key(node).map_err(|_| malformed(claim))?;
         struct Discard;
-        impl quire_canonical::Sink for Discard {
-            fn write_bytes(&mut self, _: &[u8]) -> Result<(), quire_canonical::Error> {
+        impl filament_canonical::Sink for Discard {
+            fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
                 Ok(())
             }
         }
-        let limits = quire_canonical::Limits::new(budget.work.min(budget.storage));
-        let size = quire_canonical::encode(&mut Discard, &NodeBytes(&key), limits)
+        let limits = filament_canonical::Limits::new(budget.work.min(budget.storage));
+        let size = filament_canonical::encode(&mut Discard, &NodeBytes(&key), limits)
             .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
         let size =
             usize::try_from(size).map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
         budget.charge(size.saturating_mul(2), size)?;
-        quire_canonical::to_vec(&NodeBytes(&key), limits).map_err(|_| malformed(claim))
+        filament_canonical::to_vec(&NodeBytes(&key), limits).map_err(|_| malformed(claim))
     }
 }
 

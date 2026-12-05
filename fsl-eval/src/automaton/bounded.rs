@@ -31,6 +31,7 @@
 //! supplies the counted false letters through the remaining horizon and
 //! closes the last region.
 
+use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile, UnaryTemporal,
@@ -38,7 +39,6 @@ use filament_checked::model::temporal::{
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 
 use crate::automaton::key::{
     ascending, canonical, canonical_state_key, decimal, exactly, AutomatonStateKey,
@@ -422,7 +422,7 @@ impl BoundedTranslation {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-259-AC-7", "FR-259-AC-8")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
-        let document = quire_canonical::read(octets, self.max_bytes)
+        let document = filament_canonical::read(octets, self.max_bytes)
             .map_err(|error| KeyRefusal::read_error(error, self.max_bytes))?;
         if canonical(document.root(), self.max_bytes)? != octets {
             return Err(KeyRefusal::NotCanonical);

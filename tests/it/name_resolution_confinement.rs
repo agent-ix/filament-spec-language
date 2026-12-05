@@ -260,3 +260,11 @@ fn the_checker_own_name_resolution_functions_still_live_under_check() {
         );
     }
 }
+
+/// The scan reads its file set from `cargo metadata`; an empty set must fail
+/// rather than pass with no coverage.
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_source_scan_fails_on_an_empty_file_set() {
+    crate::support::workspace::rust_files_under(&[]);
+}

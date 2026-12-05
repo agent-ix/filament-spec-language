@@ -1064,14 +1064,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .iter()
             .filter_map(|urgency| match urgency {
                 Urgency::Operation { operation, .. } => {
-                    declaration_text(operation, quire_canonical::Limits::new(u64::MAX)).ok()
+                    declaration_text(operation, filament_canonical::Limits::new(u64::MAX)).ok()
                 }
                 Urgency::When { .. } => None,
             })
             .collect();
         let tick = match (&source.source, &source.tick_operation_key) {
             (TimeSourceKind::Tick { period, .. }, Some(key)) => {
-                declaration_text(key, quire_canonical::Limits::new(u64::MAX))
+                declaration_text(key, filament_canonical::Limits::new(u64::MAX))
                     .ok()
                     .map(|text| (text, period.clone()))
             }
@@ -3324,9 +3324,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn task_releases_for(&self, operation: &str) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
         let mut releases = Vec::new();
         for release in &self.task_releases {
-            let identity =
-                declaration_text(&release.operation, quire_canonical::Limits::new(u64::MAX))
-                    .map_err(|_| TimedStop::Expansion(stop(BROKEN)))?;
+            let identity = declaration_text(
+                &release.operation,
+                filament_canonical::Limits::new(u64::MAX),
+            )
+            .map_err(|_| TimedStop::Expansion(stop(BROKEN)))?;
             if identity == operation {
                 releases.push(release.clone());
             }
@@ -3497,7 +3499,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         for (_, place) in bound {
             let text = self
                 .place_enc(*place)?
-                .canonical_text(quire_canonical::Limits::new(u64::MAX))
+                .canonical_text(filament_canonical::Limits::new(u64::MAX))
                 .ok()?;
             arguments.push(text);
         }
@@ -3505,7 +3507,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             transition.operation().to_owned(),
             transition.receiver().map(str::to_owned),
             arguments,
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .ok()
     }
@@ -3528,7 +3530,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// comes from the original source context and never from an engine index.
     pub fn clock_place_identity(&self, place: usize) -> Option<String> {
         self.place_enc(place)?
-            .canonical_text(quire_canonical::Limits::new(
+            .canonical_text(filament_canonical::Limits::new(
                 super::identity_limits().input_bytes,
             ))
             .ok()
@@ -3596,19 +3598,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// The writer's resource/encoding refusal, or an absent source clock place.
-    pub fn encode_clock_place<S: quire_canonical::Sink + ?Sized>(
+    pub fn encode_clock_place<S: filament_canonical::Sink + ?Sized>(
         &self,
         place: usize,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         let place = self
             .places
             .get(place)
-            .ok_or_else(|| quire_canonical::Error::Serialize("source clock place".into()))?;
+            .ok_or_else(|| filament_canonical::Error::Serialize("source clock place".into()))?;
         let field = self
             .model
             .and_then(|model| model.clock(place.clock))
-            .ok_or_else(|| quire_canonical::Error::Serialize("source clock declaration".into()))?;
+            .ok_or_else(|| {
+                filament_canonical::Error::Serialize("source clock declaration".into())
+            })?;
         writer.begin_object()?;
         writer.name("type")?;
         writer.string("clock_place")?;

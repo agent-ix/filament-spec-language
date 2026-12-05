@@ -67,6 +67,10 @@ enum Work {
     Lowering(Box<LoweringWork>),
     /// FR-1039: run a temporal clause the package names over record samples.
     Clause(Box<ClauseWork>),
+    /// FR-1039: run a state clause the package names over its snapshot.
+    State(Box<StateWork>),
+    /// FR-1039: run a function the package names as a clause claim.
+    Claim(Box<ClaimWork>),
 }
 
 /// A `clause` run over a selected package: the clause, the trace it reads and
@@ -85,6 +89,28 @@ struct ClauseWork {
     selection: fsl_replay::spine::ClauseRunSelection,
     accounting: filament_exact::ScalarLimits,
     progress_capacity: u64,
+}
+
+/// A function claim over a selected package: the call it runs and the
+/// selection the result echoes.
+struct ClaimWork {
+    call: fsl_replay::spine::Call,
+    selection: fsl_replay::spine::ClauseRunSelection,
+}
+
+/// A `clause` run of a state clause over a selected package: the selection
+/// the source route reads, the documents it names and the limits it runs under.
+struct StateWork {
+    selection: fsl_semantics::model::observation::ClauseSelection,
+    /// The caller's path for the current snapshot, when retained.
+    snapshot_path: Option<String>,
+    /// The selection the result echoes.
+    run_selection: fsl_replay::spine::ClauseRunSelection,
+    snapshots: std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
+    invocations:
+        std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
+    observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    accounting: filament_exact::ScalarLimits,
 }
 
 /// The package bytes and handoff rows admitted for a selected package. The
@@ -115,19 +141,31 @@ impl PreparedPackageRun {
         parameter: &str,
         object: fsl_semantics::model::observation::SelectedObject,
     ) -> Result<()> {
-        let Work::Call(call, _) = &mut self.work else {
-            return Err(invalid(
-                "call",
-                "a population argument belongs to a call selection",
-            ));
+        let bind = |arguments: &mut [fsl_replay::spine::WireArgument]| {
+            arguments
+                .iter_mut()
+                .find(|argument| argument.parameter == parameter)
+                .map(|argument| argument.selected_object = Some(object.clone()))
+                .ok_or_else(|| invalid("parameter", "the expanded argument names its parameter"))
         };
-        let argument = call
-            .wire_arguments
-            .iter_mut()
-            .find(|argument| argument.parameter == parameter)
-            .ok_or_else(|| invalid("parameter", "the expanded argument names its parameter"))?;
-        argument.selected_object = Some(object);
-        Ok(())
+        match &mut self.work {
+            Work::Call(call, _) => bind(&mut call.wire_arguments),
+            // The claim echoes the selection it ran, which names the same
+            // object the call resolves.
+            Work::Claim(work) => {
+                bind(&mut work.call.wire_arguments)?;
+                match &mut work.selection {
+                    fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+                        arguments, ..
+                    } => bind(arguments),
+                    _ => Ok(()),
+                }
+            }
+            _ => Err(invalid(
+                "call",
+                "a population argument belongs to a call or function selection",
+            )),
+        }
     }
 
     pub(super) fn sources(&self) -> crate::Sources {
@@ -139,6 +177,19 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     RunCause::ClauseRequest {
         member: member.to_owned(),
         reason: reason.into(),
+    }
+}
+
+/// FR-1039: a member the package route cannot decide refuses typed as
+/// `unknown_required_feature`/`unsupported-feature` at `pointer`, with the
+/// named `reason` in its message.
+#[implements("FR-1039-AC-19", "FR-1039-AC-20", "FR-1039-AC-21")]
+pub(super) fn unsupported_over_package(pointer: &str, reason: &str, message: &str) -> RunCause {
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::UnknownRequiredFeature,
+        cause: Some("unsupported-feature".to_owned()),
+        pointer: Some(pointer.to_owned()),
+        message: format!("{message}: {reason}"),
     }
 }
 
@@ -179,6 +230,7 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             message: format!("stage_limit_exceeded at {location}: {limit}"),
             limit,
             pointer,
+            plan_request: false,
         };
     }
     let cause = refusal.reader_cause();
@@ -245,13 +297,14 @@ fn beneath(member: &str, path: &str) -> Result<String> {
 /// restate the package's records refuses before any selected file is opened;
 /// then the package and the request's domain packages are read and the
 /// strict reader admits the package.
-#[implements("FR-1039-AC-1", "FR-1052-AC-17")]
+#[implements("FR-1039-AC-1", "FR-1052-AC-17", "FR-1039-AC-20")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
     package: &wire::RunPackageSelection,
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
+    cache: Option<&AdmissionCache>,
 ) -> Result<PreparedPackageRun> {
     validate_request(request)?;
     let stage = overrides.spine_limits();
@@ -266,17 +319,25 @@ pub(super) fn prepare(
             member: "clause".to_owned(),
         });
     }
-    for (present, member) in [
-        (request.items.is_some(), "items"),
-        (request.verification_plan.is_some(), "verification_plan"),
-        (request.model_based_test.is_some(), "model_based_test"),
-    ] {
-        if present {
-            return Err(invalid(
-                member,
-                "running this member over a selected checked package is not implemented yet",
-            ));
-        }
+    if request.items.is_some() {
+        return Err(invalid(
+            "items",
+            "running this member over a selected checked package is not implemented yet",
+        ));
+    }
+    if request.verification_plan.is_some() {
+        return Err(unsupported_over_package(
+            "/request/verification_plan",
+            "verification-plan-package-core",
+            "a verification plan is not run over a package: the plan's claim, consumer and step reads have no package form",
+        ));
+    }
+    if request.model_based_test.is_some() {
+        return Err(unsupported_over_package(
+            "/request/model_based_test",
+            "model-based-test-package-core",
+            "a model-based test is not run over a package: the tester has no package model system",
+        ));
     }
     if let Some(clause) = &request.clause {
         return prepare_clause(
@@ -286,6 +347,7 @@ pub(super) fn prepare(
             clause,
             dependent_bytes,
             overrides,
+            cache,
         );
     }
     if let Some(member) = &request.tl_lowering {
@@ -307,13 +369,14 @@ pub(super) fn prepare(
         .map(|value| super::requirements::read(value, "/call/requirements"))
         .transpose()?;
     let mut spine_call = super::read_call(call, request)?;
-    let admitted = admit(
+    let admitted = admit_cached(
         directory,
         request,
         package,
         dependent_bytes,
         call.snapshot.as_deref(),
         &stage,
+        cache,
     )?;
     if let Some(bytes) = &admitted.snapshot {
         let limits = overrides.observation_limits().unwrap_or_default();
@@ -368,6 +431,7 @@ fn prepare_clause(
     clause: &wire::ClauseRun,
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
+    cache: Option<&AdmissionCache>,
 ) -> Result<PreparedPackageRun> {
     use fsl_replay::spine::{
         read_clause_selection, ClauseRunSelection, ClauseSelectionPartsKind, SuppliedObservation,
@@ -395,9 +459,29 @@ fn prepare_clause(
         .selection
         .into_parts()
         .map_err(|error| invalid(&error.member, error.reason))?;
-    if !matches!(parts, ClauseSelectionPartsKind::Temporal { .. }) {
+    let frame = match &parts {
+        ClauseSelectionPartsKind::Frame { operation, .. } => Some(operation.clone()),
+        _ => None,
+    };
+    if frame.is_none()
+        && !matches!(
+            parts,
+            ClauseSelectionPartsKind::Temporal { .. }
+                | ClauseSelectionPartsKind::Clause(_)
+                | ClauseSelectionPartsKind::Context { .. }
+                | ClauseSelectionPartsKind::Function { .. }
+        )
+    {
         return Err(not_read("clause.selection"));
     }
+    let function = match &parts {
+        ClauseSelectionPartsKind::Function {
+            name,
+            arguments,
+            snapshot,
+        } => Some((name.clone(), arguments.clone(), snapshot.clone())),
+        _ => None,
+    };
     // FR-312: as the source route, one source states the observation limits.
     let observation_override = overrides.observation_limits();
     if observation_override.is_some() && clause.observation_limits.is_some() {
@@ -426,7 +510,28 @@ fn prepare_clause(
     if let Some(ledger) = clause.selection.ledger_path() {
         files.push(ledger);
     }
-    let admitted = admit_files(directory, request, package, dependent_bytes, &files, &stage)?;
+    let admitted = admit_files(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        &files,
+        &stage,
+        cache,
+    )?;
+    if let Some(operation) = frame {
+        // FR-1039-AC-19: the `M` of `M::T::op` is a model alias the source
+        // unit declares and a checked package does not record, so the
+        // operation cannot be resolved over a package. The package is
+        // admitted first, so a damaged one refuses as every run refuses it.
+        return Err(unsupported_over_package(
+            "/request/clause/selection",
+            "frame-model-alias",
+            &format!(
+                "the frame of {operation} is not run over a package: its model alias is not recorded in a checked package"
+            ),
+        ));
+    }
     let mut observations = std::collections::BTreeMap::new();
     for (key, file) in &clause.observations {
         let index = files
@@ -456,23 +561,86 @@ fn prepare_clause(
     };
     let selection = read_clause_selection(parts, &observations, ledger)
         .map_err(|error| invalid(&error.member, error.reason))?;
+    if let Some((name, arguments, key)) = function {
+        return prepare_claim(
+            ClaimParts {
+                name,
+                arguments,
+                snapshot: observations
+                    .get(&key)
+                    .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
+                    .clone(),
+                observation_limits,
+                accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
+                supplied: request.limits.supplied.unwrap_or_default(),
+                population_admission: overrides.population_admission_limits(),
+            },
+            admitted,
+            overrides,
+        );
+    }
+    // FR-106: the snapshot and invocation documents the selection names, as
+    // `read_clause_run_request` collects them.
+    let mut snapshots = std::collections::BTreeMap::new();
+    let mut invocations = std::collections::BTreeMap::new();
+    for observation in observations.into_values() {
+        match observation.format.as_str() {
+            "filament.state.snapshot/v1" => {
+                snapshots.insert(observation.reference, observation.bytes);
+            }
+            "filament.state.invocation/v1" => {
+                invocations.insert(observation.reference, observation.bytes);
+            }
+            _ => return Err(invalid("observation", "unsupported document format")),
+        }
+    }
+    let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
+    let state = match &selection {
+        ClauseRunSelection::Clause(state) => Some((state.clone(), None)),
+        ClauseRunSelection::ClauseWithPath {
+            selection: state,
+            snapshot_path,
+        } => Some((state.clone(), snapshot_path.clone())),
+        _ => None,
+    };
+    if let Some((state, snapshot_path)) = state {
+        let work = StateWork {
+            selection: state,
+            snapshot_path,
+            run_selection: selection,
+            snapshots,
+            invocations,
+            observation_limits,
+            accounting,
+        };
+        return Ok(PreparedPackageRun {
+            package: admitted.package,
+            package_bytes: admitted.package_bytes,
+            dependencies: admitted.dependencies,
+            identities: admitted.identities,
+            equality: admitted.equality,
+            budget: admitted.budget,
+            definition_catalog: admitted.definition_catalog,
+            packages: admitted.packages,
+            model_limits: admitted.model_limits,
+            work: Work::State(Box::new(work)),
+            // A clause run settles no proof.
+            certification: CertificationPolicy::AdmitAny,
+            item_limits: super::overrides::item_limits(overrides),
+            selection: admitted.selection,
+            models: admitted.models,
+            sources: admitted.sources,
+        });
+    }
     let (name, trace, over, ledger) = match &selection {
         ClauseRunSelection::SampledTemporal {
             name,
             trace,
             ledger,
         } => {
-            let runs = match trace {
-                TraceInput::Finite(positions) => !positions.is_empty(),
-                TraceInput::Lasso { repeat, .. } => !repeat.is_empty(),
-                TraceInput::Model { .. } => false,
-                TraceInput::Progressed { .. }
-                | TraceInput::Timestamped { .. }
-                | TraceInput::Timed { .. } => true,
-            };
-            if !runs {
-                return Err(not_read("clause.selection.trace"));
-            }
+            // FR-1039: an empty trace refuses as the source route refuses it
+            // (`empty_trace`), at the executor; a model-arm trace needs an
+            // `over` object and never reads as a record trace.
             (name, trace, None, ledger.clone())
         }
         ClauseRunSelection::Temporal {
@@ -487,18 +655,6 @@ fn prepare_clause(
         | ClauseRunSelection::CanonicalFunction { .. }
         | ClauseRunSelection::Frame { .. } => return Err(not_read("clause.selection")),
     };
-    // FR-106: the snapshot documents the trace names, as `read_clause_run_request`
-    // collects them.
-    let mut snapshots = std::collections::BTreeMap::new();
-    for observation in observations.into_values() {
-        match observation.format.as_str() {
-            "filament.state.snapshot/v1" => {
-                snapshots.insert(observation.reference, observation.bytes);
-            }
-            "filament.state.invocation/v1" => {}
-            _ => return Err(invalid("observation", "unsupported document format")),
-        }
-    }
     let work = ClauseWork {
         name: name.clone(),
         trace: trace.clone(),
@@ -507,7 +663,7 @@ fn prepare_clause(
         snapshots,
         observation_limits,
         selection: selection.clone(),
-        accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
+        accounting,
         progress_capacity: stage.progress.covered_positions,
     };
     Ok(PreparedPackageRun {
@@ -609,6 +765,43 @@ fn execute_clause(
     output::clause_report(report, &work.selection)
 }
 
+/// Run the state clause of a prepared `clause` request over the package's own
+/// nodes and evaluator, and write the report the source route writes.
+#[implements("FR-1039-AC-14")]
+fn execute_state(
+    bare: &fsl_package::BarePackage<'_>,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    sources: &[fsl_foundation::Source],
+    native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    work: StateWork,
+) -> Result<RunResult> {
+    let model = fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
+        .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
+        .with_reference_budget(
+            native_join_budget,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+    let input = fsl_replay::PackageModelCheckInput::from(model.input());
+    let report = fsl_replay::spine::run_package_state_clause(
+        &fsl_replay::spine::PackageStateClauseRequest {
+            package: bare,
+            input: &input,
+            packages,
+            model_limits,
+            snapshots: &work.snapshots,
+            invocations: &work.invocations,
+            observation_limits: work.observation_limits,
+            accounting: work.accounting,
+            selection: &work.selection,
+            snapshot_path: work.snapshot_path.as_deref(),
+            sources,
+        },
+    )
+    .map_err(selection_not_read)?;
+    output::clause_report(*report, &work.run_selection)
+}
+
 /// FR-1039, FR-267 "Run identity wire": the binding of a clause run of `name`
 /// over the admitted `package`, as the source route writes it.
 #[implements("FR-267-AC-42")]
@@ -640,11 +833,21 @@ fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm)
     }
 }
 
-#[implements("FR-531-AC-69")]
+#[implements("FR-531-AC-69", "FR-1039-AC-18")]
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
         PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
+        PackageSelectionNotRead::UnsupportedOperation { operation, reason } => {
+            RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::UnknownRequiredFeature,
+                cause: Some("unsupported-feature".to_owned()),
+                pointer: Some("/request/clause/selection".to_owned()),
+                message: format!(
+                    "the package has no projection of the operation {operation}: {reason}"
+                ),
+            }
+        }
         PackageSelectionNotRead::Run(refusal) => RunCause::SpineRun(refusal),
         PackageSelectionNotRead::Attribution(failure) => {
             let code = failure.reason.catalog_code();
@@ -767,6 +970,27 @@ pub(super) fn admit(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
 ) -> Result<AdmittedPackage> {
+    admit_cached(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        snapshot,
+        stage,
+        None,
+    )
+}
+
+/// [`admit`] reading the package once for every request that shares `cache`.
+fn admit_cached(
+    directory: &Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    snapshot: Option<&str>,
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<AdmittedPackage> {
     let mut admitted = admit_files(
         directory,
         request,
@@ -774,6 +998,7 @@ pub(super) fn admit(
         dependent_bytes,
         snapshot.as_slice(),
         stage,
+        cache,
     )?;
     admitted.snapshot = admitted.observations.pop();
     Ok(admitted)
@@ -782,7 +1007,7 @@ pub(super) fn admit(
 /// [`admit`] reading the observation files `files` beside the package, as the
 /// source route reads the observations of a `clause` request: each file once,
 /// counted against the same selected-file and byte ceilings.
-#[implements("FR-255-AC-51")]
+#[implements("FR-255-AC-51", "FR-1039-AC-16")]
 #[implements("FR-660-AC-10")]
 pub(super) fn admit_files(
     directory: &Path,
@@ -791,7 +1016,138 @@ pub(super) fn admit_files(
     dependent_bytes: usize,
     files: &[&str],
     stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedPackage> {
+    let cached = cache.and_then(AdmissionCache::get);
+    let (core, budget, mut intake) = match cached {
+        Some(core) => {
+            let mut intake = super::intake_with_bytes(
+                directory,
+                FileCounts {
+                    programs: 0,
+                    models: 0,
+                    observations: files.len(),
+                    extensions: 0,
+                },
+                dependent_bytes,
+            )?;
+            intake.remaining = core.remaining;
+            let budget = admitted_budget(stage, core.consumed)?;
+            (core, budget, intake)
+        }
+        None => {
+            let (core, budget, intake) = admit_core(
+                directory,
+                request,
+                package,
+                dependent_bytes,
+                files.len(),
+                stage,
+            )?;
+            if let Some(cache) = cache {
+                cache.put(&core);
+            }
+            (core, budget, intake)
+        }
+    };
+    let relationship_navigation = if let Some(selection) = request
+        .call
+        .as_ref()
+        .and_then(|call| call.relationships.as_ref())
+    {
+        Some(super::relationships::validate_package_mappings(
+            selection,
+            core.package
+                .selected_model_packages()
+                .map(ToOwned::to_owned),
+            &core.packages,
+        )?)
+    } else {
+        None
+    };
+    let observations = files
+        .iter()
+        .map(|file| intake.file(file, intake.remaining))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(AdmittedPackage {
+        dependencies: core.dependencies,
+        package: core.package,
+        package_bytes: core.package_bytes,
+        identities: core.identities,
+        equality: core.equality,
+        budget,
+        definition_catalog: core.definition_catalog,
+        packages: core.packages,
+        model_limits: stage.model,
+        relationship_navigation,
+        snapshot: None,
+        observations,
+        selection: core.selection,
+        models: core.models,
+        sources: core.sources,
+    })
+}
+
+/// What one read of the selected package yields, apart from the observation
+/// files a selection names and the budget its read charged.
+#[derive(Clone)]
+struct AdmissionCore {
+    dependencies: Vec<fsl_package::DependencyArtifact>,
+    package: filament_contract_model::CheckedPackageV2,
+    package_bytes: Vec<u8>,
+    identities: Option<fsl_package::ReadIdentityRows>,
+    equality: Option<fsl_package::ReadEqualityRows>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    packages: fsl_semantics::model::intake::PackageInput,
+    selection: serde_json::Value,
+    models: Vec<fsl_foundation::Source>,
+    sources: Vec<fsl_foundation::Source>,
+    /// The intake bytes left after the package and its inputs were read.
+    remaining: usize,
+    /// The work and storage the package read charged to its budget.
+    consumed: filament_contract_model::NativeJoinCharge,
+}
+
+/// FR-1039-AC-16: the one admission of an items request's package, shared by
+/// every selection that runs over it.
+#[derive(Default)]
+pub(super) struct AdmissionCache(std::cell::RefCell<Option<AdmissionCore>>);
+
+impl AdmissionCache {
+    fn get(&self) -> Option<AdmissionCore> {
+        self.0.borrow().clone()
+    }
+
+    fn put(&self, core: &AdmissionCore) {
+        *self.0.borrow_mut() = Some(core.clone());
+    }
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static ADMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The package reads this thread has made, for tests that count them.
+#[cfg(feature = "test-support")]
+pub(super) fn admission_count() -> usize {
+    ADMISSIONS.with(std::cell::Cell::get)
+}
+
+fn admit_core<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    observed: usize,
+    stage: &fsl_replay::spine::SpineLimits,
+) -> Result<(
+    AdmissionCore,
+    filament_contract_model::NativeJoinBudget,
+    super::Intake<'d>,
+)> {
+    #[cfg(feature = "test-support")]
+    ADMISSIONS.with(|count| count.set(count.get() + 1));
     // FR-1039: `equality` is a string admitted on the file form only, and
     // refuses before any selected file is opened.
     let equality_file = match &package.equality {
@@ -842,7 +1198,7 @@ pub(super) fn admit_files(
                 Selected::Directory(_) => 2,
             },
             models: request.models.len(),
-            observations: files.len() + request.sources.as_ref().map_or(0, Vec::len),
+            observations: observed + request.sources.as_ref().map_or(0, Vec::len),
             extensions: request.extensions.len(),
         },
         dependent_bytes,
@@ -946,43 +1302,24 @@ pub(super) fn admit_files(
                 .map(|source| source.source().clone())
         })
         .collect::<Result<Vec<_>>>()?;
-    let relationship_navigation = if let Some(selection) = request
-        .call
-        .as_ref()
-        .and_then(|call| call.relationships.as_ref())
-    {
-        Some(super::relationships::validate_package_mappings(
-            selection,
-            admitted.selected_model_packages().map(ToOwned::to_owned),
-            &supplied,
-        )?)
-    } else {
-        None
-    };
-    let observations = files
-        .iter()
-        .map(|file| intake.file(file, intake.remaining))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(AdmittedPackage {
+    let core = AdmissionCore {
         dependencies,
         package: admitted,
         package_bytes,
         identities,
         equality,
-        budget,
         definition_catalog,
         packages: supplied,
-        model_limits: stage.model,
-        relationship_navigation,
-        snapshot: None,
-        observations,
         selection,
         models: documents
             .iter()
             .map(|document| document.source().clone())
             .collect(),
         sources,
-    })
+        remaining: intake.remaining,
+        consumed: budget.consumed(),
+    };
+    Ok((core, budget, intake))
 }
 
 /// The form of a `package` selection.
@@ -1172,8 +1509,32 @@ fn execute_inner(
                 .map_err(fsl_package::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
+    let mut claim_selection = None;
     let (call, requirements) = match work {
         Work::Call(call, requirements) => (*call, requirements),
+        Work::Claim(work) => {
+            if let Some(report) =
+                fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function)
+            {
+                let mut result = output::clause_report(*report, &work.selection)?;
+                result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+                return Ok(result);
+            }
+            claim_selection = Some(work.selection);
+            (work.call, None)
+        }
+        Work::State(work) => {
+            let mut result = execute_state(
+                &bare,
+                &packages,
+                model_limits,
+                &sources,
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                *work,
+            )?;
+            result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+            return Ok(result);
+        }
         Work::Clause(work) => {
             let mut result = execute_clause(
                 &bare,
@@ -1229,62 +1590,80 @@ fn execute_inner(
             return Ok(result);
         }
     };
-    let (objects, snapshot_views) = if let Some(snapshot) = &call.snapshot {
+    let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
             snapshot.observation.reference.clone(),
             snapshot.observation.bytes.clone(),
         )]);
-        bare.admit_call_snapshot_with_provenance(
+        let admitted = bare.admit_call_snapshot_with_provenance(
             &packages,
             model_limits,
             &provision,
             &snapshot.observation.reference,
             snapshot.limits,
-        )
-        .map(|(objects, _, views)| (objects, Some(views)))
-        .map_err(|failure| {
-            use fsl_semantics::model::observation::AdmissionFailure;
-            match failure {
-                AdmissionFailure::Refused(record) => {
-                    if record.catalog.cause() == "wrong-role-mapping" {
-                        if let (Some(navigation), Some(extents)) = (
-                            snapshot.relationship_navigation.as_ref(),
-                            snapshot.relationship_extents.as_ref(),
-                        ) {
-                            if let Some(relationship) = record.fields.get("relationship") {
-                                if !navigation.contains(relationship) {
-                                    if let Some(member) =
-                                        fsl_replay::spine::snapshot_relationship_member(
-                                            Some(extents),
-                                            relationship,
-                                        )
-                                    {
-                                        return RunCause::SpineRun(Box::new(
+        );
+        // The source route writes a function claim's snapshot refusal as the
+        // clause report's `SnapshotAdmission`.
+        let admitted = match (admitted, claim_selection.as_ref()) {
+            (Err(failure), Some(claim)) => {
+                let report = fsl_replay::spine::package_function_claim_snapshot_refusal(
+                    failure,
+                    snapshot.observation.reference.clone(),
+                    snapshot.observation.path.clone(),
+                    bare.package(),
+                );
+                let mut result = output::clause_report(*report, claim)?;
+                result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+                return Ok(result);
+            }
+            (admitted, _) => admitted,
+        };
+        admitted
+            .map(|(objects, usage, views)| (objects, Some(views), usage))
+            .map_err(|failure| {
+                use fsl_semantics::model::observation::AdmissionFailure;
+                match failure {
+                    AdmissionFailure::Refused(record) => {
+                        if record.catalog.cause() == "wrong-role-mapping" {
+                            if let (Some(navigation), Some(extents)) = (
+                                snapshot.relationship_navigation.as_ref(),
+                                snapshot.relationship_extents.as_ref(),
+                            ) {
+                                if let Some(relationship) = record.fields.get("relationship") {
+                                    if !navigation.contains(relationship) {
+                                        if let Some(member) =
+                                            fsl_replay::spine::snapshot_relationship_member(
+                                                Some(extents),
+                                                relationship,
+                                            )
+                                        {
+                                            return RunCause::SpineRun(Box::new(
                                             fsl_replay::spine::RunRefusal::RelationshipRequest {
                                                 member,
                                             },
                                         ));
+                                        }
                                     }
                                 }
                             }
                         }
+                        RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::ObjectEnvironment(record),
+                        ))
                     }
-                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::ObjectEnvironment(
-                        record,
-                    )))
+                    AdmissionFailure::Incomplete(record) => RunCause::SpineRun(Box::new(
+                        fsl_replay::spine::RunRefusal::ObjectEnvironment(record),
+                    )),
+                    AdmissionFailure::Fault(fault) => {
+                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                    }
                 }
-                AdmissionFailure::Incomplete(record) => RunCause::SpineRun(Box::new(
-                    fsl_replay::spine::RunRefusal::ObjectEnvironment(record),
-                )),
-                AdmissionFailure::Fault(fault) => {
-                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                }
-            }
-        })?
+            })?
     } else {
         (
             fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             None,
+            fsl_semantics::model::observation::AdmissionUsage::default(),
         )
     };
     if let Some(snapshot) = call.snapshot.as_ref() {
@@ -1320,16 +1699,18 @@ fn execute_inner(
                         ),
                     )))
                 })?;
-            let digest =
-                quire_canonical::sha256(&package_document, quire_canonical::Limits::new(u64::MAX))
-                    .map_err(|_| {
-                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "relationship-admission",
-                                "admitted-package-canonical-digest-is-available",
-                            ),
-                        )))
-                    })?;
+            let digest = filament_canonical::sha256(
+                &package_document,
+                filament_canonical::Limits::new(u64::MAX),
+            )
+            .map_err(|_| {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "relationship-admission",
+                        "admitted-package-canonical-digest-is-available",
+                    ),
+                )))
+            })?;
             let package_selection = fsl_replay::spine::relationship_package_selection(
                 package.name().to_owned(),
                 *digest.as_bytes(),
@@ -1373,6 +1754,16 @@ fn execute_inner(
             &cancel,
         ),
     };
+    if let Some(claim) = claim_selection {
+        let report = fsl_replay::spine::package_function_claim_report(
+            called,
+            admission_usage,
+            bare.package(),
+        );
+        let mut result = output::clause_report(*report, &claim)?;
+        result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+        return Ok(result);
+    }
     let outcome = called
         .outcome
         .map_err(|refusal| RunCause::SpineRun(Box::new(*refusal)))?;
@@ -1555,7 +1946,15 @@ pub(super) fn prepare_value_invariants(
             files.push(file);
         }
     }
-    let admitted = admit_files(directory, request, package, dependent_bytes, &files, &stage)?;
+    let admitted = admit_files(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        &files,
+        &stage,
+        None,
+    )?;
     let mut observations = std::collections::BTreeMap::new();
     for (key, file) in &observation_files {
         let bytes = files
@@ -1820,5 +2219,129 @@ mod reader_failure_tests {
             );
             assert!(!message.is_empty(), "{kind}");
         }
+    }
+}
+
+/// What a function claim reads from its request.
+struct ClaimParts {
+    name: String,
+    arguments: Vec<(String, Box<serde_json::value::RawValue>)>,
+    snapshot: fsl_replay::spine::SuppliedObservation,
+    observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    accounting: filament_exact::ScalarLimits,
+    supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
+    population_admission: fsl_semantics::model::population::PopulationAdmissionLimits,
+}
+
+/// FR-1039, FR-867: a `function` clause selection over a selected package
+/// runs as the package call of that function over the selected snapshot, and
+/// reports as the source route reports a function claim.
+#[implements("FR-1039-AC-15")]
+fn prepare_claim(
+    parts: ClaimParts,
+    admitted: AdmittedPackage,
+    overrides: &super::RequestOverrides<'_>,
+) -> Result<PreparedPackageRun> {
+    let ClaimParts {
+        name,
+        arguments,
+        snapshot,
+        observation_limits,
+        accounting,
+        supplied,
+        population_admission,
+    } = parts;
+    let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
+        .map_err(|error| invalid(&error.member, error.reason))?;
+    let cancel = filament_exact::Cancel::new();
+    let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+        name: name.clone(),
+        arguments: wire_arguments.clone(),
+        snapshot: snapshot.clone(),
+        supplied,
+        cancel,
+    };
+    let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
+    call.wire_arguments = wire_arguments;
+    call.canonical_values = true;
+    call.snapshot = Some(fsl_replay::spine::CallSnapshot {
+        observation: snapshot,
+        limits: observation_limits,
+        admission_limits: population_admission,
+        relationship_selection: None,
+        relationship_extents: None,
+        relationship_navigation: None,
+    });
+    Ok(PreparedPackageRun {
+        package: admitted.package,
+        package_bytes: admitted.package_bytes,
+        dependencies: admitted.dependencies,
+        identities: admitted.identities,
+        equality: admitted.equality,
+        budget: admitted.budget,
+        definition_catalog: admitted.definition_catalog,
+        packages: admitted.packages,
+        model_limits: admitted.model_limits,
+        work: Work::Claim(Box::new(ClaimWork { call, selection })),
+        // A clause run settles no proof.
+        certification: CertificationPolicy::AdmitAny,
+        item_limits: super::overrides::item_limits(overrides),
+        selection: admitted.selection,
+        models: admitted.models,
+        sources: admitted.sources,
+    })
+}
+
+/// The budget a selection starts with after the package it runs over was
+/// read: the stage's native-join allowance with the work and storage that
+/// read charged, so every selection of an items request runs under the budget
+/// a standalone run holds after its own read.
+fn admitted_budget(
+    stage: &fsl_replay::spine::SpineLimits,
+    consumed: filament_contract_model::NativeJoinCharge,
+) -> Result<filament_contract_model::NativeJoinBudget> {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "admitted-package-read",
+    };
+    let mut budget = stage.imports.native_join_budget();
+    for (kind, amount) in [
+        (NativeJoinChargeKind::Work, consumed.work),
+        (NativeJoinChargeKind::Storage, consumed.storage),
+    ] {
+        budget
+            .accounted_charge(kind, u128::from(amount), locus)
+            .map_err(|_| {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "native-join",
+                        "admitted-read-charge-fits-its-own-allowance",
+                    ),
+                )))
+            })?;
+    }
+    Ok(budget)
+}
+
+#[cfg(test)]
+mod admitted_budget_tests {
+    use super::*;
+
+    /// FR-1039-AC-16: the budget a later selection of an items request
+    /// starts with holds the same limits and charges as the one the package
+    /// read left.
+    #[test]
+    fn a_rebuilt_budget_holds_the_charges_of_the_read() {
+        let stage = fsl_replay::spine::SpineLimits::default();
+        let consumed = filament_contract_model::NativeJoinCharge {
+            work: 11,
+            storage: 7,
+        };
+        let budget = admitted_budget(&stage, consumed).expect("the charge fits the allowance");
+        let fresh = stage.imports.native_join_budget();
+        assert_eq!(budget.consumed(), consumed);
+        assert_eq!(budget.work_limit(), fresh.work_limit());
+        assert_eq!(budget.storage_limit(), fresh.storage_limit());
     }
 }

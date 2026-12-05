@@ -51,12 +51,12 @@ fn literal<'a, W: FormWork>(
         return Err(malformed().into());
     };
     match value.node().node() {
-        quire_canonical::Node::String(text) => work.text(text)?,
-        quire_canonical::Node::Object(fields) => {
+        filament_canonical::Node::String(text) => work.text(text)?,
+        filament_canonical::Node::Object(fields) => {
             for (name, value) in fields {
                 work.visit()?;
                 work.text(name)?;
-                let quire_canonical::Node::String(text) = value.node() else {
+                let filament_canonical::Node::String(text) = value.node() else {
                     return Err(malformed().into());
                 };
                 work.text(text)?;
@@ -87,8 +87,44 @@ fn integer<W: FormWork>(term: &CheckedTerm, work: &mut W) -> Result<u64, W::Erro
     }
 }
 
+/// A `duration` window: both bounds are quantity literals of one unit node,
+/// the unit the checked window was normalized to (FR-194-AC-13).
+#[implements("FR-194-AC-13")]
+fn duration_window<W: FormWork>(
+    package: &BarePackage<'_>,
+    term: &CheckedTerm,
+    work: &mut W,
+) -> Result<AggregateWindow, W::Error> {
+    let malformed = || BareClauseRefusal::from(fault("aggregate-duration-is-admitted"));
+    let mut bound = |name: &str, work: &mut W| -> Result<_, W::Error> {
+        let term = member(term, name, work)?;
+        literal(term, work)?;
+        let read = term.literal_read().ok_or_else(malformed)?;
+        let CheckedLiteralValue::Rational {
+            numerator,
+            denominator,
+        } = read.value
+        else {
+            return Err(malformed().into());
+        };
+        let value =
+            filament_exact::Rational::new(numerator, denominator).map_err(|_| malformed())?;
+        let unit = package.node_key(read.type_id).ok_or_else(malformed)?;
+        Ok((value, unit))
+    };
+    let (lower, unit) = bound("lower", work)?;
+    let (upper, upper_unit) = bound("upper", work)?;
+    if unit != upper_unit || lower > upper {
+        return Err(malformed().into());
+    }
+    Ok(AggregateWindow::Duration(Box::new(
+        fsl_semantics::check::DurationWindow::of_package(lower, upper, unit),
+    )))
+}
+
 #[implements("FR-531-AC-76", "FR-531-AC-77")]
 pub(super) fn read<W: FormWork>(
+    package: &BarePackage<'_>,
     entry: &crate::checked_views::FormulaNodeUse<'_>,
     work: &mut W,
 ) -> Result<CheckedAggregate, W::Error> {
@@ -114,16 +150,14 @@ pub(super) fn read<W: FormWork>(
         }
         _ => return Err(malformed().into()),
     };
-    if text(member(term, "window_kind", work)?, work)? != "positions" {
-        work.node(entry.node)?;
-        return Err(BareClauseRefusal::Pending {
-            fact: "aggregate",
-            node: entry.node.clone(),
-        }
-        .into());
-    }
-    let lower = integer(member(term, "lower", work)?, work)?;
-    let upper = integer(member(term, "upper", work)?, work)?;
+    let window = match text(member(term, "window_kind", work)?, work)? {
+        "positions" => AggregateWindow::Positions {
+            lower: integer(member(term, "lower", work)?, work)?,
+            upper: integer(member(term, "upper", work)?, work)?,
+        },
+        "duration" => duration_window(package, term, work)?,
+        _ => return Err(malformed().into()),
+    };
     let min_count = integer(member(term, "min_count", work)?, work)?;
     use fsl_semantics::check::AggregateComparison as Comparison;
     let comparison = match text(member(term, "comparison", work)?, work)? {
@@ -136,7 +170,7 @@ pub(super) fn read<W: FormWork>(
     };
     Ok(CheckedAggregate {
         kind,
-        window: AggregateWindow::Positions { lower, upper },
+        window,
         min_count,
         comparison,
     })

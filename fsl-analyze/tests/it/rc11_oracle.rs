@@ -536,9 +536,9 @@ fn mp(
 fn the_written_state_key_is_the_encoded_key_envelope() {
     fn written_is_encoded<M: Explored>(system: &ProtocolSystem<'_, M>) {
         for reached in reachable(system) {
-            let encoded = quire_canonical::to_vec(
+            let encoded = filament_canonical::to_vec(
                 &TransitionSystem::key(system, &reached.state),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("the key encodes");
             assert_eq!(reached.key.as_bytes(), encoded.as_slice());

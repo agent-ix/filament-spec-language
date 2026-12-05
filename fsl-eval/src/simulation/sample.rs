@@ -675,7 +675,7 @@ mod tests {
     use crate::simulation::key::plain_digest;
 
     /// SHA-256 of `bytes`, by `sha2` directly: a path independent of
-    /// `quire_canonical`, which the sampler's own digest goes through.
+    /// `filament_canonical`, which the sampler's own digest goes through.
     fn independent_sha256(bytes: &[u8]) -> [u8; 32] {
         use sha2::{Digest, Sha256};
         Sha256::digest(bytes).into()
@@ -735,8 +735,9 @@ mod tests {
             },
             0,
         );
-        let bytes = quire_canonical::to_vec(&preimage, quire_canonical::Limits::new(u64::MAX))
-            .expect("a draw preimage encodes");
+        let bytes =
+            filament_canonical::to_vec(&preimage, filament_canonical::Limits::new(u64::MAX))
+                .expect("a draw preimage encodes");
         let written = written_preimage(424_242, 0, 0, 0, 0);
         assert_eq!(bytes, written.as_bytes());
         assert_eq!(

@@ -11,12 +11,12 @@
 //! at its position, so [`IdentityStream`] carries the chain and a report
 //! chains only the blocks still open: the batch run and the carried run
 //! (FR-820) chain the same blocks in the same order and give one identity by
-//! construction. Every form is encoded and hashed through `quire-canonical`
+//! construction. Every form is encoded and hashed through `filament-canonical`
 //! (ADR-013 §2).
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::InternalFault;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::cover::{ClockCover, StampInterval};
 use super::lift::Cell;
@@ -234,7 +234,7 @@ impl Encode for Head<'_> {
 
 /// The `sha256:` text of the digest of `value`.
 fn digest(value: &impl Encode) -> Result<String, InternalFault> {
-    let digest = quire_canonical::sha256(value, Limits::new(u64::MAX))
+    let digest = filament_canonical::sha256(value, Limits::new(u64::MAX))
         .map_err(|_| fault("result-identity-encodes"))?;
     let mut text = String::from("sha256:");
     for byte in digest.as_bytes() {
@@ -332,7 +332,7 @@ pub fn correction_identity(
         relation,
         predecessor,
     };
-    let digest = quire_canonical::sha256(&preimage, Limits::new(u64::MAX))
+    let digest = filament_canonical::sha256(&preimage, Limits::new(u64::MAX))
         .map_err(|_| fault("correction-identity-encodes"))?;
     let mut text = String::from("sha256:");
     for byte in digest.as_bytes() {

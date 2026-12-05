@@ -6754,9 +6754,7 @@ impl<'a> Lowering<'a> {
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
-            // FSL source has no form that writes a step-identity read, so the
-            // checker never builds one; a package that carries one is outside
-            // this lowering.
+            // A protocol step identity read (FR-828) has no v2 lowering yet.
             NodeKind::StepRead { .. } => {
                 return Err(refuse(
                     node.location(),

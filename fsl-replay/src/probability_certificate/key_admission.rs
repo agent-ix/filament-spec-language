@@ -73,7 +73,7 @@ impl<'a> ProbabilityKeyAdmission<'a> {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub fn encode_identity(
         &mut self,
-        value: &impl quire_canonical::Encode,
+        value: &impl filament_canonical::Encode,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<Vec<u8>, ModelKeyError> {
         let cancel = self.cancel;
@@ -86,7 +86,7 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         &mut self,
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-    ) -> Result<quire_canonical::Document, ModelKeyError> {
+    ) -> Result<filament_canonical::Document, ModelKeyError> {
         let cancel = self.cancel;
         super::ModelKeyScope::new(identity, self, cancel).read(bytes)
     }
@@ -158,9 +158,9 @@ impl Reservation for ProbabilityKeyAdmission<'_> {
         self.reserve_storage(bytes)
     }
 }
-impl quire_canonical::Reservation for ProbabilityKeyAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
-        Reservation::reserve(self, bytes).map_err(|_| quire_canonical::ReservationDenied)
+impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        Reservation::reserve(self, bytes).map_err(|_| filament_canonical::ReservationDenied)
     }
 }
 

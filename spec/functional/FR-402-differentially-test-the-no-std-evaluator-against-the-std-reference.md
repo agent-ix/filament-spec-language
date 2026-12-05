@@ -77,7 +77,7 @@ The crate `filament-eval-corpus` SHALL live in the repository
 `agent-ix/filament-eval`, beside `filament-eval` and `filament-checked` (FR-401). It
 is a `std` crate and forbids unsafe code. Its `[dependencies]` SHALL be drawn
 only from `filament-eval`, `filament-semantic-value`, `filament-exact`,
-`quire-canonical`, `serde` and `serde_json`, and SHALL name no crate of the
+`filament-canonical`, `serde` and `serde_json`, and SHALL name no crate of the
 FSL repository. It SHALL evaluate nothing. Its feature `charge-log` enables
 `filament-exact`'s `test-support` feature and nothing else, and, like that
 feature, only a dev-dependency enables it.
@@ -96,7 +96,7 @@ It SHALL hold:
 ### JSON encoding
 
 Every JSON text this requirement defines SHALL be produced by
-`quire-canonical`, the one RFC 8785 (JCS) encoder (ADR-013 §2). Every
+`filament-canonical`, the one RFC 8785 (JCS) encoder (ADR-013 §2). Every
 integer that is a `u64`, a `usize` or a kernel `Integer` (limits, counters,
 charge sizes, `Incomplete` amounts, parameter indices, path steps, integer
 values) SHALL be written as a JSON string holding its canonical decimal form
@@ -465,7 +465,7 @@ std reference.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-402-AC-1 | `filament-eval-corpus`'s manifest names no crate of the FSL repository in any dependency table, its normal dependencies are drawn only from the stated list, and its `charge-log` feature enables `filament-exact/test-support` and nothing else. | Inspection |
-| FR-402-AC-2 | A `CaseRecord` for `fr402/count-3` (FR-262-AC-1's `count`, argument `3`, default limits, no dependencies, `package_id` from `compile_package`) has a `line()` that is its `quire-canonical` text followed by `\n`, and `load` of a bundle holding that line returns the record unchanged. FSL's std admission admits it; the same record with a changed `source.identity.authority`, or a changed `source.identity.identity`, and the old `package_id` refuses `package_mismatch`; the same record with a changed `source.identity.revision` and the old `package_id` admits. | Test (TC-1112) |
+| FR-402-AC-2 | A `CaseRecord` for `fr402/count-3` (FR-262-AC-1's `count`, argument `3`, default limits, no dependencies, `package_id` from `compile_package`) has a `line()` that is its `filament-canonical` text followed by `\n`, and `load` of a bundle holding that line returns the record unchanged. FSL's std admission admits it; the same record with a changed `source.identity.authority`, or a changed `source.identity.identity`, and the old `package_id` refuses `package_mismatch`; the same record with a changed `source.identity.revision` and the old `package_id` admits. | Test (TC-1112) |
 | FR-402-AC-3 | A case whose `source` imports a library supplied in `dependencies`, with `compile_package`'s `package_id`, loads and admits; with the dependency entry removed, admission refuses `compile_refused` carrying `missing_import`; with two entries out of `identity` order, `load` refuses `dependency_order`. | Test (TC-1112) |
 | FR-402-AC-4 | Each bundle below makes `load` refuse the whole bundle with the stated code. Bundle refusals, naming no line: no `cases.jsonl` (`missing_bundle`); a zero-byte file (`empty_bundle`). Line refusals at line 1 with no pointer: a file holding only `\n`, and AC-2's line without its `\n` (`malformed_line`); AC-2's line with members reordered (`noncanonical_line`). Member refusals at line 1 naming the pointer, each one mutation of AC-2's record: `format` `filament.evaluator-case/v2` (`unknown_format`, `/format`); an extra member `note` (`member_set`, `/note`); `object_environment` `true` (`member_set`, `/object_environment`); `case_id` `A` (`invalid_case_id`, `/case_id`); `limits` `{"depth": "1"}` and `limits` `{"work_units": "-1"}` (`invalid_limit`, `/limits/depth` and `/limits/work_units`); `object_environment` `{}` (`unsupported_member`, `/object_environment`); `generated_bodies` `["b", "a"]` (`dependency_order`, `/generated_bodies`); `package_id` `{"name": "x"}` (`invalid_package_id`, `/package_id`); `expected` `{}` (`malformed_expected`, `/expected`). A two-line bundle repeating AC-2's line refuses `case_order` at line 2. | Test (TC-1112) |
 | FR-402-AC-5 | FSL's std admission refuses each bundle below whole, before any case is evaluated, naming the bundle, `case_id` and pointer: a source that does not parse (`compile_refused`, `/source`, with the compile's catalog code); one changed character of `package_id`'s `version` (`package_mismatch`, `/package_id`); `function` `nope` (`unknown_function`, `/function`); `generated_bodies` `["nope"]` (`unknown_generated_body`, `/generated_bodies/0`); an argument `{"nope": 1}` (`malformed_argument`, `/arguments/0`). | Test (TC-1112) |

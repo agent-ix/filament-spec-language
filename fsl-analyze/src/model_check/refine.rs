@@ -2740,9 +2740,9 @@ impl Run<'_, '_> {
         };
         candidates.sort();
         let product = (key, history, candidates);
-        let encoded = quire_canonical::to_vec(
+        let encoded = filament_canonical::to_vec(
             &product,
-            quire_canonical::Limits::new(
+            filament_canonical::Limits::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ),
         )

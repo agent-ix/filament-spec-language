@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use filament_canonical::{Encode, Node, NodeRef};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use fsl_replay::{OutcomeDiagnostic, TerminalRecord};
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord, DocumentProvision};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Node, NodeRef};
 use serde_json::{Map, Value};
 
 use super::{DocumentSelection, ItemSelection, SettledRun};
@@ -29,16 +29,18 @@ pub fn is_receipt(bytes: &[u8]) -> Result<bool, ReceiptError> {
 ///
 /// # Errors
 /// Propagates resource and invariant failures without an ordinary-parser fallback.
-pub fn receipt_document(bytes: &[u8]) -> Result<Option<quire_canonical::Document>, ReceiptError> {
-    classify(quire_canonical::read(
+pub fn receipt_document(
+    bytes: &[u8],
+) -> Result<Option<filament_canonical::Document>, ReceiptError> {
+    classify(filament_canonical::read(
         bytes,
         u64::try_from(bytes.len()).unwrap_or(u64::MAX),
     ))
 }
 
 fn classify(
-    read: Result<quire_canonical::Document, quire_canonical::ReadError>,
-) -> Result<Option<quire_canonical::Document>, ReceiptError> {
+    read: Result<filament_canonical::Document, filament_canonical::ReadError>,
+) -> Result<Option<filament_canonical::Document>, ReceiptError> {
     match read {
         Ok(document) => Ok(document
             .root()
@@ -48,9 +50,9 @@ fn classify(
             })
             .then_some(document)),
         Err(
-            quire_canonical::ReadError::Malformed { .. }
-            | quire_canonical::ReadError::DuplicateName { .. }
-            | quire_canonical::ReadError::NumberOutOfRange { .. },
+            filament_canonical::ReadError::Malformed { .. }
+            | filament_canonical::ReadError::DuplicateName { .. }
+            | filament_canonical::ReadError::NumberOutOfRange { .. },
         ) => Ok(None),
         Err(error) => Err(reader_failure(error)),
     }
@@ -173,9 +175,9 @@ impl ReceiptError {
     }
 }
 
-fn reader_failure(error: quire_canonical::ReadError) -> ReceiptError {
+fn reader_failure(error: filament_canonical::ReadError) -> ReceiptError {
     match error {
-        quire_canonical::ReadError::Allocation { requested } => {
+        filament_canonical::ReadError::Allocation { requested } => {
             ReceiptError::Allocation { requested }
         }
         // read() was given the already-paid slice length, not a caller budget
@@ -184,19 +186,21 @@ fn reader_failure(error: quire_canonical::ReadError) -> ReceiptError {
     }
 }
 
-fn encoder_failure(error: quire_canonical::Error) -> ReceiptError {
+fn encoder_failure(error: filament_canonical::Error) -> ReceiptError {
     match error {
-        quire_canonical::Error::Allocation { requested } => ReceiptError::Allocation { requested },
+        filament_canonical::Error::Allocation { requested } => {
+            ReceiptError::Allocation { requested }
+        }
         _ => ReceiptError::Fault,
     }
 }
 
-fn whole_encoder_failure(error: quire_canonical::Error, at: &ReceiptLocation) -> ReceiptError {
+fn whole_encoder_failure(error: filament_canonical::Error, at: &ReceiptLocation) -> ReceiptError {
     match error {
         // Before canonicality is established, canonical spelling can grow
         // beyond the input (1e5 -> 100000). This cap is not a caller limit.
-        quire_canonical::Error::Limit(limit)
-            if limit.kind == quire_canonical::LimitKind::CanonicalBytes =>
+        filament_canonical::Error::Limit(limit)
+            if limit.kind == filament_canonical::LimitKind::CanonicalBytes =>
         {
             ReceiptRefusal::Malformed {
                 cause: ReceiptCause::InvalidValue,
@@ -386,14 +390,16 @@ fn read(bytes: &[u8], at: &ReceiptLocation) -> Result<Receipt, ReceiptError> {
     // The existing intake has already paid for every byte of this slice.
     // The shared arena reader, encoder and destructor all use explicit stacks.
     let bound = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let document = quire_canonical::read(bytes, bound).map_err(|error| match error {
-        quire_canonical::ReadError::DuplicateName { pointer, .. } => {
+    let document = filament_canonical::read(bytes, bound).map_err(|error| match error {
+        filament_canonical::ReadError::DuplicateName { pointer, .. } => {
             malformed(ReceiptCause::DuplicateMember, &pointer)
         }
-        quire_canonical::ReadError::NumberOutOfRange { pointer, .. } => {
+        filament_canonical::ReadError::NumberOutOfRange { pointer, .. } => {
             malformed(ReceiptCause::InvalidValue, &pointer)
         }
-        quire_canonical::ReadError::Malformed { .. } => malformed(ReceiptCause::MalformedJson, ""),
+        filament_canonical::ReadError::Malformed { .. } => {
+            malformed(ReceiptCause::MalformedJson, "")
+        }
         error => reader_failure(error),
     })?;
     let root = document.root();
@@ -441,7 +447,7 @@ fn read(bytes: &[u8], at: &ReceiptLocation) -> Result<Receipt, ReceiptError> {
     if let Some(pointer) = invalid_integer(root) {
         return Err(malformed(ReceiptCause::InvalidValue, &pointer));
     }
-    let canonical = quire_canonical::to_vec(&document, quire_canonical::Limits::new(bound))
+    let canonical = filament_canonical::to_vec(&document, filament_canonical::Limits::new(bound))
         .map_err(|error| whole_encoder_failure(error, at))?;
     if canonical != bytes {
         return Err(malformed(ReceiptCause::InvalidValue, ""));
@@ -454,7 +460,8 @@ fn read(bytes: &[u8], at: &ReceiptLocation) -> Result<Receipt, ReceiptError> {
     };
     let decision = required("decision")?;
     let encode = |node: NodeRef<'_>| {
-        quire_canonical::to_vec(&node, quire_canonical::Limits::new(bound)).map_err(encoder_failure)
+        filament_canonical::to_vec(&node, filament_canonical::Limits::new(bound))
+            .map_err(encoder_failure)
     };
     // FR-329's five key components borrow the arena. No opaque JSON subtree
     // is converted to Value, recursively cloned or repaired into acceptance.
@@ -463,9 +470,9 @@ fn read(bytes: &[u8], at: &ReceiptLocation) -> Result<Receipt, ReceiptError> {
         grant: required("authority_grant")?,
         key: required("idempotency_key")?,
     };
-    let key = quire_canonical::to_vec(
+    let key = filament_canonical::to_vec(
         &key,
-        quire_canonical::Limits::new(bound.saturating_mul(2).saturating_add(16)),
+        filament_canonical::Limits::new(bound.saturating_mul(2).saturating_add(16)),
     )
     .map_err(encoder_failure)?;
     Ok(Receipt {
@@ -482,10 +489,10 @@ struct RequestKey<'d> {
 }
 
 impl Encode for RequestKey<'_> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for member in [
             Some(self.decision),
@@ -593,7 +600,7 @@ fn written_recommendation(recommendation: &[u8]) -> Result<Vec<u8>, super::Analy
         std::str::from_utf8(recommendation).map_err(|_| super::AnalyzeDocumentError::Fault)?;
     let written = fsl_replay::shared_wire::typed_value_wire(text)
         .map_err(|_| super::AnalyzeDocumentError::Fault)?;
-    quire_canonical::to_vec(&written, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(&written, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| super::AnalyzeDocumentError::Fault)
 }
 
@@ -840,25 +847,28 @@ mod tests {
         // the exact shared-library failures at reader/classifier and encoder
         // boundaries; whole, component and key sites use these adapters.
         assert_allocation(
-            reader_failure(quire_canonical::ReadError::Allocation { requested: 417 }),
+            reader_failure(filament_canonical::ReadError::Allocation { requested: 417 }),
             417,
         );
         assert_allocation(
-            classify(Err(quire_canonical::ReadError::Allocation {
+            classify(Err(filament_canonical::ReadError::Allocation {
                 requested: 418,
             }))
             .unwrap_err(),
             418,
         );
         assert_allocation(
-            whole_encoder_failure(quire_canonical::Error::Allocation { requested: 419 }, &at()),
+            whole_encoder_failure(
+                filament_canonical::Error::Allocation { requested: 419 },
+                &at(),
+            ),
             419,
         );
         assert_allocation(
-            encoder_failure(quire_canonical::Error::Allocation { requested: 420 }),
+            encoder_failure(filament_canonical::Error::Allocation { requested: 420 }),
             420,
         );
-        let replay = classify(Err(quire_canonical::ReadError::Allocation {
+        let replay = classify(Err(filament_canonical::ReadError::Allocation {
             requested: 421,
         }))
         .unwrap_err()
@@ -893,20 +903,20 @@ mod tests {
     }
 
     struct Deny;
-    impl quire_canonical::Reservation for Deny {
-        fn reserve(&mut self, _: usize) -> Result<(), quire_canonical::ReservationDenied> {
-            Err(quire_canonical::ReservationDenied)
+    impl filament_canonical::Reservation for Deny {
+        fn reserve(&mut self, _: usize) -> Result<(), filament_canonical::ReservationDenied> {
+            Err(filament_canonical::ReservationDenied)
         }
     }
 
     #[test]
     fn classifier_resource_denials_never_choose_an_ordinary_parser() {
         let bytes = br#"{"contract_version":"filament.effect-decision/v1"}"#;
-        let error = quire_canonical::read_with_reservation(bytes, bytes.len() as u64, &mut Deny)
+        let error = filament_canonical::read_with_reservation(bytes, bytes.len() as u64, &mut Deny)
             .unwrap_err();
         assert!(matches!(
             error,
-            quire_canonical::ReadError::ReservationDenied { .. }
+            filament_canonical::ReadError::ReservationDenied { .. }
         ));
         // The production classifier has no caller reservation. An unexpected
         // denial is an invariant, never Ok(None) or a fabricated caller limit.
@@ -915,8 +925,8 @@ mod tests {
             error.into_analyze_error(),
             super::super::AnalyzeDocumentError::Fault
         ));
-        let error = quire_canonical::read_bounded(bytes, bytes.len() as u64, 0).unwrap_err();
-        assert!(matches!(error, quire_canonical::ReadError::Limit(_)));
+        let error = filament_canonical::read_bounded(bytes, bytes.len() as u64, 0).unwrap_err();
+        assert!(matches!(error, filament_canonical::ReadError::Limit(_)));
         assert!(matches!(
             classify(Err(error)).unwrap_err().into_replay_error(),
             fsl_replay::ReplayRefusal::Fault(_)
@@ -933,16 +943,17 @@ mod tests {
     #[test]
     #[trace("FR-1046-AC-7")]
     fn derived_encoder_caps_distinguish_noncanonical_input_from_invariants() {
-        let document = quire_canonical::read(b"1e5", 3).unwrap();
+        let document = filament_canonical::read(b"1e5", 3).unwrap();
         let error =
-            quire_canonical::to_vec(&document, quire_canonical::Limits::new(3)).unwrap_err();
+            filament_canonical::to_vec(&document, filament_canonical::Limits::new(3)).unwrap_err();
         let ReceiptError::Refusal(refusal) = whole_encoder_failure(error, &at()) else {
             panic!("expanding noncanonical spelling is input data");
         };
         assert_eq!(refusal.cause(), ReceiptCause::InvalidValue);
 
         let document =
-            quire_canonical::read(br#"{"arguments":[],"operation":{},"value":true}"#, 100).unwrap();
+            filament_canonical::read(br#"{"arguments":[],"operation":{},"value":true}"#, 100)
+                .unwrap();
         let root = document.root();
         let key = RequestKey {
             decision: root,
@@ -952,10 +963,10 @@ mod tests {
         // Generate real component and key encoder denials at the shared
         // boundary. Such denials after whole canonicality are internal faults.
         for error in [
-            quire_canonical::to_vec(&root, quire_canonical::Limits::new(0)).unwrap_err(),
-            quire_canonical::to_vec(&key, quire_canonical::Limits::new(0)).unwrap_err(),
+            filament_canonical::to_vec(&root, filament_canonical::Limits::new(0)).unwrap_err(),
+            filament_canonical::to_vec(&key, filament_canonical::Limits::new(0)).unwrap_err(),
         ] {
-            assert!(matches!(error, quire_canonical::Error::Limit(_)));
+            assert!(matches!(error, filament_canonical::Error::Limit(_)));
             assert!(matches!(
                 encoder_failure(error).into_analyze_error(),
                 super::super::AnalyzeDocumentError::Fault
@@ -963,15 +974,15 @@ mod tests {
         }
         let mut bytes = Vec::new();
         let mut deny = Deny;
-        let mut writer = quire_canonical::Writer::with_reservation(
+        let mut writer = filament_canonical::Writer::with_reservation(
             &mut bytes,
-            quire_canonical::Limits::new(100),
+            filament_canonical::Limits::new(100),
             &mut deny,
         );
         let error = root.encode_into(&mut writer).unwrap_err();
         assert!(matches!(
             error,
-            quire_canonical::Error::ReservationDenied { .. }
+            filament_canonical::Error::ReservationDenied { .. }
         ));
         assert!(matches!(encoder_failure(error), ReceiptError::Fault));
     }

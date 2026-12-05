@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The native syntax-only finite Delay accumulator encoder.
 
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::{
     Cancel, Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, NodeKey,
     Rational, Reservation, ReservationDenied,
@@ -9,7 +10,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 use fsl_eval::simulation::EncodingRefusal;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Sink, Writer};
 use serde_json::Value;
 
 use super::{ModelKeyScope, WINDOW_DELAY_WEIGHT};
@@ -169,7 +169,7 @@ pub fn digital_probability_product_key_with_delay(
             .map(ProbabilityProductKey::from_canonical_bytes),
         None => Err(ModelKeyError::Unsupported("digital product is an array")),
     };
-    quire_canonical::drop_value(product);
+    filament_canonical::drop_value(product);
     let key = result?;
     // This is canonical C1 readback only. The existing borrowed key grammar
     // and original-subject semantics keep their separate owners.
@@ -286,7 +286,7 @@ mod tests {
             let (admitted, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
                 let scope = ModelKeyScope::new(IdentityLimits::default(), budget, &cancel);
                 let document = scope.read(key.as_bytes())?;
-                let quire_canonical::Node::Array(parts) = document.root().node() else {
+                let filament_canonical::Node::Array(parts) = document.root().node() else {
                     panic!("product array")
                 };
                 let parts = parts.collect::<Vec<_>>();

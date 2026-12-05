@@ -734,8 +734,9 @@ fn witness(
         )?)),
         _ => {
             let typed = witness_json(value, pointer, graph, form)?;
-            let bytes = quire_canonical::to_vec(&*typed, quire_canonical::Limits::new(u64::MAX))
-                .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
+            let bytes =
+                filament_canonical::to_vec(&*typed, filament_canonical::Limits::new(u64::MAX))
+                    .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
             WitnessValue::from_wire_bytes(&bytes)
                 .map_err(|error| RequestDefect::new(pointer, format!("{error:?}")))
         }

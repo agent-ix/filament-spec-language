@@ -33,7 +33,7 @@ fsl-route = { path = "../fsl-route" }
 # ADR-011 §6.1 layer C: the checked terms (FR-400) the analysis reads.
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
-quire-canonical = { workspace = true }
+filament-canonical = { workspace = true }
 # QSL-2815: product-key encoding uses the workspace canonical API pin.
 # The v0.3.3 release includes the CanonicalValue reader and writer API.
 

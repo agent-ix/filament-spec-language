@@ -6,7 +6,7 @@
 //!
 //! An [`AutomatonStateKey`] is the RFC 8785 canonical UTF-8 octets of
 //! `["filament.automaton-state-key/v1", context, state]`, written by
-//! `quire-canonical`'s one encoder. `context` is `[root, profile, activation,
+//! `filament-canonical`'s one encoder. `context` is `[root, profile, activation,
 //! binding]` ([`StateContext`]); `state` is one closed alternative of the
 //! translation's structural algebra. For a safety item it is `["safety",
 //! branches]`: the viable elementary configurations of the formula itself,
@@ -39,6 +39,7 @@
 //! acceptance membership (`key_state.rs`), which it writes sorted and admits
 //! by resolving every member in the clause's formula.
 
+use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
@@ -48,7 +49,6 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use ix_trace_rs::implements;
-use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
 use crate::simulation::model::encode::{untyped_value_enc, Enc};
@@ -106,7 +106,7 @@ pub(crate) fn canonical_state_key(
     context: &Enc,
     state: Enc,
     max_bytes: u64,
-) -> Result<AutomatonStateKey, quire_canonical::Error> {
+) -> Result<AutomatonStateKey, filament_canonical::Error> {
     canonical_key_value(&canonical_state_key_value(context, state), max_bytes)
 }
 
@@ -124,8 +124,8 @@ pub(crate) fn canonical_state_key_value(context: &Enc, state: Enc) -> Enc {
 pub(crate) fn canonical_key_value(
     value: &Enc,
     max_bytes: u64,
-) -> Result<AutomatonStateKey, quire_canonical::Error> {
-    quire_canonical::to_vec(value, Limits::new(max_bytes)).map(AutomatonStateKey)
+) -> Result<AutomatonStateKey, filament_canonical::Error> {
+    filament_canonical::to_vec(value, Limits::new(max_bytes)).map(AutomatonStateKey)
 }
 
 /// The root of a [`StateContext`].
@@ -241,7 +241,7 @@ impl StateContext {
     #[implements("FR-338-AC-4")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn canonical_bytes(&self, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
-        quire_canonical::to_vec(&self.enc(), Limits::new(max_bytes))
+        filament_canonical::to_vec(&self.enc(), Limits::new(max_bytes))
             .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
     }
 
@@ -359,7 +359,7 @@ impl StateContext {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn encoded(&self, max_bytes: u64) -> Result<(Enc, Vec<u8>), KeyRefusal> {
         let context = self.enc();
-        let octets = quire_canonical::to_vec(&context, Limits::new(max_bytes))
+        let octets = filament_canonical::to_vec(&context, Limits::new(max_bytes))
             .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))?;
         Ok((context, octets))
     }
@@ -545,7 +545,7 @@ pub enum KeyRefusal {
 
 impl KeyRefusal {
     #[implements("FR-259-AC-7")]
-    pub(super) fn canonical_error(error: &quire_canonical::Error, max_bytes: u64) -> Self {
+    pub(super) fn canonical_error(error: &filament_canonical::Error, max_bytes: u64) -> Self {
         Self::Canonical(EncodingRefusal::of(
             error,
             IdentityLimits {
@@ -555,16 +555,16 @@ impl KeyRefusal {
     }
 
     #[implements("FR-259-AC-7", "FR-259-AC-8")]
-    pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> Self {
+    pub(super) fn read_error(error: filament_canonical::ReadError, max_bytes: u64) -> Self {
         match error {
-            quire_canonical::ReadError::Limit(limit) => Self::Canonical(EncodingRefusal::Limit(
+            filament_canonical::ReadError::Limit(limit) => Self::Canonical(EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     max_bytes,
                     u128::from(limit.required),
                 ),
             )),
-            quire_canonical::ReadError::Allocation { requested } => {
+            filament_canonical::ReadError::Allocation { requested } => {
                 Self::Canonical(EncodingRefusal::Allocation { requested })
             }
             _ => Self::Malformed,
@@ -901,7 +901,7 @@ pub(super) fn admit_envelope<T>(
     octets: &[u8],
     read: impl FnOnce(NodeRef<'_>) -> Result<T, KeyRefusal>,
 ) -> Result<(AutomatonStateKey, T), KeyRefusal> {
-    let document = quire_canonical::read(octets, max_bytes)
+    let document = filament_canonical::read(octets, max_bytes)
         .map_err(|error| KeyRefusal::read_error(error, max_bytes))?;
     if canonical(document.root(), max_bytes)? != octets {
         return Err(KeyRefusal::NotCanonical);
@@ -1185,7 +1185,7 @@ pub fn invariant_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
 /// The canonical octets of `node`.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn canonical(node: NodeRef<'_>, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
-    quire_canonical::to_vec(&node, Limits::new(max_bytes))
+    filament_canonical::to_vec(&node, Limits::new(max_bytes))
         .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
 }
 
@@ -1288,20 +1288,20 @@ mod tests {
         let expected = KeyRefusal::Canonical(EncodingRefusal::Allocation { requested: 4096 });
         assert_eq!(
             KeyRefusal::canonical_error(
-                &quire_canonical::Error::Allocation { requested: 4096 },
+                &filament_canonical::Error::Allocation { requested: 4096 },
                 12
             ),
             expected
         );
         assert_eq!(
             KeyRefusal::read_error(
-                quire_canonical::ReadError::Allocation { requested: 4096 },
+                filament_canonical::ReadError::Allocation { requested: 4096 },
                 12
             ),
             expected
         );
         assert_eq!(
-            KeyRefusal::read_error(quire_canonical::read(b"?", 12).unwrap_err(), 12),
+            KeyRefusal::read_error(filament_canonical::read(b"?", 12).unwrap_err(), 12),
             KeyRefusal::Malformed
         );
     }
