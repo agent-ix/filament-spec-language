@@ -275,6 +275,36 @@ normal = [
 dev = ["fsl-bench"]
 build = []
 
+# QSL-4182 / ADR-039: planned rows for the `fsl-replay` split, activated with the
+# crate that each names (the check refuses a policy row for a package that is not
+# in the workspace). Order is rank, lowest first; a crate lists only lower ranks.
+# Third-party and first-party dependencies each crate needs are set when it moves.
+#
+# [[packages]]
+# name = "fsl-replay-base"                  # rank 0: envelopes
+# layer = "6"
+# core = true
+# normal = [<the layer-6 leaf dependencies it uses>]
+#
+# [[packages]]
+# name = "fsl-replay-spine"                 # rank 1
+# normal = ["fsl-replay-base", <layers 1 to 5, F, K as fsl-replay has them today>]
+#
+# [[packages]]
+# name = "fsl-replay-certificate-check"     # rank 2: the independent checker
+# normal = ["fsl-replay-base", "fsl-replay-spine"]
+#
+# [[packages]]
+# name = "fsl-replay-engine"                # rank 3: producers
+# normal = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"]
+#
+# [[packages]]
+# name = "fsl-replay-clause"                # rank 4
+# normal = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine"]
+# (`fsl-replay-settle` and `fsl-replay-planner` have the same rank-4 normal list)
+#
+# `fsl-replay` stays: layer "6", normal = every crate above, no code of its own.
+
 [[packages]]
 name = "fsl-source"
 layer = "I3"

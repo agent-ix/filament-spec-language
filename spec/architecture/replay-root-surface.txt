@@ -124,6 +124,7 @@ use CheckedApplicationProgress
 use CheckedApplicationSession
 use CheckedClosureCompilation
 use CheckedClosureHandle
+use CheckedItemSource
 use CheckedSubject
 use CheckerFault
 use ClaimBinding
@@ -379,6 +380,7 @@ use HybridTrace
 use HybridTraceDisagreement
 use HybridTri
 use HybridVerdict
+use HybridWireRefusal
 use HyperCounterexample
 use HyperCounterexampleKind
 use HyperExecutionEdges
@@ -478,6 +480,7 @@ use ModelCheckLimits
 use ModelCheckOutcome
 use ModelCheckRecord
 use ModelClauseCounterexample
+use ModelCounterexampleWire
 use ModelLasso
 use ModelNormalizationLimits
 use ModelPath
@@ -688,6 +691,7 @@ use ProtocolCandidate
 use ProtocolCertificateRequest
 use ProtocolCheckSubject
 use ProtocolConformanceOutput
+use ProtocolCounterexampleWire
 use ProtocolPathNode
 use ProtocolPathRef
 use ProtocolRelationError
@@ -695,6 +699,7 @@ use ProtocolStateRelation
 use ProtocolStep
 use ProtocolStepView
 use ProtocolSteps
+use ProtocolSubjectRead
 use ProtocolSystemsRefusal
 use ProtocolTrace
 use ProtocolTraceEnd
@@ -986,6 +991,7 @@ use UndefinedCause
 use UndefinedEvaluation
 use UndefinedInstant
 use UndefinedLocus
+use UndefinedPackage
 use UndefinedSite
 use Undetermined
 use UndeterminedStep
@@ -1172,6 +1178,7 @@ use read_hybrid_certificate
 use read_item_evidence
 use read_long_run_probability_certificate
 use read_measure_probability_certificate
+use read_model_counterexample_wire
 use read_native_run_result_bounded
 use read_object_environment
 use read_outcome_diagnostics
@@ -1187,6 +1194,7 @@ use read_plugin_inconclusive_cause_over
 use read_premise_item
 use read_probability_certificate
 use read_probability_proof_document
+use read_protocol_counterexample
 use read_reset_long_run_probability_certificate
 use read_result_entry
 use read_settlement_request
@@ -1221,11 +1229,13 @@ use replay_model_trace
 use replay_model_trace_document
 use replay_model_trace_from_package
 use replay_model_trace_with_temporal_selections
+use replay_model_wire
 use replay_operator_parity
 use replay_protocol_assumption_witness
 use replay_protocol_trace
 use replay_protocol_trace_from_package
 use replay_protocol_trace_with_temporal_selections
+use replay_protocol_wire
 use replay_refinement_trace
 use replay_refinement_trace_retained
 use replay_state_clause
@@ -1290,6 +1300,7 @@ use task_temporal_wire_with_queue_growth
 use task_transition_wire
 use temporal_disposition_json
 use temporal_wire
+use temporal_wire_from_initial
 use test_trace_wire
 use timed_certificate_model_state
 use undefined_finding

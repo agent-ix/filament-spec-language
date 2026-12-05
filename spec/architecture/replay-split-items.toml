@@ -896,6 +896,12 @@ held_by = ["#4737", "#4853", "#4555"]
 note = "envelopes -> spine; moves with: spine::DependencyLimits, spine::EvidenceLimits, spine::ExportLimits, spine::ProgressLimits, spine::SpineLimits, spine::lifecycle::PackageLimits, spine::subject::BuildProvenance, spine::subject::DeclarationProfileComponent, spine::subject::DependencyComponent, spine::subject::DependencyReferenceComponent, spine::subject::ModelComponent, spine::subject::ProfileComponent, spine::subject::RoleComponent, spine::subject::RoleKind, spine::subject::SourceComponent, spine::subject::StaticSubject, spine::subject::SubjectUnavailable"
 
 [[item]]
+item = "spine::FairnessRead"
+class = "move-down"
+held_by = ["#4737"]
+note = "envelopes -> spine; added by QSL-4133 (#5030); referencing file outcome/counterexample.rs"
+
+[[item]]
 item = "spine::FenceCheckCause"
 class = "move-down"
 held_by = ["#4737", "#4853", "#4555"]
@@ -1016,18 +1022,6 @@ held_by = ["#4737", "#4853", "#4555"]
 note = "envelopes -> spine; moves with: spine::clause::TemporalIndeterminateReason, spine::clause::TemporalUndefinedCause, spine::clause::progress::ProgressLimitReached"
 
 [[item]]
-item = "spine::catalog_error_cause"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::catalog_error_code"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
 item = "spine::classify_clause_run"
 class = "move-down"
 held_by = ["#4737", "#4853", "#4555"]
@@ -1055,30 +1049,6 @@ note = "envelopes -> spine; function or constant, body not checked"
 item = "spine::read_outcome_diagnostics"
 class = "move-down"
 held_by = ["#4737", "#4853", "#4555"]
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::reference_cancel_cause"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::reference_error_cause"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::reference_error_code"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine; function or constant, body not checked"
-
-[[item]]
-item = "spine::reference_error_pointer"
-class = "move-down"
-held_by = []
 note = "envelopes -> spine; function or constant, body not checked"
 
 [[item]]
