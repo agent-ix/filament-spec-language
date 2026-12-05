@@ -1146,6 +1146,9 @@ impl<'a> MonitorSession<'a> {
             };
             state.carry_ledger(ledger.clone());
             let advanced = call(state, cancel).map_err(clause_failure)?;
+            let snapshot_failed = position.is_some()
+                && seen > 0
+                && state.failed_admission_position() == Some(seen - 1);
             slot.usage = slot.usage.charged(advanced.report.usage.clone());
             if seen == 0 {
                 continue;
@@ -1160,8 +1163,10 @@ impl<'a> MonitorSession<'a> {
             // FR-350-AC-35: a listed snapshot the clause refuses to admit is
             // the trace position's own admission failure, as the whole-trace
             // run reports it, not a clause-level refusal.
-            if let (Some(_), ClauseDisposition::Admit(failure)) =
-                (position, &advanced.report.disposition)
+            // The clause's own admit refusal (an `over` that names no object,
+            // FR-330-AC-3) stays a clause refusal.
+            if let (true, ClauseDisposition::Admit(failure)) =
+                (snapshot_failed, &advanced.report.disposition)
             {
                 if !matches!(failure, AdmissionFailure::Fault(_)) {
                     return Err(StageFailure::Refused(MonitorRefusal::Admission {
