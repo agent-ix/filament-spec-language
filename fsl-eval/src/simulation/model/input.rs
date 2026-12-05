@@ -1389,7 +1389,7 @@ impl<'p> PackageModelInput<'p> {
                     form,
                     self.model.type_environment(),
                     position_limit,
-                    fsl_semantics::check::ModelTimeBinding {
+                    fsl_semantics::source::ModelTimeBinding {
                         model: source.model.clone(),
                         source: source.source.clone(),
                         unit: source.unit.clone(),
