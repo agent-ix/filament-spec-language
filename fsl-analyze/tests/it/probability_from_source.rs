@@ -3460,7 +3460,7 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
             .as_bytes(),
     )
     .expect("canonical optimum document");
-    for member in ["value", "identity", "optimization"] {
+    for member in ["value", "identity", "optimization", "missing-post"] {
         let mut document = original.clone();
         if member == "value" {
             assert_ne!(
@@ -3473,6 +3473,11 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
             document["identity"]["model"] = json!("foreign/model");
             document["conditional"]["post"]["identity"]["model"] = json!("foreign/model");
             document["conditional"]["reset"]["identity"]["model"] = json!("foreign/model");
+        } else if member == "missing-post" {
+            document["conditional"]["post"]["values"]
+                .as_array_mut()
+                .expect("post values")
+                .remove(0);
         } else {
             document["objective"]["optimization"] = json!("workload-minimum");
             document["conditional"]["post"]["objective"]["optimization"] =
@@ -3581,7 +3586,8 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
     let key_for = |snapshot: &Value| {
         let one = World::symmetric_with_initials(&model, &["a", "m", "n"], &[snapshot.clone()]);
         let system = ModelSystem::new(one.subject().simulation).expect("fixture system");
-        let initials = system.try_initial().expect("fixture initial");
+        let initials =
+            fsl_eval::simulation::TransitionSystem::try_initial(&system).expect("fixture initial");
         system
             .state_key(
                 &initials[0],

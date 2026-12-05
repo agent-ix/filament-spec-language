@@ -945,6 +945,10 @@ it SHALL NOT be encoded as this profile.
   targets and the activation guard from the checked claim.
 - An `Optimum` document SHALL have the `post` and `reset` parts and checking
   conditions of "Conditional certificates", rederived for each instance.
+  The checker SHALL independently prove which initial instance roots cannot
+  activate and exclude those pure-vacuous roots from numerical and reset
+  rows. Every node reachable from any activating root remains mandatory,
+  including waiting nodes on branches that do not activate.
   The numerator/denominator conditions below apply to `Ratio` documents.
 - A `Ratio` document SHALL have exactly `identity`, `objective`, `kind` and
   `conditional`, with `kind` equal to `"conditional"` and `conditional` an
