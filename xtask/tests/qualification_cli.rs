@@ -233,7 +233,13 @@ fn qualify_scoped_passing_capability_keeps_all_gate_parts() {
     write_canonical(&corpus_file, &value);
 
     let passing = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
-    assert_eq!(passing.status.code(), Some(0), "{}", utf8(&passing.stderr));
+    assert_eq!(
+        passing.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        utf8(&passing.stdout),
+        utf8(&passing.stderr)
+    );
     let mut value: Value = serde_json::from_slice(&fs::read(&corpus_file).unwrap()).unwrap();
     let refusal = value["vectors"]
         .as_array_mut()
