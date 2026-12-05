@@ -52,7 +52,10 @@ fn write_corpus(corpus: &Path, value: &Value) {
 /// The public FSL analysis route. Protocol vectors inject a test-only
 /// negotiation of their exact singleton candidate; this does not qualify the
 /// Driver's separate CG negotiation. Other subjects retain refusal.
-struct Host;
+#[derive(Default)]
+struct Host {
+    analysis_calls: std::cell::Cell<usize>,
+}
 
 struct Refuse;
 
@@ -106,6 +109,7 @@ impl xtask::qualify::NativeAnalysis for Host {
         caller: &fsl_command::command::CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        self.analysis_calls.set(self.analysis_calls.get() + 1);
         fsl_command::command::analyze_with_providers_and_limits(
             path,
             limits,
@@ -129,6 +133,10 @@ impl xtask::qualify::NativeAnalysis for Host {
 }
 
 fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
+    qualify_with_host(fspec, corpus, capabilities, &Host::default())
+}
+
+fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &Host) -> Value {
     let mut operands = vec![OsString::from("--corpus"), corpus.as_os_str().to_owned()];
     for capability in capabilities {
         operands.push("--capability".into());
@@ -142,7 +150,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
             parity: None,
             parity_count: Some(8),
         },
-        Some(&Host),
+        Some(host),
     )
     .expect("the pinned corpus is valid");
     serde_json::from_str(&execution.outcome.stdout).unwrap()
@@ -642,12 +650,18 @@ fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
         }
         fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
         write_corpus(corpus.path(), &value);
-        let report = qualify(fspec.path(), corpus.path(), &["V1-PROT-027"]);
+        let host = Host::default();
+        let report = qualify_with_host(fspec.path(), corpus.path(), &["V1-PROT-027"], &host);
         let vector = vector_report(&report, "V1-PROT-027", id);
         assert_eq!(vector["outcome"], "tool-failure", "{defect}: {vector}");
         assert_eq!(
             vector["actual"]["cause"], "corpus-decode",
             "{defect}: {vector}"
+        );
+        assert_eq!(
+            host.analysis_calls.get(),
+            1,
+            "{defect}: only the valid opposite-class partner invokes the host"
         );
     }
 }
