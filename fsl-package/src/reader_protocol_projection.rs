@@ -1213,6 +1213,8 @@ fn is_equality_identity(identity: &str) -> bool {
             | "filament.op.quantity.ne"
             | "filament.op.reference.eq"
             | "filament.op.reference.ne"
+            | "filament.op.step_identity.eq"
+            | "filament.op.step_identity.ne"
             | "filament.op.clock_reference.eq"
             | "filament.op.clock_reference.ne"
             | "filament.op.structural.eq"

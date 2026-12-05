@@ -8300,6 +8300,16 @@ impl<'a> Lowering<'a> {
             ValueType::Timestamp => "timestamp",
             ValueType::Bytes => "bytes",
             ValueType::JsonObject => "json_object",
+            // FSpec FR-322 "Equality": a bare step identity (the checker-local
+            // identity type) compares by `step_identity.eq`/`.ne`, with no law,
+            // mode or leaves. An `Option` of an identity stays `structural`.
+            ValueType::Composite(key)
+                if crate::check::step_read::identity_of_key(key).is_some() =>
+            {
+                return Ok(Operation::plain(&format!(
+                    "filament.op.step_identity.{suffix}"
+                )));
+            }
             ValueType::Option(_)
             | ValueType::Composite(_)
             | ValueType::Collection(_)
