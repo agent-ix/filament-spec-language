@@ -24,6 +24,8 @@
 //! non-proof evaluation outcome such as `execute`.
 
 pub mod accounting;
+mod attempt_outcome;
+pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod counterexample;
 pub(crate) use counterexample::{
     binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
