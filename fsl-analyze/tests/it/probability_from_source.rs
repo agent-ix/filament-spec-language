@@ -3561,6 +3561,54 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
     );
 }
 
+#[trace("FR-875-AC-3", "FR-875-AC-4")]
+#[test]
+fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
+    let claim = on_each_form(
+        "E",
+        "inf",
+        "every scheduler",
+        "probability >= rational(97, 100) [ eventually holds(k.delivered) ]",
+    );
+    let model = prob_world::link(&claim);
+    let open = json!({"delivered": {"boolean": false}, "attempts": {"integer": "0"}});
+    let done = json!({"delivered": {"boolean": true}, "attempts": {"integer": "1"}});
+    let world = World::symmetric_with_initials(
+        &model,
+        &["m", "n"],
+        &[
+            json!({"objects": {"m": done, "n": open}}),
+            json!({"objects": {"m": open, "n": done}}),
+        ],
+    );
+    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim("E")).expect("claim identity");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let checker = world.checker();
+    let outcome = checker
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .expect("the optimum construction covers both initial snapshots");
+    let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
+        panic!("both messages miss the threshold in one initial snapshot");
+    };
+    assert_eq!(
+        evidence
+            .instance
+            .as_ref()
+            .expect("failed instance")
+            .object()
+            .as_str(),
+        "m"
+    );
+    assert!(matches!(
+        checker.replay_on_each_witness(claims, &item, &evidence, limits, 64, &Cancel::new()),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+}
+
 /// FR-875-AC-4: free-delay optima remain outside the admitted profile.
 #[trace("TC-3211", "FR-875-AC-4")]
 #[test]

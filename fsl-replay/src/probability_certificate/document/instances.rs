@@ -1405,7 +1405,7 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     Ok(OnEachOutcome::Holds { document })
 }
 
-#[implements("FR-875-AC-4")]
+#[implements("FR-875-AC-3", "FR-875-AC-4")]
 fn reset_optimum_outcome(
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
@@ -1423,7 +1423,7 @@ fn reset_optimum_outcome(
     let mut any_activation = false;
     let mut reset_meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut reset_process = false;
-    let mut failing = None;
+    let mut failing: Option<&Root> = None;
     for root in roots {
         let starts_waiting = root
             .walk
@@ -1476,10 +1476,19 @@ fn reset_optimum_outcome(
             .get(&walk.root)
             .is_some_and(|state| state.active)
         {
-            if failing.is_none()
-                && active_memo
-                    .get(&walk.root)
-                    .is_some_and(|value| !meets(subject.bound, value))
+            if failing.is_none_or(|known| {
+                (
+                    root.reference.object().as_str(),
+                    &root.reference,
+                    root.initial_index,
+                ) < (
+                    known.reference.object().as_str(),
+                    &known.reference,
+                    known.initial_index,
+                )
+            }) && active_memo
+                .get(&walk.root)
+                .is_some_and(|value| !meets(subject.bound, value))
             {
                 failing = Some(root);
             }
@@ -1500,8 +1509,17 @@ fn reset_optimum_outcome(
             &mut reset_meter,
             cancel,
         )?;
-        if failing.is_none()
-            && result.reaches_activation
+        if failing.is_none_or(|known| {
+            (
+                root.reference.object().as_str(),
+                &root.reference,
+                root.initial_index,
+            ) < (
+                known.reference.object().as_str(),
+                &known.reference,
+                known.initial_index,
+            )
+        }) && result.reaches_activation
             && result
                 .values
                 .get(&walk.root)
