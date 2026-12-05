@@ -896,7 +896,9 @@ fn fr_337_ac_12_keyable_capture_vectors_are_decided() {
         );
     }
     for (activation, formula, name) in [
-        (each("c.value = 1"), "capture n: Integer = c.value; eventually[0,1] holds(n < 3 and c.value = n + 1)", "n"),
+        // Equality keeps Integer arithmetic in Integer rather than requiring
+        // the unbounded `n + 1` to prove the field's Int[0, 3] range.
+        (each("c.value = 1"), "capture n: Integer = c.value; eventually[0,1] holds(n < 3 and convert<Integer>(c.value) = n + 1)", "n"),
         ("on origin".to_owned(), "capture n: Integer = c.value; always holds(c.value >= n)", "n"),
         ("on origin".to_owned(), "capture ignored: Int[0, 3] = c.value; capture second: Integer = c.value; always holds(c.value >= second)", "second"),
     ] {
