@@ -79,6 +79,7 @@ use crate::simulation::progress::ZeroProgressError;
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
+use filament_checked::node::StepIdentityField;
 use fsl_semantics::model::observation::Observation;
 use steps::ProtocolExpansion;
 
@@ -115,6 +116,10 @@ pub use race::{AccessRecord, Conflict, DataRace, EarlierKind};
 pub use reach::{ReachRefusal, Reachable, ReachedState};
 pub use selection::{
     MemorySelection, MemorySelectionRefusal, ResolvedMemory, ResolvedParallel, SubjectMemory,
+};
+pub use step_position::{
+    read_step_identity, with_step_position, StepNodes, StepPosition, StepPositionError,
+    StepReadStop,
 };
 pub use tso::{Buffered, Tso, TsoComponent, DEFAULT_MEMORY_BOUND};
 pub use wire::{
@@ -1866,6 +1871,17 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    /// The channel and declaration text of a node read by a step identity.
+    #[must_use]
+    pub fn step_read_anchors(&self, node: usize) -> Option<(Option<String>, String)> {
+        let id = fsl_semantics::source::ProtocolNodeId(node);
+        let text = self.program.controls.get(&id)?.text.clone();
+        Some((
+            self.channel_of(id).ok().map(|channel| channel.name.clone()),
+            text,
+        ))
+    }
+
     /// Capture the compact data needed to restore a protocol state without
     /// evaluating its successors again.
     #[implements("FR-126-AC-32")]

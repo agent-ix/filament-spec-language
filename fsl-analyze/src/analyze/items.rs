@@ -1681,7 +1681,9 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             Refusal::RequiresBound
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
-        ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::UnknownConstraint { .. } | ModelCheckRefusal::StepRead { .. } => {
+            Refusal::Failed(INVALID_VALUE)
+        }
         ModelCheckRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
         ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
             fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),

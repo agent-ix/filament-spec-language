@@ -49,7 +49,7 @@ pub use ample::{Atoms, Por};
 pub use check::check_model_with_probe_counters;
 pub use check::{
     check_model, check_protocol, protocol_certificate_request, ModelCheckRefusal,
-    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest, StepReadCause,
 };
 pub(crate) use check::{
     check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,

@@ -4013,10 +4013,14 @@ impl<'c> Builder<'_, '_, 'c> {
     /// Whether a predicate the claim reads compares a clock, so that a later
     /// region of an idle wait can change its letter.
     fn reads_clock(&self) -> bool {
-        self.form
-            .reads()
-            .iter()
-            .any(|(_, predicate)| predicate.clock_parts().into_iter().flatten().next().is_some())
+        self.form.reads().iter().any(|(_, predicate)| {
+            predicate
+                .clock_parts()
+                .into_iter()
+                .flatten()
+                .next()
+                .is_some()
+        })
     }
 
     #[implements("FR-204-AC-21")]
@@ -5359,12 +5363,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     phase,
                 }))
             }
-            Form::Deadline { kind, .. } => {
-                Ok(Some(MonitorState::Deadline {
-                    kind: *kind,
-                    phase: Self::read_letter(*kind, DeadlinePhase::Pending, truths),
-                }))
-            }
+            Form::Deadline { kind, .. } => Ok(Some(MonitorState::Deadline {
+                kind: *kind,
+                phase: Self::read_letter(*kind, DeadlinePhase::Pending, truths),
+            })),
             Form::WindowFormula { .. } => {
                 let formula = self.formula()?;
                 let mut places = self.tick_places(&state.clocks);

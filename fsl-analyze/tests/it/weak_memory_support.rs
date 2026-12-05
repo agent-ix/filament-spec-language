@@ -117,7 +117,6 @@ impl Case {
         }
     }
 
-
     /// [`Self::with_letters`] with the protocol profile alias retained as a
     /// declaration but removed from the selected profiles, for FR-368's
     /// no-protocol-profile route case.

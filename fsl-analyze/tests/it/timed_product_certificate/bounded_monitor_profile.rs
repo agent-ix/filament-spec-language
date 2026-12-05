@@ -853,7 +853,11 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
 fn a_window_claim_over_many_clocks_settles_with_its_value() {
     for count in [9, 10, 11] {
         let record = settle_chain(count);
-        assert_eq!(proved_value(&record), ratio(0, 1), "{count} clocks: {record:#?}");
+        assert_eq!(
+            proved_value(&record),
+            ratio(0, 1),
+            "{count} clocks: {record:#?}"
+        );
     }
 }
 

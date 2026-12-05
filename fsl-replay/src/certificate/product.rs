@@ -1049,7 +1049,8 @@ impl<'r, 's> Product<'r, 's> {
                         BodySense::Negated
                     },
                     letters,
-                    matcher: fsl_eval::hyper::has_universal_match(evaluator_clause).then_some(matcher),
+                    matcher: fsl_eval::hyper::has_universal_match(evaluator_clause)
+                        .then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
                     meter,
                     cancel,
@@ -1072,7 +1073,8 @@ impl<'r, 's> Product<'r, 's> {
                     })
                     .count(),
                 letters,
-                universal_match: fsl_eval::hyper::has_universal_match(evaluator_clause).then_some(matcher),
+                universal_match: fsl_eval::hyper::has_universal_match(evaluator_clause)
+                    .then_some(matcher),
                 existential_match: fsl_eval::hyper::has_existential_match(evaluator_clause)
                     .then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,

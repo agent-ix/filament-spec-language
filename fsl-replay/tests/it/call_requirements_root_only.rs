@@ -5,7 +5,6 @@
 //! item, so it stops compiling if the facade needs one. `SuppliedLimits`
 //! comes from its owner, `filament_semantic_value` (FR-403).
 
-
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::{
     run_with_requirements, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal,
