@@ -402,13 +402,13 @@ fn bare_identity_equality_settles_alike_on_the_package_route() {
     assert_identity_route_results(&[
         (
             format!(
-                "always holds(if present({read}) then value({read}) = value({read}) else true)"
+                "always holds(let r = {read} in if present(r) then value(r) = value(r) else true)"
             ),
             "proved",
         ),
         (
             format!(
-                "always holds(if present({read}) then value({read}) != value({read}) else true)"
+                "always holds(let r = {read} in if present(r) then value(r) != value(r) else true)"
             ),
             "refuted",
         ),

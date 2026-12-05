@@ -1748,7 +1748,6 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         // they do not claim those settlements are required by FR-281.
         ModelCheckRefusal::CaptureRead { .. }
         | ModelCheckRefusal::StepReadInstanceScope { .. }
-        | ModelCheckRefusal::StepReadNoPosition { .. }
         | ModelCheckRefusal::FormNotDecided { form: None }
         | ModelCheckRefusal::Hyper(
             HyperRefusal::ConstraintUndefined { .. } | HyperRefusal::FormNotDecided { form: None },
