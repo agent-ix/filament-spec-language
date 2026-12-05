@@ -328,6 +328,17 @@ pub trait SubjectSystem:
     /// g): the state itself for a model subject.
     fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState>;
 
+    /// The protocol step a temporal atom reads at the position `transition`
+    /// reaches, `None` for the initial position (FSpec FR-828 "Values at a
+    /// position"). A model subject has no protocol step and gives `None`, so a
+    /// step identity read at its positions stays refused.
+    fn step_position(
+        &self,
+        _transition: Option<&Self::TransitionId>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        None
+    }
+
     /// ADR-027 PD-4: the waiting threads of `state`, a deadlock
     /// counterexample's last state, reached by the steps `prefix`, from
     /// which a `Displaced` cause is read; none for a model subject.

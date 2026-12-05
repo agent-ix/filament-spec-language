@@ -388,6 +388,58 @@ impl PopulationProvenance {
     }
 }
 
+/// The step identities one protocol position carries (FSpec FR-828 "Values
+/// at a position"). Each read of a node of the subject's protocol answers
+/// `some(identity)` when the position's step carries one, the identity as the
+/// canonical bytes of the step's transition identity; every other read is
+/// `none`, at position 0 and at the terminal stutter step. A read of another
+/// protocol has no step here and is refused (FSpec FR-828-AC-6).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StepPosition {
+    protocol: usize,
+    reads: BTreeMap<(filament_checked::node::StepIdentityField, usize), Vec<u8>>,
+}
+
+impl StepPosition {
+    /// A position of the protocol declared at index `protocol` whose step
+    /// carries no identity.
+    #[must_use]
+    pub fn none(protocol: usize) -> Self {
+        Self {
+            protocol,
+            reads: BTreeMap::new(),
+        }
+    }
+
+    /// This position, its step also carrying `identity` for the read of
+    /// `field` at the control `node`, an index into the protocol's controls.
+    #[must_use]
+    pub fn carrying(
+        mut self,
+        field: filament_checked::node::StepIdentityField,
+        node: usize,
+        identity: Vec<u8>,
+    ) -> Self {
+        self.reads.insert((field, node), identity);
+        self
+    }
+
+    /// The index of the protocol declaration this position is a step of.
+    pub fn protocol(&self) -> usize {
+        self.protocol
+    }
+
+    /// The identity the read of `field` at the control `node` has at this
+    /// position, for a read of this position's own protocol.
+    pub fn identity(
+        &self,
+        field: filament_checked::node::StepIdentityField,
+        node: usize,
+    ) -> Option<&[u8]> {
+        self.reads.get(&(field, node)).map(Vec::as_slice)
+    }
+}
+
 /// An object environment: SV's closed object closure, plus FR-089's
 /// recorded `PopulationId` -> `PopulationBinding` correspondence. `model`
 /// mints a `PopulationId` at binding-admission time
@@ -446,6 +498,9 @@ pub struct ObjectEnvironment {
     /// objects: by object, field and union case (FR-230 "Presence is
     /// derived"); empty outside a timed predicate's evaluation.
     place_presence: PlacePresences,
+    /// The protocol step the position being read is at (FSpec FR-828); `None`
+    /// for an environment read at no protocol position.
+    step_position: Option<Arc<StepPosition>>,
 }
 
 /// The presence of guarded clock places a timed predicate reads (FR-230
@@ -482,7 +537,22 @@ impl ObjectEnvironment {
             history: Arc::new(BTreeMap::new()),
             read_log: None,
             place_presence: PlacePresences::default(),
+            step_position: None,
         }
+    }
+
+    /// This environment read at the protocol position `position`, so a step
+    /// identity read evaluates to the identity the position's step carries
+    /// (FSpec FR-828 "Values at a position").
+    #[must_use]
+    pub fn with_step_position(mut self, position: Arc<StepPosition>) -> Self {
+        self.step_position = Some(position);
+        self
+    }
+
+    /// The protocol position this environment is read at, if any.
+    pub fn step_position(&self) -> Option<&StepPosition> {
+        self.step_position.as_deref()
     }
 
     /// Records the presence of each guarded clock place a timed predicate
