@@ -1598,14 +1598,11 @@ impl Scope {
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
     pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
         use filament_contract_model::StepIdentityKind;
-        let declarations = [
-            StepIdentityKind::Message,
-            StepIdentityKind::Delivery,
-            StepIdentityKind::EffectOccurrence,
-        ]
-        .into_iter()
-        .map(|kind| crate::check::step_read::identity_declaration(kind, package))
-        .collect::<Option<Vec<_>>>()?;
+        let declarations = StepIdentityKind::ALL
+            .iter()
+            .copied()
+            .map(|kind| crate::check::step_read::identity_declaration(kind, package))
+            .collect::<Option<Vec<_>>>()?;
         let mut scope = self.clone();
         // Reserved intrinsic types have no authored name lookup entries.
         scope.types = TypeEnvironment::new(

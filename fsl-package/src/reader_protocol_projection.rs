@@ -4764,17 +4764,10 @@ pub(crate) fn node_value_type(
             if has_form(declaration, WireTag::CompositeType, WireForm::Reference) {
                 return reference_node_type(index, &declaration.node_id);
             }
-            // An optional lookup result retains its reference's selected object identity.
+            // Keep an option's wrappers and its already represented leaf,
+            // including the selected object identity of an optional lookup.
             if has_form(declaration, WireTag::CompositeType, WireForm::Option) {
-                if let CheckedTerm::Aggregate { members, .. } = &declaration.body {
-                    if let [CheckedTerm::Reference { target }] = members.as_slice() {
-                        if index.node(target).is_some_and(|node| {
-                            has_form(node, WireTag::CompositeType, WireForm::Reference)
-                        }) {
-                            return reference_node_type(index, target).map(ValueType::option);
-                        }
-                    }
-                }
+                return declared_value_type(index, &declaration.node_id);
             }
         }
     }
@@ -5834,8 +5827,8 @@ fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Optio
     match index.projections.get(type_id)?.as_ref() {
         Ok(projection) => Some(projection.value_type().clone()),
         Err(error) => {
-            if let Some(identity) = step_identity_carrier_type(&index.types(), type_id).ok()? {
-                return Some(identity);
+            if let Ok(value_type) = declared_value_type(&index.types(), type_id) {
+                return Some(value_type);
             }
             if let Some(value_type) = bounded_rational_literal_type(error, type_id, index) {
                 return Some(value_type);
