@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod composition_analysis;
 mod decided_contracts;
 mod export;
 mod library_subjects;
@@ -29,6 +30,7 @@ mod native_monitor;
 mod native_run;
 mod parse_cst;
 mod protocol_analysis;
+mod protocol_refinement;
 mod qualify_corpus;
 mod read_result;
 mod refinement_gate;

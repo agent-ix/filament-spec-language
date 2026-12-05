@@ -863,7 +863,13 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     )
 }
 
-#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6", "FR-350-AC-66", "FR-350-AC-67")]
+#[implements(
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-353-AC-6",
+    "FR-350-AC-66",
+    "FR-350-AC-67"
+)]
 fn require_analysis_host(
     prepared: &PreparedCorpus,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
@@ -881,7 +887,13 @@ fn require_analysis_host(
                         ConsumerType::Runtime | ConsumerType::Tool
                     )
                     || (vector.subject.consumer_type == ConsumerType::Tool
-                        && vector.subject.operation.as_str() == "protocol-analysis")
+                        && matches!(
+                            vector.subject.operation.as_str(),
+                            "protocol-analysis"
+                                | "protocol-refinement"
+                                | "composition-analysis"
+                                | "planner-settlement"
+                        ))
                     || (vector.subject.consumer_type == ConsumerType::Runtime
                         && vector.subject.operation == Operation::Run
                         && adapters::requires_specialized_host(vector, &prepared.corpus_root)))
@@ -1441,7 +1453,12 @@ fn settle_vector(expected: &Expected, actual: &Value) -> VectorOutcome {
 /// Report each required class for which the corpus authors no vector for the
 /// capability, whether or not any selected subject executes it. The gap is
 /// reported apart from the per-class counts.
-#[implements("FSpec-FR-311-AC-5", "FSpec-FR-311-AC-6", "FSpec-FR-336-AC-18", "FR-350-AC-48")]
+#[implements(
+    "FSpec-FR-311-AC-5",
+    "FSpec-FR-311-AC-6",
+    "FSpec-FR-336-AC-18",
+    "FR-350-AC-48"
+)]
 fn required_vector_gaps(vectors: &[Vector], capability_id: &str) -> Vec<RequiredVectorGap> {
     REQUIRED_VECTOR_CLASSES
         .into_iter()
@@ -1537,7 +1554,10 @@ fn render_text(report: &Report) -> String {
             output.push_str(&format!("  {failure}\n"));
         }
     }
-    output.push_str(&format!("inventory: {} capabilities\n", report.inventory.len()));
+    output.push_str(&format!(
+        "inventory: {} capabilities\n",
+        report.inventory.len()
+    ));
     for row in &report.inventory {
         output.push_str(&format!(
             "inventory/{}: {} positive={} refusal={} result={}\n",
