@@ -113,7 +113,10 @@ impl Fold for Normalizing {
     fn exit(&mut self, rewrite: Rewrite, kids: &mut [Term]) -> Result<Term, SmtEncodingRefusal> {
         // The rewrite of a variant takes exactly the sub-terms entry named.
         let next = &mut kids.iter_mut().map(Term::take);
-        let mut operand = || next.next().ok_or_else(|| fault("a rewrite finds each operand its entry named"));
+        let mut operand = || {
+            next.next()
+                .ok_or_else(|| fault("a rewrite finds each operand its entry named"))
+        };
         Ok(match rewrite {
             Rewrite::Not => negation(operand()?),
             Rewrite::And => junction(true, next),

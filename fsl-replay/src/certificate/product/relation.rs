@@ -225,10 +225,7 @@ fn reconstruct(
         .map_err(ProductClosureRefusal::NativeConstruction)?
     {
         let (_, key) = system
-            .state_key(
-                &state,
-                limits.identity,
-            )
+            .state_key(&state, limits.identity)
             .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
         if !initials.contains_key(&key) {
             initials.insert(key, state);
@@ -282,16 +279,11 @@ fn reconstruct(
         for (labelled, next) in expansion.successors {
             poll(cancel)?;
             let (_, target) = system
-                .state_key(
-                    &next,
-                    limits.identity,
-                )
+                .state_key(&next, limits.identity)
                 .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
             let order = filament_canonical::to_vec(
                 &labelled,
-                filament_canonical::Limits::new(
-                    limits.identity.input_bytes,
-                ),
+                filament_canonical::Limits::new(limits.identity.input_bytes),
             )
             .map_err(|_| ProductClosureRefusal::Recompute("transition-key"))?;
             ordered.push((order, target, labelled, next));

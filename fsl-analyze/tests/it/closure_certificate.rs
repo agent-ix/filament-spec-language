@@ -2373,7 +2373,9 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     let initial = product
         .initial()
         .iter()
-        .map(|state| product_state_key(&product.key(state), Default::default()).expect("initial key"))
+        .map(|state| {
+            product_state_key(&product.key(state), Default::default()).expect("initial key")
+        })
         .collect::<std::collections::BTreeSet<_>>();
     let missing_target = product
         .initial()
@@ -2384,7 +2386,9 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
                 .expect("an initial product state expands")
                 .successors
         })
-        .map(|(_, next)| product_state_key(&product.key(&next), Default::default()).expect("a successor key"))
+        .map(|(_, next)| {
+            product_state_key(&product.key(&next), Default::default()).expect("a successor key")
+        })
         .find(|key| !initial.contains(key))
         .expect("the fixture has a successor outside its initial set");
     assert!(

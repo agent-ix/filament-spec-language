@@ -1501,7 +1501,8 @@ fn closed_undefined(
         ) else {
             return Err(fault("an-undefined-component-is-traced"));
         };
-        let Some(key) = closed_found_key(system, replay.identity, aligned, execution, &found)? else {
+        let Some(key) = closed_found_key(system, replay.identity, aligned, execution, &found)?
+        else {
             return Err(fault("an-undefined-position-is-a-state"));
         };
         state_keys.push(key);
@@ -1711,10 +1712,7 @@ fn closed_found_key(
         return Ok(None);
     };
     system
-        .state_key(
-            state,
-            identity,
-        )
+        .state_key(state, identity)
         .map(|(_, key)| Some(key))
         .map_err(|_| fault("an-undefined-position-is-a-state"))
 }

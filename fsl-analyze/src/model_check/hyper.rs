@@ -1165,8 +1165,11 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = run.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(&run.product.key(&state), self.request.limits.identity)
-                            .map_err(|_| fault("hyper-product-certificate-key"))?;
+                        let key = fsl_replay::product_state_key(
+                            &run.product.key(&state),
+                            self.request.limits.identity,
+                        )
+                        .map_err(|_| fault("hyper-product-certificate-key"))?;
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -1877,9 +1880,9 @@ impl<'a> Run<'_, 'a> {
                 body: evaluator_clause.formula(),
                 profile: evaluator_clause.profile(),
                 letters: self.request.letters,
-                universal_match: clause.has_universal_match()
-                    .then_some(self.request.matcher),
-                existential_match: clause.has_existential_match()
+                universal_match: clause.has_universal_match().then_some(self.request.matcher),
+                existential_match: clause
+                    .has_existential_match()
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,

@@ -142,4 +142,3 @@ pub fn hybrid_locus_site(
             })
     })
 }
-

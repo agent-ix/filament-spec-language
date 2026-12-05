@@ -51,8 +51,14 @@ fn a_product_key_keeps_the_callers_nondefault_identity_limit() {
     })
     .expect("projected product");
     product.start().expect("initial letters");
-    let explored = retain(&product, limits.limits, IdentityLimits::default(), None, || false)
-        .expect("retained product");
+    let explored = retain(
+        &product,
+        limits.limits,
+        IdentityLimits::default(),
+        None,
+        || false,
+    )
+    .expect("retained product");
     let state = explored
         .graph
         .state_at(&product, ProductStateId::from_index(0))

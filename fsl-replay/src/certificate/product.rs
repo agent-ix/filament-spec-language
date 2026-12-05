@@ -361,8 +361,9 @@ pub fn product_state_key(
     key: &HyperKey,
     identity: IdentityLimits,
 ) -> Result<ProductStateKey, ProductClosureRefusal> {
-    let bytes = filament_canonical::to_vec(key, filament_canonical::Limits::new(identity.input_bytes))
-    .map_err(|_| ProductClosureRefusal::Recompute("product-key"))?;
+    let bytes =
+        filament_canonical::to_vec(key, filament_canonical::Limits::new(identity.input_bytes))
+            .map_err(|_| ProductClosureRefusal::Recompute("product-key"))?;
     Ok(ProductStateKey(StateKey::from_canonical_bytes(bytes)))
 }
 

@@ -249,10 +249,7 @@ pub use probabilistic::{
 };
 pub use refine::{RowReading, StateObservation};
 pub use state_predicate::PredicateReading;
-pub use symbolic::{
-    ParameterValues, ResultValues, SymbolicOperation,
-    SymbolicSubject,
-};
+pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
     delay_valuation, AutomatonClock, AutomatonDiagonal, BoundedSubtraction, CertificationRefusal,
     ClockAtom, ClockCarry, ClockReset, ClockRole, EdgeKind, Guard, JobPhase, LiveJob, LiveJobKey,
