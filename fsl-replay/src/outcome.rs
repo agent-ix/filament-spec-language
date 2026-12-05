@@ -6428,6 +6428,96 @@ mod tests {
         );
     }
 
+    /// FSpec FR-145-AC-15 and FR-331-AC-87: semantic incompleteness keeps
+    /// its typed source path and unavailable occurrence index on the wire.
+    #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn filament_outcome_execute_semantic_incomplete_keeps_typed_path() {
+        use filament_semantic_value::value_path::{
+            InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+            ValuePathStep, ValuePathSubject,
+        };
+
+        #[derive(Debug)]
+        struct Cause(RuntimeValuePath);
+
+        impl filament_semantic_value::incomplete::IncompleteCoded for Cause {
+            fn catalog_code(&self) -> CatalogCode {
+                CatalogCode::new("incomplete_population", "unavailable-member")
+            }
+
+            fn occurrence_index(&self) -> Option<usize> {
+                Some(3)
+            }
+
+            fn value_path(&self) -> Option<&RuntimeValuePath> {
+                Some(&self.0)
+            }
+        }
+
+        let observation = |identity: &str| ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: identity.to_owned(),
+        };
+        let path = RuntimeValuePath {
+            observation: observation("request"),
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Observation(observation("invocation")),
+                binding: InvocationBinding::Parameter("argument".to_owned()),
+            },
+            steps: vec![
+                ValuePathStep::Member("settings".to_owned()),
+                ValuePathStep::Index(2),
+                ValuePathStep::MapKey(filament_exact::Value::Boolean(true)),
+                ValuePathStep::Reference(filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("r1").unwrap(),
+                )),
+            ],
+        };
+        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "incomplete_population".to_owned(),
+            cause: "unavailable-member".to_owned(),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+            occurrence_index: Some(3),
+            value_path: None,
+            source: Some(Box::new(Cause(path))),
+        };
+        let document = OutcomeDocument::from_call(&CallOutcome::FamilyIncomplete(cause))
+            .expect("the semantic incomplete cause serializes");
+        let wire = wire_value_of(&document);
+
+        assert_eq!(wire["result"]["kind"], "incomplete");
+        assert_eq!(wire["result"]["code"], "incomplete_population");
+        assert_eq!(wire["result"]["occurrence_index"], 3);
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["observation"]["identity"],
+            "request"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["subject"]["tag"],
+            "invocation"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["subject"]["binding"],
+            "parameter"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["steps"],
+            json!([
+                {"tag": "member", "name": "settings"},
+                {"tag": "index", "index": 2},
+                {"tag": "map_key", "key": {"kind": "boolean", "value": true}}
+            ])
+        );
+        assert_eq!(wire["result"]["value_path"]["steps"][3]["tag"], "reference");
+        assert_eq!(
+            wire["result"]["value_path"]["steps"][3]["object"]["object_identity"],
+            "r1"
+        );
+    }
+
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
     #[test]
     fn filament_outcome_execute_undefined_round_trips() {
