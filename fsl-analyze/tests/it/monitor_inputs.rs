@@ -1278,26 +1278,29 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
         .expect("the package is supplied")
         .clone();
     let mut invalid_value = original.tree().clone();
-    invalid_value["domain_package"] = serde_json::Value::Null;
+    invalid_value
+        .as_object_mut()
+        .expect("the authentic domain document is an object")
+        .remove("types")
+        .expect("the authentic domain document has required types");
+    let incomplete_document =
+        fsl_semantics::model::intake::ModelPackageDocument::from_value(invalid_value);
+    let incomplete_bytes = u64::try_from(incomplete_document.to_json_bytes().len())
+        .expect("the fixture document byte count fits u64");
     truncated
-        .insert(
-            identity.clone(),
-            fsl_semantics::model::intake::ModelPackageDocument::from_value(invalid_value),
-            world
-                .documents
-                .packages
-                .source_bytes(&identity)
-                .unwrap_or(0),
-        )
+        .insert(identity.clone(), incomplete_document, incomplete_bytes)
         .expect("identity is unique");
     let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
-    let mut another_value = original.tree().clone();
-    another_value["types"] = serde_json::json!("not-an-array");
+    let other_bytes = crate::litmus::document();
+    let other_document =
+        fsl_model_intake::parse_document(&other_bytes, fsl_model_intake::IntakeLimits::default())
+            .expect("the other model is a valid domain document");
+    assert_ne!(other_document.tree()["package"]["identity"], identity);
     another
         .insert(
             identity,
-            fsl_semantics::model::intake::ModelPackageDocument::from_value(another_value),
-            1,
+            other_document,
+            u64::try_from(other_bytes.len()).expect("the other document byte count fits u64"),
         )
         .expect("identity is unique");
     for (name, packages) in [
@@ -1305,8 +1308,16 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
         ("truncated", truncated),
         ("another document", another),
     ] {
+        let result = window_run(&world, &trace, &selections, &packages);
+        assert!(
+            matches!(
+                &result,
+                Err(StageFailure::Refused(MonitorRefusal::ClauseRefused { .. }))
+            ),
+            "{name} must refuse before observation: {result:?}"
+        );
         assert_eq!(
-            request_defect(window_run(&world, &trace, &selections, &packages)),
+            request_defect(result),
             (
                 "Window".to_owned(),
                 "invalid_runtime_input".to_owned(),
