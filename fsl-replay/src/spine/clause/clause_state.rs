@@ -190,7 +190,6 @@ enum ClauseDecision {
 }
 
 /// Complete the call's usage before either report is shared with the caller.
-#[implements("FR-643-AC-12")]
 #[implements("FR-643-AC-12", "FR-820-AC-3")]
 fn finish_advance(
     mut report: ClauseRunReport,

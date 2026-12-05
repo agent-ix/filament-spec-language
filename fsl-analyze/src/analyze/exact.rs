@@ -8365,7 +8365,6 @@ mod threshold_tests {
     use fsl_replay::{ProbabilityCertificateRejection, TerminalValue};
     use ix_trace_rs::trace;
 
-    #[trace("FR-204-AC-59")]
     #[test]
     fn delay_key_document_failures_preserve_original_denial_cancel_and_allocator() {
         let meter = fsl_replay::AccountingLimits::default().0;
