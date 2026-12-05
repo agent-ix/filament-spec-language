@@ -232,16 +232,24 @@ fn reaches(
 }
 
 /// The protocols the expressions of `clause` reference: its captures'
-/// values and its formula's `holds` conditions.
+/// values, its activation guard and its formula's `holds` conditions. A
+/// protocol reference is `protocol P`, or a step identity read of one of its
+/// nodes (FSpec FR-828: the read makes the protocol's node part of the
+/// clause's definition).
 fn referenced_protocols(
     clause: &TemporalDeclaration,
     declarations: &UnitDeclarations<'_>,
 ) -> Vec<usize> {
+    let guard = match &clause.form.activation {
+        fsl_forms::ActivationForm::Each { when, .. } => when.as_ref(),
+        fsl_forms::ActivationForm::Origin => None,
+    };
     let expressions = clause
         .form
         .captures
         .iter()
         .map(|capture| &capture.value)
+        .chain(guard)
         .chain(
             clause
                 .form
@@ -260,6 +268,18 @@ fn referenced_protocols(
         .filter_map(|node| match node.node() {
             ExprNode::ProtocolReference { target } => {
                 declarations.protocols.get(target.as_str()).copied()
+            }
+            ExprNode::Call { name, arguments }
+                if super::step_read::field_named(&name.name).is_some() =>
+            {
+                let [argument] = arguments.as_slice() else {
+                    return None;
+                };
+                let ExprNode::Name(read) = node.at(*argument).node() else {
+                    return None;
+                };
+                let protocol = read.segments.first()?;
+                declarations.protocols.get(protocol.as_str()).copied()
             }
             _ => None,
         })

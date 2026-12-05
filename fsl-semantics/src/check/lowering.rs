@@ -1222,6 +1222,8 @@ pub(crate) struct Lowering<'a> {
     /// What lowering holds for each checked protocol declaration, by its
     /// index in the unit's protocols (FR-092).
     protocol_keys: Vec<protocol::ProtocolKey>,
+    /// The name of each checked protocol declaration, by the same index.
+    protocol_names: Vec<String>,
     /// Protocol keys naming placeholders in the open function/protocol SCC.
     unsettled_protocols: Vec<usize>,
     /// The member keys of each keyed protocol clause, by clause name: the
@@ -2382,6 +2384,7 @@ impl<'a> Lowering<'a> {
             population_nodes: BTreeSet::new(),
             bound_sites: BTreeSet::new(),
             protocol_keys: Vec::new(),
+            protocol_names: Vec::new(),
             protocol_members: BTreeMap::new(),
             equality_producer_data: BTreeMap::new(),
             equality_producer_identities: BTreeMap::new(),
@@ -3214,6 +3217,15 @@ impl<'a> Lowering<'a> {
     where
         'a: 'v,
     {
+        // A step identity type (FSpec FR-322) is a node of its own, with no
+        // declaration.
+        if let ValueType::Composite(declaration) = value_type {
+            if let Some(kind) = crate::check::step_read::IdentityKind::of_key(declaration) {
+                return self
+                    .step_identity_type(kind.field(), location)
+                    .map(TypeStep::Built);
+            }
+        }
         let key = match value_type {
             ValueType::Option(payload) => {
                 frames.push(TypeFrame::Option);
@@ -6758,14 +6770,17 @@ impl<'a> Lowering<'a> {
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
-            // A protocol step identity read (FR-828) has no v2 lowering yet.
-            NodeKind::StepRead { .. } => {
-                return Err(refuse(
-                    node.location(),
-                    CheckCause::UnsupportedFeature {
-                        loci: vec![node.location().clone()],
-                    },
-                ));
+            // A protocol step identity read (FSpec FR-828, FR-322): the carrier
+            // of the read at the protocol's control node.
+            NodeKind::StepRead {
+                field,
+                protocol,
+                node: step,
+            } => {
+                return self
+                    .step_read(node, *field, *protocol, step.index())
+                    .map(CapturedLeaf::atomic)
+                    .map(LowerStep::Lowered);
             }
             // FR-063/S3 seam: no arm for `NodeKind::__SeamProbe`
             // under `--cfg seam_probe` alone -- this match (already
@@ -8482,6 +8497,23 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
     // The carrier is keyed by the protocol it names, not just by the
     // reference expression's source path (FR-092-AC-17).
+    // A step identity read is keyed by its field and the node it reads, and
+    // an identity type by its kind (FSpec FR-322 "Protocol step identity
+    // reads").
+    if let BodyTerm::StepRead(term) = &content.body {
+        return match term.target() {
+            Some(NodeRef::Admitted(target)) => vec![
+                PathSegment::Text(crate::check::step_read::field_wire(term.field()).to_owned()),
+                PathSegment::Node(target.clone()),
+            ],
+            Some(NodeRef::Pending(_)) => Vec::new(),
+            None => vec![PathSegment::Text(
+                crate::check::step_read::IdentityKind::of_field(term.field())
+                    .wire()
+                    .to_owned(),
+            )],
+        };
+    }
     if content.node_tag == NodeTag::Protocol && content.semantic_form == "protocol_reference" {
         if let BodyTerm::Leaf(LeafTerm::Reference {
             target: NodeRef::Admitted(target),
@@ -9245,7 +9277,8 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         | BodyTerm::Abstraction(_)
         | BodyTerm::Extension(_)
         | BodyTerm::ImplementationGuarantee(_)
-        | BodyTerm::Composition(_) => {}
+        | BodyTerm::Composition(_)
+        | BodyTerm::StepRead(_) => {}
     }
     // FSpec FR-772: a slot domain's path ends in the result type's operand
     // segment once, and its `semantic_type` is that same node.
@@ -9335,6 +9368,9 @@ fn named_nodes(node: &SemanticNode) -> Vec<NodeKey> {
         }
         BodyTerm::Composition(term) => named.extend(term.targets().into_iter().flatten()),
         BodyTerm::Extension(term) => named.extend(term.targets().into_iter().flatten()),
+        BodyTerm::StepRead(term) => {
+            named.extend(term.target().and_then(NodeRef::admitted).cloned());
+        }
         BodyTerm::Leaf(_) | BodyTerm::Aggregate(_) => {}
     }
     // A dependency's node is not a node of this graph.
@@ -9989,7 +10025,8 @@ mod stack_safe {
             | BodyTerm::Abstraction(_)
             | BodyTerm::Extension(_)
             | BodyTerm::ImplementationGuarantee(_)
-            | BodyTerm::Composition(_) => {}
+            | BodyTerm::Composition(_)
+            | BodyTerm::StepRead(_) => {}
         }
         // FSpec FR-772: a slot domain's path ends in the result type's operand
         // segment once, and its `semantic_type` is that same node.
