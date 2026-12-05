@@ -31,7 +31,7 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
-use crate::model_check::trace_engine::letters::{replayed_letters, ReplayedLetters};
+use letters::{replayed_letters, ReplayedLetters};
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
@@ -40,6 +40,7 @@ use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
+use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -49,7 +50,7 @@ use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
+    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ProtocolDefinition,
     ReferenceBudget, TerminalClass,
 };
@@ -76,6 +77,7 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 mod handoff_supply_tests;
 pub(crate) mod identity;
+mod letters;
 mod native_wire;
 mod task_product;
 mod timed;
@@ -650,6 +652,10 @@ impl ModelTraceRefusal {
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 Code::ResourceExhausted
             }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => Code::Cancelled,
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
+                Code::ResourceExhausted
+            }
             Self::Automaton(fsl_eval::automaton::AutomatonError::UnknownState { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::AtomOutOfRange { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::NotSafetyAutomaton { .. })
@@ -719,6 +725,10 @@ impl ModelTraceRefusal {
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 "insufficient-next-charge"
             }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
+                "insufficient-next-charge"
+            }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => "caller-cancelled",
             Self::Automaton(_) => "established-invariant-broken",
             Self::InitialState { .. }
             | Self::UntimedDelay { .. }
@@ -3012,46 +3022,28 @@ fn refuse_model_alphabet_for_a_task_item(task_item: bool) -> Result<(), ReplayRe
     Ok(())
 }
 
-/// FSpec FR-785-AC-5: a protocol counterexample's subject binds every capacity
-/// its protocol names and satisfies every `requires` bound, whether the
-/// protocol was read from source or from package bytes.
-#[implements("FR-217-AC-10")]
-#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+/// FSpec FR-785-AC-5 over a replayed protocol counterexample's subject.
 fn admit_protocol_capacities(
     model: &ModelSystem<'_>,
     simulation: &ModelSimulationRequest<'_>,
     subject: &ProtocolTraceSubject,
 ) -> Result<(), ReplayRefusal> {
-    let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
-    let not_simulated = |refusal| refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)));
-    let input = &simulation.input;
-    let capacities =
-        Capacities::admit_input(input, &subject.protocol, &subject.capacities).map_err(built)?;
-    // A subject without a capacity its clause names lacks `capacities`.
-    if let Some(unbound) = capacities.unbound().first() {
-        return Err(built(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
-            name: unbound.name.clone(),
-        })));
-    }
-    match input.protocol_definition(&subject.protocol) {
-        Some(ProtocolDefinition::Source(protocol)) => check_protocol_bounds(
-            model,
-            protocol,
-            &capacities,
-            input.evaluator,
-            BOUND_POSITIONS,
-        )
-        .map_err(not_simulated),
-        Some(ProtocolDefinition::Package(form)) => {
-            let program = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-                .map_err(|refusal| built(refusal.into_protocol()))?;
-            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
-                .map_err(not_simulated)
+    admit_capacity_rule(
+        model,
+        &simulation.input,
+        &subject.protocol,
+        &subject.capacities,
+        &subject.memory,
+    )
+    .map(|_| ())
+    .map_err(|refusal| match refusal {
+        CapacityAdmissionRefusal::Protocol(refusal) => {
+            refused(ModelTraceRefusal::Protocol(refusal))
         }
-        None => Err(built(ProtocolRefusal::UnknownProtocol {
-            protocol: subject.protocol.clone(),
-        })),
-    }
+        CapacityAdmissionRefusal::NotSimulated(refusal) => {
+            refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+        }
+    })
 }
 
 fn resolve_item<'p, T: SubjectTransition>(
@@ -3328,7 +3320,11 @@ pub(super) fn fault(invariant: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(InternalFault::new("replay-model-trace", invariant))
 }
 
-pub(super) use crate::model_check::trace_engine::prefix::Position;
+/// One replayed position: its state and state key.
+pub(super) struct Position<State = ModelSimState> {
+    pub(super) state: State,
+    pub(super) state_key: fsl_eval::simulation::StateKey,
+}
 
 /// One expansion of a subject's state.
 type SubjectExpansion<S> = Expansion<

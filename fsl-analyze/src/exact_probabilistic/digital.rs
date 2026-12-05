@@ -1465,7 +1465,12 @@ impl<'c> Form<'c> {
                 ],
             }),
             ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } => {
-                let (plan, reads) = super::plan::Plan::of(claim, 1).map_err(|_| shape())?;
+                let (plan, reads) = super::plan::Plan::of(
+                    claim,
+                    1,
+                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                )
+                .map_err(|_| shape())?;
                 drop(plan);
                 Ok(Self::Labels(reads))
             }

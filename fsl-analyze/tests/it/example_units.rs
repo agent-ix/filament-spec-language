@@ -350,6 +350,8 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
         )
     );
 
+    // FR-127-AC-4: the translation's GraphExpand charge meets the zero work
+    // limit before any value is counted, so WorkUnits names the stop.
     let meter: ScalarLimits = ZERO;
     let metered = counter(document(false), "", "always eventually holds(c.value = 0)")
         .run(is_zero, None, defaults, meter, &Cancel::new())
@@ -358,7 +360,7 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
         stopped(metered),
         reached(
             ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::ValueOccurrences
+                counter: filament_exact::LimitKind::WorkUnits
             },
             0
         )
@@ -565,7 +567,7 @@ pub(crate) struct Versions<'w> {
 
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
-        let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20)
+        let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates")
             .atoms()
             .to_vec();

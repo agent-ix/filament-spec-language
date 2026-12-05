@@ -34,7 +34,7 @@ use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::automaton::{
@@ -292,7 +292,12 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     /// [`AutomatonError`] when the body has no safety automaton, or
     /// `max_automaton_states` admits no state.
     pub fn new(inputs: WitnessInputs<'r, 's>) -> Result<Self, AutomatonError> {
-        let automaton = translate_body(inputs.body, inputs.profile, inputs.max_automaton_states)?;
+        let automaton = translate_body(
+            inputs.body,
+            inputs.profile,
+            inputs.max_automaton_states,
+            Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+        )?;
         let atoms = automaton.atoms().to_vec();
         let monitor = Monitor::bad_prefix(automaton, inputs.max_automaton_states)?;
         Ok(Self {
@@ -441,6 +446,8 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     fn automaton_stop(&self, error: AutomatonError) -> ExpansionStop {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => Halt::Automaton(limit),
+            AutomatonError::Cancelled(cause) => Halt::Cancelled(cause),
+            AutomatonError::Work { limit_kind, .. } => Halt::Meter(limit_kind),
             _ => Halt::Fault(InternalFault::new(
                 "witness-product",
                 "a-reached-automaton-state-expands",

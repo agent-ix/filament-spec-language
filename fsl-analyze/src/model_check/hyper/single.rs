@@ -778,6 +778,20 @@ impl<'a> Run<'_, 'a, '_> {
                     stopped(ModelCheckLimit::MaxAutomatonStates, limit).end(),
                 ))
             }
+            Err(fsl_eval::automaton::AutomatonError::Work { limit_kind, limit }) => {
+                return Ok(Explored::Halted(
+                    stopped(
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: limit_kind,
+                        },
+                        limit,
+                    )
+                    .end(),
+                ))
+            }
+            Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
+                return Ok(Explored::Halted(self.cancelled_end()?))
+            }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
         if product.start().is_err() {

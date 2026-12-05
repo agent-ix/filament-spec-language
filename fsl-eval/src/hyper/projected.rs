@@ -40,7 +40,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::operation::OperationKey;
 use filament_checked::model::temporal::{CheckedFormula, TemporalProfile};
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
@@ -115,7 +115,12 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     /// [`AutomatonError`] when the body has no safety automaton, or
     /// `max_automaton_states` admits no state.
     pub fn new(inputs: ProjectedInputs<'r, 's>) -> Result<Self, AutomatonError> {
-        let automaton = translate_body(inputs.body, inputs.profile, inputs.max_automaton_states)?;
+        let automaton = translate_body(
+            inputs.body,
+            inputs.profile,
+            inputs.max_automaton_states,
+            Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+        )?;
         let atoms = automaton.atoms().to_vec();
         let monitor = Monitor::bad_prefix(automaton, inputs.max_automaton_states)?;
         let skips = inputs
@@ -233,6 +238,8 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     fn stop(&self, error: AutomatonError) -> ExpansionStop {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => Halt::Automaton(limit),
+            AutomatonError::Cancelled(cause) => Halt::Cancelled(cause),
+            AutomatonError::Work { limit_kind, .. } => Halt::Meter(limit_kind),
             _ => Halt::Fault(InternalFault::new(
                 "projected-product",
                 "a-reached-monitor-state-steps",

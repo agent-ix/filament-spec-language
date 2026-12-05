@@ -463,7 +463,7 @@ impl Fixture {
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let clause = &self.clauses[index];
         let evaluator_clause = clause.evaluator_view();
-        let nodes = translate(&evaluator_clause, 1 << 20)
+        let nodes = translate(&evaluator_clause, 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates")
             .atoms()
             .to_vec();

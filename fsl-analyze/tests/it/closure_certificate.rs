@@ -382,7 +382,7 @@ impl Invariant {
         let keys = self.monitor_keys(object);
         let evaluator_clause = self.clause.evaluator_view();
         let mut monitor =
-            Monitor::bad_prefix(translate(&evaluator_clause, 64).expect("translates"), 64)
+            Monitor::bad_prefix(translate(&evaluator_clause, 64, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))).expect("translates"), 64)
                 .expect("a safety automaton");
         let all = (1u64 << monitor.automaton().atoms().len()) - 1;
         let mut state = monitor.initial().expect("initial state");

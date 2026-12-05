@@ -100,8 +100,13 @@ fn qualified_bounded_monitor_terminal_false_extension_and_zero_horizon() {
                 qualified.decision_key(false).unwrap()
             );
         }
-        let automaton =
-            translate_body(fixture.clause.formula(), fixture.clause.profile(), 100).unwrap();
+        let automaton = translate_body(
+            fixture.clause.formula(),
+            fixture.clause.profile(),
+            100,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .unwrap();
         let mut real = Monitor::bad_prefix(automaton, 100).unwrap();
         let initial = real.initial().unwrap();
         let pending = real.step(initial, Letter::default()).unwrap();
@@ -213,7 +218,13 @@ fn qualified_bounded_always_stays_lazy_and_retains_only_matching_producer_contex
         &format!("always[0,{}] holds(true)", u64::MAX),
     );
     let own = context(&fixture.clause, 0);
-    let automaton = translate_body(fixture.clause.formula(), fixture.clause.profile(), 8).unwrap();
+    let automaton = translate_body(
+        fixture.clause.formula(),
+        fixture.clause.profile(),
+        8,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap();
     let mut producer = Monitor::bad_prefix(automaton, 8).unwrap();
     let initial = producer.initial().unwrap();
     let origin = producer.step(initial, Letter::from_bits(1)).unwrap();
@@ -225,7 +236,13 @@ fn qualified_bounded_always_stays_lazy_and_retains_only_matching_producer_contex
     assert_eq!(retained.terminal(next).unwrap(), BoundedState::Reject);
     let other =
         crate::temporal_trace::fixture(EVENT, "c: Counter", "on origin", "always[0,2] holds(true)");
-    let automaton = translate_body(other.clause.formula(), other.clause.profile(), 8).unwrap();
+    let automaton = translate_body(
+        other.clause.formula(),
+        other.clause.profile(),
+        8,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap();
     assert!(QualifiedBoundedMonitor::from_monitor(
         fixture.clause.formula(),
         &own,
@@ -268,8 +285,13 @@ fn qualified_bounded_monitor_retains_the_producers_reached_handles() {
         "on origin",
         "eventually[0,2] holds(true)",
     );
-    let automaton =
-        translate_body(fixture.clause.formula(), fixture.clause.profile(), 100).unwrap();
+    let automaton = translate_body(
+        fixture.clause.formula(),
+        fixture.clause.profile(),
+        100,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap();
     let mut monitor = Monitor::bad_prefix(automaton, 100).unwrap();
     let initial = monitor.initial().unwrap();
     let origin = monitor.step(initial, Letter::default()).unwrap();
@@ -290,7 +312,13 @@ fn qualified_bounded_monitor_retains_the_producers_reached_handles() {
         "on origin",
         "eventually[0,3] holds(true)",
     );
-    let automaton = translate_body(other.clause.formula(), other.clause.profile(), 100).unwrap();
+    let automaton = translate_body(
+        other.clause.formula(),
+        other.clause.profile(),
+        100,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap();
     assert!(QualifiedBoundedMonitor::from_monitor(
         fixture.clause.formula(),
         &context(&fixture.clause, 0),
@@ -309,8 +337,13 @@ fn qualified_bounded_monitor_closes_a_full_u64_horizon_without_stutter_states() 
         "on origin",
         &format!("eventually[0,{}] holds(true)", u64::MAX),
     );
-    let automaton =
-        translate_body(fixture.clause.formula(), fixture.clause.profile(), 100).unwrap();
+    let automaton = translate_body(
+        fixture.clause.formula(),
+        fixture.clause.profile(),
+        100,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap();
     let mut monitor = Monitor::bad_prefix(automaton, 100).unwrap();
     let initial = monitor.initial().unwrap();
     let origin = monitor.step(initial, Letter::default()).unwrap();

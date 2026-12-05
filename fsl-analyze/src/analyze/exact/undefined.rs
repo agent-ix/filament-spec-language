@@ -429,8 +429,12 @@ fn materialize_inner(
             }
         };
         let (mut plan, predicates) =
-            crate::exact_probabilistic::plan::Plan::of(claim, limits.model.max_automaton_states)
-                .map_err(plan_error)?;
+            crate::exact_probabilistic::plan::Plan::of(
+                claim,
+                limits.model.max_automaton_states,
+                work.meter().with_cancel(cancel.clone()),
+            )
+            .map_err(plan_error)?;
         let inputs = predicates
             .iter()
             .map(|(_, predicate)| (*predicate, reference))

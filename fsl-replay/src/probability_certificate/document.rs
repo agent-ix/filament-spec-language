@@ -117,7 +117,8 @@ pub use refutation::SubsystemBoundKind;
 mod timed;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
-pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
+pub use timed::{is_digital_timed_key, timed_certificate_model_state};
+pub(crate) use timed::digital_key_clocks;
 pub(in crate::probability_certificate) use timed::{
     activation_members, first_free_undefined_race, timed_prefix_without_operation,
 };

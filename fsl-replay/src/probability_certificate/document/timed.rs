@@ -10311,7 +10311,7 @@ pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<Json
 /// that names a clock twice or not at all, or a value that is not a whole
 /// number of ticks.
 #[ix_trace_rs::string_edge]
-pub fn digital_key_clocks(
+pub(crate) fn digital_key_clocks(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &ProbabilityProductKey,
@@ -10321,12 +10321,7 @@ pub fn digital_key_clocks(
     if keyed.get(0)?.as_str()? != "digital" {
         return None;
     }
-    let number = |value: &JsonValue| -> Option<u64> {
-        value
-            .as_u64()
-            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-    };
-    let scale = number(keyed.get(3)?)?;
+    let scale = whole_number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
     let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     if listed.len() != timed.places().len() {
@@ -10349,18 +10344,65 @@ pub fn digital_key_clocks(
             fsl_eval::simulation::model::reference_canonical_text(place.object()).ok()?;
         let receiver: JsonValue = serde_json::from_str(&receiver).ok()?;
         let identity = json!([declaring, field.name(), receiver]);
-        let mut matching = listed
-            .iter()
-            .filter(|clock| clock.get(0) == Some(&identity));
-        let clock = matching.next()?;
-        if matching.next().is_some() {
-            return None;
-        }
-        let whole = number(clock.get(1)?)?;
-        values
-            .push(Rational::from_integer(whole.into()).div(&Rational::from_integer(scale.into()))?);
+        values.push(listed_clock_value(listed, &identity, scale)?);
     }
     Some(fsl_eval::simulation::model::ClockValuation::new(values))
+}
+
+fn whole_number(value: &JsonValue) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+}
+
+/// The value of the one listed clock with `identity`, in time units: found by
+/// identity, never by position; `None` when none or several carry it.
+fn listed_clock_value(listed: &[JsonValue], identity: &JsonValue, scale: u64) -> Option<Rational> {
+    let mut matching = listed.iter().filter(|clock| clock.get(0) == Some(identity));
+    let clock = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let whole = whole_number(clock.get(1)?)?;
+    Rational::from_integer(whole.into()).div(&Rational::from_integer(scale.into()))
+}
+
+#[cfg(test)]
+mod digital_key_clock_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn identity(name: &str) -> JsonValue {
+        json!(["declaring", name, "receiver"])
+    }
+
+    fn clock(name: &str, ticks: &str) -> JsonValue {
+        json!([identity(name), ticks])
+    }
+
+    /// FR-921: a clock is placed by its identity in the model's place order,
+    /// never by its position in the key, so a non-canonical (reversed) listing
+    /// names the same valuation.
+    #[test]
+    #[trace("FR-921-AC-2", "FR-196-AC-9")]
+    fn a_listed_clock_is_found_by_identity_whatever_the_key_order() {
+        let straight = [clock("a", "1"), clock("x", "3")];
+        let reversed = [clock("x", "3"), clock("a", "1")];
+        for listed in [&straight, &reversed] {
+            let value = |name: &str| listed_clock_value(listed, &identity(name), 2);
+            assert_eq!(value("a"), Rational::new(Integer::from(1i64), Integer::from(2i64)).ok());
+            assert_eq!(value("x"), Rational::new(Integer::from(3i64), Integer::from(2i64)).ok());
+        }
+    }
+
+    #[test]
+    #[trace("FR-921-AC-2", "FR-196-AC-9")]
+    fn a_missing_duplicated_or_fractional_clock_names_no_value() {
+        let listed = [clock("a", "1"), clock("a", "2"), clock("b", "1.5")];
+        assert_eq!(listed_clock_value(&listed, &identity("a"), 1), None);
+        assert_eq!(listed_clock_value(&listed, &identity("b"), 1), None);
+        assert_eq!(listed_clock_value(&listed, &identity("c"), 1), None);
+    }
 }
 
 #[cfg(test)]

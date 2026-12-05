@@ -932,6 +932,7 @@ struct Compiled<'c> {
 fn automaton_halt(error: AutomatonError) -> SampleHalt {
     match error {
         AutomatonError::StateLimit { limit } => SampleHalt::AutomatonStates { value: limit },
+        AutomatonError::Cancelled(cause) => SampleHalt::Cancelled(cause),
         _ => broken(),
     }
 }
@@ -961,6 +962,7 @@ fn plan_halt(fault: PlanFault) -> SampleHalt {
 fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
+    meter: filament_exact::Meter,
 ) -> Result<Compiled<'c>, SampleHalt> {
     let evaluator_formula = formula.formula().evaluator_view();
     let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
@@ -968,6 +970,7 @@ fn compile<'c>(
         &evaluator_formula,
         evaluator_profile,
         DEFAULT_MAX_AUTOMATON_STATES,
+        meter,
     )
     .map_err(automaton_halt)?;
     let reads = automaton
@@ -1684,7 +1687,12 @@ impl<'c> Shared<'_, '_, 'c> {
         };
         let horizon = *horizon;
         if compiled.is_none() {
-            *compiled = Some(compile(formula, *profile)?);
+            *compiled = Some(compile(
+                formula,
+                *profile,
+                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
+                    .with_cancel(self.cancel.clone()),
+            )?);
         }
         let reads = compiled.as_ref().ok_or_else(broken)?.reads.clone();
         let mut state: Option<StateId> = None;

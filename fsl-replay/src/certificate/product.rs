@@ -951,6 +951,9 @@ impl<'r, 's> Product<'r, 's> {
                     required: None,
                 })
             }
+            fsl_eval::automaton::AutomatonError::Cancelled(source) => {
+                ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
+            }
             _ => ProductClosureRefusal::Recompute("automaton"),
         })
     }

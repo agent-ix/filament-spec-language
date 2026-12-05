@@ -283,7 +283,8 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         .as_ref()
         .expect("the product key carries its independently checkable timed state");
     assert!(
-        fsl_replay::digital_key_clocks(&world.system(), claim, timed_key).is_some(),
+        fsl_replay::DigitalProductKeyInput::read(timed_key)
+            .is_some_and(|input| !input.clocks.is_empty()),
         "the pre-read key carries the delayed clock valuation"
     );
 }
