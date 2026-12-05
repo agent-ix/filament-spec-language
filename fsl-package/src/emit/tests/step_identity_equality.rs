@@ -100,8 +100,9 @@ fn rows_of(clause: &str, admit: bool) -> (usize, Vec<String>) {
     evidence
         .insert_domain_package_document(package_identity(&document[..]), &document[..])
         .expect("a fresh evidence key");
-    let Read::Verified { admitted, .. } = read_with(&emission, &evidence) else {
-        panic!("the reader admits the package")
+    let read = read_with(&emission, &evidence);
+    let Read::Verified { admitted, .. } = read else {
+        panic!("the reader admits the package: {read:?}")
     };
     let rows = emission.equality_producer_identity_rows();
     for row in rows.iter().filter(|_| admit) {
