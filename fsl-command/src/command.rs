@@ -3794,47 +3794,19 @@ fn extension_missing_member_locus(
     })
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum CompilePurpose {
-    Emit,
-    Checked,
-}
-
-fn with_compile_sources<T>(
+fn compile_outcome_inner(
     path: &Path,
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
-    purpose: CompilePurpose,
-    finish: impl FnOnce(
-        &Path,
-        wire::CompileRequest,
-        Intake<'_>,
-        Vec<FormalSource>,
-        Option<PathBuf>,
-        Option<fsl_replay::AdmittedIntegerDivision>,
-    ) -> Result<T>,
-) -> std::result::Result<T, Box<RunError>> {
+    #[cfg(feature = "test-support")] mut probe: Option<
+        &mut dyn fsl_package::test_support::EmitProbe,
+    >,
+) -> std::result::Result<CompileOutcome, Box<RunError>> {
     let result = with_request_limits(path, run_limits.request_bytes, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
-        if purpose == CompilePurpose::Checked {
-            for (member, present) in [
-                (
-                    "output",
-                    request.output.is_some() || overrides.output.is_some(),
-                ),
-                ("handoff", request.handoff.is_some()),
-            ] {
-                if present {
-                    return Err(RunCause::ClauseRequest {
-                        member: member.to_owned(),
-                        reason: "checked callback writes no artifacts".to_owned(),
-                    });
-                }
-            }
-        }
         // FR-767: a malformed or unknown law refuses before any file is read.
         let integer_division = request_integer_division(request.integer_division.clone())?;
         if !request.program.sources.is_empty()
@@ -3915,14 +3887,110 @@ fn with_compile_sources<T>(
             require_native_header(source.source())?;
             sources.push(source);
         }
-        finish(
-            directory,
-            request,
-            intake,
-            sources,
-            output,
+        if sources.len() == 1
+            && fsl_semantics::model::intake::is_model_unit_source(
+                sources[0].source().text().as_bytes(),
+            )
+        {
+            overrides::admit(overrides::RunRoute::ModelUnitCompile, overrides)?;
+            for (member, present) in [
+                ("models", request.models.is_some()),
+                ("libraries", request.libraries.is_some()),
+                ("clocks", request.clocks.is_some()),
+                ("handoff", request.handoff.is_some()),
+                (
+                    "refinement_internals",
+                    request.refinement_internals.is_some(),
+                ),
+                ("integer_division", request.integer_division.is_some()),
+                ("call_site", request.call_site.is_some()),
+            ] {
+                if present {
+                    return Err(RunCause::ClauseRequest {
+                        member: member.to_owned(),
+                        reason: "a model unit compiles only its own declarations".to_owned(),
+                    });
+                }
+            }
+            let compiled = compile_formal_model_unit(intake.parser_context(), &sources[0])?;
+            let document = fsl_replay::OutcomeDocument::new(
+                fsl_replay::Operation::Package,
+                Some(fsl_replay::OutcomeStage::I1),
+                filament_semantic_value::catalog::Category::Success,
+            );
+            let mut outcome = CompileOutcome {
+                artifact: CompileArtifact::ModelUnit(compiled),
+                document,
+                handoff_compiled: None,
+                handoff_temporal_selections: Vec::new(),
+                sources: crate::Sources::default(),
+            };
+            outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+            let written = output
+                .as_deref()
+                .map(|output| output.to_string_lossy().into_owned());
+            if let Some(output) = &output {
+                output_file::write_new_file(output, outcome.artifact.bytes())?;
+            }
+            outcome.document =
+                outcome
+                    .document
+                    .with_packaged(outcome.artifact.bytes().len(), written, None);
+            return Ok(outcome);
+        }
+        if request.models.is_none() {
+            return Err(RunCause::ClauseRequest {
+                member: "models".to_owned(),
+                reason: "is required for a complete-V1 program".to_owned(),
+            });
+        }
+        let request_operand = path.to_string_lossy().into_owned();
+        let mut outcome = complete(
+            &request,
+            &request_operand,
+            &mut intake,
+            &sources,
+            overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
-        )
+            #[cfg(feature = "test-support")]
+            probe.take(),
+        )?;
+        outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+        if let Some(handoff) = &request.handoff {
+            let compiled =
+                outcome
+                    .handoff_compiled
+                    .take()
+                    .ok_or_else(|| RunCause::ClauseRequest {
+                        member: "handoff".to_owned(),
+                        reason: "requires a single program object".to_owned(),
+                    })?;
+            write_compile_handoff(
+                directory,
+                &request,
+                handoff,
+                outcome.artifact.bytes(),
+                compiled,
+                std::mem::take(&mut outcome.handoff_temporal_selections),
+            )?;
+        }
+        let written = output
+            .as_deref()
+            .map(|output| output.to_string_lossy().into_owned());
+        if let Some(output) = &output {
+            output_file::write_new_file(output, outcome.artifact.bytes())?;
+        }
+        let handoff = request.handoff.as_ref().map(|handoff| {
+            directory
+                .join(&handoff.directory)
+                .to_string_lossy()
+                .into_owned()
+        });
+        outcome.document =
+            outcome
+                .document
+                .with_packaged(outcome.artifact.bytes().len(), written, handoff);
+        Ok(outcome)
     });
     if request_limit_is_configured {
         result
@@ -3934,197 +4002,6 @@ fn with_compile_sources<T>(
             error
         })
     }
-}
-
-fn compile_outcome_inner(
-    path: &Path,
-    run_limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    request_limit_is_configured: bool,
-    #[cfg(feature = "test-support")] mut probe: Option<
-        &mut dyn fsl_package::test_support::EmitProbe,
-    >,
-) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    with_compile_sources(
-        path,
-        run_limits,
-        overrides,
-        request_limit_is_configured,
-        CompilePurpose::Emit,
-        |directory, request, mut intake, sources, output, integer_division| {
-            if sources.len() == 1
-                && fsl_semantics::model::intake::is_model_unit_source(
-                    sources[0].source().text().as_bytes(),
-                )
-            {
-                overrides::admit(overrides::RunRoute::ModelUnitCompile, overrides)?;
-                for (member, present) in [
-                    ("models", request.models.is_some()),
-                    ("libraries", request.libraries.is_some()),
-                    ("clocks", request.clocks.is_some()),
-                    ("handoff", request.handoff.is_some()),
-                    (
-                        "refinement_internals",
-                        request.refinement_internals.is_some(),
-                    ),
-                    ("integer_division", request.integer_division.is_some()),
-                    ("call_site", request.call_site.is_some()),
-                ] {
-                    if present {
-                        return Err(RunCause::ClauseRequest {
-                            member: member.to_owned(),
-                            reason: "a model unit compiles only its own declarations".to_owned(),
-                        });
-                    }
-                }
-                let compiled = compile_formal_model_unit(intake.parser_context(), &sources[0])?;
-                let document = fsl_replay::OutcomeDocument::new(
-                    fsl_replay::Operation::Package,
-                    Some(fsl_replay::OutcomeStage::I1),
-                    filament_semantic_value::catalog::Category::Success,
-                );
-                let mut outcome = CompileOutcome {
-                    artifact: CompileArtifact::ModelUnit(compiled),
-                    document,
-                    handoff_compiled: None,
-                    handoff_temporal_selections: Vec::new(),
-                    sources: crate::Sources::default(),
-                };
-                outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-                let written = output
-                    .as_deref()
-                    .map(|output| output.to_string_lossy().into_owned());
-                if let Some(output) = &output {
-                    output_file::write_new_file(output, outcome.artifact.bytes())?;
-                }
-                outcome.document =
-                    outcome
-                        .document
-                        .with_packaged(outcome.artifact.bytes().len(), written, None);
-                return Ok(outcome);
-            }
-            if request.models.is_none() {
-                return Err(RunCause::ClauseRequest {
-                    member: "models".to_owned(),
-                    reason: "is required for a complete-V1 program".to_owned(),
-                });
-            }
-            let request_operand = path.to_string_lossy().into_owned();
-            let mut outcome = complete(
-                &request,
-                &request_operand,
-                &mut intake,
-                &sources,
-                overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
-                integer_division,
-                #[cfg(feature = "test-support")]
-                probe.take(),
-            )?;
-            outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-            if let Some(handoff) = &request.handoff {
-                let compiled =
-                    outcome
-                        .handoff_compiled
-                        .take()
-                        .ok_or_else(|| RunCause::ClauseRequest {
-                            member: "handoff".to_owned(),
-                            reason: "requires a single program object".to_owned(),
-                        })?;
-                write_compile_handoff(
-                    directory,
-                    &request,
-                    handoff,
-                    outcome.artifact.bytes(),
-                    compiled,
-                    std::mem::take(&mut outcome.handoff_temporal_selections),
-                )?;
-            }
-            let written = output
-                .as_deref()
-                .map(|output| output.to_string_lossy().into_owned());
-            if let Some(output) = &output {
-                output_file::write_new_file(output, outcome.artifact.bytes())?;
-            }
-            let handoff = request.handoff.as_ref().map(|handoff| {
-                directory
-                    .join(&handoff.directory)
-                    .to_string_lossy()
-                    .into_owned()
-            });
-            outcome.document =
-                outcome
-                    .document
-                    .with_packaged(outcome.artifact.bytes().len(), written, handoff);
-            Ok(outcome)
-        },
-    )
-}
-
-/// Check one native compile request and borrow its S4 unit without emitting a
-/// package or reparsing emitted bytes. Uses the compile operation's strict
-/// request admission, authored source identities, selected models/libraries
-/// and caller-configured request, dependent-file and stage limits.
-///
-/// This route writes no artifacts: `output`, an output override and `handoff`
-/// are refused before dependent inputs are opened. A model unit is refused
-/// because it produces domain model bytes rather than an FSL checked unit.
-///
-/// # Errors
-/// Returns the compile operation's located typed error on request/input or
-/// checking failure. The callback is invoked only after checking succeeds.
-pub fn with_checked_compile_request<T>(
-    path: &Path,
-    run_limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    finish: impl FnOnce(&fsl_replay::spine::CheckedUnit) -> T,
-) -> std::result::Result<T, Box<RunError>> {
-    with_compile_sources(
-        path,
-        run_limits,
-        overrides,
-        true,
-        CompilePurpose::Checked,
-        |_directory, request, mut intake, sources, _output, integer_division| {
-            if sources.len() == 1
-                && fsl_semantics::model::intake::is_model_unit_source(
-                    sources[0].source().text().as_bytes(),
-                )
-            {
-                return Err(RunCause::ClauseRequest {
-                    member: "program".to_owned(),
-                    reason: "a model unit does not produce an FSL checked unit".to_owned(),
-                });
-            }
-            if request.models.is_none() {
-                return Err(RunCause::ClauseRequest {
-                    member: "models".to_owned(),
-                    reason: "is required for a complete-V1 program".to_owned(),
-                });
-            }
-            check_sources(
-                &request,
-                Some(&path.to_string_lossy()),
-                &mut intake,
-                &sources,
-                sources.len() != 1,
-                overrides.spine_limits(),
-                integer_division,
-                None,
-                SourceClockSelections::Complete,
-                |_intake,
-                 checked,
-                 _selections,
-                 _points,
-                 _models,
-                 _sources,
-                 _libraries,
-                 _packages,
-                 _inventory,
-                 _catalog,
-                 _failure| Ok(finish(&checked)),
-            )
-        },
-    )
 }
 
 /// Resolve existing path components before normalizing `..`, so a symlinked
