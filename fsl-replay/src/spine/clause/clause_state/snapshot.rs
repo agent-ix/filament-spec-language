@@ -25,6 +25,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
 };
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::super::temporal::{
@@ -114,8 +115,36 @@ impl<'a> ClauseState<'a> {
         .map(|(environment, _)| environment)
     }
 
+    /// FR-350: a later snapshot with a complete `over` population must still
+    /// contain the object bound at position 0 before the clause can read it.
+    #[implements("FR-350-AC-35")]
+    fn later_snapshot_over_failure(
+        &self,
+        environment: &ObjectEnvironment,
+    ) -> Option<AdmissionFailure> {
+        let over = self.open.over.as_ref()?;
+        let provision = DocumentProvision::new();
+        match resolve_over(
+            &self.compiled(&provision),
+            &self.node.clause().over().1,
+            over,
+            Some(environment),
+        ) {
+            Ok(_) | Err(OverMiss::NotReference) => None,
+            Err(OverMiss::Universe(failure)) => Some(failure),
+            Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
+                let ClauseDisposition::Admit(failure) = OverMiss::Missing.disposition(over) else {
+                    unreachable!("a missing over object has an admission disposition")
+                };
+                Some(failure)
+            }
+            Err(OverMiss::Missing) => None,
+        }
+    }
+
     /// FR-820: admit the snapshot at `index` once and put it on the tape as
     /// its environment; [`Self::read_pending`] reads it into its letter.
+    #[implements("FR-350-AC-35")]
     pub(super) fn push_snapshot(&mut self, index: u64, reference: &DocumentRef, bytes: &[u8]) {
         let timestamped = self.open.kind == ClauseTraceKind::Timestamped;
         if !timestamped && !self.objects.failed.is_empty() {
@@ -123,6 +152,18 @@ impl<'a> ClauseState<'a> {
         }
         match self.admit_snapshot(reference, bytes) {
             Ok(environment) => {
+                let failure = if index > 0 {
+                    self.later_snapshot_over_failure(&environment)
+                } else {
+                    None
+                };
+                if let Some(failure) = failure {
+                    self.objects.bytes.insert(index, bytes.to_vec());
+                    self.objects.failed.insert(index, failure);
+                    self.tape
+                        .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
+                    return;
+                }
                 self.objects.bytes.insert(index, bytes.to_vec());
                 self.tape.push(TapeEntry::Object(Box::new(environment)));
             }

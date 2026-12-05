@@ -35,6 +35,15 @@ fn snapshot(index: usize, value: &str, observation: &str) -> Value {
 /// Run the counter batch over `records` (lines) with `s0`, `s1`, `s2` listed
 /// and the clause's `over` key `key`; the complete monitor-run document.
 fn batch(second_observation: &str, key: &str, records: &[&str]) -> Value {
+    batch_with_empty_second_population(second_observation, key, records, false)
+}
+
+fn batch_with_empty_second_population(
+    second_observation: &str,
+    key: &str,
+    records: &[&str],
+    empty_second_population: bool,
+) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     std::fs::write(path.join("unit.native"), UNIT).unwrap();
@@ -51,9 +60,13 @@ fn batch(second_observation: &str, key: &str, records: &[&str]) -> Value {
     .into_iter()
     .enumerate()
     {
+        let mut document = snapshot(index, value, observation);
+        if index == 1 && empty_second_population {
+            document["populations"][0]["objects"] = json!([]);
+        }
         std::fs::write(
             path.join(format!("s{index}.json")),
-            serde_json::to_vec(&snapshot(index, value, observation)).unwrap(),
+            serde_json::to_vec(&document).unwrap(),
         )
         .unwrap();
     }
@@ -100,10 +113,10 @@ fn first_position() -> (Value, Value) {
     (event, clause)
 }
 
-fn refusal_event(position: u64, record: u64, cause: &str, message: &str) -> Value {
+fn refusal_event(position: u64, record: u64, code: &str, cause: &str, message: &str) -> Value {
     json!({"basis":"unavailable","category":"refusal","clause":null,
         "disposition":{"artifacts":[],"category":"refusal",
-            "diagnostics":[{"cause":cause,"code":"wrong_snapshot","details":null,"locus":null,"message":message}],
+            "diagnostics":[{"cause":cause,"code":code,"details":null,"locus":null,"message":message}],
             "format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null},
         "format":"filament.monitor-event/1","position":position,"record":record,"settled":false})
 }
@@ -117,7 +130,7 @@ fn refusal_event(position: u64, record: u64, cause: &str, message: &str) -> Valu
 fn a_valid_second_snapshot_failing_admission_refuses_at_its_position_and_record() {
     let (first_event, clause) = first_position();
     let expected = json!({
-        "events":[first_event, refusal_event(1, 1, "wrong-observation",
+        "events":[first_event, refusal_event(1, 1, "wrong_snapshot", "wrong-observation",
             "trace position 1: admission refused: wrong_snapshot/wrong-observation")],
         "format":"filament.monitor-run/1",
         "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
@@ -138,6 +151,22 @@ fn an_admitted_second_snapshot_is_not_refused() {
         "{document}"
     );
     assert_eq!(document["summary"]["refused"], 0, "{document}");
+}
+
+/// FR-350-AC-35: a complete later population that omits the clause's
+/// position-0 `over` object is refused before field evaluation.
+#[test]
+#[trace("FR-350-AC-35")]
+fn a_complete_empty_second_population_refuses_the_bound_object_at_its_position() {
+    let (first_event, clause) = first_position();
+    let expected = json!({
+        "events":[first_event, refusal_event(1, 1, "invalid_runtime_input", "wrong-role-mapping",
+            "trace position 1: admission refused: invalid_runtime_input/wrong-role-mapping")],
+        "format":"filament.monitor-run/1",
+        "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
+            "records":2,"refused":1}});
+    let document = batch_with_empty_second_population("current", "c1", &TWO, true);
+    assert_eq!(document, expected);
 }
 
 /// FR-330-AC-3, FR-283-AC-13: an `over` naming no object is the clause's own
