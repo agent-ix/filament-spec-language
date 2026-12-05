@@ -61,7 +61,7 @@ fn big_integers_are_refused_as_inexact() {
     }
 }
 
-#[trace("TC-145", "FR-056-AC-13")]
+#[trace("TC-145", "FR-056-AC-13", "FR-056-AC-14")]
 #[test]
 fn numeric_refusals_precede_schema_checks_and_preserve_source_order() {
     use fsl_foundation::{Code, IntakeLimits};
@@ -109,7 +109,7 @@ fn numeric_refusals_precede_schema_checks_and_preserve_source_order() {
     assert_eq!(repeated.code, Code::InvalidModelBinding);
 }
 
-#[trace("TC-145", "FR-056-AC-13")]
+#[trace("TC-145", "FR-056-AC-13", "FR-056-AC-14")]
 #[test]
 fn exact_number_lexemes_share_the_observation_numeric_policy() {
     use fsl_semantics::model::intake::number_lexeme_inexactness;

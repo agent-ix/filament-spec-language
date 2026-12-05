@@ -163,7 +163,7 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     }
 }
 
-#[implements("FR-260-AC-2", "FR-056-AC-19")]
+#[implements("FR-260-AC-2", "FR-056-AC-19", "FR-056-AC-13", "FR-056-AC-14")]
 fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
     let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
     let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
@@ -232,6 +232,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
 /// Inspect the producer tree in source order before schema validation or
 /// serde conversion. A non-finite double is a reader fault and precedes a
 /// finite but inexact number found earlier in the document.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 fn first_inexact_number(
     root: &agent_ix_semantic_ir::json::Json,
 ) -> Option<(
@@ -301,6 +302,7 @@ fn first_inexact_number(
     }
 }
 
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 fn noncanonical_number(
     document_pointer: fsl_foundation::diagnostic::JsonPointer,
     inexact: fsl_semantics::model::refusal::Inexact,
@@ -319,6 +321,7 @@ fn noncanonical_number(
     }
 }
 
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 fn reader_refusal(error: filament_canonical::ReadError, actual: usize) -> ModelRefusal {
     use filament_canonical::ReadError;
     use fsl_semantics::model::refusal::Inexact;

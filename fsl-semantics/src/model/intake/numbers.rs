@@ -1,6 +1,7 @@
 use crate::model::refusal::Inexact;
 use filament_canonical::Node;
 use fsl_foundation::diagnostic::JsonPointer;
+use ix_trace_rs::implements;
 
 /// 2^53 in decimal: the largest magnitude up to which every whole number
 /// has an exact IEEE 754 double, and so an exact RFC 8785 spelling.
@@ -128,6 +129,7 @@ fn count(length: usize) -> i128 {
 /// `0.1000000000000000000001`, `9007199254740993.5` and the underflowing
 /// `1e-400` are [`Inexact::Number`]. Both comparisons are exact decimal
 /// reasoning over digits; no floating-point arithmetic decides either.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 pub(super) fn inexactness(number: filament_canonical::Number<'_>) -> Option<Inexact> {
     number_lexeme_inexactness(number.text())
 }
@@ -135,6 +137,7 @@ pub(super) fn inexactness(number: filament_canonical::Number<'_>) -> Option<Inex
 /// Classify a previously parsed RFC 8259 number lexeme for exact RFC 8785
 /// representation, without importing a producer's JSON tree into semantics.
 /// Whole values beyond ±2^53 take precedence over non-finite conversion.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 pub fn number_lexeme_inexactness(lexeme: &str) -> Option<Inexact> {
     let written = Decimal::of(lexeme);
     if written.is_whole_beyond_2_53() {

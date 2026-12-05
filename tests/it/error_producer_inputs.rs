@@ -567,7 +567,7 @@ fn public_compile_semantic_inputs_keep_missing_typing_and_definedness_codes() {
 }
 
 #[test]
-#[trace("FR-056-AC-9")]
+#[trace("FR-056-AC-9", "FR-056-AC-13")]
 fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     use fsl_foundation::IntakeLimits;
     let original = crate::support::spine_model::DOCUMENT;

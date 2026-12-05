@@ -3954,7 +3954,7 @@ fn package_clause_selection_outcomes(
 /// Outputs: finite observations and distinct lasso slots have the
 /// source outcome, including undefined conditions, with no source file available.
 #[test]
-#[trace("TC-3019", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42", "FR-350-AC-35")]
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -4009,7 +4009,7 @@ fn package_clause_selections_model_results_match_source() {
 /// Outputs: timed snapshots use exact intervals, finite completeness
 /// and the lasso period, authenticating the same selected clock occurrence.
 #[test]
-#[trace("TC-3019", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42", "FR-350-AC-35")]
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
