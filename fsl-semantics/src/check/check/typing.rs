@@ -3910,6 +3910,12 @@ impl<'a> Typer<'a> {
         let IndexFrame { index, location } = frame;
         match &source.value_type {
             ValueType::Composite(declaration) => {
+                if crate::check::step_read::identity_of_key(declaration).is_some() {
+                    return Err(SemanticCheckRefusal::ill_typed(
+                        &location,
+                        IllTypedCause::OperatorIneligible,
+                    ));
+                }
                 let positions =
                     self.scope
                         .types()
