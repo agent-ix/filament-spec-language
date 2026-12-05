@@ -1520,6 +1520,9 @@ impl RunCause {
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
+                    ..
+                } => Code::StageLimitExceeded,
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
                 }
@@ -1944,6 +1947,31 @@ impl RunError {
                     )]))),
                 ])
             }
+            RunCause::AnalyzeComposition(refusal) => {
+                let cause = match refusal.as_ref() {
+                    fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
+                        limit,
+                        ..
+                    } => Some(limit.kind().catalog_cause()),
+                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
+                        refusal,
+                    ) => Some(refusal.cause()),
+                    _ => None,
+                };
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        cause,
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(
+                        refusal
+                            .native_limit()
+                            .map(|limit| package_read_limit_details(limit, None)),
+                    ),
+                ])
+            }
             RunCause::Io { .. }
             | RunCause::Json(_)
             | RunCause::ClauseRequest { .. }
@@ -1975,7 +2003,6 @@ impl RunError {
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
             | RunCause::AnalyzeFault
-            | RunCause::AnalyzeComposition(_)
             | RunCause::MonitorFault
             | RunCause::MonitorCancelled
             | RunCause::ReplayRequest(_)
@@ -1984,22 +2011,16 @@ impl RunError {
             | RunCause::TemporalCorrection(_)
             | RunCause::ItemsFault => OutcomeDocument::new(operation, None, self.category())
                 .with_diagnostics(vec![OutcomeDiagnostic::new(
-                match &self.cause {
-                    RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
-                    RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
-                    RunCause::AnalyzeEmission(cause) => cause.cause(),
-                    RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                        fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
-                            refusal,
-                        ) => Some(refusal.cause()),
+                    match &self.cause {
+                        RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
+                        RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
+                        RunCause::AnalyzeEmission(cause) => cause.cause(),
                         _ => None,
                     },
-                    _ => None,
-                },
-                self.cause.code().as_str(),
-                None,
-                self.outcome_message(),
-            )]),
+                    self.cause.code().as_str(),
+                    None,
+                    self.outcome_message(),
+                )]),
             RunCause::AnalyzeMemory { .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(

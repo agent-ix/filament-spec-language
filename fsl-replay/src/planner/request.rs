@@ -632,7 +632,14 @@ impl RequestRefusal {
     /// The FR-272 cause spelling.
     pub fn cause(&self) -> &'static str {
         match self {
-            Self::Native { .. } => "native-join-limit-exceeded",
+            Self::Native { denied, .. } => match denied.kind {
+                filament_contract_model::NativeJoinChargeKind::Work => {
+                    fsl_foundation::diagnostic::LimitKind::WorkBudget.catalog_cause()
+                }
+                filament_contract_model::NativeJoinChargeKind::Storage => {
+                    fsl_foundation::diagnostic::LimitKind::LogicalStorage.catalog_cause()
+                }
+            },
             Self::IdentityLimit { .. } => "input-bytes-exceeded",
             Self::Invalid(fault) => fault.cause.as_str(),
             Self::Entry { refusal, .. } => refusal.cause.as_str(),

@@ -34,6 +34,126 @@ pub enum CompositionSettlementRefusal {
     /// The admitted planner request refused settlement.
     #[error(transparent)]
     Settle(#[from] fsl_replay::planner::SettleRefusal),
+    /// Original native denial with its cumulative stage diagnostic retained.
+    #[error("{refusal}")]
+    NativeLimit {
+        /// The unchanged declaration or request refusal.
+        refusal: Box<Self>,
+        /// Configured bound and attempted total from the original locked ledger.
+        limit: fsl_foundation::diagnostic::LimitExceeded,
+    },
+}
+
+impl CompositionSettlementRefusal {
+    fn with_original_budget(self, budget: &filament_contract_model::NativeJoinBudget) -> Self {
+        use filament_contract_model::NativeJoinChargeKind;
+        use fsl_replay::planner::{
+            AdmittedDeclarationRefusal, PackageCompositionRefusal, RequestRefusal,
+        };
+        let denied = match &self {
+            Self::Request(RequestRefusal::Native { denied, .. })
+            | Self::AdmittedDeclaration(AdmittedDeclarationRefusal::Composition(
+                PackageCompositionRefusal::Native { denied, .. },
+            )) => *denied,
+            _ => return self,
+        };
+        let (setting, bound, consumed) = match denied.kind {
+            NativeJoinChargeKind::Work => (
+                fsl_foundation::Setting::I2WorkUnits,
+                budget.work_limit(),
+                budget.consumed().work,
+            ),
+            NativeJoinChargeKind::Storage => (
+                fsl_foundation::Setting::I2NativeJoinStorage,
+                budget.storage_limit(),
+                budget.consumed().storage,
+            ),
+        };
+        Self::NativeLimit {
+            refusal: Box::new(self),
+            limit: fsl_foundation::diagnostic::LimitExceeded::new(
+                setting,
+                bound,
+                u128::from(consumed).saturating_add(denied.amount),
+            ),
+        }
+    }
+
+    /// The original native limit diagnostic, when native admission refused.
+    pub fn native_limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+        match self {
+            Self::NativeLimit { limit, .. } => Some(limit),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_limit_tests {
+    use super::CompositionSettlementRefusal;
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-630-AC-12", "FSpec-FR-492-AC-19")]
+    fn composition_native_denial_retains_original_spent_work_and_storage() {
+        for (kind, setting) in [
+            (
+                NativeJoinChargeKind::Work,
+                fsl_foundation::Setting::I2WorkUnits,
+            ),
+            (
+                NativeJoinChargeKind::Storage,
+                fsl_foundation::Setting::I2NativeJoinStorage,
+            ),
+        ] {
+            let mut original = NativeJoinBudget::new(10, 10);
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "original_composition",
+            };
+            original.accounted_charge(kind, 7, locus).unwrap();
+            let denied = original
+                .accounted_charge(kind, 4, locus)
+                .expect_err("original spent allowance refuses");
+            let request = CompositionSettlementRefusal::Request(
+                fsl_replay::planner::RequestRefusal::Native {
+                    denied,
+                    locus: original.first_unpaid_locus(),
+                    configured_bound: 10,
+                },
+            );
+            let declaration = CompositionSettlementRefusal::AdmittedDeclaration(
+                fsl_replay::planner::AdmittedDeclarationRefusal::Composition(
+                    fsl_replay::planner::PackageCompositionRefusal::Native {
+                        denied,
+                        locus: original.first_unpaid_locus(),
+                        configured_bound: 10,
+                    },
+                ),
+            );
+            for refusal in [request, declaration] {
+                let preserved = refusal.with_original_budget(&original);
+                let limit = preserved
+                    .native_limit()
+                    .expect("actual native denial retains stage diagnostic");
+                assert_eq!(limit.setting(), setting);
+                assert_eq!(limit.configured_bound(), 10);
+                assert_eq!(limit.actual(), 11);
+                assert!(matches!(
+                    preserved,
+                    CompositionSettlementRefusal::NativeLimit { .. }
+                ));
+            }
+            assert!(matches!(
+                CompositionSettlementRefusal::BudgetUnavailable.with_original_budget(&original),
+                CompositionSettlementRefusal::BudgetUnavailable,
+            ));
+            assert_eq!(original.first_unpaid(), Some(denied));
+        }
+    }
 }
 
 /// The original admitted registry and the request items selected for execution.
@@ -187,11 +307,11 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
             let mut declaration =
                 fsl_replay::planner::PlannerDeclaration::from_package(package, &node)?;
-            declaration.bind_original_requests(
-                self.selection.requests(),
-                &mut native,
-                *identity_limits,
-            )?;
+            declaration
+                .bind_original_requests(self.selection.requests(), &mut native, *identity_limits)
+                .map_err(|refusal| {
+                    CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
+                })?;
             declaration
         };
         Ok(declaration)
@@ -247,12 +367,16 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 package,
                 &node,
                 &mut native,
-            )?;
-            declaration.bind_original_requests(
-                self.selection.requests(),
-                &mut native,
-                *identity_limits,
-            )?;
+            )
+            .map_err(|refusal| {
+                CompositionSettlementRefusal::AdmittedDeclaration(refusal)
+                    .with_original_budget(&native)
+            })?;
+            declaration
+                .bind_original_requests(self.selection.requests(), &mut native, *identity_limits)
+                .map_err(|refusal| {
+                    CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
+                })?;
             declaration
         };
         Ok(declaration)
