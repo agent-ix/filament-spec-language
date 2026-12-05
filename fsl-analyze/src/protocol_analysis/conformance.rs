@@ -2292,6 +2292,7 @@ mod tests {
                     verdict: super::super::recording::RecordingVerdict::Pending,
                     cause: None,
                     witness: vec![3],
+                    attempt_outcomes: Some(Vec::new()),
                     violations: Vec::new(),
                     awaiting: vec!["commit".to_owned()],
                 }],

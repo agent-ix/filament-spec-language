@@ -78,6 +78,8 @@ pub struct RecordingObligation {
     pub cause: Option<RecordingCause>,
     /// Observation indices that witness the verdict.
     pub witness: Vec<usize>,
+    /// Distinct admitted compensation attempts, present only on compensation rows.
+    pub attempt_outcomes: Option<Vec<fsl_replay::ConformanceAttemptOutcomeOutput>>,
     /// FR-059 compensation violations in their wire-defined order.
     pub violations: Vec<String>,
     /// FR-059 inputs that may still arrive on an open recording.
@@ -104,6 +106,7 @@ impl Serialize for RecordingObligation {
         let fields = 2
             + usize::from(self.cause.is_some())
             + usize::from(witness.is_some())
+            + usize::from(self.attempt_outcomes.is_some())
             + usize::from(!self.violations.is_empty())
             + usize::from(!self.awaiting.is_empty());
         let mut row = serializer.serialize_struct("RecordingObligation", fields)?;
@@ -114,6 +117,9 @@ impl Serialize for RecordingObligation {
         }
         if let Some(witness) = witness {
             row.serialize_field("witness", witness)?;
+        }
+        if let Some(attempt_outcomes) = &self.attempt_outcomes {
+            row.serialize_field("attempt_outcomes", attempt_outcomes)?;
         }
         if !self.violations.is_empty() {
             row.serialize_field("violations", &self.violations)?;
@@ -2009,6 +2015,22 @@ fn validate_identities(
                     Some(position),
                 ));
             }
+            ObservationKind::CompensationAttempt => {
+                let Some(outcome) = observation.outcome.as_deref() else {
+                    return Err(RecordingRefusal::new(
+                        "missing-member",
+                        "compensation attempt requires its original outcome",
+                        Some(position),
+                    ));
+                };
+                if !fsl_replay::ConformanceAttemptOutcomeOutput::is_valid_outcome(outcome) {
+                    return Err(RecordingRefusal::new(
+                        "invalid-value",
+                        "compensation attempt outcome is not an FR-236 label",
+                        Some(position),
+                    ));
+                }
+            }
             _ => {}
         }
         if observation.kind == ObservationKind::Effect
@@ -2177,6 +2199,7 @@ fn observation_enabledness_obligations(
             },
             cause: (enabled == Some(false)).then_some(RecordingCause::Unexpected),
             witness: vec![position],
+            attempt_outcomes: None,
             violations: Vec::new(),
             awaiting: Vec::new(),
         });
@@ -2227,6 +2250,7 @@ fn correlation_obligations(
                 None
             },
             witness: vec![correlation.receive, correlation.send],
+            attempt_outcomes: None,
             violations: Vec::new(),
             awaiting: Vec::new(),
         });
@@ -2335,6 +2359,7 @@ fn compiled_edge_obligations(
                     verdict,
                     cause,
                     witness: Vec::new(),
+                    attempt_outcomes: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -2376,6 +2401,7 @@ fn compiled_edge_obligations(
                         None
                     },
                     witness: vec![target_pos, source_pos],
+                    attempt_outcomes: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -2739,6 +2765,7 @@ fn control_obligations(
                 verdict,
                 cause,
                 witness,
+                attempt_outcomes: None,
                 violations: Vec::new(),
                 awaiting: Vec::new(),
             });
@@ -2799,6 +2826,7 @@ fn compensation_window_obligations(
                 verdict,
                 cause,
                 witness: reading.map(|_| position).into_iter().collect(),
+                attempt_outcomes: None,
                 violations: Vec::new(),
                 awaiting: Vec::new(),
             });
@@ -2855,6 +2883,7 @@ fn await_window_obligations(
                     cause: (closure_closed && path_enabled == Some(true))
                         .then_some(RecordingCause::Missing),
                     witness: Vec::new(),
+                    attempt_outcomes: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -2894,6 +2923,7 @@ fn await_window_obligations(
                     verdict,
                     cause,
                     witness: reading.map(|_| position).into_iter().collect(),
+                    attempt_outcomes: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -3071,6 +3101,16 @@ fn compensation_registration_obligations(
             compensation_observations.sort_unstable();
             witness.extend(compensation_observations);
             witness.extend(commit_position);
+            let attempt_outcomes = attempts
+                .iter()
+                .map(|position| fsl_replay::ConformanceAttemptOutcomeOutput {
+                    observation: *position,
+                    outcome: document.observations[*position]
+                        .outcome
+                        .clone()
+                        .expect("compensation attempt outcomes were admitted"),
+                })
+                .collect();
             let mut violations = Vec::new();
             if registration_after_commit {
                 violations.push("registration-after-commit".to_owned());
@@ -3163,6 +3203,7 @@ fn compensation_registration_obligations(
                     None
                 },
                 witness,
+                attempt_outcomes: Some(attempt_outcomes),
                 violations,
                 awaiting,
             });
@@ -3280,6 +3321,7 @@ fn requirement_obligations(
             verdict,
             cause,
             witness: Vec::new(),
+            attempt_outcomes: None,
             violations: Vec::new(),
             awaiting: Vec::new(),
         });
@@ -3536,6 +3578,7 @@ fn channel_premise_obligations(
             verdict,
             cause,
             witness,
+            attempt_outcomes: None,
             violations: Vec::new(),
             awaiting: Vec::new(),
         });
@@ -3588,6 +3631,7 @@ fn constraint_obligations(
                     verdict,
                     cause,
                     witness: Vec::new(),
+                    attempt_outcomes: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -3623,6 +3667,7 @@ fn constraint_obligations(
                     verdict,
                     cause,
                     witness: vec![position],
+                    attempt_outcomes: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 });
@@ -3684,6 +3729,7 @@ fn closure_obligations(
             verdict,
             cause,
             witness,
+            attempt_outcomes: None,
             violations: Vec::new(),
             awaiting: Vec::new(),
         });
@@ -3774,6 +3820,7 @@ fn add_fanout_control_obligations(
                         verdict,
                         cause,
                         witness: observed,
+                        attempt_outcomes: None,
                         violations: Vec::new(),
                         awaiting: Vec::new(),
                     });

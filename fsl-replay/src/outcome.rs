@@ -25,6 +25,8 @@
 
 pub mod accounting;
 use filament_semantic_value::catalog::CatalogCoded;
+mod attempt_outcome;
+pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;

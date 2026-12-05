@@ -1412,7 +1412,13 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
     );
 }
 
-#[trace("FR-895-AC-47", "FR-895-AC-49", "FR-895-AC-51", "FR-894-AC-3")]
+#[trace(
+    "FR-895-AC-47",
+    "FR-895-AC-49",
+    "FR-895-AC-51",
+    "FR-894-AC-3",
+    "FR-990-AC-17"
+)]
 #[test]
 fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_selected_commit() {
     let body = crate::protocol_compensation::pay("true")
@@ -1436,8 +1442,15 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
          "instance":"instance-1","keys":{}}
     ]);
     let original = paid_recording(observations.clone());
-    for (run, expected) in [
-        (original, vec![0, 1, 2, 3, 6]),
+    for (run, expected, outcomes) in [
+        (
+            original,
+            vec![0, 1, 2, 3, 6],
+            json!([
+                {"observation":1,"outcome":"failed"},
+                {"observation":3,"outcome":"successful"}
+            ]),
+        ),
         (
             {
                 let permutation = [6, 2, 3, 0, 1, 4, 5];
@@ -1450,6 +1463,10 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
                 run
             },
             vec![3, 1, 2, 4, 0],
+            json!([
+                {"observation":2,"outcome":"successful"},
+                {"observation":4,"outcome":"failed"}
+            ]),
         ),
     ] {
         let assessment = assess_recording(&package, run.to_string().as_bytes()).expect("recording");
@@ -1460,6 +1477,8 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
             .expect("compensation row");
         assert_eq!(entry.witness, expected);
         assert_eq!(entry.verdict, RecordingVerdict::Satisfied);
+        let direct = serde_json::to_value(entry).expect("direct compensation row");
+        assert_eq!(direct["attempt_outcomes"], outcomes);
         let mut labels: Vec<_> = assessment
             .facts
             .iter()
@@ -1470,6 +1489,56 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
             .collect();
         labels.sort_unstable();
         assert_eq!(labels, ["failed", "failed", "successful"]);
+    }
+}
+
+#[trace("FR-990-AC-17")]
+#[test]
+fn direct_compensation_without_attempts_keeps_the_empty_attempt_array() {
+    let assessment = assess_paid(json!([paid_effect("effect-1", "operation-1")]));
+    let mut compensation_count = 0;
+    for entry in &assessment.obligations {
+        let direct = serde_json::to_value(entry).expect("direct obligation");
+        if entry.obligation.kind == "compensation" {
+            compensation_count += 1;
+            assert_eq!(entry.attempt_outcomes.as_deref(), Some([].as_slice()));
+            assert_eq!(direct["attempt_outcomes"], json!([]));
+        } else {
+            assert!(entry.attempt_outcomes.is_none());
+            assert!(direct.get("attempt_outcomes").is_none());
+        }
+    }
+    assert_eq!(compensation_count, 1);
+}
+
+#[trace("FR-895-AC-53")]
+#[test]
+fn compensation_attempts_require_the_original_closed_outcome_label() {
+    let package = paid_protocol();
+    for (label, expected_cause) in [
+        (None, "missing-member"),
+        (Some("recovered"), "invalid-value"),
+        (Some("Successful"), "invalid-value"),
+        (Some(""), "invalid-value"),
+    ] {
+        let mut attempt = compensation_attempt("comp-1", "failed", None);
+        if let Some(label) = label {
+            attempt["outcome"] = json!(label);
+        } else {
+            attempt.as_object_mut().expect("attempt").remove("outcome");
+        }
+        let run = paid_recording(json!([attempt]));
+        let refusal = assess_recording(&package, run.to_string().as_bytes())
+            .expect_err("invalid original attempt label");
+        assert_eq!(
+            refusal.code(),
+            filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                expected_cause
+            )
+        );
+        assert_eq!(refusal.cause(), expected_cause);
+        assert_eq!(refusal.position(), Some(0));
     }
 }
 
