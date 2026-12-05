@@ -455,7 +455,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     self.normalize(&mut next, ordinal)?;
                     gathered
                         .successors
-                        .push((ProtocolTransition::activate(enc), next));
+                        .push((ProtocolTransition::activate_instance(enc, ordinal), next));
                 }
                 Started::Undecided { instance, finding } => {
                     let mut next = state.clone();
@@ -463,7 +463,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     next.initial_findings.push(*finding);
                     gathered
                         .successors
-                        .push((ProtocolTransition::activate(enc), next));
+                        .push((ProtocolTransition::activate_instance(enc, ordinal), next));
                 }
             }
         }

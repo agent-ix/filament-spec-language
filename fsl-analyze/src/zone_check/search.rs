@@ -797,6 +797,14 @@ pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    // FR-337 "Capture observation" (QSL-4251): the timed routes keep no
+    // capture lanes, so a clause whose `holds` condition reads a capture is
+    // refused before any state is read.
+    if let ZoneCheckItem::Clause { letters, .. } = &request.item {
+        if !letters.captured_reads().is_empty() {
+            return Err(ZoneCheckRefusal::UnsupportedForm);
+        }
+    }
     // The certificate names the request's obligation, which must be the
     // item's: an authored claim's occurrence, or `deadlock-freedom`.
     let matches = match request.item {

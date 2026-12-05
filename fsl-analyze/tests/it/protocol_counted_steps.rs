@@ -2994,10 +2994,12 @@ fn the_closure_checker_refuses_a_read_clause_it_has_no_position_for() {
 }
 
 /// FSpec FR-828-AC-8: a step read over an `activation on each` subject is
-/// refused with a typed error until instance-scoped obligations exist.
+/// read per obligation instance by the safety engine (QSL-4251), so the run
+/// is no longer refused as instance-scoped; the liveness refusal is
+/// `step_identity_reads::a_liveness_step_read_over_an_on_each_protocol_is_refused`.
 #[trace("TC-650", "FSpec-FR-828-AC-8")]
 #[test]
-fn a_step_read_over_an_on_each_subject_is_refused() {
+fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
     let unit = contracts("self.v = 0")
         + &protocol("Charge", "", CHARGE_RUN, "d")
             .replace("on origin {", "on each (x: M::Cell) when (true) {");
@@ -3029,13 +3031,7 @@ fn a_step_read_over_an_on_each_subject_is_refused() {
         ignore_memory_constraints: false,
     };
     let refused = fsl_analyze::model_check::check_protocol(request, &Cancel::new());
-    assert!(
-        matches!(
-            refused,
-            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
-        ),
-        "{refused:?}"
-    );
+    assert!(refused.is_ok(), "{refused:?}");
 }
 
 /// FSpec FR-828-AC-3: a `send` step carries its message at the send node, and
@@ -3242,7 +3238,7 @@ fn a_step_reading_claim_sees_every_protocol_step() {
 /// Production letters of a source clause that reads no step identity, over an
 /// `activation on each` protocol: the clause is not refused
 /// `StepReadInstanceScope` (a source clause reports an empty `Source`, which
-/// reads nothing). Fails if the on-each refusal treats any non-`Unread`
+/// reads nothing), nor is a reading clause (read per instance, QSL-4251). Fails if the on-each refusal treats any non-`Unread`
 /// report as a read.
 #[trace("FSpec-FR-828-AC-8")]
 #[test]
@@ -3284,7 +3280,12 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
         )
     };
     assert!(!refused("always holds(k.v = 0)"));
-    assert!(refused(READ_TAUTOLOGY), "the reading clause stays refused");
+    // FSpec FR-828-AC-8 (QSL-4251): a reading clause is read per obligation
+    // instance by the safety engine, so it is no longer refused either.
+    assert!(
+        !refused(READ_TAUTOLOGY),
+        "a reading clause is read per instance"
+    );
 }
 
 /// Production letters wrapped to count how often the engine fixes a protocol

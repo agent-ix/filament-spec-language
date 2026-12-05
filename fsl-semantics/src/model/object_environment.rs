@@ -398,6 +398,16 @@ impl PopulationProvenance {
 pub struct StepPosition {
     protocol: usize,
     reads: BTreeMap<(filament_checked::node::StepIdentityField, usize), Vec<u8>>,
+    /// The protocol instance the step belongs to (QSL-4251): the ordinal of
+    /// the instance a step of a thread runs in, or of the instance an
+    /// `activate` step starts. `None` at position 0, the terminal stutter and
+    /// a step of no instance.
+    instance: Option<u64>,
+    /// Whether the step removes its instance (ADR-027 AE-3, FSpec FR-425
+    /// `remove`): the `finish` step.
+    removes: bool,
+    /// Whether the step is the `activate` step that starts its instance.
+    starts: bool,
 }
 
 impl StepPosition {
@@ -408,6 +418,9 @@ impl StepPosition {
         Self {
             protocol,
             reads: BTreeMap::new(),
+            instance: None,
+            removes: false,
+            starts: false,
         }
     }
 
@@ -422,6 +435,38 @@ impl StepPosition {
     ) -> Self {
         self.reads.insert((field, node), identity);
         self
+    }
+
+    /// This position, its step belonging to protocol instance `instance` and
+    /// removing it when `removes` and starting it when `starts` (QSL-4251).
+    #[must_use]
+    pub fn in_instance(mut self, instance: u64, removes: bool, starts: bool) -> Self {
+        self.instance = Some(instance);
+        self.removes = removes;
+        self.starts = starts;
+        self
+    }
+
+    /// The ordinal of the protocol instance the step belongs to.
+    pub fn instance(&self) -> Option<u64> {
+        self.instance
+    }
+
+    /// Whether the step removes its instance.
+    pub fn removes(&self) -> bool {
+        self.removes
+    }
+
+    /// Whether the step is the `activate` step that starts its instance.
+    pub fn starts(&self) -> bool {
+        self.starts
+    }
+
+    /// This position with every read `none`: what an obligation instance bound
+    /// to another or a removed protocol instance reads (FSpec FR-828).
+    #[must_use]
+    pub fn masked(&self) -> Self {
+        Self::none(self.protocol)
     }
 
     /// The index of the protocol declaration this position is a step of.

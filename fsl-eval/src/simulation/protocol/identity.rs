@@ -933,6 +933,9 @@ pub struct ProtocolTransition {
     message: Option<MessageOccurrence>,
     delivery: Option<DeliveryIdentity>,
     business_effect: Option<BusinessEffectOccurrence>,
+    /// The ordinal of the instance an `activate` step starts. Reporting
+    /// metadata, outside the identity (QSL-4251).
+    started: Option<u64>,
 }
 
 /// Resolver metadata for a shared RA load. It is deliberately outside the
@@ -1025,6 +1028,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1060,6 +1064,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1084,6 +1089,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1119,6 +1125,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1270,6 +1277,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1318,6 +1326,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1358,6 +1367,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1394,6 +1404,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1422,6 +1433,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1463,6 +1475,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1485,7 +1498,20 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
+    }
+
+    /// The `activate` step that starts instance `ordinal`.
+    pub(crate) fn activate_instance(record: Enc, ordinal: u64) -> Self {
+        let mut step = Self::activate(record);
+        step.started = Some(ordinal);
+        step
+    }
+
+    /// The ordinal of the instance an `activate` step starts.
+    pub fn started_instance(&self) -> Option<u64> {
+        self.started
     }
 
     /// `activate` by the environment of an `on each` clause with the trigger
@@ -1512,6 +1538,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 
@@ -1545,6 +1572,7 @@ impl ProtocolTransition {
             message: None,
             delivery: None,
             business_effect: None,
+            started: None,
         }
     }
 

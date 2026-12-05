@@ -2662,12 +2662,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         Err(NO_SOURCE_FOOTPRINT)
     }
 
-    /// The first capture read by an admitted clause's holds conditions.
-    fn package_captured_read(
+    /// The captures an admitted clause's holds conditions read, ascending.
+    fn package_captured_reads(
         &self,
         _clause: &CheckedTemporalClause,
         _key: &NodeKey,
-    ) -> Result<Option<usize>, FootprintRefusal> {
+    ) -> Result<Vec<usize>, FootprintRefusal> {
         Err(NO_SOURCE_FOOTPRINT)
     }
 
@@ -4515,12 +4515,12 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[implements("FR-337-AC-12")]
-    fn package_captured_read(
+    fn package_captured_reads(
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> Result<Option<usize>, FootprintRefusal> {
-        let mut first = None;
+    ) -> Result<Vec<usize>, FootprintRefusal> {
+        let mut reads = std::collections::BTreeSet::new();
         for (position, node) in clause.formula().nodes().iter().enumerate() {
             if !matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
                 continue;
@@ -4530,11 +4530,11 @@ impl ModelEvaluator for BarePackage<'_> {
                 .map_err(|failure| selection_refusal("holds", failure))?;
             for (_, binder) in term.binders() {
                 if let ClauseBinder::Capture(index) = binder {
-                    first = Some(first.map_or(*index, |previous: usize| previous.min(*index)));
+                    reads.insert(*index);
                 }
             }
         }
-        Ok(first)
+        Ok(reads.into_iter().collect())
     }
 
     fn holds_reads(

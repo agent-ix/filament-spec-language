@@ -8,6 +8,7 @@ mod analyze_family_support;
 mod analyze_package_selection;
 mod analyze_reach_rulings;
 mod analyze_timed_cli;
+mod capture_vectors;
 #[allow(
     dead_code,
     reason = "shared fixture support spans split integration test binaries"

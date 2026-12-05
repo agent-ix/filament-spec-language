@@ -172,6 +172,9 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
     // No state may be reached: a run that explored would stop at the limit.
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 0;
+    // QSL-4259: a capture of a bounded integer has a finite value set, so a
+    // safety run keys its obligations by it and is no longer refused: the
+    // run reaches exploration and stops at the zero state limit.
     for (profile, activation, formula) in [
         (
             BOUNDED,
@@ -197,16 +200,43 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
         ),
     ] {
         let world = world(profile, &activation, formula);
+        let outcome = run(&world, limits)
+            .unwrap_or_else(|refusal| panic!("{refusal:?} for {formula}"));
+        assert!(
+            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
+            "{outcome:?} for {formula}"
+        );
+    }
+
+    // A capture with no finite value set, and any capture a liveness run
+    // reads, stay refused, naming the first such capture.
+    for (profile, activation, formula, expected) in [
+        (
+            INFINITE,
+            each("true"),
+            "capture n: Integer = c.value; always holds(c.value >= n)",
+            "n",
+        ),
+        (
+            INFINITE,
+            each("true"),
+            "capture n: Int[0, 3] = c.value; eventually holds(c.value >= n)",
+            "n",
+        ),
+        (
+            INFINITE,
+            each("true"),
+            "capture n: Int[0, 3] = c.value; capture m: Integer = q.value; \
+             always holds(c.value >= m)",
+            "m",
+        ),
+    ] {
+        let world = world(profile, &activation, formula);
         let refusal = run(&world, limits).expect_err("a capture is read");
         let ModelCheckRefusal::CaptureRead { clause, capture } = refusal else {
             panic!("expected CaptureRead, got {refusal:?} for {formula}");
         };
         assert_eq!(clause, "C0");
-        let expected = if formula.contains("holds(c.value >= m)") {
-            "m"
-        } else {
-            "n"
-        };
         assert_eq!(capture, expected, "{formula}");
     }
 
@@ -233,14 +263,14 @@ fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
     };
     for (profile, reads, reads_none) in [
         (
-            BOUNDED,
-            "capture n: Int[0, 3] = c.value; eventually[0,1] holds(c.value >= n)",
-            "eventually[0,1] holds(c.value = 3)",
+            INFINITE,
+            "capture n: Integer = c.value; always holds(c.value >= n)",
+            "always holds(c.value >= 0)",
         ),
         (
             INFINITE,
-            "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
-            "always holds(c.value >= 0)",
+            "capture n: Int[0, 3] = c.value; eventually holds(c.value >= n)",
+            "eventually holds(c.value = 3)",
         ),
     ] {
         let read = world(profile, &each("true"), reads);
@@ -251,6 +281,31 @@ fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
         );
         let unread = world(profile, &each("true"), reads_none);
         let outcome = no_initial(&unread).expect("checked");
+        assert!(
+            matches!(
+                outcome,
+                ModelCheckOutcome::Undecided {
+                    cause: fsl_replay::UndecidedCause::NoInitialState,
+                    ..
+                }
+            ),
+            "{profile}: {outcome:?}"
+        );
+    }
+    // QSL-4259: a keyable capture is no longer refused, so the empty claim
+    // settles `NoInitialState` as it does for a clause that reads none.
+    for (profile, formula) in [
+        (
+            BOUNDED,
+            "capture n: Int[0, 3] = c.value; eventually[0,1] holds(c.value >= n)",
+        ),
+        (
+            INFINITE,
+            "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+        ),
+    ] {
+        let keyed = world(profile, &each("true"), formula);
+        let outcome = no_initial(&keyed).expect("a keyable capture is checked");
         assert!(
             matches!(
                 outcome,
@@ -670,6 +725,18 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             }, &Cancel::new());
             let expected = run(&source.simulation, node.clause(), &source_letters);
             let actual = run(&bytes.simulation, &clause, &bytes_letters);
+            // The package route types a capture by its initializer's
+            // range, so the unbounded `Integer` capture of `c.value` is the
+            // keyable `Int[0, 3]` there: a safety run keys it (QSL-4259)
+            // where the source route, which keeps the declared `Integer`,
+            // is refused. The reduced run refuses every capture read.
+            let package_types_the_range = formula.contains("n)") && !reduced;
+            if package_types_the_range {
+                assert!(matches!(expected, Err(ModelCheckRefusal::CaptureRead { .. })));
+                assert!(matches!(actual, Ok(ModelCheckOutcome::Holds { .. } |
+                    ModelCheckOutcome::HoldsReduced { .. })), "{actual:?}");
+                continue;
+            }
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
                 "{activation} {captures} reduced={reduced}");
             if formula.contains("n)") {
@@ -700,4 +767,56 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         assert!(budget.first_unpaid().is_some());
         assert!(budget.first_unpaid_locus().is_some());
     }
+}
+
+/// FR-337-AC-12: a route that keeps no lanes (partial-order or symmetry
+/// reduction) refuses a keyable capture read as well, before any state is
+/// explored, so no reduction folds states a capture vector tells apart.
+#[trace("TC-1267", "FR-337-AC-12")]
+#[test]
+fn a_reduction_over_a_keyable_capture_read_is_refused() {
+    let world = world(
+        BOUNDED,
+        &each("c.value = 1"),
+        "capture n: Int[0, 3] = c.value; \
+         eventually[0,1] holds(n < 3 and c.value = n + 1)",
+    );
+    let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation.clone())
+        .expect("the subject admits");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("the clause has letters");
+    let refused = check_model(
+        ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: world.subject(&["c"], UNLIMITED),
+            item: ModelCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: fsl_route::reductions::Reductions {
+                partial_order: true,
+                ..Default::default()
+            },
+        },
+        &Cancel::new(),
+    );
+    // Partial-order reduction does not preserve this bounded-MLTL form, so
+    // it settles `Reduction` before the capture check; a preserving form
+    // reaches the `CaptureRead` refusal. Either way no reduced run reads
+    // the capture.
+    assert!(
+        matches!(
+            &refused,
+            Ok(ModelCheckOutcome::Reduction { .. })
+                | Err(ModelCheckRefusal::CaptureRead { .. })
+        ),
+        "{refused:?}"
+    );
 }
