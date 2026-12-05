@@ -1961,6 +1961,28 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
     ));
 }
 
+/// Under every scheduler a free identity's window may close unfired (FR-204
+/// "Over every scheduler", FR-204-AC-44). The free source draws one proposal
+/// per identity and cannot wait past an earlier mandatory one, so a claim
+/// whose answer depends on a later identity firing after that window closed
+/// stops unavailable: no numerical answer is fabricated.
+fn assert_free_race_source_unavailable(world: &World, name: &str) {
+    let record = settle(world, name);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
+        "{record:#?}"
+    );
+    assert!(
+        record.exact_probabilistic.is_none(),
+        "an unavailable route has no exact value"
+    );
+}
+
 fn forced_loser_source(undefined_wins: bool) -> World {
     forced_loser_source_with_predicate(
         undefined_wins,
@@ -2024,8 +2046,12 @@ fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
     for _ in 0..3 {
         state = take(&timed, &wait(&timed, &state, &ratio(1, 1)), "c");
     }
-    let proof = general_proof(&world, "Source", &ratio(1, 1));
-    rejects_changed_bound(&world, "Source", &proof);
+    // `a` fires at 1 ms in the source race. Under every scheduler `a`'s
+    // window may also close unfired, and `b` then fires in its own window at
+    // 2 ms into phase 2, where the quotient is undefined. The race of this
+    // source cannot wait past `a`'s mandatory proposal, so it proves nothing
+    // about that behaviour and the claim stops unavailable.
+    assert_free_race_source_unavailable(&world, "Source");
 }
 
 /// Reversing the two original windows makes B the actual winner. Its P read
@@ -2378,6 +2404,8 @@ fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
         );
         actual = take(&timed, &wait(&timed, &actual, &ratio(1, 1)), "c");
     }
-    let proof = general_proof(&world, "Source", &ratio(0, 1));
-    rejects_changed_bound(&world, "Source", &proof);
+    // The source race cannot wait past `a`'s mandatory proposal at 1 ms, so
+    // the later `b` behaviour is missing from it: the claim stops unavailable
+    // instead of proving a value from the incomplete source.
+    assert_free_race_source_unavailable(&world, "Source");
 }

@@ -86,11 +86,40 @@ fn finish(
 /// Retain exactly the Free prefixes that can complete a lawful original plan.
 /// All actual/committed stages, causal laws and original race inventories stay
 /// intact. An unestablished original start remains unavailable, never payoff zero.
-#[implements("FR-196-AC-29", "FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements("FR-196-AC-29", "FR-196-AC-30", "FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+pub(super) fn qualify_every(
+    graph: &mut SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    scale: u64,
+    caps: &[u64],
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    let race = (!matches!(claim.scheduler, ProbScheduler::Workload(_))).then_some(caps);
+    qualify_with(graph, timed, scale, race, budget)
+}
+
+/// The qualification without the free-race completeness refusal.
+#[cfg(test)]
 pub(super) fn qualify(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    qualify_with(graph, timed, scale, None, budget)
+}
+
+/// `race` is the source caps of a non-workload claim: under every scheduler a
+/// free identity's window may close unfired, so a lawful wait that is dropped
+/// although a free racer is legal there is a dead corner behind a mandatory
+/// earlier proposal. The source is then incomplete and unavailable, never a
+/// lock of payoff zero (FR-204-AC-44). Workload delays are fixed, not free.
+fn qualify_with(
+    graph: &mut SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    race: Option<&[u64]>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
     let one = Rational::from_integer(Integer::from(1_u64));
@@ -145,6 +174,23 @@ pub(super) fn qualify(
         if ready(node).is_some() && !lawful.contains(key) {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             excluded.insert(key.clone());
+        }
+    }
+    if let Some(caps) = race {
+        let source = SourceContext::new(timed, caps, scale);
+        for key in &excluded {
+            budget.work(1)?;
+            let node = graph.nodes.get(key).ok_or_else(unavailable)?;
+            let Some(original) = ready(node) else {
+                continue;
+            };
+            if node.tail != DigitalTail::Running {
+                continue;
+            }
+            let original = graph.nodes.get(original).ok_or_else(unavailable)?;
+            if plans::free_racer_legal_at(&original.frame, &node.frame, &source, budget)? {
+                return Err(unavailable());
+            }
         }
     }
     // No actual or committed stage may lose its original start/positive draw.
@@ -345,6 +391,83 @@ mod tests {
                     .all(|key| continuation.can_reach_divergent_observations.contains(key)),
                 "both source cases retain an original divergent actual-observation continuation"
             );
+        }
+    }
+
+    /// The checker reads the producer's rule independently: a lawful wait
+    /// that no complete race reaches while a free racer is legal there lies
+    /// behind a mandatory earlier proposal, so the free source is incomplete
+    /// and unavailable, never a lock of payoff zero (FR-204-AC-44).
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn a_wait_dropped_behind_a_mandatory_free_proposal_is_not_a_complete_source() {
+        for (again, refused) in [(false, false), (true, true)] {
+            let operations: &[(&str, &[&str])] = if again {
+                &[
+                    ("up", &["phase", "x"]),
+                    ("down", &["phase", "x"]),
+                    ("again", &["x"]),
+                ]
+            } else {
+                &[("up", &["phase", "x"]), ("down", &["phase", "x"])]
+            };
+            let source = crate::timed_world::document(&["x"], operations);
+            let extra = if again {
+                "pre Again using v on M::Call::again { self.phase = 0 and self.x = 0 ms }\n\
+                 post Repeated using v on M::Call::again { self.x = 0 ms }\n"
+            } else {
+                ""
+            };
+            let body = format!(
+                "{}\
+                pre Up using v on M::Call::up {{ self.phase = 0 and self.x > 1 ms }}\n\
+                post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}\n\
+                pre Down using v on M::Call::down {{ self.phase = 1 and self.x >= 1 ms }}\n\
+                post Downed using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}\n\
+                time invariant UpTime when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+                time invariant DownTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+                {extra}\
+                probabilistic Zero using inf on M over (c: M::Call) under every scheduler on origin \
+                {{ long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }}\n",
+                crate::timed_world::DENSE
+            );
+            let world =
+                crate::timed_world::world(&source, crate::timed_hand_models::PROFILES, &body);
+            let system = world.system();
+            let original = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .find(|claim| claim.name == "Zero")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.states = 16384;
+            limits.edges = 65536;
+            limits.storage_bytes = 512_000_000;
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+            let built = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget);
+            match (refused, built) {
+                (false, Ok(_)) => {}
+                (true, Err(Error::Build(issue)))
+                    if matches!(*issue, crate::ExactProbBuildIssue::RegionNotBuilt(_)) => {}
+                (_, other) => panic!(
+                    "again enabled at 0 ms: {again}, expected refusal {refused}, got ok={}",
+                    other.is_ok()
+                ),
+            }
         }
     }
 }

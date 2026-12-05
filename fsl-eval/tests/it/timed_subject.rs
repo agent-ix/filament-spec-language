@@ -2333,6 +2333,8 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
         TimedTerminalClass::TimeLock
     );
     assert!(!timed.deadlocked(&locked).expect("decided"));
+    // The invariant bound is closed, so the lock is attained.
+    assert_eq!(timed.time_lock_attained(&locked).expect("decided"), Some(true));
 
     let plain = world(&rpc_unit(3, ""));
     let plain_system = system(&plain);
@@ -2352,6 +2354,7 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
         .expect("decided")
         .expect("admissible");
     assert_eq!(timed.time_lock(&waiting, 64).expect("decided"), None);
+    assert_eq!(timed.time_lock_attained(&waiting).expect("decided"), None);
     let reply = transition(&timed, &behaviour, "reply");
     behaviour
         .advance(&timed, &exact(2, 1), &reply)
