@@ -1073,7 +1073,6 @@ fn a_package_duration_window_outside_the_clock_unit_is_refused() {
         package.document()
     );
 }
-||||||| parent of 593052c261 (test: paired source/package run of an exact eventual claim stating confidence (FR-531-AC-80; fails: package Pending))
 
 #[trace("FR-531-AC-80", "FR-940-AC-39", "FR-850-AC-2")]
 #[test]
