@@ -551,16 +551,6 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
         "FR-710-AC-3",
     ),
     (
-        "MapEntry",
-        "the standard has no ebnf production for the source map literal pair `key -> value` (FSpec FR-144 describes it in prose); QSL-4247; FSpec FR-144-AC-35",
-        "FSpec FR-144-AC-35",
-    ),
-    (
-        "MapValue",
-        "the standard has no ebnf production for the source map literal `map[k -> v, ...]` (FSpec FR-144 describes it in prose); QSL-4247; FSpec FR-144-AC-35",
-        "FSpec FR-144-AC-35",
-    ),
-    (
         "ModelUnit",
         "FSL-owned form (FR-710): a form of the domain-package model unit, which the shared grammar does not define; FR-710-AC-3",
         "FR-710-AC-3",
