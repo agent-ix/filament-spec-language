@@ -1190,6 +1190,39 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
+        PlaceConstraint::new(place, op, Rational::from_integer(Integer::from(value)))
+    }
+
+    /// FR-204 "Time-locks": the tightest upper bound decides whether time
+    /// attains its end; a looser closed bound never rescues a strict one.
+    #[trace("FR-204-AC-44")]
+    #[test]
+    fn the_tightest_upper_bound_decides_whether_it_is_attained() {
+        let strict = bound(0, ClockOp::Less, 3);
+        let closed = bound(0, ClockOp::LessOrEqual, 3);
+        let loose = bound(0, ClockOp::LessOrEqual, 5);
+        let other = bound(1, ClockOp::LessOrEqual, 1);
+        assert!(!TimedSystem::upper_bound_attained(&[strict.clone()], 0));
+        assert!(!TimedSystem::upper_bound_attained(&[strict.clone(), loose.clone()], 0));
+        assert!(!TimedSystem::upper_bound_attained(&[loose.clone(), strict.clone()], 0));
+        assert!(TimedSystem::upper_bound_attained(&[closed.clone()], 0));
+        assert!(TimedSystem::upper_bound_attained(&[loose.clone()], 0));
+        // The same instant bounded both ways stops time at the strict one.
+        assert!(!TimedSystem::upper_bound_attained(&[closed, strict], 0));
+        assert!(TimedSystem::upper_bound_attained(
+            &[bound(0, ClockOp::Equal, 3), loose],
+            0
+        ));
+        // Another place's bound, or no upper bound, attains nothing.
+        assert!(!TimedSystem::upper_bound_attained(&[other], 0));
+        assert!(!TimedSystem::upper_bound_attained(&[], 0));
+        assert!(!TimedSystem::upper_bound_attained(
+            &[bound(0, ClockOp::GreaterOrEqual, 1)],
+            0
+        ));
+    }
+
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Denial {
         Work,
