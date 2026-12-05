@@ -21,6 +21,12 @@ function Measure(x: Integer): Integer pure { x }
 ";
 const COMPLETE: &str = "induction I of Holds { base IsBase; step Extends; order Measure; }\n";
 
+fn raw_source(body: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = \"example/config-version\";\n{body}\n"
+    )
+}
+
 fn check(declaration: &str) -> Result<CheckedGraph, Vec<InductionRefusal>> {
     let document = config_version_document(
         attempt_update_modifies_version_number(),
@@ -124,7 +130,7 @@ fn a_repeated_member_is_refused() {
         panic!("duplicate member refusal: {refused:?}");
     };
     assert_eq!(kind.word(), "base");
-    let body = format!("{DEFINITIONS}{source}");
+    let body = raw_source(&format!("{DEFINITIONS}{source}"));
     assert_eq!(&body[second.start..second.end], "base IsBase;");
 }
 
@@ -139,7 +145,7 @@ fn a_repeated_induction_name_is_refused_at_the_second_name() {
         panic!("duplicate induction name refusal: {refused:?}");
     };
     assert_eq!(name, "I");
-    let body = format!("{DEFINITIONS}{source}");
+    let body = raw_source(&format!("{DEFINITIONS}{source}"));
     assert_eq!(&body[second.start..second.end], "I");
 }
 
@@ -188,6 +194,7 @@ fn a_member_with_the_wrong_parameters_is_refused() {
     let body = format!(
         "{DEFINITIONS}predicate WrongType(a: Text[0, 8; nfc], b: Integer): Boolean {{ true }}\n{source}"
     );
+    let text = raw_source(&body);
     let document = config_version_document(
         attempt_update_modifies_version_number(),
         Vec::new(),
@@ -212,7 +219,7 @@ fn a_member_with_the_wrong_parameters_is_refused() {
         panic!("wrong parameter type refusal: {refusals:?}");
     };
     assert_eq!(*what, InductionName::Step);
-    assert_eq!(&body[span.start..span.end], "WrongType");
+    assert_eq!(&text[span.start..span.end], "WrongType");
 }
 
 #[trace("FR-1064-AC-6", "TC-3304")]
