@@ -903,6 +903,7 @@ fn check_system<S: ClauseConstraints>(
     let mut check = Check {
         subject_kind,
         context,
+        package,
         stutter_closure,
         system,
         model,
@@ -1095,6 +1096,9 @@ struct Check<'c, S: ClauseConstraints> {
     system: &'c S,
     /// What the subject's clause constraints are resolved from beside it.
     context: &'c S::Context,
+    /// The checker's own package, which its step positions are read from
+    /// (FR-921-AC-33).
+    package: &'c SubjectPackage<'c>,
     /// The subject's model system, which reads an invariant item's letter
     /// over each reached state's model state (FR-951).
     model: &'c ModelSystem<'c>,
@@ -1127,6 +1131,26 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     fn poll(&self) -> Step<()> {
         poll(self.cancel)
+    }
+
+    /// FSpec FR-828, FR-921-AC-33: fix the protocol position the next
+    /// readings of the clause's letters are taken at, derived here from the
+    /// transition `step` into the state (`None` for an initial state or a
+    /// stutter) and the checker's own package. A clause that reads no step
+    /// identity is left as it is.
+    fn at_step(&self, step: Option<&S::TransitionId>) {
+        let ModelCheckItem::Clause { letters, .. } = self.item else {
+            return;
+        };
+        if matches!(letters.step_reads(), StepReads::Unread) {
+            return;
+        }
+        letters.at_step(self.system.read_position(
+            self.context,
+            self.package,
+            step,
+            self.limits.identity.input_bytes,
+        ));
     }
 
     /// FR-339: the partition `components` of the closure the run accepted,
@@ -1217,6 +1241,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             let before = None;
+            self.at_step(None);
             if let Some(pending) = self.reach(
                 binding,
                 translation,
@@ -1244,6 +1269,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     let at = self.product(translation, state_key, SafetyState::Rejected)?;
                     return Err(Self::reject(CertificateRule::BadState, at));
                 }
+                self.at_step(Some(&transition));
                 if let Some(next) = self.reach(
                     binding,
                     translation,
@@ -1284,6 +1310,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             self.poll()?;
+            self.at_step(None);
             let Some(letter) = self.property_letter(
                 &translation.automaton,
                 *letters,
@@ -1365,6 +1392,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             for (transition, state_key, state) in self.ordered(expansion.successors)? {
                 self.poll()?;
                 let counted = self.system.counts_step(&transition);
+                self.at_step(Some(&transition));
                 let Some(letter) = self.property_letter(
                     &translation.automaton,
                     *letters,
@@ -1443,6 +1471,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             self.poll()?;
+            self.at_step(None);
             let letter = self.property_letter(
                 run.monitor.automaton(),
                 *letters,
@@ -1494,6 +1523,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 if cut.memory || cut.instances {
                     continue;
                 }
+                self.at_step(None);
                 queue.extend(self.monitored_step(&mut run, &pending, None, true)?.0);
                 continue;
             }
@@ -1502,6 +1532,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 self.charge_edge()?;
                 let counted = self.system.counts_step(&transition);
                 let edge = Some((&state, &state_key));
+                self.at_step(Some(&transition));
                 let (next, after) = self.monitored_step(&mut run, &pending, edge, counted)?;
                 queue.extend(next);
                 if owing && !counted && Self::owes(&run, after)? {
@@ -1659,6 +1690,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         visited: &mut Reached,
         queue: &mut VecDeque<LivenessPending<S>>,
     ) -> Step<()> {
+        self.at_step(None);
         let letter = self.property_letter(
             &translation.automaton,
             letters,
@@ -1909,6 +1941,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut queue = VecDeque::new();
         let mut zero = ZeroEdges::<S, BoundedKey>::new();
         for (_, _, state_key, state) in initial {
+            self.at_step(None);
             let (pending, _, _) = self.reach_bounded(
                 &mut run,
                 state.clone(),
@@ -1950,6 +1983,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     // The infinite trace stutters the terminal state for
                     // ever: one counted step back into it (FR-125).
                     let state_key = pending.at.model_state.clone();
+                    self.at_step(None);
                     let (next, _, _) = self.reach_bounded(
                         &mut run,
                         pending.state.clone(),
@@ -1969,6 +2003,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 let counted = self.system.counts_step(&transition);
                 let holds_open =
                     owes && !counted && matches!(pending.automaton, BoundedState::Open { .. });
+                self.at_step(Some(&transition));
                 let (next, after, distance) = self.reach_bounded(
                     &mut run,
                     state,

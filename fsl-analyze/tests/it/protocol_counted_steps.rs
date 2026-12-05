@@ -2938,14 +2938,13 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
 const READ_TAUTOLOGY: &str = "always holds(present(filament::protocol::effect(Charge::Paid)) \
      or not present(filament::protocol::effect(Charge::Paid)))";
 
-/// FR-205-AC-17 through the independent checker: a read clause over a finite
-/// protocol settles `Holds` with a closure certificate, but the checker
-/// builds its own letters and gives them no protocol position, so it refuses
-/// the read with a typed `ClosureRefusal` and no certificate is accepted for
-/// a read clause yet (a named gap of this change).
-#[trace("TC-650", "FR-205-AC-17")]
+/// FR-205-AC-17 and FR-921-AC-33 through the independent checker: a read
+/// clause over a finite protocol settles `Holds` with a closure certificate,
+/// and the checker, which builds its own letters, derives the protocol
+/// position of each edge from the edge's transition and accepts it.
+#[trace("TC-650", "FR-205-AC-17", "FR-921-AC-33")]
 #[test]
-fn the_closure_checker_refuses_a_read_clause_it_has_no_position_for() {
+fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
     let run = "sequence Main { \
         attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
         effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
@@ -2987,9 +2986,93 @@ fn the_closure_checker_refuses_a_read_clause_it_has_no_position_for() {
         &ModelCheckLimits::default(),
         &Cancel::new(),
     );
-    assert!(
-        matches!(checked, Err(_)),
-        "the checker has no position for a step read: {checked:?}"
+    assert_eq!(
+        checked.as_ref().ok(),
+        Some(&TemporalCertificateCheck::Accepted),
+        "the checker reads the step identity at the edge's own position: {checked:?}"
+    );
+}
+
+/// FR-205-AC-17 (`Charge3`) and FR-921-AC-33: `Charge` with a second effect
+/// node declared after the `repeat`, whose clause reads `effect(Close's
+/// Other)`. `Paid` stays outside the read set, so the loop closes after one
+/// iteration and the production check settles `Holds` with a closure; `Close`
+/// is never enabled, so the read is `none` at every position. The
+/// independent checker derives its own position per edge and accepts the same
+/// certificate; with no position it refuses at the first atom.
+#[trace("TC-650", "FR-205-AC-17", "FR-921-AC-33")]
+#[test]
+fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+        } \
+        attempt Close by w on M::Cell::touch contracts [TouchPre] as (c: Boolean) { true }; \
+        effect Other of Main::Close as (other: M::Cell) { true }; }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge3", "", run, "d")
+        + &claim("always holds(not present(filament::protocol::effect(Charge3::Other)))")
+            .replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge3").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge3"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: None,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        .expect("the protocol checks");
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(certificate),
+        ..
+    } = outcome
+    else {
+        panic!("the Charge3 read clause is proved with a closure: {outcome:?}");
+    };
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Charge3"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
+    let checked = fsl_replay::check_protocol_closure(
+        &request,
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert_eq!(
+        checked.as_ref().ok(),
+        Some(&TemporalCertificateCheck::Accepted),
+        "the checker certifies the Charge3 read clause: {checked:?}"
     );
 }
 
