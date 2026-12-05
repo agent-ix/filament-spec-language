@@ -3866,6 +3866,24 @@ fn package_clause_selection_outcomes(
             "models": models, "program": {"source": source("unit.native")}, "clause": clause}}),
             );
             assert_eq!(result.0, *expected, "source {trace}: {}", result.1);
+            if matches!(objects, SelectionObjects::MissingSecond) {
+                let request = fsl_command::command::read_clause_run_request(
+                    &directory.path().join("request.json"),
+                )
+                .expect("the source request reads through the public clause API");
+                let report = fsl_replay::spine::run_clause(request)
+                    .expect("the complete source trace reports its first admission refusal");
+                assert_eq!(report.refused_at, Some(1));
+                let fsl_replay::spine::ClauseDisposition::Admit(
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(refusal),
+                ) = &report.disposition
+                else {
+                    panic!("{:?}", report.disposition);
+                };
+                assert_eq!(refusal.catalog.code(), "invalid_runtime_input");
+                assert_eq!(refusal.catalog.cause(), "wrong-role-mapping");
+                assert_eq!(refusal.fields.get("object").map(String::as_str), Some("a"));
+            }
             (clause, result)
         })
         .collect();
@@ -3940,7 +3958,7 @@ fn package_clause_selection_outcomes(
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
-        (SelectionObjects::MissingSecond, 10),
+        (SelectionObjects::MissingSecond, 20),
     ] {
         let unit = bump_low().replace(LOW_BODY, "always[0,1] holds(c.versionNumber <= 2)");
         package_clause_selection_outcomes(
@@ -3995,7 +4013,7 @@ fn package_clause_selections_model_results_match_source() {
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
-        (SelectionObjects::MissingSecond, 10),
+        (SelectionObjects::MissingSecond, 20),
     ] {
         let unit = timed_low();
         let prefix = json!([{"position": "s0", "stamp": "0"}, {"position": "s1", "stamp": "2"}]);

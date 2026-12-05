@@ -570,7 +570,6 @@ fn public_compile_semantic_inputs_keep_missing_typing_and_definedness_codes() {
 #[trace("FR-056-AC-9")]
 fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     use fsl_foundation::IntakeLimits;
-    use fsl_semantics::model::intake::ModelPackageDocument;
     let original = crate::support::spine_model::DOCUMENT;
     fsl_model_intake::parse_document(original, IntakeLimits::default())
         .expect("authoritative same-repository model document is valid");
@@ -581,11 +580,43 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
         serde_json::from_slice(original).expect("original document JSON");
     *document
         .pointer_mut("/types/0/fields/0/multiplicity/lower")
-        .expect("existing numeric model member") = serde_json::json!(9_007_199_254_740_993_u64);
+        .expect("existing numeric model member") = serde_json::json!(-1);
     let bytes = serde_json::to_vec(&document).expect("caller bytes encode the offered integer");
+    let malformed_bound = fsl_model_intake::parse_document(&bytes, IntakeLimits::default())
+        .expect_err("an exact negative multiplicity is rejected by the producer schema");
+    assert_eq!(malformed_bound.code, CompleteCode::InvalidModelBinding);
+
+    let mut document: serde_json::Value =
+        serde_json::from_slice(original).expect("original document JSON");
+    document["types"][0]["fields"][0]["multiplicity"]["upper"] =
+        serde_json::json!((1_u64 << 60) + 1);
+    let bytes = serde_json::to_vec(&document).expect("encode the original upper-bound lexeme");
     let inexact = fsl_model_intake::parse_document(&bytes, IntakeLimits::default())
-        .expect_err("integer lacks an exact RFC8785 spelling");
+        .expect_err("numeric canonicality precedes the multiplicity schema check");
     assert_eq!(inexact.code, CompleteCode::NoncanonicalWire, "{inexact:?}");
+    let fsl_semantics::model::refusal::ModelRefusalCause::NoncanonicalNumber {
+        inexact: kind,
+        document_pointer,
+    } = &inexact.cause
+    else {
+        panic!("{inexact:?}");
+    };
+    assert_eq!(kind.as_str(), "inexact-integer");
+    assert_eq!(
+        document_pointer.as_str(),
+        "/types/0/fields/0/multiplicity/upper"
+    );
+    assert_eq!(
+        document
+            .pointer(document_pointer.as_str())
+            .expect("reported numeric member")
+            .to_string(),
+        "1152921504606846977"
+    );
+    assert!(
+        inexact.detail.contains("1152921504606846977"),
+        "{inexact:?}"
+    );
     for code in [malformed.code, inexact.code] {
         assert!(DOCUMENTATION.contains(&format!("| {} |", code.as_str())));
     }
