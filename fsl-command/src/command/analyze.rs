@@ -3412,7 +3412,7 @@ pub(super) fn native_construction_cause(
 fn package_loop_proofs_unreadable(
     bare: &fsl_package::BarePackage<'_>,
     items: Option<&[ItemSelection]>,
-) -> Result<bool, RunCause> {
+) -> std::result::Result<bool, RunCause> {
     use fsl_analyze::analyze::document::ItemKindSelection;
     use fsl_package::protocol_view::ControlOperation;
     use fsl_package::{AnalysisView, CheckedTerm, ProtocolProofKind};
@@ -3504,7 +3504,7 @@ fn package_loop_proofs_unreadable(
 #[implements("FR-940-AC-65")]
 fn loop_proof_projection_requires_fallback(
     failure: fsl_package::BareSelectionFailure,
-) -> Result<(), fsl_package::BareSelectionFailure> {
+) -> std::result::Result<(), fsl_package::BareSelectionFailure> {
     match failure {
         fsl_package::BareSelectionFailure::Unsupported(_)
         | fsl_package::BareSelectionFailure::Slot(
