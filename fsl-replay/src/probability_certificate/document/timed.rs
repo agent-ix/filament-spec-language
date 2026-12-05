@@ -578,26 +578,42 @@ fn fields_admitted<'a, 'b, const N: usize>(
     let mut plain = false;
     for key in graph_keys {
         poll(cancel)?;
+        // The parse of one key is working storage freed before the next key;
+        // only the identity fields kept in `identities` stay reserved.
+        let mark = admission.storage_mark();
         let Some(fields) = key_fields(key, positions, kind, limits, &mut admission)? else {
+            admission.release_to(mark);
             plain = true;
             continue;
         };
         let Err(index) = fields_index(&identities, &fields, &mut admission)? else {
+            admission.release_to(mark);
             continue;
         };
+        let kept = fields.iter().map(Vec::capacity).sum::<usize>();
+        admission.release_to(mark.saturating_add(u64::try_from(kept).unwrap_or(u64::MAX)));
         if identities.len() == identities.capacity() {
-            let requested = identities
-                .len()
-                .checked_add(1)
-                .and_then(|length| length.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
+            // Grow geometrically and reserve only the added capacity, so the
+            // reserved total equals the held capacity rather than its sum
+            // over every regrowth.
+            let capacity = identities.capacity();
+            let grown = capacity
+                .max(4)
+                .checked_mul(2)
+                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            let requested = grown
+                .checked_sub(capacity)
+                .and_then(|added| added.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
             Reservation::reserve(&mut admission, requested)
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            identities.try_reserve_exact(1).map_err(|_| {
-                ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                )
-            })?;
+            identities
+                .try_reserve_exact(grown - identities.len())
+                .map_err(|_| {
+                    ProbabilityDocumentError::KeyEncoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    )
+                })?;
         }
         let moved = identities
             .len()
@@ -612,6 +628,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
     }
     for key in keys {
         poll(cancel)?;
+        let mark = admission.storage_mark();
         match key_fields(key, positions, kind, limits, &mut admission)? {
             Some(fields) => {
                 if fields_index(&identities, &fields, &mut admission)?.is_err() {
@@ -621,6 +638,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
             None if !plain => return Ok(false),
             None => {}
         }
+        admission.release_to(mark);
     }
     Ok(true)
 }
