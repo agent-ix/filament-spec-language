@@ -598,7 +598,7 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
 /// Reading a delivery identity keeps its fresh index in the cycle key.
 /// Capacity two still permits any number of duplicate/lose cycles before
 /// the receive, so the unknown-delivery fixture has no finite closure.
-#[trace("FR-205-AC-12", "FSpec-FR-828-AC-3")]
+#[trace("FR-205-AC-12")]
 #[test]
 fn an_unknown_delivery_identity_read_returns_bounded_evidence() {
     let case = real_case(&format!(
