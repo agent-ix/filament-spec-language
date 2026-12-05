@@ -257,8 +257,8 @@ fn an_out_of_protocol_send_refutes_conformance() {
     assert!(item["replay"].is_null(), "{item}");
 }
 
-/// V1-PROT-017: a real closed recording reports delivery-premise outcomes
-/// through the public `global-conformance` route, retaining witness order.
+/// V1-PROT-017: real recordings report open and closed delivery-premise
+/// outcomes through the public `global-conformance` route, retaining witness order.
 #[trace("FSpec-FR-059-AC-8", "FSpec-FR-059-AC-13")]
 #[test]
 fn v1_protocol_017_global_conformance_reports_delivery_premises_and_witness_order() {
@@ -284,16 +284,34 @@ fn v1_protocol_017_global_conformance_reports_delivery_premises_and_witness_orde
         })
     };
 
-    for (delivery, expected_verdict, expected_cause) in [
-        ("at-least-once", "pending", ""),
-        ("exactly-once-premise", "violated", "duplicated"),
+    for (delivery, closure, expected_verdict, expected_cause, expected_witness) in [
+        ("at-least-once-open", "open", "pending", None, Some(json!([]))),
+        (
+            "at-least-once-closed",
+            "closed",
+            "satisfied",
+            None,
+            Some(json!([])),
+        ),
+        (
+            "exactly-once-premise",
+            "closed",
+            "violated",
+            Some("duplicated"),
+            Some(json!([1, 2, 0])),
+        ),
     ] {
+        let delivery_premise = if delivery == "exactly-once-premise" {
+            delivery
+        } else {
+            "at-least-once"
+        };
         let unit = order_protocol(true).replace(
             "delivery exactly-once-premise",
-            &format!("delivery {delivery}"),
+            &format!("delivery {delivery_premise}"),
         );
         let mut recorded = duplicate();
-        if delivery == "at-least-once" {
+        if closure == "open" {
             recorded["closure"] = json!({"state":"open", "premises":[]});
         }
         let item = conformance(
@@ -308,9 +326,13 @@ fn v1_protocol_017_global_conformance_reports_delivery_premises_and_witness_orde
             .unwrap_or_else(|| panic!("Order premise is reported: {item}"));
         assert_eq!(row["obligation"]["node"], "Order", "{item}");
         assert_eq!(row["verdict"], expected_verdict, "{item}");
-        if !expected_cause.is_empty() {
+        if let Some(expected_cause) = expected_cause {
             assert_eq!(row["cause"], expected_cause, "{item}");
-            assert_eq!(row["witness"], json!([1, 2, 0]), "{item}");
+        } else {
+            assert!(row.get("cause").is_none(), "{item}");
+        }
+        if let Some(expected_witness) = expected_witness {
+            assert_eq!(row["witness"], expected_witness, "{item}");
         }
     }
 

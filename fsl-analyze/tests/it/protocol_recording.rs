@@ -1115,7 +1115,8 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
     "FR-895-AC-48",
     "FR-895-AC-49",
     "FR-895-AC-50",
-    "FR-990-AC-15"
+    "FR-990-AC-15",
+    "FSpec-FR-059-AC-10"
 )]
 #[test]
 fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cause() {
@@ -1944,7 +1945,7 @@ fn an_inactive_requirement_is_satisfied_when_closed_and_pending_when_open() {
     assert!(!global.complete);
 }
 
-#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14", "FSpec-FR-059-AC-10")]
 #[test]
 fn v1_protocol_020_native_compensation_publication_retains_each_registration_key() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
@@ -2020,7 +2021,7 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
     );
 }
 
-#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14", "FSpec-FR-059-AC-9")]
 #[test]
 fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
