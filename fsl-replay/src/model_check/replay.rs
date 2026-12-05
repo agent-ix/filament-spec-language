@@ -77,9 +77,11 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 mod handoff_supply_tests;
 pub(crate) mod identity;
+mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
+pub use native_wire::{replay_model_wire, replay_protocol_wire, CheckedItemSource};
 pub use task_product::replay_task_product_counterexample;
 
 #[cfg(test)]
@@ -621,6 +623,14 @@ pub enum ModelTraceRefusal {
     /// it to a generic canonical-serialization refusal.
     #[error("the product automaton state key failed: {0}")]
     Automaton(#[from] fsl_eval::automaton::AutomatonError),
+    /// FR-237-AC-15: the trace re-established over the native subject, written
+    /// as the native subject writes it, differs from the supplied document;
+    /// `pointer` is the first member that differs.
+    #[error("invalid_runtime_input/invalid-value: the counterexample document differs from the native subject's at {pointer}")]
+    NativeWire {
+        /// The JSON pointer of the first differing member.
+        pointer: String,
+    },
 }
 
 impl ModelTraceRefusal {
@@ -683,6 +693,7 @@ impl ModelTraceRefusal {
             | Self::HyperUnfair { .. }
             | Self::UnfairProtocolLasso { .. }
             | Self::UnknownFairnessOperation { .. }
+            | Self::NativeWire { .. }
             | Self::NotDigitisable(_)
             | Self::TraceAlphabet { .. } => Code::InvalidRuntimeInput,
         }
@@ -739,6 +750,7 @@ impl ModelTraceRefusal {
             | Self::HyperUnfair { .. }
             | Self::UnfairProtocolLasso { .. }
             | Self::UnknownFairnessOperation { .. }
+            | Self::NativeWire { .. }
             | Self::NotDigitisable(_)
             | Self::TraceAlphabet { .. } => "invalid-value",
         }
@@ -1812,10 +1824,17 @@ fn replay_model_trace_with_target(
                         terminals: package.0.graph().terminal_keys(),
                     });
                 }
-                let clause = resolve_item(envelope, package.0, DerivedAnchors::Model, |clause| {
-                    let payload = envelope.family_payload();
-                    admit_replay_fairness(&payload.fairness, clause.fairness())
-                })?;
+                let clause = resolve_item(
+                    envelope.clause_node(),
+                    envelope.occurrence_key(),
+                    envelope.family_payload(),
+                    package.0,
+                    DerivedAnchors::Model,
+                    |clause| {
+                        let payload = envelope.family_payload();
+                        admit_replay_fairness(&payload.fairness, clause.fairness())
+                    },
+                )?;
                 let system = if resolved_deadlock(envelope.family_payload(), clause.is_none()) {
                     ModelSystem::new_over_read_identities(simulation(subject))
                 } else {
@@ -2118,16 +2137,23 @@ pub fn replay_timed_counterexample(
             }));
         };
         let payload = envelope.family_payload();
-        let clause = resolve_item(envelope, package, DerivedAnchors::Model, |clause| {
-            if payload.fairness == clause.fairness() {
-                Ok(())
-            } else {
-                Err(refused(ModelTraceRefusal::FairnessSet {
-                    payload: payload.fairness.clone(),
-                    recompiled: clause.fairness().to_vec(),
-                }))
-            }
-        })?;
+        let clause = resolve_item(
+            envelope.clause_node(),
+            envelope.occurrence_key(),
+            payload,
+            package,
+            DerivedAnchors::Model,
+            |clause| {
+                if payload.fairness == clause.fairness() {
+                    Ok(())
+                } else {
+                    Err(refused(ModelTraceRefusal::FairnessSet {
+                        payload: payload.fairness.clone(),
+                        recompiled: clause.fairness().to_vec(),
+                    }))
+                }
+            },
+        )?;
         let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&subject.proof_bounds);
@@ -2251,7 +2277,9 @@ pub fn replay_protocol_trace_with_temporal_selections(
             // The fairness set depends on the protocol system, so it is
             // compared in `ProtocolReplay::settle`.
             let clause = resolve_item(
-                envelope,
+                envelope.clause_node(),
+                envelope.occurrence_key(),
+                envelope.family_payload(),
                 package.0,
                 DerivedAnchors::Protocol(&subject.protocol),
                 |_| Ok(()),
@@ -3028,15 +3056,17 @@ fn admit_protocol_capacities(
 }
 
 fn resolve_item<'p, T: SubjectTransition>(
-    envelope: &WitnessEnvelope<TemporalCounterexample<T>>,
+    item_node: &NodeKey,
+    item_occurrence: &OccurrenceKey,
+    payload: &TemporalCounterexample<T>,
     package: &'p CheckedPackage,
     anchors: DerivedAnchors<'_>,
     check_fairness: impl FnOnce(
         &fsl_semantics::check::CheckedTemporalClause,
     ) -> Result<(), ReplayRefusal>,
 ) -> Result<Option<&'p fsl_semantics::check::CheckedTemporalClause>, ReplayRefusal> {
-    let (for_deadlock, for_race) = derived_items(envelope.family_payload());
-    let for_lock = matches!(envelope.family_payload().kind, CounterexampleKind::TimeLock);
+    let (for_deadlock, for_race) = derived_items(payload);
+    let for_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
     if for_deadlock || for_race || for_lock {
         let (candidates, role) = match anchors {
             DerivedAnchors::Model => (
@@ -3058,7 +3088,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 "declaration",
             ),
         };
-        let clause_node = envelope.clause_node();
+        let clause_node = item_node;
         if !candidates.contains(clause_node) {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
                 clause_node: clause_node.clone(),
@@ -3068,10 +3098,10 @@ fn resolve_item<'p, T: SubjectTransition>(
             clause_node.clone(),
             filament_exact::Origin::new(filament_exact::Role::new(role), 0),
         );
-        if expected != *envelope.occurrence_key() {
+        if expected != *item_occurrence {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: clause_node.clone(),
-                occurrence_key: Box::new(envelope.occurrence_key().clone()),
+                occurrence_key: Box::new(item_occurrence.clone()),
                 expected_node: clause_node.clone(),
                 expected_key: Box::new(expected),
             }));
@@ -3080,16 +3110,16 @@ fn resolve_item<'p, T: SubjectTransition>(
     }
     let identity_mismatch = |expected_node, expected_key| {
         refused(ModelTraceRefusal::ItemIdentity {
-            clause_node: envelope.clause_node().clone(),
-            occurrence_key: Box::new(envelope.occurrence_key().clone()),
+            clause_node: item_node.clone(),
+            occurrence_key: Box::new(item_occurrence.clone()),
             expected_node,
             expected_key: Box::new(expected_key),
         })
     };
-    if let CounterexampleKind::LoopProof(proof) = &envelope.family_payload().kind {
+    if let CounterexampleKind::LoopProof(proof) = &payload.kind {
         let DerivedAnchors::Protocol(name) = anchors else {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
-                clause_node: envelope.clause_node().clone(),
+                clause_node: item_node.clone(),
             }));
         };
         let Some(clause_node) = package
@@ -3098,7 +3128,7 @@ fn resolve_item<'p, T: SubjectTransition>(
             .and_then(|keys| keys.clause.clone())
         else {
             return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
-                clause_node: envelope.clause_node().clone(),
+                clause_node: item_node.clone(),
             }));
         };
         let valid_repeat = package.graph().protocol(name).is_some_and(|protocol| {
@@ -3127,7 +3157,7 @@ fn resolve_item<'p, T: SubjectTransition>(
                 u64::try_from(proof.repeat).unwrap_or(u64::MAX),
             ),
         );
-        if envelope.clause_node() != &clause_node || envelope.occurrence_key() != &expected {
+        if item_node != &clause_node || item_occurrence != &expected {
             return Err(identity_mismatch(clause_node, expected));
         }
         return Ok(None);
@@ -3137,8 +3167,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         .temporal_clauses()
         .iter()
         .find(|candidate| {
-            candidate.identity() == *envelope.clause_node()
-                && candidate.claim() == envelope.occurrence_key().origin()
+            candidate.identity() == *item_node && candidate.claim() == item_occurrence.origin()
         })
         // Structurally equal clauses share a node: the whole key names the
         // declaration, and a node whose occurrence is not declared still
@@ -3148,16 +3177,16 @@ fn resolve_item<'p, T: SubjectTransition>(
                 .graph()
                 .temporal_clauses()
                 .iter()
-                .find(|candidate| candidate.identity() == *envelope.clause_node())
+                .find(|candidate| candidate.identity() == *item_node)
         });
     let Some(found) = found else {
         return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
-            clause_node: envelope.clause_node().clone(),
+            clause_node: item_node.clone(),
         }));
     };
-    let expected = OccurrenceKey::new(envelope.clause_node().clone(), found.claim().clone());
-    if expected != *envelope.occurrence_key() {
-        return Err(identity_mismatch(envelope.clause_node().clone(), expected));
+    let expected = OccurrenceKey::new(item_node.clone(), found.claim().clone());
+    if expected != *item_occurrence {
+        return Err(identity_mismatch(item_node.clone(), expected));
     }
     let clause = found.clause();
     check_fairness(clause)?;
@@ -4666,6 +4695,41 @@ fn undefined<S: SubjectSystem>(
     if constraint.is_some_and(|name| !constraints.has_constraint(name)) {
         return Ok(disagrees(Category::Success));
     }
+    Ok(
+        match first_undefined(system, constraints, positions, reads, constraint)? {
+            FirstUndefined::Found(found) if found == *claimed => ModelTraceSettlement::Reproduced {
+                value: ModelTraceValue::Undefined(found),
+                trace_position: payload.trace_position(),
+            },
+            FirstUndefined::Found(_) => disagrees(Category::Violation),
+            FirstUndefined::Settled(settlement) => settlement,
+            FirstUndefined::None => disagrees(Category::Success),
+        },
+    )
+}
+
+/// What the search for a replayed behaviour's first undefined evaluation
+/// found.
+enum FirstUndefined {
+    /// The evaluation, at its position, locus and cause.
+    Found(UndefinedEvaluation),
+    /// A stop or an incomplete family ended the search with this settlement.
+    Settled(ModelTraceSettlement),
+    /// No position evaluates undefined.
+    None,
+}
+
+/// The first undefined evaluation of the replayed `positions`, in the order
+/// the engine reads them: an authored clause's letter, then `constraint`
+/// where the item names one, then the expansion's contract and protocol
+/// findings, and for a deadlock-freedom item the terminal predicate.
+fn first_undefined<S: SubjectSystem>(
+    system: &S,
+    constraints: &dyn Constraints<S::State>,
+    positions: &[Position<S::State>],
+    reads: &ItemReads,
+    constraint: Option<&str>,
+) -> Result<FirstUndefined, ReplayRefusal> {
     for (index, position) in positions.iter().enumerate() {
         let site = |locus, transition| UndefinedSite {
             position: position_of(index),
@@ -4679,47 +4743,33 @@ fn undefined<S: SubjectSystem>(
         // order, FR-128).
         if let ItemReads::Authored(Some(letter)) = reads {
             if letter.position == index {
-                let found = UndefinedEvaluation {
+                return Ok(FirstUndefined::Found(UndefinedEvaluation {
                     site: site(letter.locus.clone(), None),
                     cause: letter.cause.clone(),
-                };
-                return Ok(if found == *claimed {
-                    ModelTraceSettlement::Reproduced {
-                        value: ModelTraceValue::Undefined(found),
-                        trace_position: payload.trace_position(),
-                    }
-                } else {
-                    disagrees(Category::Violation)
-                });
+                }));
             }
         }
         if let Some(name) = constraint {
             match constraints.constraint_value(&position.state, name) {
                 Ok(ConstraintValue::Undefined { cause, .. }) => {
-                    let found = UndefinedEvaluation {
+                    return Ok(FirstUndefined::Found(UndefinedEvaluation {
                         site: site(UndefinedLocus::Constraint(name.to_owned()), None),
                         cause,
-                    };
-                    return Ok(if found == *claimed {
-                        ModelTraceSettlement::Reproduced {
-                            value: ModelTraceValue::Undefined(found),
-                            trace_position: payload.trace_position(),
-                        }
-                    } else {
-                        disagrees(Category::Violation)
-                    });
+                    }));
                 }
                 Ok(ConstraintValue::Holds | ConstraintValue::Boundary) => {}
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                    return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+                    return Ok(FirstUndefined::Settled(
+                        ModelTraceSettlement::FamilyIncomplete(cause),
+                    ));
                 }
                 Err(stop) if stop.is_internal_failure() => return Err(fault("state-constraint")),
-                Err(_) => return Ok(no_value()),
+                Err(_) => return Ok(FirstUndefined::Settled(no_value())),
             }
         }
         let (expansion, cut) = match expand_bounded(system, &position.state)? {
             Ok(bounded) => bounded,
-            Err(_) => return Ok(no_value()),
+            Err(_) => return Ok(FirstUndefined::Settled(no_value())),
         };
         let found = if let Some((locus, guard_of, cause)) =
             undefined::first_undefined(&expansion.findings)
@@ -4736,23 +4786,16 @@ fn undefined<S: SubjectSystem>(
                 }),
                 Ok(_) => None,
                 Err(stop) if stop.is_internal_failure() => return Err(fault("terminal-predicate")),
-                Err(_) => return Ok(no_value()),
+                Err(_) => return Ok(FirstUndefined::Settled(no_value())),
             }
         } else {
             None
         };
         if let Some(found) = found {
-            return Ok(if found == *claimed {
-                ModelTraceSettlement::Reproduced {
-                    value: ModelTraceValue::Undefined(found),
-                    trace_position: payload.trace_position(),
-                }
-            } else {
-                disagrees(Category::Violation)
-            });
+            return Ok(FirstUndefined::Found(found));
         }
     }
-    Ok(disagrees(Category::Success))
+    Ok(FirstUndefined::None)
 }
 
 /// FR-158's state constraints of a replayed subject (ADR-021 SC-2).

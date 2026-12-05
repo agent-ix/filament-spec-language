@@ -6,8 +6,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
-    emit_checked_for_analysis_with_cancel, read_import_view, resolve_clause_root, AdmittedPackages,
-    AnalysisEmission, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
+    read_import_view, resolve_clause_root, AdmittedPackages, AnalysisEmission, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
     V2ReadLimits,
 };
 use fsl_semantics::library::LibraryName;
@@ -15,6 +14,7 @@ use ix_trace_rs::implements;
 
 use crate::certificate::subject::{OwnClause, SubjectPackage};
 use crate::model_check::identity::ClauseRootRefusal;
+use crate::model_check::replay::identity::emit_owned_for_analysis;
 
 /// Resolve the original checked occurrence's raw `over` member, preserving
 /// the held-read, pending-reference and emission/read admission paths.
@@ -54,7 +54,7 @@ pub(crate) fn over_for_run(
             .map_err(Into::into);
     }
     let emission =
-        match emit_checked_for_analysis_with_cancel(package, selections, cancel, simulation.emit) {
+        match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
             AnalysisEmission::Complete(emission) => emission,
             AnalysisEmission::GraphOnly { graph, .. } => {
                 let identity = graph

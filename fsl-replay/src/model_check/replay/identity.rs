@@ -23,6 +23,29 @@ use ix_trace_rs::implements;
 
 use crate::model_check::identity::ClauseRootRefusal;
 
+/// `package` emitted for analysis under `cancel`. A package linked from a
+/// prepared source owner refuses the bare emission, so it is emitted as an
+/// independent caller-owned operation under the replay's own limits and
+/// cancellation, as the provider emits it.
+#[implements("FR-621-AC-31")]
+pub(crate) fn emit_owned_for_analysis(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+    emit: fsl_package::EmitLimits,
+) -> AnalysisEmission {
+    if !package.has_original_source_operation() {
+        return emit_checked_for_analysis_with_cancel(package, selections, cancel, emit);
+    }
+    let mut owner = fsl_package::UseEmissionBudget::new(emit, cancel);
+    // Bind the result so the operation's borrow of `owner` ends before `owner` drops.
+    let emission = match package.source_emission_operation(&mut owner) {
+        Ok(mut operation) => operation.emit_for_analysis(selections, emit),
+        Err(refusal) => AnalysisEmission::Refused(refusal),
+    };
+    emission
+}
+
 /// The checked `claim` occurrence of the package-form `clause` in the
 /// admitted package of the package route, read from the package's own bytes:
 /// the one `temporal_clause_names` row that names the clause gives its node
@@ -205,12 +228,7 @@ fn read_back(
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
 ) -> Result<Read, ClauseRootRefusal> {
-    let emission = match emit_checked_for_analysis_with_cancel(
-        package,
-        temporal_clock_selections,
-        cancel,
-        emit,
-    ) {
+    let emission = match emit_owned_for_analysis(package, temporal_clock_selections, cancel, emit) {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => return Ok(Read::Retained(Box::new(graph))),
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {

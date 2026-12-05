@@ -2691,6 +2691,8 @@ pub enum ValueInvariantsBatchFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
+    /// The admitted package carries no type-invariant table (FR-1039-AC-21).
+    TypeInvariantsUnavailable,
     /// The package route's funded read of its invariant table was denied or
     /// cancelled by the caller's original native ledger.
     Funding(fsl_package::BareFundingFailure),
@@ -3029,6 +3031,9 @@ pub fn run_bare_value_invariants(
             .map_err(|failure| match failure {
                 fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
                     ValueInvariantsBatchFailure::Funding(failure)
+                }
+                fsl_eval::value::BareValueInvariantFailure::TypeInvariantsUnavailable => {
+                    ValueInvariantsBatchFailure::TypeInvariantsUnavailable
                 }
                 fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
                     ValueInvariantsBatchFailure::Evaluation(failure)

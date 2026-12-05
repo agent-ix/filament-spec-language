@@ -148,10 +148,23 @@ pub fn write_on_each_window_document(
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     poll(cancel)?;
-    let mut roots = document
-        .roots
-        .iter()
-        .map(|root| {
+    // The reader orders roots by the decoded initial key; base64url text order
+    // does not preserve byte order.
+    let text = |reference: &ObjectReference| {
+        fsl_eval::simulation::model::reference_canonical_text(reference)
+            .map_err(|_| ProbabilityDocumentError::Malformed)
+    };
+    let mut sources = Vec::with_capacity(document.roots.len());
+    for root in &document.roots {
+        let over = root.over.as_ref().map(text).transpose()?;
+        sources.push((root.initial_index, &root.initial, over, text(&root.instance)?, root));
+    }
+    sources.sort_by(|left, right| {
+        (left.0, left.1, &left.2, &left.3).cmp(&(right.0, right.1, &right.2, &right.3))
+    });
+    let roots = sources
+        .into_iter()
+        .map(|(_, _, _, _, root)| {
             let mut activation_rows = root.activations.iter().collect::<Vec<_>>();
             activation_rows.sort_by(|left, right| left.key.cmp(&right.key));
             let activations = activation_rows
@@ -220,13 +233,6 @@ pub fn write_on_each_window_document(
             })
         })
         .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
-    roots.sort_by(|left, right| {
-        left.initial_index
-            .cmp(&right.initial_index)
-            .then_with(|| left.initial.cmp(&right.initial))
-            .then_with(|| left.over.cmp(&right.over))
-            .then_with(|| left.instance.cmp(&right.instance))
-    });
     if roots.windows(2).any(|pair| {
         pair[0].initial_index == pair[1].initial_index
             && pair[0].initial == pair[1].initial

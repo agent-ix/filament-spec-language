@@ -518,3 +518,37 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
 }
+
+/// An `on origin` window certificate keeps the origin key layout: a key
+/// rewritten to carry an instance and `"active"` is malformed at `values`.
+#[trace("FR-204-AC-57")]
+#[test]
+fn origin_window_certificate_rejects_a_key_rewritten_with_an_instance() {
+    let world = source("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6");
+    let mut proof = document(&settle(&world, "Claim"));
+    let row = &mut proof["values"].as_array_mut().expect("rows")[0];
+    let bytes = URL_SAFE_NO_PAD
+        .decode(row["state"].as_str().expect("key"))
+        .expect("base64");
+    let mut key: Value = serde_json::from_slice(&bytes).expect("native key");
+    key[2] = key[1].clone();
+    key[1] = Value::Null;
+    key[3] = json!("active");
+    row["state"] = json!(URL_SAFE_NO_PAD
+        .encode(fsl_foundation::canonical_json::encode(&key).expect("canonical JSON")));
+    let checked = check(&world, "Claim", &proof);
+    assert!(
+        matches!(
+            checked,
+            Err(ProbabilityDocumentError::Malformed
+                | ProbabilityDocumentError::MalformedMember("values"))
+                | Ok(ExactProbabilityCertificateCheck::Rejected(
+                    fsl_replay::ProbabilityCertificateRejection {
+                        rule: ProbabilityCertificateRule::Malformed,
+                        ..
+                    }
+                ))
+        ),
+        "an origin key with an instance is malformed: {checked:?}"
+    );
+}

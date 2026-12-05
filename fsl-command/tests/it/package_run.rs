@@ -172,11 +172,12 @@ fn assert_read_storage_bound_results(
     minimum: u64,
     expect_admitted: impl Fn(u8, &Value),
 ) {
-    // An I2 reader limit is a refusal, exit 20: `RunCause::PackageReadLimit` has
-    // category Refusal (#4901). No FSL criterion states this exit.
+    // A package run and package synthesis keep the catalog category of
+    // `stage_limit_exceeded`, exit 22 (FSpec FR-255-AC-51, FR-286-AC-42); only a
+    // plan request's reader limit refuses at exit 20 (FSpec FR-805-AC-13).
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
-        assert_eq!(exit, 20, "{value}");
+        assert_eq!(exit, 22, "{value}");
         let details = read_storage_details(&value);
         assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
         assert_eq!(details["bound"], bound.to_string(), "{value}");
@@ -1530,11 +1531,12 @@ fn a_model_based_test_over_a_package_refuses_typed() {
     );
 }
 
-/// FR-1039-AC-21: a `value_invariants` item over a package refuses typed and
-/// names the type-invariant rows the package does not carry.
+/// FR-1039-AC-21: a compiled package carries its (here empty) type-invariant
+/// table, so a `value_invariants` item over it is decided and writes an empty
+/// items document; the source route writes the same items.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-21")]
-fn a_value_invariants_item_over_a_package_refuses_typed() {
+fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_document() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
     let items = json!({"items": {"selections": [
@@ -1545,16 +1547,18 @@ fn a_value_invariants_item_over_a_package_refuses_typed() {
         from_source.1["code"], "unknown_required_feature",
         "{from_source:?}"
     );
-    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(from_source.0, 0, "{from_source:?}");
+    assert_eq!(from_package.0, 0, "{from_package:?}");
     assert_eq!(
-        from_package.1["code"], "unknown_required_feature",
+        from_package.1["format"], "native-run-items/1",
         "{from_package:?}"
     );
-    let message = from_package.1["message"].as_str().unwrap();
-    assert!(
-        message.contains("value-invariants-type-invariant-rows"),
-        "{message}"
+    assert_eq!(from_package.1["items"], json!([]), "{from_package:?}");
+    assert_eq!(
+        from_package.1["items"], from_source.1["items"],
+        "the package route writes the source route's items"
     );
+    assert_eq!(from_package.1["selections"], from_source.1["selections"]);
 }
 
 /// FR-1039-AC-20: the same typed refusal for a `verification_plan` run.

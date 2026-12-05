@@ -3914,6 +3914,7 @@ dependencies = [
  "fsl-cst",
  "fsl-eval",
  "fsl-foundation",
+ "fsl-inspect",
  "fsl-jit",
  "fsl-package",
  "fsl-replay",

@@ -20,6 +20,7 @@ use super::*;
 mod activation_tests;
 mod certificate_tests;
 mod quantifier_tests;
+mod wire_read_tests;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
