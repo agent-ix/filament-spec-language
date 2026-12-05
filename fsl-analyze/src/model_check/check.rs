@@ -392,6 +392,14 @@ pub enum ModelCheckRefusal {
         /// The clause's name.
         clause: String,
     },
+    /// A clause reads a step identity over a package-route protocol, whose
+    /// steps carry no position (FSpec FR-828 "Values at a position"; QSL-4287):
+    /// the engine returns no verdict and explores no state.
+    #[error("clause `{clause}` reads a step identity over a package-route protocol, which has no step position")]
+    StepReadNoPosition {
+        /// The clause's name.
+        clause: String,
+    },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
     #[error("the clause has no property automaton: {0}")]
@@ -1838,6 +1846,15 @@ fn check_protocol_reading(
         && !(on_each
             && matches!(request.item, ModelCheckItem::Clause { letters, .. }
                 if letters.step_reads().reads_any()));
+    if matches!(definition, fsl_eval::simulation::model::ProtocolDefinition::Package(_)) {
+        if let ModelCheckItem::Clause { clause, letters } = request.item {
+            if letters.step_reads().reads_any() {
+                return Err(ModelCheckRefusal::StepReadNoPosition {
+                    clause: clause.name().to_owned(),
+                });
+            }
+        }
+    }
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
