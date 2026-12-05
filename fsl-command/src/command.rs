@@ -6583,7 +6583,7 @@ mod tests {
             .charge(
                 filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
                     .work(filament_exact::Integer::zero())
-                    .exact_projection_bytes(filament_exact::Integer::from(5)),
+                    .exact_projection_bytes(filament_exact::Integer::from(5_u64)),
             )
             .expect("the override funds the exact projected byte count");
         assert!(meter
