@@ -1699,7 +1699,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         }
         ModelCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
         ModelCheckRefusal::UnboundCapacity(capacities) => {
-            Refusal::UnboundProtocolCapacity(capacities)
+            Refusal::UnboundProtocolCapacity(capacities.clone())
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),

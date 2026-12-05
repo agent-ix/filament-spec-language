@@ -1814,7 +1814,7 @@ fn replay_counterexample_in(
                 &subject.protocol,
                 recording,
                 None,
-                &subject.protocol.capacities,
+                &subject.capacities,
                 &compensation_limits,
             )
             .map_err(ConformanceReplayRefusal::recording)?;
