@@ -560,6 +560,22 @@ fn check_protocol(
                 protocol: request.subject.protocol.clone(),
             })
         })?;
+    // A package-route protocol has no source instance bound here, so the
+    // checker reads its `activation on each` from the admitted package's
+    // own clause activation (FSpec FR-828 "Instance scope of an obligation").
+    let package_on_each = match &definition {
+        ProtocolDefinition::Package(form) => input
+            .admitted_package()
+            .and_then(|package| {
+                fsl_package::protocol_view::clause_activation_trigger(
+                    package,
+                    form.protocol.clause(),
+                )
+                .ok()
+            })
+            .is_some_and(|trigger| trigger.is_some()),
+        ProtocolDefinition::Source(_) => false,
+    };
     let source = match definition {
         ProtocolDefinition::Source(protocol) => Some(protocol),
         ProtocolDefinition::Package(_) => None,
@@ -576,8 +592,17 @@ fn check_protocol(
         )
         .map_err(ClosureRefusal::from_not_simulated)?;
     }
-    let step_reads = own_item_clause(&request.subject.model.package, &request.item.as_ref())?
+    let own_clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
+    let step_reads = own_clause
+        .as_ref()
         .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
+    if package_on_each && !matches!(step_reads, StepReads::Unread) {
+        if let Some(clause) = &own_clause {
+            return Err(ClosureRefusal::StepReadInstanceScope {
+                clause: clause.clause().name().to_owned(),
+            });
+        }
+    }
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = source
@@ -779,7 +804,6 @@ fn check_protocol_system<M: MemoryModel>(
 /// automaton-state keys carry no capture vector), and a step identity read
 /// over an `activation on each` subject (FSpec FR-828 "Instance scope of an
 /// obligation"; an `activation on each` subject has an instance bound).
-#[implements("FR-337-AC-12", "FSpec-FR-828-AC-8")]
 fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<(), ClosureRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
