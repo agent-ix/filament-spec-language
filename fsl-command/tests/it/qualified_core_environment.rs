@@ -67,6 +67,8 @@ fn lifecycle_outcome() -> JsonValue {
 
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
         .expect("the supplied-value run starts");
+    let mut meter =
+        filament_exact::Meter::new(default_accounting(u64::MAX)).with_cancel(cancel.clone());
     let executed = execution::execute(
         checked.package(),
         &ExecuteRequest {
@@ -79,10 +81,10 @@ fn lifecycle_outcome() -> JsonValue {
         },
         &SuppliedBackends::default(),
         &ExecuteLimits {
-            accounting: default_accounting(u64::MAX),
             prepare: PrepareLimits::default(),
             session: SessionLimits::default(),
         },
+        &mut meter,
         &mut run,
         &cancel,
     )
