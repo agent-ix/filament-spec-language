@@ -85,7 +85,7 @@ only, the move needs no `std` rework and keeps the closure tier.
 
 The `no_std` target is `thumbv7em-none-eabi`, the governed target RT builds
 its `std`-disabled runtime for (RT FR-275-AC-9) and the target the shared
-leaves `filament-exact`, `filament-semantic-value` and `quire-canonical` build for
+leaves `filament-exact`, `filament-semantic-value` and `filament-canonical` build for
 in their own gates. Its sysroot has no `std`, so a build that reaches `std`
 fails there instead of passing on the host. It has pointer-width atomics, so
 `alloc::sync::Arc` is available. The compiler is the default toolchain with
@@ -113,7 +113,7 @@ feature unification would turn it back on.
 | Crate | Slice | Tier | Normal dependencies with `std` disabled | Behind `std` | Closure-tier condition |
 | --- | --- | --- | --- | --- | --- |
 | `fsl-foundation` | S3 (IR-587) | closure | `filament-exact` (no features; `#![no_std]`), `filament-semantic-value` (`#![no_std]`; from ADR-011 X-13 or X-14, whichever lands first), `serde` with `derive` and `alloc`, `serde_json` with `alloc`, `hashbrown` with `default-hasher`, `thiserror`, each with default features off; the `ix-trace-rs` proc macro, which runs on the host | no item: every `std::` path the crate uses (`cmp`, `fmt`, `str`, `hash`, `marker`, `num`, `iter`, `slice`, `error::Error`, `collections::{BTreeMap, BTreeSet, btree_map}`, `sync::Arc`) has a `core::` or `alloc::` equivalent on this target | holds: every dependency listed is `no_std`-capable |
-| `fsl-package` | S5 (IR-589) | crate | `fsl-foundation` with default features off, `fsl-semantics`, `filament-checked` with default features off (from FR-400's X-13), `filament-semantic-value` and `ix-trace-rs` | `filament-contract-model`, `quire-canonical` (without `std` in the workspace table), `filament-exact` and `thiserror`, each optional and enabled by `std` because only `std` items use them (`serde` is a dev-dependency only: shipped source does not use it), and the items listed in "`fsl-package` surface with `std` disabled" | none in AD-001's slices: `fsl-package` stays crate tier. The evaluator path is `filament-eval`, `filament-checked` and the foundation items moved to SV (FR-403), so no slice makes `fsl-semantics`, `fsl-forms` or `fsl-cst` build with `std` disabled |
+| `fsl-package` | S5 (IR-589) | crate | `fsl-foundation` with default features off, `fsl-semantics`, `filament-checked` with default features off (from FR-400's X-13), `filament-semantic-value` and `ix-trace-rs` | `filament-contract-model`, `filament-canonical` (without `std` in the workspace table), `filament-exact` and `thiserror`, each optional and enabled by `std` because only `std` items use them (`serde` is a dev-dependency only: shipped source does not use it), and the items listed in "`fsl-package` surface with `std` disabled" | none in AD-001's slices: `fsl-package` stays crate tier. The evaluator path is `filament-eval`, `filament-checked` and the foundation items moved to SV (FR-403), so no slice makes `fsl-semantics`, `fsl-forms` or `fsl-cst` build with `std` disabled |
 
 `fsl-semantics` and `fsl-eval` have no row. The `no_std` evaluator is
 `filament-eval`'s (S6, IR-590, FR-403), gated in its own repository. S4
@@ -145,7 +145,7 @@ be `no_std`.
 FSpec FR-322 defines the `filament.checked-package/v2` wire. IR's
 `filament-contract-model` owns its reader, and FSL's emitter writes it. Node
 ids are `{package, path, ordinal}` objects, compared componentwise and never
-hashed. A `no_std` crate that must read JSON uses `quire-canonical`'s
+hashed. A `no_std` crate that must read JSON uses `filament-canonical`'s
 shared iterative reader (ADR-030 RU-2), never a second reader.
 
 ### `fsl-package` surface with `std` disabled
@@ -194,7 +194,7 @@ lanes never build.
 A default-on `std` feature keeps each slice from changing any dependent: the
 workspace, the CLI and every test lane build `std`. Gating the JSON wire
 instead of rewriting it keeps one reader (IR's) and one encoder
-(`quire-canonical`) for `filament.checked-package/v2`, as ADR-013 §2 and
+(`filament-canonical`) for `filament.checked-package/v2`, as ADR-013 §2 and
 ADR-030 RU-2 require, and keeps structural node ids in their FSpec FR-322 form.
 
 ## Measurement and Evaluation
@@ -237,7 +237,7 @@ carry `#[trace("TC-...", "NFR-015-AC-...")]` attributes (NFR-005).
 - [ADR-011](../decisions/ADR-011-stage-dag-and-dependency-architecture.md)
   §6.1 layer rows, FB-05 and §7.2 with X-11.
 - [ADR-030](../decisions/ADR-030-arbitrary-nesting-depth-no-fixed-caps.md)
-  RU-2 (one shared JSON reader in `quire-canonical`).
+  RU-2 (one shared JSON reader in `filament-canonical`).
 - [NFR-013](NFR-013-isolate-native-ci-feature-artifacts.md) (lane target
   directories).
 - FSpec FR-322 (`filament.checked-package/v2`); RT FR-275-AC-9 and AC-20

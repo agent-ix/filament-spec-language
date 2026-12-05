@@ -9,7 +9,7 @@ description = "Shared single-mutation harness for FSL certificate checker tests"
 
 [dependencies]
 base64 = "0.22"
-quire-canonical = { workspace = true, features = ["serde_json"] }
+filament-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value"] }
 thiserror = "2.0.20"

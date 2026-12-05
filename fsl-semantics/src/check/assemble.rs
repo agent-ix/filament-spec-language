@@ -1439,9 +1439,11 @@ pub(crate) fn variant_type_declarations(
         )
         .map_err(VariantTypeFault::Handle)?;
         let mut cases = Vec::with_capacity(variant_type.members.len());
-        for entry in view.declarations().iter().filter(|entry| {
-            entry.visible() && entry.owner_effective_type() == Some(identity.clone())
-        }) {
+        for entry in view
+            .declarations()
+            .members_of(identity)
+            .filter(|entry| entry.visible())
+        {
             match by_key.get(entry.original()).copied() {
                 Some(DomainPackageRecord::Variant(case)) => {
                     cases.push((entry.effective_id(), case.case.clone()))
@@ -2156,10 +2158,8 @@ fn model_object_types(
         let mut effective_fields: Vec<_> = model
             .view
             .declarations()
-            .iter()
-            .filter(|entry| {
-                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
-            })
+            .members_of(effective_type)
+            .filter(|entry| entry.visible())
             .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
@@ -2534,10 +2534,8 @@ fn record_renames(
         model
             .view
             .declarations()
-            .iter()
-            .filter(|entry| {
-                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
-            })
+            .members_of(effective_type)
+            .filter(|entry| entry.visible())
             .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
@@ -2831,6 +2829,11 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             .map_err(|_| Unmapped::Unsupported)?,
                     ),
                     ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                    // FSpec FR-322-AC-44: ill bounds or a profile outside the
+                    // six give the member no type.
+                    ScalarValueDomain::UncheckedText { .. } => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
                     ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
                     ScalarValueDomain::Rational {
                         domain: Some(domain),

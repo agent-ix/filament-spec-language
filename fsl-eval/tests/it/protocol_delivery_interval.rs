@@ -230,7 +230,7 @@ fn pending_payload(key: &serde_json::Value) -> bool {
 }
 
 fn send_record_value(record: &fsl_eval::simulation::protocol::SendRecord) -> serde_json::Value {
-    let bytes = quire_canonical::to_vec(record, quire_canonical::Limits::new(1 << 20))
+    let bytes = filament_canonical::to_vec(record, filament_canonical::Limits::new(1 << 20))
         .expect("send record encodes");
     serde_json::from_slice(&bytes).expect("send record is JSON")
 }

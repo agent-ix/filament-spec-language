@@ -102,8 +102,8 @@ pub fn write_environment_document(
         "populations": populations,
     });
     let text = serde_json::to_vec(&document).map_err(|_| fault("environment-document-text"))?;
-    let read = quire_canonical::read(&text, u64::MAX)
+    let read = filament_canonical::read(&text, u64::MAX)
         .map_err(|_| fault("environment-document-reads-back"))?;
-    quire_canonical::to_vec(&read, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(&read, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| fault("environment-document-has-a-canonical-form"))
 }

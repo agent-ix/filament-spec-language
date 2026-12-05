@@ -60,7 +60,7 @@ to FR-402-AC-10.
 
 - Step 1: no FSL crate in any table, normal dependencies within the stated
   list, and `charge-log` enables only `filament-exact/test-support`.
-- Step 2: the line is the `quire-canonical` text plus `\n`, the loaded
+- Step 2: the line is the `filament-canonical` text plus `\n`, the loaded
   record equals the written one and admits; the changed authority and the
   changed identity each refuse `package_mismatch`, and the changed revision
   admits.

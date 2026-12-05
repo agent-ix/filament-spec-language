@@ -8,6 +8,31 @@ use ix_trace_rs::implements;
 
 use crate::{clean_clone, Outcome};
 
+/// The `git` binary could not be started.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot launch git: {0}")]
+struct GitLaunchError(std::io::Error);
+
+/// A release revision could not be resolved to a commit.
+#[derive(Debug, thiserror::Error)]
+enum ReleaseError {
+    #[error("cannot resolve tag {tag}: {source}")]
+    TagLookup { tag: String, source: GitLaunchError },
+    #[error("tag {0} does not exist")]
+    TagMissing(String),
+    #[error("tag {0} resolved to no commit")]
+    TagEmpty(String),
+    #[error("cannot resolve {revision}: {source}")]
+    RevisionLookup {
+        revision: String,
+        source: GitLaunchError,
+    },
+    #[error("cannot resolve {revision}: {stderr}")]
+    RevisionRejected { revision: String, stderr: String },
+    #[error("{0} resolved to no commit")]
+    RevisionEmpty(String),
+}
+
 /// Check a release tag by running the clean-clone build and source steps at its
 /// commit. The documented examples step is skipped because examples change
 /// between releases.
@@ -138,53 +163,59 @@ where
 }
 
 #[implements("NFR-018-AC-1", "NFR-018-AC-2")]
-fn resolve_tag(repository: &Path, tag: &str) -> Result<String, String> {
+fn resolve_tag(repository: &Path, tag: &str) -> Result<String, ReleaseError> {
     let tag_ref = format!("refs/tags/{tag}^{{commit}}");
     let output = git(
         repository,
         &["rev-parse", "--verify", "--end-of-options", &tag_ref],
     )
-    .map_err(|error| format!("cannot resolve tag {tag}: {error}"))?;
+    .map_err(|source| ReleaseError::TagLookup {
+        tag: tag.to_owned(),
+        source,
+    })?;
     if !output.status.success() {
-        return Err(format!("tag {tag} does not exist"));
+        return Err(ReleaseError::TagMissing(tag.to_owned()));
     }
     let commit = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if commit.is_empty() {
-        return Err(format!("tag {tag} resolved to no commit"));
+        return Err(ReleaseError::TagEmpty(tag.to_owned()));
     }
     Ok(commit)
 }
 
 #[implements("NFR-018-AC-3")]
-fn resolve_commit(repository: &Path, revision: &str) -> Result<String, String> {
+fn resolve_commit(repository: &Path, revision: &str) -> Result<String, ReleaseError> {
     let revision = format!("{revision}^{{commit}}");
     let output = git(
         repository,
         &["rev-parse", "--verify", "--end-of-options", &revision],
     )
-    .map_err(|error| format!("cannot resolve {revision}: {error}"))?;
+    .map_err(|source| ReleaseError::RevisionLookup {
+        revision: revision.clone(),
+        source,
+    })?;
     if !output.status.success() {
-        return Err(format!(
-            "cannot resolve {revision}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(ReleaseError::RevisionRejected {
+            revision,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
     }
     let commit = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if commit.is_empty() {
-        return Err(format!("{revision} resolved to no commit"));
+        return Err(ReleaseError::RevisionEmpty(revision));
     }
     Ok(commit)
 }
 
 #[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3")]
-fn git(repository: &Path, arguments: &[&str]) -> Result<Output, String> {
+fn git(repository: &Path, arguments: &[&str]) -> Result<Output, GitLaunchError> {
     Command::new("git")
         .arg("-C")
         .arg(repository)
         .args(arguments)
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("cannot launch git: {error}"))
+        .map_err(GitLaunchError)
 }
 
 #[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3")]
@@ -731,5 +762,46 @@ mod tests {
             "#[test]\nfn walkthrough_requests_reproduce_the_documented_exit_codes() {}\n",
         )
         .expect("walkthrough test fixture");
+    }
+
+    #[test]
+    fn release_errors_display_the_text_the_string_errors_carried() {
+        let launch = || GitLaunchError(std::io::Error::other("boom"));
+        assert_eq!(
+            ReleaseError::TagLookup {
+                tag: "v1".into(),
+                source: launch()
+            }
+            .to_string(),
+            "cannot resolve tag v1: cannot launch git: boom"
+        );
+        assert_eq!(
+            ReleaseError::TagMissing("v1".into()).to_string(),
+            "tag v1 does not exist"
+        );
+        assert_eq!(
+            ReleaseError::TagEmpty("v1".into()).to_string(),
+            "tag v1 resolved to no commit"
+        );
+        assert_eq!(
+            ReleaseError::RevisionLookup {
+                revision: "HEAD^{commit}".into(),
+                source: launch()
+            }
+            .to_string(),
+            "cannot resolve HEAD^{commit}: cannot launch git: boom"
+        );
+        assert_eq!(
+            ReleaseError::RevisionRejected {
+                revision: "HEAD^{commit}".into(),
+                stderr: "bad".into()
+            }
+            .to_string(),
+            "cannot resolve HEAD^{commit}: bad"
+        );
+        assert_eq!(
+            ReleaseError::RevisionEmpty("HEAD^{commit}".into()).to_string(),
+            "HEAD^{commit} resolved to no commit"
+        );
     }
 }

@@ -672,6 +672,12 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 );
             }
             (_, Some(ExportSelection::Evidence)) => {
+                assert!(
+                    ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"]
+                        .iter()
+                        .all(|name| std::env::var_os(name).is_none()),
+                    "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
+                );
                 let result = command::export_with_limits_and_overrides(
                     &path,
                     ExportSelection::Evidence,
@@ -679,9 +685,18 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                     &RequestOverrides::default(),
                 )
                 .expect("the evidence example is accepted");
-                let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+                // FR-1022 (QSL-4108): bound, then the absent tool settles the
+                // typed `tool-unavailable` result naming the example's package.
+                let document = result.value.as_value()["export_evidence"].clone();
+                assert_eq!(result.exit_code, 21, "{document}");
+                assert_eq!(document["value"], "unsupported", "{document}");
                 assert_eq!(
-                    document["diagnostics"][0]["cause"], "unimplemented-meaning",
+                    document["diagnostics"][0]["code"], "tool-unavailable",
+                    "{document}"
+                );
+                let example: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(
+                    document["package"], example["request"]["export_evidence"]["package"],
                     "{document}"
                 );
             }

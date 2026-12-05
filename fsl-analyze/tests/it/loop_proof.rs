@@ -679,7 +679,7 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
         &unit,
         &crate::fill::document(),
         &snapshots,
-        json!({"subject": {"protocol": {"protocol": "P",
+        json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
         "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
         "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
         "items": [
@@ -787,7 +787,7 @@ fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay(
             &crate::fill::unit_text(&body),
             &crate::fill::document(),
             &documents.snapshots.into_values().collect::<Vec<_>>(),
-            json!({"subject": {"protocol": {"protocol": "P",
+            json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
             "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
             "items": [
@@ -838,7 +838,7 @@ fn package_protocol_forms_loop_limits_and_horizons_preserve_item_indices() {
             &crate::fill::unit_text(&body),
             &crate::fill::document(),
             &documents.snapshots.into_values().collect::<Vec<_>>(),
-            json!({"subject": {"protocol": {"protocol": "P",
+            json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
             "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
             "items": items}),
@@ -901,7 +901,7 @@ fn package_protocol_forms_default_loop_items_follow_tree_order_and_maximum_rules
             &crate::fill::unit_text(&body),
             &crate::fill::document(),
             &documents.snapshots.into_values().collect::<Vec<_>>(),
-            json!({"subject": {"protocol": {"protocol": "P",
+            json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
             "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}}}),
         );

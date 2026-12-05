@@ -73,6 +73,6 @@ pub(crate) fn evidence_document(
         fsl_replay::graph_undefined_occurrence(package, evidence, claim.occurrence()).as_ref(),
     )
     .expect("the evidence spells");
-    quire_canonical::to_vec(&wire, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(&wire, filament_canonical::Limits::new(u64::MAX))
         .expect("the evidence is canonical")
 }

@@ -202,7 +202,7 @@ mod tests {
             r#"{"name":"release"}"#.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(4096),
+            filament_canonical::Limits::new(4096),
         )
         .expect("source transition");
         let rational = |value| Rational::from_integer(filament_exact::Integer::from(value));

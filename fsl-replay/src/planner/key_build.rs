@@ -3,13 +3,13 @@
 
 use std::cell::RefCell;
 
+use filament_canonical::{Encode, Sink, Writer};
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use filament_exact::{NodeKey, NodePathIter};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Sink, Writer};
 
 use super::from_package::ItemKeyInput;
 use super::key::{ClaimKind, FairnessKey, ItemKey, KeyWireError, TemporalItemKind, TemporalKey};
@@ -24,7 +24,7 @@ pub(super) enum KeyBuildRefusal {
         configured_bound: u64,
     },
     #[error(transparent)]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     #[error(transparent)]
     Wire(#[from] KeyWireError),
 }
@@ -66,23 +66,26 @@ impl<'a> Scope<'a> {
         &self,
         kind: NativeJoinChargeKind,
         amount: u128,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         if let Some(budget) = &mut *self.budget.borrow_mut() {
             budget
                 .accounted_charge(kind, amount, self.locus)
-                .map_err(|denied| quire_canonical::Error::ReservationDenied {
+                .map_err(|denied| filament_canonical::Error::ReservationDenied {
                     requested: usize::try_from(denied.amount).unwrap_or(usize::MAX),
                 })?;
         }
         Ok(())
     }
-    fn work(&self, amount: u128) -> Result<(), quire_canonical::Error> {
+    fn work(&self, amount: u128) -> Result<(), filament_canonical::Error> {
         self.charge(NativeJoinChargeKind::Work, amount)
     }
-    fn text(&self, text: &str) -> Result<(), quire_canonical::Error> {
+    fn text(&self, text: &str) -> Result<(), filament_canonical::Error> {
         self.work(1 + text.len() as u128)
     }
-    fn finish<T>(&self, result: Result<T, quire_canonical::Error>) -> Result<T, KeyBuildRefusal> {
+    fn finish<T>(
+        &self,
+        result: Result<T, filament_canonical::Error>,
+    ) -> Result<T, KeyBuildRefusal> {
         if let Some(budget) = &*self.budget.borrow() {
             if let Some(denied) = budget.first_unpaid() {
                 return Err(Self::denied(budget, denied));
@@ -96,11 +99,11 @@ impl<'a> Scope<'a> {
 }
 
 struct Reservation<'s, 'b>(&'s Scope<'b>);
-impl quire_canonical::Reservation for Reservation<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+impl filament_canonical::Reservation for Reservation<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0
             .charge(NativeJoinChargeKind::Storage, bytes as u128)
-            .map_err(|_| quire_canonical::ReservationDenied)
+            .map_err(|_| filament_canonical::ReservationDenied)
     }
 }
 struct Output<'s, 'b> {
@@ -108,10 +111,10 @@ struct Output<'s, 'b> {
     bytes: Vec<u8>,
 }
 impl Sink for Output<'_, '_> {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         self.scope.work(bytes.len() as u128)?;
         let needed = self.bytes.len().checked_add(bytes.len()).ok_or(
-            quire_canonical::Error::Allocation {
+            filament_canonical::Error::Allocation {
                 requested: usize::MAX,
             },
         )?;
@@ -121,7 +124,7 @@ impl Sink for Output<'_, '_> {
                 .charge(NativeJoinChargeKind::Storage, 1 + target as u128)?;
             self.bytes
                 .try_reserve_exact(target - self.bytes.len())
-                .map_err(|_| quire_canonical::Error::Allocation { requested: target })?;
+                .map_err(|_| filament_canonical::Error::Allocation { requested: target })?;
         }
         self.bytes.extend_from_slice(bytes);
         Ok(())
@@ -139,19 +142,19 @@ struct DisplayProjection<'s, 'b> {
 fn reserve_display<T>(
     scope: &Scope<'_>,
     values: &mut Vec<T>,
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     if values.len() == values.capacity() {
         let target = values.capacity().saturating_mul(2).max(1);
         scope.charge(NativeJoinChargeKind::Storage, 1 + target as u128)?;
         values
             .try_reserve_exact(target - values.len())
-            .map_err(|_| quire_canonical::Error::Allocation { requested: target })?;
+            .map_err(|_| filament_canonical::Error::Allocation { requested: target })?;
     }
     Ok(())
 }
 struct DisplayOutput<'a, 's, 'b> {
     output: &'a mut Output<'s, 'b>,
-    error: Option<quire_canonical::Error>,
+    error: Option<filament_canonical::Error>,
 }
 impl std::fmt::Write for DisplayOutput<'_, '_, '_> {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
@@ -165,7 +168,10 @@ impl std::fmt::Write for DisplayOutput<'_, '_, '_> {
     }
 }
 impl DisplayProjection<'_, '_> {
-    fn formatted(&mut self, args: std::fmt::Arguments<'_>) -> Result<(), quire_canonical::Error> {
+    fn formatted(
+        &mut self,
+        args: std::fmt::Arguments<'_>,
+    ) -> Result<(), filament_canonical::Error> {
         let mut writer = DisplayOutput {
             output: &mut self.output,
             error: None,
@@ -180,7 +186,7 @@ impl DisplayProjection<'_, '_> {
     }
 }
 impl NodeIdentitySink for DisplayProjection<'_, '_> {
-    type Error = quire_canonical::Error;
+    type Error = filament_canonical::Error;
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.output.scope.work(1)
     }
@@ -268,7 +274,7 @@ impl Encode for Subject<'_, '_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         self.scope.work(1)?;
         writer.begin_object()?;
         if !self.assumptions.is_empty() {
@@ -297,14 +303,18 @@ fn encode(value: &impl Encode, scope: &Scope<'_>) -> Result<String, KeyBuildRefu
         bytes: Vec::new(),
     };
     let result = if scope.metered() {
-        quire_canonical::encode_with_reservation(
+        filament_canonical::encode_with_reservation(
             &mut output,
             value,
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
             &mut Reservation(scope),
         )
     } else {
-        quire_canonical::encode(&mut output, value, quire_canonical::Limits::new(u64::MAX))
+        filament_canonical::encode(
+            &mut output,
+            value,
+            filament_canonical::Limits::new(u64::MAX),
+        )
     };
     scope.finish(result)?;
     scope.finish(scope.work(output.bytes.len() as u128))?;

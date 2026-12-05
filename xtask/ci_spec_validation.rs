@@ -3,30 +3,64 @@
 
 use std::env;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const VALIDATOR_PACKAGE: &str = "@agent-ix/quire-cli";
 const DOCUMENTS: &str = "spec/**/*.md";
 
+/// Why the spec validator could not be run.
+// This helper is built with bare `rustc` by the Makefile, so it implements
+// `Display` by hand instead of depending on `thiserror`.
+#[derive(Debug)]
+enum ValidationError {
+    NodeMissing,
+    LauncherMissing,
+    LauncherRun(std::io::Error),
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NodeMissing => write!(
+                f,
+                "node is required to run the {VALIDATOR_PACKAGE} Node launcher"
+            ),
+            Self::LauncherMissing => write!(
+                f,
+                "npm {VALIDATOR_PACKAGE} Node launcher is missing from PATH; expose its quire bin"
+            ),
+            Self::LauncherRun(error) => write!(
+                f,
+                "could not run the {VALIDATOR_PACKAGE} Node launcher: {error}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ValidationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::LauncherRun(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => ExitCode::from(code),
-        Err(message) => {
-            eprintln!("check-spec-validation: {message}");
+        Err(error) => {
+            eprintln!("check-spec-validation: {error}");
             ExitCode::from(127)
         }
     }
 }
 
-fn run() -> Result<u8, String> {
-    let node = find_executable("node")
-        .ok_or_else(|| "node is required to run the @agent-ix/quire-cli Node launcher".to_owned())?;
-    let launcher = find_npm_launcher().ok_or_else(|| {
-        format!(
-            "npm {VALIDATOR_PACKAGE} Node launcher is missing from PATH; expose its quire bin"
-        )
-    })?;
+fn run() -> Result<u8, ValidationError> {
+    let node = find_executable("node").ok_or(ValidationError::NodeMissing)?;
+    let launcher = find_npm_launcher().ok_or(ValidationError::LauncherMissing)?;
     let documents = env::var_os("SPEC_VALIDATION_DOCUMENTS")
         .unwrap_or_else(|| DOCUMENTS.into());
 
@@ -36,7 +70,7 @@ fn run() -> Result<u8, String> {
         .arg(documents)
         .env("PATH", "")
         .status()
-        .map_err(|error| format!("could not run the @agent-ix/quire-cli Node launcher: {error}"))?;
+        .map_err(ValidationError::LauncherRun)?;
 
     Ok(status
         .code()

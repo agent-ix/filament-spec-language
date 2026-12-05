@@ -712,7 +712,7 @@ fn class_row_operations(
     let Some(classes) = classes else {
         return Ok(None);
     };
-    let (base, subdivisions) = region_scale_parts(subject.timed, subject.claim, subject.grid)?;
+    let (base, _) = region_scale_parts(subject.timed, subject.claim, subject.grid)?;
     let number = |value: &JsonValue| value.as_str()?.parse::<u64>().ok();
     let place = |integer: u64, rank: u64, cap: u64| -> Option<crate::ClockPlace> {
         Some(if integer >= cap {
@@ -748,8 +748,7 @@ fn class_row_operations(
         places.push(cell);
     }
     if before.window {
-        let Some((_, Watch::Residual { clause, .. })) =
-            window_event(subject.claim, subject.grid, subdivisions)
+        let Some((_, Watch::Residual { clause, .. })) = window_event(subject.claim, subject.grid)
         else {
             return Ok(None);
         };
@@ -1212,6 +1211,7 @@ fn region_state_key(
     region_key(
         subject.system,
         subject.timed,
+        None,
         subject.binding,
         &state,
         &place_caps(subject.timed, scale)?,

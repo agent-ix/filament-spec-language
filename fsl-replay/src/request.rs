@@ -1522,9 +1522,10 @@ pub(crate) fn mutate_raw_package(
     let mut value: serde_json::Value = serde_json::from_slice(package.bytes()).unwrap();
     mutate(&mut value);
     let bytes = serde_json::to_vec(&value).unwrap();
-    let document = quire_canonical::read(&bytes, u64::MAX).unwrap();
+    let document = filament_canonical::read(&bytes, u64::MAX).unwrap();
     let bytes =
-        quire_canonical::to_vec(&document.root(), quire_canonical::Limits::new(u64::MAX)).unwrap();
+        filament_canonical::to_vec(&document.root(), filament_canonical::Limits::new(u64::MAX))
+            .unwrap();
     ReplayPackage::read(&bytes, u64::MAX).unwrap()
 }
 

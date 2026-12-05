@@ -318,13 +318,13 @@ pub enum NodeTextError {
 }
 
 /// The canonical string of a checked node id (ADR-036 PA-24): the RFC 8785
-/// text of its `CheckedNodeId` V2 wire object, `quire_canonical::to_vec`.
+/// text of its `CheckedNodeId` V2 wire object, `filament_canonical::to_vec`.
 ///
 /// # Errors
 ///
 /// [`NodeTextError::Encoding`] when the id does not encode.
 pub fn node_text(id: &CheckedNodeId) -> Result<String, NodeTextError> {
-    let bytes = quire_canonical::to_vec(id, quire_canonical::Limits::new(u64::MAX))
+    let bytes = filament_canonical::to_vec(id, filament_canonical::Limits::new(u64::MAX))
         .map_err(|error| NodeTextError::Encoding(error.to_string()))?;
     String::from_utf8(bytes).map_err(|error| NodeTextError::Encoding(error.to_string()))
 }

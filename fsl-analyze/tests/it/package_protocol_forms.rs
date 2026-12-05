@@ -51,7 +51,7 @@ fn request(ws: &Workspace, body: &str, protocol: &str, roles: &[&str]) -> std::p
         &crate::fill::unit_text(body),
         &crate::fill::document(),
         &documents.snapshots.into_values().collect::<Vec<_>>(),
-        json!({"subject": {"protocol": {"protocol": protocol,
+        json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": protocol,
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
             "roles": roles}},
             "items": [{"claim": protocol, "kind": "temporal-satisfaction",
@@ -205,9 +205,9 @@ fn with_graphs(
                         .iter()
                         .map(|(step, next)| {
                             (
-                                quire_canonical::to_vec(
+                                filament_canonical::to_vec(
                                     step,
-                                    quire_canonical::Limits::new(u64::MAX),
+                                    filament_canonical::Limits::new(u64::MAX),
                                 )
                                 .expect("transition identity"),
                                 states[*next].key.as_bytes().to_vec(),

@@ -277,6 +277,108 @@ fn an_unconstrained_rational_value_type_field_admits_and_refuses_where_used() {
     );
 }
 
+/// A `string` value type `name` bound to `Text[min, max; profile]`.
+fn text_value_type(name: &str, min: u64, max: u64, profile: &str) -> Value {
+    let constraint = |keyword: &str, operands: Value| {
+        json!({
+            "identity": identity(&format!("{name}/{keyword}")), "keyword": keyword,
+            "operands": operands, "appliesTo": identity(name),
+            "diagnosticCode": format!("text.{keyword}"),
+            "origin": {"generated": {
+                "generatorIdentity": identity(name), "generatorVersion": "1.0.0",
+                "inputIdentities": [identity(name)]}},
+        })
+    };
+    crate::model_operations::wire_type(
+        &identity(name),
+        "value_type",
+        json!({"scalar": "string", "constraints": [
+            constraint("minLength", json!({"value": min})),
+            constraint("maxLength", json!({"value": max})),
+            constraint("format", json!({"name": format!("text-profile:{profile}")})),
+        ]}),
+    )
+}
+
+/// FSpec FR-322-AC-44, TC-280 MA-14 and MA-15 (FSL FR-056-AC-11): a package
+/// declaring a Text value type bound with `min > max` (`Inverted`) or with a
+/// profile outside the six (`Folded`) is admitted, and a field typed by it has
+/// no type: its use refuses `ill_typed`/`operator-ineligible`. A valid Text
+/// value type types its field.
+#[trace("FSpec-TC-280", "FSpec-FR-322-AC-44", "FR-056-AC-11")]
+#[test]
+fn a_field_typed_by_an_ill_bound_text_value_type_refuses_where_used() {
+    let types = vec![
+        text_value_type("Inverted", 5, 2, "nfc"),
+        text_value_type("Folded", 0, 64, "casefold"),
+        text_value_type("Slug", 0, 64, "nfc"),
+    ];
+    let document = note_document_with(
+        types,
+        &[
+            ("alias", &identity("Inverted")),
+            ("slug", &identity("Folded")),
+            ("ok", &identity("Slug")),
+        ],
+    );
+    assert!(assembled(&document, "").is_ok());
+    for member in ["alias", "slug"] {
+        assert_eq!(
+            untyped(
+                &document,
+                &invariant(&format!("self.{member} = self.{member}"))
+            ),
+            expect("ConfigVersion", member, "Field.typeRef"),
+            "{member}"
+        );
+    }
+    assert!(assembled(&document, &invariant("self.ok = self.ok")).is_ok());
+}
+
+/// FSpec FR-322-AC-44 (FSL FR-056-AC-11, "the same outcomes hold for an
+/// operation parameter and an operation result"): an operation whose
+/// parameter is typed by `Folded` and one whose result is typed by `Inverted`
+/// are admitted, and a call of each refuses `ill_typed`/`operator-ineligible`
+/// naming `Operation.params[0].typeRef` and `Operation.returns.typeRef`.
+#[trace("FSpec-TC-280", "FSpec-FR-322-AC-44", "FR-056-AC-11")]
+#[test]
+fn an_operation_typed_by_an_ill_bound_text_value_type_refuses_at_the_call() {
+    let types = vec![
+        text_value_type("Inverted", 5, 2, "nfc"),
+        text_value_type("Folded", 0, 64, "casefold"),
+    ];
+    let mut value: Value =
+        serde_json::from_slice(&note_document_with(types, &[])).expect("fixture JSON");
+    let owner = value["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == identity("ConfigVersion"))
+        .expect("ConfigVersion");
+    let param = operation_parameter("fold", "tag", &identity("Folded"));
+    let fold = operation("fold", json!([param]), None, empty_frame());
+    let invert = operation(
+        "invert",
+        json!([]),
+        Some(&identity("Inverted")),
+        empty_frame(),
+    );
+    owner["operations"]
+        .as_array_mut()
+        .expect("operations")
+        .extend([fold, invert]);
+    let document = serde_json::to_vec(&value).expect("fixture encoding");
+    assert!(assembled(&document, "").is_ok());
+    assert_eq!(
+        untyped(&document, &invariant("self.fold(self.count) = 1")),
+        expect("ConfigVersion", "fold", "Operation.params[0].typeRef")
+    );
+    assert_eq!(
+        untyped(&document, &invariant("self.invert() = self.invert()")),
+        expect("ConfigVersion", "invert", "Operation.returns.typeRef")
+    );
+}
+
 /// FR-505-AC-6 (TC-1300): adding a bounded `Ratio` to the package, typing a
 /// field by it, leaves every other declaration's node identity unchanged:
 /// the object types' keys and every other scalar's resolved type.

@@ -38,7 +38,7 @@ filament-walk = { workspace = true }
 filament-semantic-value = { workspace = true }
 # FR-862: the replay request reader converts a witness value to its owner's
 # canonical wire bytes, and reads a request tree with no nesting ceiling.
-quire-canonical = { workspace = true, features = ["serde_json"] }
+filament-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 olean-export = "0.9.0"
@@ -49,7 +49,7 @@ thiserror = "2.0.20"
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "2b7a82e6385b2e797cfbc5a6c23ecbebdc2d7c80" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "0c554260e75c7079779467bba01a9e366549676a" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.14.11"

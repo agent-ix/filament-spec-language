@@ -30,11 +30,11 @@
 
 use std::collections::BTreeMap;
 
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
-use quire_canonical::{Encode, Error, Sink, Writer};
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath};
 use super::memory::MemoryBranch;
@@ -564,7 +564,7 @@ pub(super) fn fairness_set<'t>(
     members.extend(memory);
     let mut keyed: BTreeMap<Vec<u8>, ProtocolFairness> = BTreeMap::new();
     for member in members {
-        let bytes = quire_canonical::to_vec(&member, quire_canonical::Limits::new(u64::MAX))
+        let bytes = filament_canonical::to_vec(&member, filament_canonical::Limits::new(u64::MAX))
             .map_err(|error| ProtocolFairnessError::Encoding(error.to_string()))?;
         keyed.entry(bytes).or_insert(member);
     }
@@ -663,7 +663,7 @@ mod tests {
 
     fn bytes(member: &ProtocolFairness) -> String {
         String::from_utf8(
-            quire_canonical::to_vec(member, quire_canonical::Limits::new(4096))
+            filament_canonical::to_vec(member, filament_canonical::Limits::new(4096))
                 .expect("a member encodes"),
         )
         .expect("JCS is UTF-8")

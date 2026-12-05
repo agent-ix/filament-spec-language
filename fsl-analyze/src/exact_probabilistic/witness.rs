@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::rc::Rc;
 
 use filament_exact::{Identifier, Integer, Rational, Value};
-use fsl_eval::simulation::model::same_rewards;
+use fsl_eval::simulation::model::{same_rewards, same_values};
 use ix_trace_rs::implements;
 
 use super::finite_horizon::rational_fits;
@@ -399,12 +399,33 @@ pub fn action_steps(
         }
     } else {
         let dtmc = product.kind == ProductKind::Dtmc;
-        steps.extend(
-            edges
-                .iter()
-                .enumerate()
-                .filter(|(_, edge)| dtmc || same_action(&edge.choice, action))
-                .map(|(position, edge)| ProducedStep {
+        for (position, edge) in edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| dtmc || same_action(&edge.choice, action))
+        {
+            // Edges that run the same operation with the same draw to the same
+            // post-state, elapsed time and rewards are one observable step. A
+            // due episode of tied identities keeps one edge per order of the
+            // identities after the first, and a witness path cannot tell those
+            // apart, so they take one step carrying their summed probability.
+            let merged = steps.iter_mut().find(|step| {
+                let own = &edges[step.edge];
+                step.to == edge.to
+                    && step.elapsed == edge.elapsed
+                    && same_rewards(&step.rewards, &edge.rewards)
+                    && own.action.is_some()
+                    && own.action == edge.action
+                    && same_action(&own.choice, &edge.choice)
+                    && match (&own.draw, &edge.draw) {
+                        (Some(left), Some(right)) => same_values(left, right),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            });
+            match merged {
+                Some(step) => step.probability = step.probability.add(&edge.probability),
+                None => steps.push(ProducedStep {
                     action: edge.choice.clone(),
                     draw: edge.draw.clone(),
                     probability: edge.probability.clone(),
@@ -413,7 +434,8 @@ pub fn action_steps(
                     edge: position,
                     rewards: edge.rewards.clone(),
                 }),
-        );
+            }
+        }
     }
     let mass = steps
         .iter()

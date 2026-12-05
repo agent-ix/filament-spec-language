@@ -943,6 +943,7 @@ impl RecordIndex {
                         // alias target: it conforms only through the declared
                         // subtype graph.
                         ScalarValueDomain::Text(_)
+                        | ScalarValueDomain::UncheckedText { .. }
                         | ScalarValueDomain::Decimal(_)
                         | ScalarValueDomain::Rational { .. } => {}
                         ScalarValueDomain::Native(native) => {

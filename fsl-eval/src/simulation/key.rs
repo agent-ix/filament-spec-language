@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-101: the simulator state key, its typed canonical form and bytes.
 //!
-//! A `TransitionSystem` hands the engine a `quire_canonical::Encode` view of
+//! A `TransitionSystem` hands the engine a `filament_canonical::Encode` view of
 //! a state (or a transition identity); this module is the one place that turns that view
 //! into RFC 8785 JCS bytes. It never interprets the value beyond that: what the view
 //! contains is the `TransitionSystem` implementer's concern (FSpec FR-181's
 //! typed canonical form, in a real caller).
 
+use filament_canonical::{Encode, Limits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Limits};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -25,7 +25,7 @@ use std::{cmp::Ordering, io};
 const DRAW_LIMITS: Limits = Limits::new(u64::MAX);
 
 /// The full canonical state-key bytes a `TransitionSystem` implies for one
-/// state, through `quire-canonical`. Two states are the same state to the
+/// state, through `filament-canonical`. Two states are the same state to the
 /// engine exactly when their full key bytes are equal (FR-101).
 #[derive(Clone, Debug)]
 pub struct StateKey(Arc<StateKeyStorage>);
@@ -426,7 +426,7 @@ impl StateKey {
 }
 
 /// A `TransitionSystem::Key` or `TransitionId` was not encoded under
-/// `quire-canonical`: it has no RFC 8785 encoding (FR-101-AC-11), or its
+/// `filament-canonical`: it has no RFC 8785 encoding (FR-101-AC-11), or its
 /// canonical bytes reached the caller's `identity.input_bytes` limit
 /// (FR-259 B4). `TransitionSystem` is a public trait any downstream crate
 /// implements, so both are caller defects the engine refuses, not internal
@@ -456,14 +456,14 @@ pub enum EncodingRefusal {
 impl EncodingRefusal {
     /// `error` from encoding under `identity`: the refusal of a caller that
     /// encodes keys itself, as EN-1's retained graph does.
-    pub fn of(error: &quire_canonical::Error, identity: IdentityLimits) -> Self {
+    pub fn of(error: &filament_canonical::Error, identity: IdentityLimits) -> Self {
         match error {
-            quire_canonical::Error::Limit(limit) => Self::Limit(LimitExceeded::new(
+            filament_canonical::Error::Limit(limit) => Self::Limit(LimitExceeded::new(
                 Setting::IdentityInputBytes,
                 identity.input_bytes,
                 u128::from(limit.required),
             )),
-            quire_canonical::Error::Allocation { requested } => Self::Allocation {
+            filament_canonical::Error::Allocation { requested } => Self::Allocation {
                 requested: *requested,
             },
             other => Self::NoEncoding(other.to_string()),
@@ -480,7 +480,7 @@ pub(crate) fn state_key(
     value: &impl Encode,
     identity: IdentityLimits,
 ) -> Result<(Vec<u8>, StateKey), EncodingRefusal> {
-    let bytes = quire_canonical::to_vec(value, Limits::new(identity.input_bytes))
+    let bytes = filament_canonical::to_vec(value, Limits::new(identity.input_bytes))
         .map_err(|error| EncodingRefusal::of(&error, identity))?;
     Ok((bytes.clone(), StateKey::from_canonical_bytes(bytes)))
 }
@@ -490,7 +490,7 @@ pub(crate) fn canonical_state_key(
     value: &impl Encode,
     identity: IdentityLimits,
 ) -> Result<StateKey, EncodingRefusal> {
-    quire_canonical::to_vec(value, Limits::new(identity.input_bytes))
+    filament_canonical::to_vec(value, Limits::new(identity.input_bytes))
         .map(StateKey::from_canonical_bytes)
         .map_err(|error| EncodingRefusal::of(&error, identity))
 }
@@ -505,7 +505,7 @@ pub(crate) fn canonical_bytes(
     value: &impl Encode,
     identity: IdentityLimits,
 ) -> Result<Vec<u8>, EncodingRefusal> {
-    quire_canonical::to_vec(value, Limits::new(identity.input_bytes))
+    filament_canonical::to_vec(value, Limits::new(identity.input_bytes))
         .map_err(|error| EncodingRefusal::of(&error, identity))
 }
 
@@ -517,15 +517,15 @@ pub(crate) fn canonical_bytes(
 /// and [`canonical_bytes`], whose values an implementer supplies, an
 /// encoding failure here is an internal invariant break.
 pub(crate) fn plain_digest(value: &impl Encode) -> [u8; 32] {
-    *quire_canonical::sha256(value, DRAW_LIMITS)
+    *filament_canonical::sha256(value, DRAW_LIMITS)
         .unwrap_or_else(|error| panic!("a sampler draw preimage encodes: {error}"))
         .as_bytes()
 }
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::{Encode, Sink, Writer};
     use ix_trace_rs::trace;
-    use quire_canonical::{Encode, Sink, Writer};
     use std::io::Write;
 
     use super::*;
@@ -604,7 +604,7 @@ mod tests {
         fn encode_into<S: Sink + ?Sized>(
             &self,
             writer: &mut Writer<'_, S>,
-        ) -> Result<(), quire_canonical::Error> {
+        ) -> Result<(), filament_canonical::Error> {
             for level in 0..self.depth {
                 writer.begin_array()?;
                 writer.integer(i128::try_from(level).unwrap_or_default())?;
@@ -648,7 +648,9 @@ mod tests {
     #[test]
     fn a_state_key_past_identity_input_bytes_names_the_setting() {
         let value = NestedList { depth: 4 };
-        let exact = quire_canonical::to_vec(&value, DRAW_LIMITS).unwrap().len();
+        let exact = filament_canonical::to_vec(&value, DRAW_LIMITS)
+            .unwrap()
+            .len();
         let bound = u64::try_from(exact - 1).unwrap();
         let tight = IdentityLimits::default().with_input_bytes(bound);
         let EncodingRefusal::Limit(limit) = state_key(&value, tight).unwrap_err() else {
@@ -666,7 +668,7 @@ mod tests {
     #[test]
     fn a_failed_reservation_is_allocation_failed_not_no_encoding() {
         let refusal = EncodingRefusal::of(
-            &quire_canonical::Error::Allocation { requested: 4096 },
+            &filament_canonical::Error::Allocation { requested: 4096 },
             IdentityLimits::default(),
         );
         assert_eq!(refusal, EncodingRefusal::Allocation { requested: 4096 });

@@ -2,8 +2,8 @@
 //! FR-196 embeds the parsed model and monitor keys, not their transports.
 
 use super::*;
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
 mod delay;
@@ -22,9 +22,9 @@ impl Encode for PendingMember<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let Node::Array(parts) = self.key.node() else {
-            return Err(quire_canonical::Error::Serialize(
+            return Err(filament_canonical::Error::Serialize(
                 "a key is an array".into(),
             ));
         };
@@ -89,9 +89,9 @@ impl Encode for ResetRoot<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let Node::Array(parts) = self.key.node() else {
-            return Err(quire_canonical::Error::Serialize(
+            return Err(filament_canonical::Error::Serialize(
                 "a key is an array".into(),
             ));
         };
@@ -287,11 +287,11 @@ impl<'a> ModelKeyScope<'a> {
 
     pub(crate) fn encoding(
         &self,
-        error: quire_canonical::Error,
+        error: filament_canonical::Error,
     ) -> fsl_eval::simulation::model::ModelKeyError {
         use fsl_eval::simulation::model::ModelKeyError;
         match error {
-            quire_canonical::Error::ReservationDenied { .. } => match self.poll() {
+            filament_canonical::Error::ReservationDenied { .. } => match self.poll() {
                 Err(error) => error,
                 Ok(()) => ModelKeyError::Denied,
             },
@@ -319,25 +319,25 @@ impl<'a> ModelKeyScope<'a> {
     pub(crate) fn read(
         &self,
         bytes: &[u8],
-    ) -> Result<quire_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
+    ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         self.work(bytes.len())?;
-        let parsed = quire_canonical::read_with_reservation(
+        let parsed = filament_canonical::read_with_reservation(
             bytes,
             self.identity.input_bytes,
             &mut ModelKeyReserve(self),
         )
         .map_err(|error| match error {
-            quire_canonical::ReadError::ReservationDenied { .. } => match self.poll() {
+            filament_canonical::ReadError::ReservationDenied { .. } => match self.poll() {
                 Err(error) => error,
                 Ok(()) => ModelKeyError::Denied,
             },
-            quire_canonical::ReadError::Allocation { requested } => {
+            filament_canonical::ReadError::Allocation { requested } => {
                 ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
                     requested,
                 })
             }
-            quire_canonical::ReadError::Limit(limit) => {
+            filament_canonical::ReadError::Limit(limit) => {
                 ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
                     fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::Setting::IdentityInputBytes,
@@ -363,12 +363,12 @@ impl filament_exact::Reservation for ModelKeyReserve<'_, '_> {
             .map_err(|_| filament_exact::ReservationDenied)
     }
 }
-impl quire_canonical::Reservation for ModelKeyReserve<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+impl filament_canonical::Reservation for ModelKeyReserve<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0
             .work(bytes)
             .and_then(|()| self.0.reserve(bytes))
-            .map_err(|_| quire_canonical::ReservationDenied)
+            .map_err(|_| filament_canonical::ReservationDenied)
     }
 }
 
@@ -521,9 +521,9 @@ impl Encode for RootIndexedProduct<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let Node::Array(parts) = self.key.node() else {
-            return Err(quire_canonical::Error::Serialize(
+            return Err(filament_canonical::Error::Serialize(
                 "a key is an array".into(),
             ));
         };
@@ -567,7 +567,7 @@ impl Encode for Product<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {
@@ -616,9 +616,9 @@ pub(crate) fn formula_product_key_with_budget(
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+    use filament_canonical::{Reservation, ReservationDenied};
     use fsl_eval::simulation::model::ModelKeyError;
     use fsl_eval::simulation::EncodingRefusal;
-    use quire_canonical::{Reservation, ReservationDenied};
     struct Reserve<'a>(&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget);
     impl Reservation for Reserve<'_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
@@ -640,17 +640,17 @@ pub(crate) fn formula_product_key_with_budget(
                 .saturating_add(1),
         )
         .map_err(|_| ModelKeyError::Denied)?;
-    let model = quire_canonical::read_with_reservation(
+    let model = filament_canonical::read_with_reservation(
         model_bytes,
         identity.input_bytes,
         &mut Reserve(budget),
     )
     .map_err(|error| match error {
-        quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-        quire_canonical::ReadError::Allocation { requested } => {
+        filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
+        filament_canonical::ReadError::Allocation { requested } => {
             ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
         }
-        quire_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
+        filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
             EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,
                 identity.input_bytes,
@@ -661,7 +661,7 @@ pub(crate) fn formula_product_key_with_budget(
     })?;
     let encoded = writer::encode_admitted(&model, identity.input_bytes, &mut Reserve(budget))
         .map_err(|error| match error {
-            quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
+            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
             other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
         })?;
     if encoded != model_bytes || !model_form(model.root()) {
@@ -672,17 +672,17 @@ pub(crate) fn formula_product_key_with_budget(
             budget
                 .work(u64::try_from(monitor.as_bytes().len()).unwrap_or(u64::MAX))
                 .map_err(|_| ModelKeyError::Denied)?;
-            let parsed = quire_canonical::read_with_reservation(
+            let parsed = filament_canonical::read_with_reservation(
                 monitor.as_bytes(),
                 identity.input_bytes,
                 &mut Reserve(budget),
             )
             .map_err(|error| match error {
-                quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-                quire_canonical::ReadError::Allocation { requested } => {
+                filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
+                filament_canonical::ReadError::Allocation { requested } => {
                     ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
                 }
-                quire_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
+                filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
                     EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::Setting::IdentityInputBytes,
                         identity.input_bytes,
@@ -694,7 +694,9 @@ pub(crate) fn formula_product_key_with_budget(
             let canonical =
                 writer::encode_admitted(&parsed, identity.input_bytes, &mut Reserve(budget))
                     .map_err(|error| match error {
-                        quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
+                        filament_canonical::Error::ReservationDenied { .. } => {
+                            ModelKeyError::Denied
+                        }
                         other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
                     })?;
             if canonical != monitor.as_bytes() || !automaton_key(parsed.root()) {
@@ -712,7 +714,7 @@ pub(crate) fn formula_product_key_with_budget(
     };
     let bytes = writer::encode_admitted(&product, identity.input_bytes, &mut Reserve(budget))
         .map_err(|error| match error {
-            quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
+            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
             other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
         })?;
     poll()?;
@@ -723,14 +725,17 @@ fn read<'a>(
     bytes: &[u8],
     max_bytes: u64,
     admission: &RefCell<writer::Admission<'a>>,
-) -> Result<quire_canonical::Document, ProbabilityDocumentError> {
-    let result =
-        quire_canonical::read_with_reservation(bytes, max_bytes, &mut writer::Reserve(admission));
+) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
+    let result = filament_canonical::read_with_reservation(
+        bytes,
+        max_bytes,
+        &mut writer::Reserve(admission),
+    );
     if let Some(error) = admission.borrow_mut().take_stop() {
         return Err(error);
     }
     let document = result.map_err(|error| match error {
-        quire_canonical::ReadError::Limit(limit) => {
+        filament_canonical::ReadError::Limit(limit) => {
             exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
         }
         _ => ProbabilityDocumentError::Malformed,
@@ -747,15 +752,15 @@ fn read<'a>(
 ///
 /// # Errors
 ///
-/// [`quire_canonical::ReadError::Allocation`] or
-/// [`quire_canonical::Error::Allocation`], as the latter, when memory runs
+/// [`filament_canonical::ReadError::Allocation`] or
+/// [`filament_canonical::Error::Allocation`], as the latter, when memory runs
 /// out before the bytes are judged.
-pub(crate) fn is_model_state_key(bytes: &[u8]) -> Result<bool, quire_canonical::Error> {
+pub(crate) fn is_model_state_key(bytes: &[u8]) -> Result<bool, filament_canonical::Error> {
     let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let document = match quire_canonical::read(bytes, length) {
+    let document = match filament_canonical::read(bytes, length) {
         Ok(document) => document,
-        Err(quire_canonical::ReadError::Allocation { requested }) => {
-            return Err(quire_canonical::Error::Allocation { requested });
+        Err(filament_canonical::ReadError::Allocation { requested }) => {
+            return Err(filament_canonical::Error::Allocation { requested });
         }
         Err(_) => return Ok(false),
     };
@@ -764,7 +769,8 @@ pub(crate) fn is_model_state_key(bytes: &[u8]) -> Result<bool, quire_canonical::
     }
     // The canonical text of an input can be longer than the input itself, so
     // the comparison, not a byte limit, decides.
-    let canonical = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))?;
+    let canonical =
+        filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))?;
     Ok(canonical == bytes)
 }
 
@@ -857,11 +863,13 @@ fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
         if !node_key_has_model_object_domain(identity[0]) {
             return false;
         }
-        let encoded_identity =
-            match quire_canonical::to_vec(&clock[0], quire_canonical::Limits::new(u64::MAX)) {
-                Ok(encoded) => encoded,
-                Err(_) => return false,
-            };
+        let encoded_identity = match filament_canonical::to_vec(
+            &clock[0],
+            filament_canonical::Limits::new(u64::MAX),
+        ) {
+            Ok(encoded) => encoded,
+            Err(_) => return false,
+        };
         if previous_clock
             .as_ref()
             .is_some_and(|previous: &Vec<u8>| previous >= &encoded_identity)
@@ -1116,9 +1124,9 @@ impl Encode for Activated<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let Node::Array(parts) = self.key.node() else {
-            return Err(quire_canonical::Error::Serialize(
+            return Err(filament_canonical::Error::Serialize(
                 "a key is an array".into(),
             ));
         };
@@ -1379,7 +1387,7 @@ fn step_measure_key(monitor: NodeRef<'_>, window: bool) -> bool {
 /// or `["weighted-fraction",reward,unit,true_sum,total_sum]`. The values
 /// themselves are the rebuild's to compare.
 #[implements("FR-920-AC-15")]
-fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
+fn window_accumulator(accumulator: filament_canonical::Items<'_>) -> bool {
     let parts = accumulator.collect::<Vec<_>>();
     let above = |part: NodeRef<'_>| {
         matches!(part.node(), Node::Array(tag)
@@ -1435,7 +1443,7 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
 }
 
 /// FR-204 D1 accepts only the discrete step or reward accumulator forms.
-fn step_measure_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
+fn step_measure_accumulator(accumulator: filament_canonical::Items<'_>) -> bool {
     let parts = accumulator.collect::<Vec<_>>();
     match parts.first().map(|tag| tag.node()) {
         Some(Node::String("steps")) => {
@@ -1467,11 +1475,11 @@ enum PendingForm {
     Other,
 }
 
-fn pending_form(mut pending: quire_canonical::Items<'_>) -> PendingForm {
+fn pending_form(mut pending: filament_canonical::Items<'_>) -> PendingForm {
     let length = pending.len();
     let tag = pending.next().map(|part| part.node());
     let second = pending.next().map(|part| part.node());
-    let schedules = |items: quire_canonical::Items<'_>| {
+    let schedules = |items: filament_canonical::Items<'_>| {
         items
             .map(|schedule| schedule.node())
             .all(|schedule| matches!(schedule, Node::Array(parts) if parts.len() == 3))
@@ -1711,7 +1719,7 @@ mod tests {
             .unwrap();
             let parsed: Value = serde_json::from_slice(encoded.as_bytes()).unwrap();
             let bytes = serde_json::to_vec(&parsed).unwrap();
-            let document = quire_canonical::read_bounded(&bytes, 1 << 20, 1 << 20).unwrap();
+            let document = filament_canonical::read_bounded(&bytes, 1 << 20, 1 << 20).unwrap();
             let Node::Array(parts) = document.root().node() else {
                 panic!("a key is an array");
             };
@@ -1776,7 +1784,8 @@ mod tests {
                 window: Some((5, 2)),
             })
             .unwrap();
-            let document = quire_canonical::read_bounded(key.as_bytes(), 1 << 20, 1 << 20).unwrap();
+            let document =
+                filament_canonical::read_bounded(key.as_bytes(), 1 << 20, 1 << 20).unwrap();
             let Node::Array(parts) = document.root().node() else {
                 panic!("a product array");
             };

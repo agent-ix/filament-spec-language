@@ -405,7 +405,7 @@ fn front_end(
 
 /// The package limits whose `emit.output_bytes` is one below the canonical size
 /// of the package `checked` emits: emitted once without a byte limit, read back
-/// and re-encoded by `quire_canonical`, the encoder whose byte meter the limit
+/// and re-encoded by `filament_canonical`, the encoder whose byte meter the limit
 /// bounds (FR-255, FR-277-AC-1). When the unlimited emission or the read-back
 /// fails the limits stay at their defaults, so the case reports that failure.
 #[implements("FR-564-AC-2")]
@@ -414,10 +414,10 @@ fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
         return PackageLimits::default();
     };
     let emitted = emitted.into_value();
-    let Ok(document) = quire_canonical::read(emitted.package().bytes(), u64::MAX) else {
+    let Ok(document) = filament_canonical::read(emitted.package().bytes(), u64::MAX) else {
         return PackageLimits::default();
     };
-    let Ok(encoded) = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+    let Ok(encoded) = filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
     else {
         return PackageLimits::default();
     };

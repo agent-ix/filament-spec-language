@@ -18,10 +18,10 @@ use super::MonitorMember;
 
 use super::{canonical_json, DigitalTail, ExactProbabilityGraphError, ProbabilityProductKey};
 use super::{GeneralLongRunControl, ModelKeyScope};
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
-use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 
 /// Where one clock lies, in base units.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -594,7 +594,7 @@ impl RegionKey {
             bytes: u64::MAX,
         };
         let key = ProbabilityProductKey(
-            quire_canonical::to_vec(&events, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(&events, filament_canonical::Limits::new(u64::MAX))
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
         );
         if self.monitor.as_deref().is_some_and(general_monitor) {
@@ -855,7 +855,7 @@ struct RegionMetadata<'a> {
     binding: Option<&'a filament_exact::ObjectReference>,
     discrete: NodeRef<'a>,
     unit: &'a filament_exact::NodeKey,
-    clocks: &'a [quire_canonical::Document],
+    clocks: &'a [filament_canonical::Document],
 }
 
 impl Encode for RegionEvents<'_> {
@@ -863,9 +863,9 @@ impl Encode for RegionEvents<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         use super::document::general_long_run::{decimal, ControlEvents};
-        let malformed = || quire_canonical::Error::Serialize("region-key shape".into());
+        let malformed = || filament_canonical::Error::Serialize("region-key shape".into());
         let key = self.key;
         if key.claim_clocks.len() > 1 {
             return Err(malformed());
@@ -1010,7 +1010,7 @@ fn place_events<S: Sink + ?Sized>(
     place: ClockPlace,
     cap: u64,
     writer: &mut Writer<'_, S>,
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     let (integer, class) = place_counts(place, cap);
     super::document::general_long_run::decimal(integer, writer)?;
     super::document::general_long_run::decimal(cap, writer)?;
