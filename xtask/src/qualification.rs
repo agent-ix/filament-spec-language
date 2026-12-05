@@ -524,6 +524,109 @@ pub fn execute_with_fspec(fspec: &Path, operands: &[OsString]) -> Result<Executi
     execute_with_parts(fspec, operands, None)
 }
 
+/// One schema refusal of the corpus preflight: the refused instance, the
+/// schema keyword and, for a missing required member, its name. The CLI
+/// message and the `qualify-corpus` adapter both read this type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SchemaReason {
+    /// JSON pointer of the refused instance (the object lacking a member).
+    pub(crate) instance: String,
+    /// The schema keyword that refused it, such as `required`.
+    pub(crate) keyword: String,
+    /// The missing required member, when the keyword is `required`.
+    pub(crate) missing: Option<String>,
+    schema_path: String,
+}
+
+impl std::fmt::Display for SchemaReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut pointer = self.instance.clone();
+        if let Some(member) = &self.missing {
+            pointer.push('/');
+            pointer.push_str(&member.replace('~', "~0").replace('/', "~1"));
+        }
+        write!(formatter, "{pointer}: fails schema {}", self.schema_path)
+    }
+}
+
+/// Why the corpus bytes are not admitted by the FR-336 preflight.
+#[derive(Debug)]
+pub(crate) enum Refusal {
+    /// The bytes are not unique-member JSON or cannot be canonicalized.
+    Unreadable(String),
+    /// The bytes are valid JSON but not in canonical encoding.
+    NotCanonical,
+    /// The schema refuses the document, in the validator's order.
+    Schema(Vec<SchemaReason>),
+}
+
+/// The unique-member, canonical-encoding and schema checks of the preflight.
+pub(crate) fn admit_bytes(
+    schema: &jsonschema::JSONSchema,
+    bytes: &[u8],
+) -> std::result::Result<Deep, Refusal> {
+    let value = unique_json::read(bytes).map_err(Refusal::Unreadable)?;
+    let document = filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+        .map_err(|error| Refusal::Unreadable(format!("canonicalize: {error}")))?;
+    let canonical =
+        filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| Refusal::Unreadable(format!("canonicalize: {error}")))?;
+    if canonical != bytes {
+        return Err(Refusal::NotCanonical);
+    }
+    if let Err(errors) = schema.validate(&value) {
+        return Err(Refusal::Schema(
+            errors
+                .map(|error| {
+                    let schema_path = error.schema_path.to_string();
+                    let keyword = schema_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let missing = match &error.kind {
+                        jsonschema::error::ValidationErrorKind::Required { property } => {
+                            property.as_str().map(str::to_owned)
+                        }
+                        _ => None,
+                    };
+                    SchemaReason {
+                        instance: error.instance_path.to_string(),
+                        keyword,
+                        missing,
+                        schema_path,
+                    }
+                })
+                .collect(),
+        ));
+    }
+    Ok(value)
+}
+
+/// Whether the decoded corpus fails the preflight's semantic checks.
+pub(crate) fn semantic_refusal(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Corpus>(bytes)
+        .map_or(true, |corpus| validate_semantics(&corpus).is_err())
+}
+
+/// The compiled FR-336 corpus schema of an FSpec checkout.
+pub(crate) fn corpus_schema(fspec: &Path) -> Result<jsonschema::JSONSchema> {
+    let schema_path = fspec.join(SCHEMA_FILE);
+    let schema_bytes = fs::read(&schema_path).map_err(|error| {
+        Error::QualificationRefusal(format!("{}: {error}", schema_path.display()))
+    })?;
+    let schema: Value = serde_json::from_slice(&schema_bytes).map_err(|error| {
+        Error::QualificationRefusal(format!(
+            "{}: invalid schema JSON: {error}",
+            schema_path.display()
+        ))
+    })?;
+    jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .map_err(|error| Error::QualificationRefusal(format!("invalid FR-336 schema: {error}")))
+}
+
 /// Shared corpus, schema, scope and settings preflight. No vector executes here.
 #[implements("FR-353-AC-5")]
 fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
@@ -558,45 +661,17 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let corpus_bytes = fs::read(&corpus_path).map_err(|error| {
         Error::QualificationRefusal(format!("{}: {error}", corpus_path.display()))
     })?;
-    let value = unique_json::read(&corpus_bytes).map_err(|reason| {
-        Error::QualificationRefusal(format!("{}: {reason}", corpus_path.display()))
+    let value = admit_bytes(&schema, &corpus_bytes).map_err(|refusal| {
+        Error::QualificationRefusal(match refusal {
+            Refusal::Unreadable(reason) => format!("{}: {reason}", corpus_path.display()),
+            Refusal::NotCanonical => format!("{} is not canonical JSON", corpus_path.display()),
+            Refusal::Schema(reasons) => reasons
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
+        })
     })?;
-    let document = filament_canonical::read(
-        &corpus_bytes,
-        u64::try_from(corpus_bytes.len()).unwrap_or(u64::MAX),
-    )
-    .map_err(|error| {
-        Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
-    })?;
-    let canonical = filament_canonical::to_vec(
-        &document,
-        filament_canonical::Limits::new(u64::MAX),
-    )
-    .map_err(|error| {
-        Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
-    })?;
-    if canonical != corpus_bytes {
-        return Err(Error::QualificationRefusal(format!(
-            "{} is not canonical JSON",
-            corpus_path.display()
-        )));
-    }
-    if let Err(errors) = schema.validate(&value) {
-        let reasons = errors
-            .map(|error| {
-                let mut pointer = error.instance_path.to_string();
-                if let jsonschema::error::ValidationErrorKind::Required { property } = &error.kind {
-                    if let Some(property) = property.as_str() {
-                        pointer.push('/');
-                        pointer.push_str(&property.replace('~', "~0").replace('/', "~1"));
-                    }
-                }
-                format!("{}: fails schema {}", pointer, error.schema_path)
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(Error::QualificationRefusal(reasons));
-    }
     // Fixed-shape corpus fields decode directly from the bytes. Expected
     // payloads use RawValue below, so serde never builds an internally-tagged
     // recursive Content tree for an arbitrary operation oracle.
