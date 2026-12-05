@@ -75,6 +75,11 @@ name = "qualification_gate_adapters"
 path = "tests/qualification_gate_adapters.rs"
 required-features = ["test-support"]
 
+[[test]]
+name = "qualification_required_vectors"
+path = "tests/qualification_required_vectors.rs"
+required-features = ["test-support"]
+
 # FR-765-AC-3: needs the sibling driver and examples checkouts; run by
 # `make examples-check` after the gate itself.
 [[test]]
