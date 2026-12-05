@@ -2318,10 +2318,6 @@ impl<'p> BarePackage<'p> {
         let mut formula = Vec::with_capacity(uses.len());
         for (position, entry) in uses.iter().enumerate() {
             work.visit()?;
-            let pending = |fact| BareClauseRefusal::Pending {
-                fact,
-                node: entry.node.clone(),
-            };
             let interval = match &entry.interval {
                 None => None,
                 Some(interval) => {

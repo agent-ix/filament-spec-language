@@ -671,6 +671,18 @@ fn clause_fact_inventory_aggregate_record_trace() {
             aggregate_record_pair(name, &formula, trace, None)
         };
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
+        if name == "missing-valuation" {
+            // FR-194-AC-17: `MissingValuation` at position 18, never `invalid-value`.
+            for (route, run) in [("source", &source), ("package", &package)] {
+                let document = run.document().to_string();
+                assert!(
+                    document.contains("MissingValuation")
+                        && document.contains("\"position\":18")
+                        && !document.contains("invalid-value"),
+                    "{route} {name}: {document}"
+                );
+            }
+        }
         if package.exit != source.exit || package.document() != source.document() {
             failures.push(name);
         }
@@ -924,7 +936,6 @@ fn duration_trace(through: u64, watermark: u64, missing: &[u64]) -> Value {
     "FR-194-AC-16",
     "FR-194-AC-17",
     "FR-531-AC-81",
-    "FR-531-AC-82",
     "FR-531-AC-83",
     "FR-940-AC-73",
     "FR-850-AC-2"
