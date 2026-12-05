@@ -246,6 +246,27 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) clause_populations: Late<
+        BTreeMap<NodeKey, std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>>,
+    >,
+    pub(in crate::check) contract_populations: Late<
+        BTreeMap<
+            (filament_exact::EffectiveId, String),
+            std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>,
+        >,
+    >,
+    pub(in crate::check) finite_hyper_nodes:
+        Late<Vec<crate::check::hyper_clause::CheckedFiniteHyperClause>>,
+    pub(in crate::check) hyper_nodes: Late<Vec<crate::check::hyper_clause::CheckedHyperClause>>,
+    pub(in crate::check) requirements: Late<
+        std::collections::HashMap<
+            filament_semantic_value::provenance::OccurrenceKey,
+            crate::check::claims::RequirementRecord,
+        >,
+    >,
+    pub(in crate::check) state_clauses: Late<Vec<crate::check::CheckedStateClause>>,
+    pub(in crate::check) state_graph_nodes: Late<Vec<crate::check::CheckedStateGraphClaim>>,
+    pub(in crate::check) temporal_clauses: Late<Vec<crate::check::TemporalClauseNode>>,
     pub(in crate::check) settled_clause_keys: Late<Option<Vec<NodeKey>>>,
     pub(in crate::check) temporal_positions: Late<BTreeMap<usize, usize>>,
     pub(in crate::check) settled_temporal_keys: Late<Option<Vec<NodeKey>>>,

@@ -5413,3 +5413,578 @@ pub(super) fn unlowered() -> Vec<SemanticCheckRefusal> {
         ))),
     }]
 }
+
+pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
+    checkout!(cx; access_views,binders,checked_finite_hyper,checked_hyper,checked_protocols,checked_relations,checked_state_graph_claims,checked_syntheses,checked_temporal,claims,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_probabilistic,lowered_relations,lowered_rewards,lowered_state_graph,lowered_syntheses,lowered_temporal,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,settled_clauses,settled_temporal_keys,site_spans,state_clause_forms,terminals,type_spans,typed_clauses);
+    // ADR-012 §13.5, ADR-011 E7: exactly one record per claim site,
+    // keyed by the `expression` occurrence recorded at the site's own
+    // location (ADR-013 O-07). A claim that cannot be keyed is a fault,
+    // never an omission.
+    let mut requirements = claims::key_claims(claims, &occurrences, &semantic_graph, &binders)
+        .map_err(|fault| {
+            vec![SemanticCheckRefusal {
+                location: root(Origin::Expression),
+                cause: Box::new(CheckCause::InternalFault(Box::new(fault))),
+            }]
+        })?;
+    // FR-146 "Claim extent": the populations each operation's contract
+    // clauses range over, which its refinement `Step` records add.
+    let mut contract_populations: BTreeMap<
+        (filament_exact::EffectiveId, String),
+        std::collections::BTreeSet<state_clause::PopulationDomain>,
+    > = BTreeMap::new();
+    // ... and the populations each clause ranges over, by its node, which
+    // a hypothesis adds to every record.
+    let mut clause_populations: BTreeMap<
+        filament_exact::NodeKey,
+        std::collections::BTreeSet<state_clause::PopulationDomain>,
+    > = BTreeMap::new();
+    // FR-104 "Requirements": one `operation-contract` record per clause,
+    // keyed by its `claim` occurrence, and one per frame of an operation
+    // a `pre` or `post` clause names, keyed by the frame node's own
+    // occurrence.
+    let state_clauses = state_clause_forms
+        .into_iter()
+        .zip(typed_clauses)
+        .zip(settled_clauses)
+        .enumerate()
+        .map(|(index, ((form, typed), lowered))| {
+            let clause_key = &lowered_clause_keys[index];
+            let location = clause_location(index, &form.name);
+            let unkeyable = || {
+                vec![SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::UnkeyableRequirements,
+                    ))),
+                }]
+            };
+            let claim = occurrences
+                .first_origin(clause_key, family::OccurrenceRole::Claim, |at| {
+                    *at == location
+                })
+                .ok_or_else(unkeyable)?;
+            let claims = state_clause::ProtocolClauseFamily::requirements(&typed);
+            let ranged: Vec<_> = claims
+                .iter()
+                .filter(|claim| claim.subject == state_clause::ClaimSubject::Clause)
+                .flat_map(|claim| claim.populations.iter().cloned())
+                .collect();
+            if let Some(operation) = &form.operation {
+                contract_populations
+                    .entry(state_clause::operation_reference(operation))
+                    .or_default()
+                    .extend(ranged.iter().cloned());
+            }
+            clause_populations
+                .entry(clause_key.clone())
+                .or_default()
+                .extend(ranged);
+            let keyed = state_clause::clause_records(
+                &typed,
+                &claims,
+                &form,
+                &lowered,
+                clause_key,
+                &claim,
+                scope.types(),
+                limits.nodes(),
+                &location,
+            )
+            .map_err(|refusal| vec![refusal])?;
+            for state_clause::KeyedClaim {
+                node,
+                origin,
+                record,
+            } in keyed
+            {
+                match requirements.entry(OccurrenceKey::new(claims::wire(node.clone()), origin)) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(record);
+                    }
+                    // Every clause naming one operation keys the same
+                    // frame record; any other collision is a fault.
+                    std::collections::hash_map::Entry::Occupied(existing)
+                        if node != *clause_key && *existing.get() == record => {}
+                    std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+                }
+            }
+            Ok(CheckedStateClause {
+                name: form.name,
+                kind: form.kind,
+                context: form.context,
+                operation: form.operation,
+                parameters: typed.parameters,
+                body: typed.body,
+                slots: typed.slots,
+                observations: typed.observations,
+                identity: clause_key.clone(),
+                claim,
+                spans: form.spans,
+                has_result: typed.has_result,
+                bounds: typed.bounds,
+                presence_only_postcondition: form.presence_only_postcondition,
+            })
+        })
+        .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
+    // FR-220: each attempt inside a `parallel` classified as a load, a
+    // store, a read-modify-write or local over the places its enclosing
+    // `parallel` controls share, with its ordering admitted and, under a
+    // weak default, its shape.
+    if let Some(views) = access_views {
+        let model = crate::model::state::StateModel::from_views(
+            views,
+            scope.types(),
+            crate::model::accounting::ModelNormalizationLimits::default(),
+        );
+        let mut access_refusals = Vec::new();
+        for (index, protocol) in self_protocols.iter().enumerate() {
+            let Some(checked_index) = protocol_places.get(index).copied().flatten() else {
+                continue;
+            };
+            let (Some(checked), Some(bound)) = (
+                checked_protocols.get(checked_index),
+                protocol_bindings.get(checked_index),
+            ) else {
+                continue;
+            };
+            let classified = protocol_memory::classify(protocol, checked, bound, |binding| {
+                let declaring = binding.operation.declaring.clone();
+                let arguments: Vec<(String, filament_exact::EffectiveId)> = binding
+                    .operation
+                    .declaration
+                    .parameters()
+                    .iter()
+                    .filter_map(|(name, value_type)| {
+                        footprint::parameter_target(value_type).map(|target| (name.clone(), target))
+                    })
+                    .collect();
+                footprint::derive_from(
+                    scope.types(),
+                    &state_clauses,
+                    &model,
+                    None,
+                    None,
+                    footprint::Operation {
+                        receiver_type: binding.receiver.clone(),
+                        declaring,
+                        operation: &binding.operation.declaration,
+                        arguments: &arguments,
+                    },
+                    &|_| true,
+                )
+            });
+            match classified {
+                Ok(accesses) => {
+                    if let Some(checked) = checked_protocols.get_mut(index) {
+                        checked.memory.accesses = accesses;
+                    }
+                }
+                Err(found) => {
+                    access_refusals.extend(found.into_iter().map(|(_, refusal)| refusal));
+                }
+            }
+        }
+        if !access_refusals.is_empty() {
+            return Err(access_refusals);
+        }
+    }
+    // FR-337: each emitted temporal clause's node, its `claim`
+    // occurrence and its `over` node; FR-326 "Requirement record": its
+    // `temporal-satisfaction` record, keyed by that occurrence.
+    if lowered_temporal.len() != checked_temporal.len()
+        || lowered_temporal.iter().any(Option::is_none)
+    {
+        return Err(unlowered());
+    }
+    if lowered_hyper.len() != checked_hyper.len() {
+        return Err(unlowered());
+    }
+    if lowered_finite_hyper.len() != checked_finite_hyper.len() {
+        return Err(unlowered());
+    }
+    if lowered_relations.len() != checked_relations.len() {
+        return Err(unlowered());
+    }
+    if lowered_state_graph.len() != checked_state_graph_claims.len() {
+        return Err(unlowered());
+    }
+    if lowered_syntheses.len() != checked_syntheses.len() {
+        return Err(unlowered());
+    }
+    let lowered_probabilistic = lowered_probabilistic.ok_or_else(unlowered)?;
+    // FR-488 "Outputs": each hyper clause carries its `claim`
+    // occurrence, the `clause` of FR-315's `HyperProductIdentity`.
+    // The sites no declared form spans (slots, conjunct slots, skipped
+    // operations) are located at their conjunct or clause.
+    for (index, clause) in checked_hyper.iter().enumerate() {
+        use hyper_clause::lowering::{hyper_site, Site};
+        for slot in 0..clause.atom_slots().len() {
+            type_spans.insert(hyper_site(index, Site::Slot(slot)), clause.span());
+        }
+        for skipped in 0..clause.align_skip().len() {
+            type_spans.insert(hyper_site(index, Site::AlignSkip(skipped)), clause.span());
+        }
+        for (quantifier, spans) in clause.fairness_spans().iter().enumerate() {
+            for (constraint, span) in spans.iter().enumerate() {
+                type_spans.insert(
+                    hyper_site(index, Site::Fairness(quantifier, constraint)),
+                    *span,
+                );
+            }
+        }
+        for (part, at) in clause.conjuncts() {
+            let (conjunct, make): (_, fn(usize, usize) -> Site) = match part {
+                hyper_clause::MatchPart::Universal => {
+                    (clause.mu_universal().get(at), Site::UniversalSlot)
+                }
+                hyper_clause::MatchPart::Existential => {
+                    (clause.mu_existential().get(at), Site::ExistentialSlot)
+                }
+            };
+            let Some(conjunct) = conjunct else { continue };
+            for slot in 0..conjunct.slots().len() {
+                type_spans.insert(hyper_site(index, make(at, slot)), conjunct.span());
+            }
+        }
+    }
+    for (finite_index, clause) in checked_finite_hyper.iter().enumerate() {
+        use hyper_clause::lowering::{hyper_site, Site};
+        let index = checked_hyper.len() + finite_index;
+        type_spans.insert(hyper_site(index, Site::Claim), clause.span());
+        type_spans.insert(hyper_site(index, Site::FiniteDomain), clause.span());
+        site_spans.insert(
+            format!("finite hyper {} body", clause.name()),
+            clause.body_spans().clone(),
+        );
+        for slot in 0..clause.body_parameters().len() {
+            type_spans.insert(hyper_site(index, Site::FiniteSlot(slot)), clause.span());
+        }
+    }
+    for (index, relation) in checked_relations.iter().enumerate() {
+        type_spans.insert(
+            hyper_clause::lowering::hyper_site(
+                index,
+                hyper_clause::lowering::Site::Relation(index),
+            ),
+            relation.span(),
+        );
+        type_spans.insert(
+            hyper_clause::lowering::hyper_site(
+                index,
+                hyper_clause::lowering::Site::RelationBody(index),
+            ),
+            relation.span(),
+        );
+        site_spans.insert(
+            format!("relation {} body", relation.name()),
+            relation.body_spans().clone(),
+        );
+        for execution in 0..relation.executions().len() {
+            type_spans.insert(
+                hyper_clause::lowering::hyper_site(
+                    index,
+                    hyper_clause::lowering::Site::RelationExecution(index, execution),
+                ),
+                relation.span(),
+            );
+        }
+    }
+    // FR-411: each terminal node's `claim` occurrence, the key a reader of
+    // the emitted package finds the declaration's node by.
+    for (index, (model, package), key) in &lowered_terminals {
+        let location = lowering::terminal_location(*index, lowering::TerminalSite::Claim);
+        let claim = occurrences
+            .first_origin(key, family::OccurrenceRole::Claim, |at| *at == location)
+            .ok_or_else(|| {
+                vec![SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::UnkeyableRequirements,
+                    ))),
+                }]
+            })?;
+        if let Some(checked) = terminals
+            .iter_mut()
+            .find(|checked| checked.model == *model && checked.package == *package)
+        {
+            checked.occurrence = Some(OccurrenceKey::new(claims::wire(key.clone()), claim.clone()));
+        }
+    }
+    let hyper_nodes = checked_hyper
+        .into_iter()
+        .zip(&lowered_hyper)
+        .enumerate()
+        .map(|(index, (checked, lowered))| {
+            let location =
+                hyper_clause::lowering::hyper_location(index, hyper_clause::lowering::Site::Claim);
+            let claim = occurrences
+                .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                    *at == location
+                })
+                .ok_or_else(|| {
+                    vec![SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::InternalFault(Box::new(
+                            KeyFault::UnkeyableRequirements,
+                        ))),
+                    }]
+                })?;
+            Ok(checked.assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)))
+        })
+        .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
+    let finite_hyper_nodes = checked_finite_hyper
+        .into_iter()
+        .zip(&lowered_finite_hyper)
+        .enumerate()
+        .map(|(finite_index, (checked, lowered))| {
+            let location = hyper_clause::lowering::hyper_location(
+                hyper_nodes.len() + finite_index,
+                hyper_clause::lowering::Site::Claim,
+            );
+            let claim = occurrences
+                .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                    *at == location
+                })
+                .ok_or_else(|| {
+                    vec![SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::InternalFault(Box::new(
+                            KeyFault::UnkeyableRequirements,
+                        ))),
+                    }]
+                })?;
+            Ok(checked.assembled_at(
+                lowered.key.clone(),
+                OccurrenceKey::new(claims::wire(lowered.key.clone()), claim),
+            ))
+        })
+        .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
+    // FR-410 "Outputs": each state-graph claim carries its `claim`
+    // occurrence; FR-165 "Requirement record": its
+    // `temporal-satisfaction` record, keyed by that occurrence.
+    let mut state_graph_nodes = Vec::with_capacity(checked_state_graph_claims.len());
+    for (index, (checked, lowered)) in checked_state_graph_claims
+        .into_iter()
+        .zip(&lowered_state_graph)
+        .enumerate()
+    {
+        let location =
+            state_graph_claim::state_graph_location(index, state_graph_claim::Site::Claim);
+        let unkeyable = || {
+            vec![SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnkeyableRequirements,
+                ))),
+            }]
+        };
+        let claim = occurrences
+            .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                *at == location
+            })
+            .ok_or_else(unkeyable)?;
+        let (from, target) = checked.node_predicates();
+        let objects: std::collections::BTreeSet<_> = from
+            .into_iter()
+            .chain([target])
+            .filter_map(state_graph_claim::CheckedStatePredicate::body)
+            .flat_map(references::body_objects)
+            .collect();
+        let record = claims::RequirementRecord::unguarded(
+            checked
+                .claim()
+                .requirements(claims::wire(lowered.key.clone())),
+            ValueType::Boolean,
+            claims::wire(lowered.boolean.clone()),
+            references::ModelReferences::new(objects, [], None),
+        );
+        match requirements.entry(OccurrenceKey::new(
+            claims::wire(lowered.key.clone()),
+            claim.clone(),
+        )) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(record);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+        }
+        state_graph_nodes.push(
+            checked.assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)),
+        );
+    }
+    // FR-498 "Outputs": each probabilistic claim carries its node's one
+    // `claim` occurrence.
+    let mut probabilistic_model = probabilistic_model;
+    for (reward, function) in probabilistic_model
+        .rewards_mut()
+        .iter_mut()
+        .zip(lowered_rewards)
+    {
+        reward.set_function(function);
+    }
+    for (claim, (key, over_node, statement)) in probabilistic_model
+        .claims_mut()
+        .iter_mut()
+        .zip(lowered_probabilistic)
+    {
+        let location = claim.declaration_location();
+        let origin = occurrences
+            .first_origin(&key, family::OccurrenceRole::Claim, |at| *at == location)
+            .ok_or_else(|| {
+                vec![SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::UnkeyableRequirements,
+                    ))),
+                }]
+            })?;
+        claim.occurrence = Some(OccurrenceKey::new(claims::wire(key), origin));
+        if let Some(over) = &mut claim.over {
+            over.node = over_node;
+        }
+        claim.statement = Some(statement);
+    }
+    let lowered_temporal = lowered_temporal
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(unlowered)?;
+    let settled_temporal_keys = settled_temporal_keys.ok_or_else(unlowered)?;
+    let temporal_clauses = checked_temporal
+        .into_iter()
+        .zip(lowered_temporal)
+        .zip(settled_temporal_keys)
+        .map(|(((index, checked, conditions), lowered), temporal_key)| {
+            let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
+            let unkeyable = || {
+                vec![SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::UnkeyableRequirements,
+                    ))),
+                }]
+            };
+            let claim = occurrences
+                .first_origin(&temporal_key, family::OccurrenceRole::Claim, |at| {
+                    *at == location
+                })
+                .ok_or_else(unkeyable)?;
+            let named_scope =
+                NamedScope::of(&models, &scope, self_source_owners.get(checked.name()));
+            let objects: std::collections::BTreeSet<_> = conditions
+                .all()
+                .flat_map(|condition| references::body_objects(condition.body.root()))
+                .collect();
+            // FR-391 "Requirements": every unbounded population a `holds`
+            // atom names is a domain of the clause's record.
+            let named_keys = {
+                let mut domains = std::collections::BTreeSet::new();
+                for condition in conditions.all() {
+                    domains.extend(
+                        state_clause::named_domains(condition.body.root(), &named_scope)
+                            .into_iter()
+                            .map(|(domain, _)| domain)
+                            .filter(|domain| domain.maximum.is_none()),
+                    );
+                }
+                domains
+                    .into_iter()
+                    .map(|domain| population_domain_key(&object_types, &object_nodes, domain))
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            for claimed in temporal_clause::TemporalTraceFamily::requirements(&checked) {
+                let extent = claimed
+                    .populations()
+                    .iter()
+                    .map(|domain| {
+                        population_domain_key(&object_types, &object_nodes, domain.clone())
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .and_then(|populations| {
+                        claimed.requirements(
+                            claims::wire(temporal_key.clone()),
+                            &lowered
+                                .parameters
+                                .iter()
+                                .cloned()
+                                .map(claims::wire)
+                                .collect::<Vec<_>>(),
+                            &populations,
+                            named_keys.as_ref().map_err(Clone::clone)?,
+                        )
+                    })
+                    .map_err(|fault| {
+                        vec![SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::InternalFault(Box::new(
+                                KeyFault::StageFault(fault),
+                            ))),
+                        }]
+                    })?;
+                // FR-243: a clause over a timed subject, `dense` or
+                // `tick`, is EN-6's item.
+                let record = claims::RequirementRecord::unguarded(
+                    if checked.timed() {
+                        extent.over_timed()
+                    } else {
+                        extent
+                    },
+                    ValueType::Boolean,
+                    claims::wire(lowered.boolean.clone()),
+                    references::ModelReferences::new(objects.clone(), [], None),
+                );
+                match requirements.entry(OccurrenceKey::new(
+                    claims::wire(temporal_key.clone()),
+                    claim.clone(),
+                )) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(record);
+                    }
+                    std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+                }
+            }
+            Ok(TemporalClauseNode {
+                clause: checked,
+                identity: temporal_key,
+                claim,
+                over: lowered.over,
+                formula_nodes: lowered.formula_nodes,
+                guard: conditions
+                    .guard
+                    .map(|condition| (condition.body, condition.slots)),
+                captures: conditions
+                    .captures
+                    .into_iter()
+                    .map(|condition| (condition.body, condition.slots))
+                    .collect(),
+                conditions: conditions
+                    .holds
+                    .into_iter()
+                    .map(|(atom, condition)| (atom, (condition.body, condition.slots)))
+                    .collect(),
+                aggregates: conditions
+                    .aggregates
+                    .into_iter()
+                    .map(|(atom, aggregate)| {
+                        (
+                            atom,
+                            CheckedAggregateConditions {
+                                value: aggregate
+                                    .value
+                                    .map(|condition| (condition.body, condition.slots)),
+                                filter: aggregate
+                                    .filter
+                                    .map(|condition| (condition.body, condition.slots)),
+                                predicate: aggregate
+                                    .predicate
+                                    .map(|condition| (condition.body, condition.slots)),
+                                threshold: (aggregate.threshold.body, aggregate.threshold.slots),
+                            },
+                        )
+                    })
+                    .collect(),
+            })
+        })
+        .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
+    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_nodes,requirements,state_clauses,state_graph_nodes,temporal_clauses);
+    Ok(())
+}
