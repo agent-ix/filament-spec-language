@@ -1681,7 +1681,7 @@ fn reads_a_document_nested_past_serde_jsons_default_recursion_limit() {
     assert_eq!(records.len(), 1);
 }
 
-#[trace("TC-730", "FR-260-AC-5")]
+#[trace("TC-730", "FR-260-AC-7")]
 #[test]
 fn a_neutral_document_nested_one_hundred_thousand_levels_drops_on_a_small_stack() {
     on_a_small_stack(|| {
@@ -1710,15 +1710,12 @@ fn unbounded() -> fsl_foundation::IntakeLimits {
         .with_sequence_maximum(u32::MAX)
 }
 
-/// FR-260-AC-1 (TC-730 step 1): a package whose declarations are valid and
-/// which holds an array nested 100,000 deep at a member the semantic-IR
-/// schema does not admit is admitted by FR-154, read by FR-056's reader and
-/// refused by the reader-refusal rule on a 512 KiB stack: no declaration, the
-/// `agent-ix-semantic-ir` diagnostic retained, no `resource_exhausted` cause
-/// and no depth named.
+/// FR-260-AC-1 (TC-730 step 1): on a 512 KiB stack, the FSL reader refuses a
+/// neutral document whose `fields` member contains a 100,000-deep array,
+/// using its own malformed-declaration cause without a depth-based refusal.
 #[trace("TC-730", "FR-260-AC-1")]
 #[test]
-fn a_deep_member_the_schema_refuses_is_judged_by_the_readers_rule() {
+fn a_deep_malformed_field_is_judged_by_the_fsl_reader() {
     on_a_small_stack(|| {
         const DEPTH: usize = 100_000;
         let package_identity = "acme/orders";

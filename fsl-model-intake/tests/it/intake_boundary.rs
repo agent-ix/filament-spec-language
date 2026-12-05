@@ -33,7 +33,7 @@ fn fcd_validation_refusal_does_not_create_a_core_package_input() {
     assert!(result.is_err(), "FCD rejects the incomplete IR document");
 }
 
-#[trace("FR-260-AC-2", "TC-730")]
+#[trace("FR-260-AC-6", "TC-730")]
 #[test]
 fn deep_fcd_member_is_rejected_at_the_adapter_boundary() {
     const DEPTH: usize = 100_000;
@@ -56,9 +56,61 @@ fn deep_fcd_member_is_rejected_at_the_adapter_boundary() {
     .expect_err("the FCD schema rejects an unknown deeply nested type member");
 
     assert_eq!(refusal.code, Code::InvalidModelBinding);
-    assert!(matches!(
-        &refusal.cause,
-        ModelRefusalCause::MalformedDeclaration
-    ));
+    assert!(
+        matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ),
+        "refusal: {refusal:?}"
+    );
     assert!(refusal.detail.contains("FCD validation refused package"));
+}
+
+#[trace("FR-260-AC-6", "TC-730")]
+#[test]
+fn byte_validation_refusal_retains_all_fcd_diagnostics_and_fr154_cause() {
+    let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/spine-model.semantic-ir.json"
+    ))
+    .expect("the authored model fixture is JSON");
+    document["types"][0]["unknownPolicy"] = serde_json::json!("unexpected");
+    document["types"][0]["fields"][0]["multiplicity"]["upper"] = serde_json::json!(-1);
+    document["types"][0]["origin"] = serde_json::json!({
+        "source": {
+            "sourceIdentity": "ix://acme/orders/spec",
+            "path": "Widget.md",
+            "startLine": 3,
+            "startColumn": 5
+        }
+    });
+    let bytes = serde_json::to_vec(&document).expect("the mutated document is JSON");
+    let refusal = parse_document(&bytes, IntakeLimits::default())
+        .expect_err("FCD reports both malformed members");
+
+    assert_eq!(refusal.code, Code::InvalidModelBinding);
+    assert!(
+        matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration {
+                node,
+                artifact: Some(artifact),
+                span: Some(span),
+                member,
+        } if node == "ix://acme/orders/Widget/code"
+                && artifact == "ix://acme/orders/spec"
+                && (span.start.line, span.start.column) == (3, 5)
+            && member.to_string().contains("multiplicity")
+        ),
+        "refusal: {refusal:?}"
+    );
+    assert!(
+        refusal.detail.contains("unknownPolicy"),
+        "{}",
+        refusal.detail
+    );
+    assert!(
+        refusal.detail.contains("multiplicity/upper"),
+        "{}",
+        refusal.detail
+    );
 }
