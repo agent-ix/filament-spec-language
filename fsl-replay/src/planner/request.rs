@@ -2613,7 +2613,6 @@ mod original_context_tests {
             &serde_json::to_vec(&request).unwrap(),
             &ReadLimits::default(),
             Budget::default(),
-            None,
             &original,
             &filament_exact::Cancel::new(),
         )
@@ -2863,6 +2862,7 @@ mod held_slot_tests {
             Some(&scope(graphs)),
             None,
             Budget::default(),
+            None,
         )
     }
 

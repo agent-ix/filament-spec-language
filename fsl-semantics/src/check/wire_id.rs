@@ -1572,6 +1572,49 @@ impl AccountedGraph<'_> {
             fsl_foundation::node_wire::NodeWireError::Shape,
         ))
     }
+
+    fn structural_key(&mut self, value: &serde_json::Value) -> Result<NodeKey, WireGraphError> {
+        let bytes = self.encode(value, self.identity.input_bytes)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            WireGraphError::NodeWire(fsl_foundation::node_wire::NodeWireError::Shape)
+        })?;
+        struct Admission<'a, 'b> {
+            owner: &'a mut AccountedGraph<'b>,
+            failure: Option<WireGraphError>,
+        }
+        impl Admission<'_, '_> {
+            fn admit(
+                &mut self,
+                kind: NativeJoinChargeKind,
+                amount: u128,
+            ) -> Result<(), filament_exact::ReservationDenied> {
+                self.owner.charge(kind, amount).map_err(|error| {
+                    self.failure = Some(error);
+                    filament_exact::ReservationDenied
+                })
+            }
+        }
+        impl filament_exact::Reservation for Admission<'_, '_> {
+            fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+                self.admit(NativeJoinChargeKind::Storage, bytes as u128)
+            }
+        }
+        impl filament_exact::IntegerDecimalBudget for Admission<'_, '_> {
+            fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+                self.admit(NativeJoinChargeKind::Work, u128::from(units))
+            }
+        }
+        let mut admission = Admission {
+            owner: self,
+            failure: None,
+        };
+        let result =
+            fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission);
+        match admission.failure {
+            Some(error) => Err(error),
+            None => result.map_err(WireGraphError::NodeWire),
+        }
+    }
 }
 
 /// JSON storage for events produced by the shared identity projection.
@@ -2234,10 +2277,7 @@ impl WireGraph {
                 }
                 if matches!(view, IdentityView::Document) && is_nested_structural(current) {
                     let key = match provision.as_deref_mut() {
-                        Some(owner) => {
-                            let id = id_of_value(current)?;
-                            StructuralKeys::default().key_with(&id, owner)?
-                        }
+                        Some(owner) => owner.structural_key(current)?,
                         None => fsl_foundation::node_wire::node_key_from_json(current)
                             .map_err(WireGraphError::NodeWire)?,
                     };

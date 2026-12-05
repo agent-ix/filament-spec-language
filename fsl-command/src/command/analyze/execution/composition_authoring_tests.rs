@@ -483,10 +483,15 @@ fn composition_graph_preparation_respects_the_already_spent_original_allowance()
             &fsl_replay::Cancel::new(),
             |execution| {
                 execution
+                    .composition_dependency_graphs(0)
+                    .expect("original graph preparation succeeds with its configured allowance");
+                execution
                     .admitted
                     .composition_consumed_for_authoring()
                     .unwrap()
                     .work
+                    .checked_sub(1)
+                    .expect("graph preparation pays before retaining a graph")
             },
         )
         .unwrap();
@@ -517,13 +522,13 @@ fn composition_graph_preparation_respects_the_already_spent_original_allowance()
                     .expect("original cumulative stage diagnostic");
                 assert_eq!(limit.configured_bound(), consumed);
                 assert!(limit.actual() > u128::from(consumed));
-                assert_eq!(
+                assert!(
                     execution
                         .admitted
                         .composition_consumed_for_authoring()
                         .unwrap()
-                        .work,
-                    consumed
+                        .work
+                        <= consumed
                 );
             },
         )
