@@ -29,6 +29,7 @@ pub struct WorkflowInstanceKey {
 }
 
 impl Serialize for WorkflowInstanceKey {
+    #[implements("FSpec-FR-287-AC-1", "FSpec-FR-287-AC-6")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut key = serializer.serialize_struct("WorkflowInstanceKey", 3)?;
         key.serialize_field("authority", self.authority())?;
@@ -202,15 +203,18 @@ fn required(value: Option<&Value>, member: Member) -> Result<&Value, WorkflowKey
     value.ok_or_else(|| error(WorkflowKeyCode::MissingMember, member.pointer()))
 }
 
+#[implements("FSpec-FR-287-AC-2")]
 fn admit_authority(authority: String) -> Result<AuthorityIdentity, WorkflowKeyReadError> {
     AuthorityIdentity::new(authority)
         .map_err(|_| error(WorkflowKeyCode::EmptyAuthority, "/authority"))
 }
 
+#[implements("FSpec-FR-287-AC-2")]
 fn admit_identity(identity: Vec<u8>) -> Result<ObjectIdentity, WorkflowKeyReadError> {
     ObjectIdentity::new(identity).map_err(|_| error(WorkflowKeyCode::EmptyIdentity, "/identity"))
 }
 
+#[implements("FSpec-FR-287-AC-2", "FSpec-FR-287-AC-6")]
 fn read_fields(
     authority: Option<&Value>,
     kind: Option<&Value>,
