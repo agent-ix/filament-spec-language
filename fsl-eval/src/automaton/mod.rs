@@ -66,7 +66,8 @@ mod translate;
 
 pub use bounded::{bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation};
 pub use capture_vector::{
-    capture_lanes_supported, capture_value_json, CaptureBound, CaptureVector, CapturedLane,
+    capture_lanes_supported, capture_value_json, is_step_capture, CaptureBound, CaptureVector,
+    CapturedLane,
 };
 pub use counters::{
     AlwaysOffsets, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter, PastAgeCounter,

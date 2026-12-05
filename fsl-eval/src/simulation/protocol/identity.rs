@@ -336,6 +336,27 @@ impl Encode for ThreadPath {
     }
 }
 
+impl Encode for MessageOccurrence {
+    #[implements("FR-338-AC-27")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.enc().encode_into(writer)
+    }
+}
+
+impl Encode for DeliveryIdentity {
+    #[implements("FR-338-AC-27")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.enc().encode_into(writer)
+    }
+}
+
+impl Encode for BusinessEffectOccurrence {
+    #[implements("FR-338-AC-27")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.enc().encode_into(writer)
+    }
+}
+
 /// What a thread rests at (FSpec FR-425 `<rest>`).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum RestKind {
