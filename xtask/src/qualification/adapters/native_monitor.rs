@@ -246,7 +246,8 @@ pub(super) fn execute(
     let actual =
         fsl_command::unique_json::read(&encoded).map_err(|message| Failure::decode("", message))?;
     if completed_batch
-        && actual.get("format").and_then(Value::as_str) != Some("filament.monitor-run/1")
+        && actual.get("format").and_then(Value::as_str)
+            != Some(fsl_foundation::wire_format::WireFormat::MonitorRun.as_str())
     {
         return Err(Failure::decode(
             "",
