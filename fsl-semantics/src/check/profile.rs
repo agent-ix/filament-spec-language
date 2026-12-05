@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(refused[0].cause, ProfileCause::UnsupportedSelection);
     }
 
- /// FR-326, FR-234: the five temporal profiles, the timed
+    /// FR-326, FR-234: the five temporal profiles, the timed
     /// profile `filament.temporal.timed/v1` among them, resolve in the
     /// `TemporalTrace` family's closed profile set by identity, each as bounded or not;
     /// a near-miss identity refuses.

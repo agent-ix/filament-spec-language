@@ -45,6 +45,7 @@ mod state_graph_claim;
 mod syntax_messages;
 mod synthesis_verify;
 mod taskset;
+mod induction_declaration;
 mod terminal_declaration;
 mod time_declaration;
 mod value_declarations;

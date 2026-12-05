@@ -2070,6 +2070,10 @@ impl<'w> LeafWalk<'w> {
                 segment: Some(WalkSegment::Inner),
                 value_type: map.values(),
             }),
+            // A step identity type (FSpec FR-828) is checker-local with no
+            // declaration and holds no text or float leaf.
+            ValueType::Composite(declaration)
+                if crate::check::step_read::identity_of_key(declaration).is_some() => {}
             ValueType::Composite(declaration) => {
                 // A composite from which no profile leaf is reachable adds no
                 // leaf, open or not, so the walk does not enter it (rules 3
@@ -2143,6 +2147,9 @@ impl<'w> LeafWalk<'w> {
         declaration: NodeKey,
         location: &Location,
     ) -> Result<bool, SemanticCheckRefusal> {
+        if crate::check::step_read::identity_of_key(&declaration).is_some() {
+            return Ok(false);
+        }
         if let Some(reaches) = self.reach.get(&declaration) {
             return Ok(*reaches);
         }
@@ -3223,9 +3230,9 @@ impl<'a> Lowering<'a> {
         // A step identity type (FSpec FR-322) is a node of its own, with no
         // declaration.
         if let ValueType::Composite(declaration) = value_type {
-            if let Some(kind) = crate::check::step_read::IdentityKind::of_key(declaration) {
+            if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
                 return self
-                    .step_identity_type(kind.field(), location)
+                    .step_identity_type(crate::check::step_read::identity_field(kind), location)
                     .map(TypeStep::Built);
             }
         }
@@ -8687,8 +8694,8 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             ],
             Some(NodeRef::Pending(_)) => Vec::new(),
             None => vec![PathSegment::Text(
-                crate::check::step_read::IdentityKind::of_field(term.field())
-                    .wire()
+                crate::check::step_read::identity_of_field(term.field())
+                    .as_wire()
                     .to_owned(),
             )],
         };

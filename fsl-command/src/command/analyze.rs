@@ -2088,15 +2088,11 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
-/// Whether `items` select only relation, refinement, universal hyper, exact
-/// probabilistic, loop-proof and timed state-graph claims of `package` and
-/// name nothing the admitted package route reads differently: the families
-/// whose admitted forms qualify the program
-/// route for the package settlement (FR-940-AC-65).
-///
-/// A loop-proof item also needs a caller-selected named invocation: the
-/// package settlement refuses a protocol item without one, where the source
-/// settlement runs a loop proof without it.
+/// Whether `items` select only admitted relation, refinement, universal
+/// hyper, exact probabilistic, loop-proof, timed state-graph, or claimless
+/// simulation families, and name nothing the package route reads differently
+/// (FR-940-AC-65). A loop-proof item also needs a caller-selected named
+/// invocation because the package route refuses a protocol item without one.
 #[implements("FR-940-AC-65")]
 fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
@@ -2109,14 +2105,40 @@ fn selects_only_admitted_families(
     };
     graph.source_packages().is_empty()
         && items.iter().all(|item| {
-            relation_refinement_or_hyper_item(graph, item)
+            admitted_simulation(item)
                 || (invocation_named && loop_proof_item(graph, item))
+                || relation_refinement_or_hyper_item(graph, item)
         })
 }
 
-/// Whether `item` selects a refinement, a step relation, a universal hyper or an exact
-/// probabilistic claim
-/// of `graph` that the admitted package route reads as the source does.
+/// Whether `item` is a claimless `simulation` item (FR-634) with nothing but
+/// its `simulation` settings, so both routes run it through the same simulator.
+#[implements("FR-940-AC-65")]
+fn admitted_simulation(item: &ItemSelection) -> bool {
+    item.claim.is_none()
+        && item.kind.as_deref() == Some(fsl_analyze::analyze::document::SIMULATION_KIND)
+        && item.simulation.is_some()
+        && item.backend.is_none()
+        && item.required.is_none()
+        && item.temporal.is_none()
+        && item.probabilistic.is_none()
+        && item.hybrid.is_none()
+        && item.check.is_none()
+        && item.options.is_none()
+        && item.reductions.is_none()
+        && item.correspondence.is_none()
+        && item.premises.is_none()
+        && item.assessed_root.is_none()
+        && item.trace.is_none()
+        && item.traces.is_none()
+        && item.recording.is_none()
+        && item.effect_decisions.is_none()
+        && item.population.is_none()
+        && item.assessment.is_none()
+}
+
+/// Whether `item` selects a refinement, a step relation, a universal hyper or
+/// an exact probabilistic claim that the admitted package route reads as source.
 fn relation_refinement_or_hyper_item(
     graph: &fsl_semantics::CheckedGraph,
     item: &ItemSelection,
@@ -2137,9 +2159,6 @@ fn relation_refinement_or_hyper_item(
             .iter()
             .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper))
         || admitted_exact_probability(graph, claim, item);
-    // FSpec FR-368: an `abstract_subject` naming another package is the
-    // source settlement's invalid request; the admitted route does not
-    // check it yet.
     let abstract_agrees = item
         .temporal
         .as_ref()
@@ -2161,9 +2180,45 @@ fn relation_refinement_or_hyper_item(
         && item.trace.is_none()
         && item.traces.is_none()
         && item.recording.is_none()
+        && item.effect_decisions.is_none()
         && item.population.is_none()
         && item.assessment.is_none()
         && item.simulation.is_none()
+}
+
+#[cfg(test)]
+mod admitted_simulation_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FR-940-AC-65")]
+    #[test]
+    fn the_simulation_gate_excludes_own_temporal_and_unrouted_options() {
+        let admitted: ItemSelection = serde_json::from_value(json!({
+            "kind": "simulation",
+            "simulation": {"mode": "enumerate"}
+        }))
+        .expect("a claimless simulation item");
+        assert!(admitted_simulation(&admitted));
+
+        let own_temporal: ItemSelection = serde_json::from_value(json!({
+            "kind": "simulation",
+            "temporal": {},
+            "simulation": {"mode": "enumerate"}
+        }))
+        .expect("a simulation item with an own temporal member");
+        assert!(own_temporal.temporal.is_some());
+        assert!(!admitted_simulation(&own_temporal));
+
+        let unrouted_option: ItemSelection = serde_json::from_value(json!({
+            "kind": "simulation",
+            "options": {"unrouted": "value"},
+            "simulation": {"mode": "enumerate"}
+        }))
+        .expect("a simulation item with an option and no backend");
+        assert!(!admitted_simulation(&unrouted_option));
+    }
 }
 
 /// Whether `item` selects the loop proof (invariant or termination) of a

@@ -51,6 +51,7 @@ pub fn corpus() -> Vec<(&'static str, String)> {
         // right-boundary mutation leaves a string no later quote closes.
         ("abstraction", source("abstraction Link using Complete { type M::Thing to \"store::Thing\" { ready to \"is_ready\"; }; population M::Things to \"things\"; operation M::Thing::act to \"store::act\" receiver \"self\" (amount to \"amount\"); }")),
         ("guarantee", source("guarantee G of P using A { initial to \"f\"; progress M::T::o decreases \"m\"; progress M::T::p bound 3; environment E by \"s\" fair weak each M::T::o; environment N by \"n\" assumes Pred; }")),
+        ("induction", source("induction I of P { base B; step S; order O; }")),
         ("composition", source("compose Sys rule assume-guarantee { component A from P using M; component B from Q using M; guarantee A::G; guarantee B::H; rely B::H on A::G; depends B::H on A::G; supplies fair weak each M::T::o; environment E by \"s\" assumes Pred; }")),
         ("object", source("object Counter extends Base identity (n) { n: Integer; symmetric population counters; operation bump(delta: Integer): Integer redefines Base::bump modifies self.n, Counter.n creates Counter deletes self, delta; }")),
         (

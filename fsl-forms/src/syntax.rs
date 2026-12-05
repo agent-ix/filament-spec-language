@@ -5102,6 +5102,8 @@ pub enum DeclarationForm {
     /// A `guarantee` declaration (FSpec FR-490), boxed like
     /// [`Self::Abstraction`].
     Guarantee(Box<super::guarantee_declaration::GuaranteeDeclarationForm>),
+    /// An `induction` declaration (FR-1064), boxed like the others.
+    Induction(Box<super::induction_declaration::InductionDeclarationForm>),
     /// A `compose` declaration (FSpec FR-491), boxed like
     /// [`Self::Guarantee`].
     Composition(Box<super::composition_declaration::CompositionDeclarationForm>),

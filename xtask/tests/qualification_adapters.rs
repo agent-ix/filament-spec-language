@@ -13,6 +13,7 @@ mod runtime_authority_packet;
 #[path = "qualification_adapters/runtime_query_packet.rs"]
 mod runtime_query_packet;
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -219,6 +220,30 @@ impl Fixture {
         qualify(&self.fspec, args).expect("the fixture corpus is valid")
     }
 
+    fn execute_with_host(
+        &self,
+        extra: &[&str],
+        host: &dyn xtask::qualify::NativeAnalysis,
+    ) -> xtask::qualification::Execution {
+        self.write();
+        let mut operands = vec![
+            OsString::from("--corpus"),
+            self.corpus.clone().into_os_string(),
+        ];
+        operands.extend(extra.iter().map(OsString::from));
+        xtask::qualify::execute_with_analysis(
+            &xtask::qualify::QualifyInputs {
+                fspec: self.fspec.clone(),
+                operands,
+                matrix: None,
+                parity: None,
+                parity_count: Some(8),
+            },
+            Some(host),
+        )
+        .expect("the fixture corpus is valid")
+    }
+
     fn run_call(&mut self, arguments: Value, accounting: Value) {
         self.file(
             "call",
@@ -228,6 +253,66 @@ impl Fixture {
             )
             .unwrap(),
         );
+    }
+}
+
+struct RejectItems<'a>(&'a Cell<usize>);
+
+impl fsl_analyze::analyze::document::Negotiate for RejectItems<'_> {
+    fn negotiate(
+        &self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        _candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::Disposition,
+        Option<fsl_analyze::analyze::Diagnostic>,
+    ) {
+        self.0.set(self.0.get() + 1);
+        (fsl_route::routing::Disposition::InvalidRequest, None)
+    }
+}
+
+struct MonitorHost {
+    calls: Cell<usize>,
+    negotiations: Cell<usize>,
+}
+
+impl xtask::qualify::NativeAnalysis for MonitorHost {
+    fn classify_expected(
+        &self,
+        _subject: &xtask::qualification::Subject,
+        _expected: &xtask::qualification::Expected,
+    ) -> Option<bool> {
+        Some(false)
+    }
+
+    fn analyze(
+        &self,
+        _path: &Path,
+        _limits: fsl_command::command::RunLimits,
+        _caller: &fsl_command::command::CommandLimits,
+        _cancel: &fsl_replay::Cancel,
+    ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        unreachable!("the native monitor fixture selects run")
+    }
+
+    fn run_specialized(
+        &self,
+        path: &Path,
+        limits: fsl_command::command::RunLimits,
+        overrides: &fsl_command::command::RequestOverrides<'_>,
+        cancel: &fsl_replay::Cancel,
+    ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        self.calls.set(self.calls.get() + 1);
+        fsl_command::command::run_with_providers_and_limits_and_overrides(
+            path,
+            limits,
+            overrides,
+            &RejectItems(&self.negotiations),
+            Vec::new(),
+            &fsl_analyze::provider::ProviderOptions::default(),
+            cancel,
+        )
     }
 }
 
@@ -248,6 +333,383 @@ fn qualify(
 
 fn report(execution: &xtask::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
+}
+
+const RUN002_UNIT: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.event-position.false-extension/v1";
+model M = "test/counter";
+function Noop using v(): Boolean pure { true }
+temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin {
+    eventually[0,2] holds(c.value = 2)
+}
+temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
+    eventually[0,1] holds(c.value = 2)
+}
+"#;
+
+fn run002_violation(upper: &str, prefix_len: usize) -> Value {
+    json!({
+        "category":"violation","stage":"evaluate",
+        "temporal":{"counterexample":{
+            "fairness":[],"initial_state":null,
+            "interval":{"lower":"0","upper":upper},"kind":"formula","loop":[],
+            "over_binding":null,
+            "prefix":(0..prefix_len).map(|index|json!({"document":{"authority":"test","identity":format!("f-{index}")}})).collect::<Vec<_>>(),
+            "trace":"observed","trace_position":0
+        },"kind":"violated","position":0},
+        "truth":false
+    })
+}
+
+/// Hand-authored from FR-643/FR-644 and the RUN002 finite trace: the first
+/// two prefixes retain snapshot identities, and the third record settles the
+/// bounded witness or counterexample. This value is deliberately not read
+/// from the operation under test.
+fn run002_expected(clause: &str) -> Value {
+    let (upper, last_position, final_category, settled_truth, basis, horizon, settle_position) =
+        if clause == "Reach" {
+            ("2", 2, "success", true, "decisive-witness", "2", "2")
+        } else {
+            (
+                "1",
+                1,
+                "violation",
+                false,
+                "decisive-counterexample",
+                "1",
+                "0",
+            )
+        };
+    let mut events = Vec::new();
+    for position in 0..=last_position {
+        let is_final = position == last_position;
+        let disposition = if is_final && settled_truth {
+            json!({"category":"success","stage":"evaluate","temporal":{"kind":"holds"},"truth":true})
+        } else {
+            run002_violation(upper, position as usize + 1)
+        };
+        let mut event = json!({
+            "format":"filament.monitor-event/1","record":position,"position":position,
+            "clause":clause,"settled":is_final,"category":if is_final { final_category } else { "violation" },
+            "basis":"closed-scope","disposition":disposition
+        });
+        if is_final {
+            event["settlement"] = json!({
+                "step":(position + 1).to_string(),"trigger":"decided","basis":basis,
+                "horizon":horizon,"position":settle_position
+            });
+        }
+        events.push(event);
+    }
+    let final_event = events.last().unwrap();
+    json!({
+        "format":"filament.monitor-run/1","events":events,
+        "summary":{
+            "format":"filament.monitor-summary/1","records":3,"refused":0,
+            "clauses":[{
+                "clause":clause,"settled":true,"category":final_category,
+                "basis":"closed-scope","disposition":final_event["disposition"],
+                "settlement":final_event["settlement"]
+            }]
+        }
+    })
+}
+
+fn run002_fixture(clause: &str) -> Fixture {
+    let expected = json!({"disposition":"value","value":run002_expected(clause)});
+    let mut fixture = Fixture::new("runtime", "run", RUN002_UNIT, expected);
+    fixture.value["vectors"][0]["input"]["files"] = json!([]);
+    fixture.file("source", "run-002.native", RUN002_UNIT.as_bytes());
+    fixture.file(
+        "model",
+        "run-002-model.json",
+        include_bytes!("../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"),
+    );
+    fixture.file(
+        "bytes",
+        "run-002-records.jsonl",
+        b"{\"observation\":\"s0\"}\n{\"observation\":\"s1\"}\n{\"observation\":\"s2\"}\n",
+    );
+    for (index, value) in [0, 1, 2].into_iter().enumerate() {
+        let snapshot = json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":"test","identity":format!("f-{index}")},
+            "observation":"current","model":{"identity":"test/counter"},
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":"ix://test/counter/counters","complete":true,
+                "objects":[{"key":"c1","type":"ix://test/counter/Counter",
+                    "fields":{"value":{"integer":value.to_string()}}}]}]
+        });
+        fixture.file(
+            "input",
+            &format!("run-002-s{index}.json"),
+            &serde_json::to_vec(&snapshot).unwrap(),
+        );
+    }
+    let request = json!({"format":"native-monitor/1","request":{
+        "program":{"source":{"file":"run-002.native","authority":"test","identity":"counter-monitor","document":"CounterMonitor","formal_revision":1}},
+        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"run-002-model.json","authority":"test","identity":"counter-model","document":"CounterModel","formal_revision":1}}],
+        "clauses":[{"name":clause,"over":{"reference":{"population":"ix://test/counter/counters","key":"c1"}}}],
+        "trace":{"kind":"finite"},
+        "observations":{"s0":"run-002-s0.json","s1":"run-002-s1.json","s2":"run-002-s2.json"},
+        "records":"run-002-records.jsonl"
+    }});
+    fixture.file(
+        "input",
+        "monitor.json",
+        &serde_json::to_vec(&request).unwrap(),
+    );
+    let files = fixture.value["vectors"][0]["input"]["files"]
+        .as_array_mut()
+        .unwrap();
+    let request_index = files
+        .iter()
+        .position(|file| file["path"] == "monitor.json")
+        .unwrap();
+    let request_file = files.remove(request_index);
+    files.insert(0, request_file);
+    fixture
+}
+
+fn run002_actual(execution: &xtask::qualification::Execution) -> Value {
+    execution
+        .outputs
+        .get("V1-TOOL-004-operation")
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_else(|| report(execution)["capabilities"][0]["vectors"][0]["actual"].clone())
+}
+
+fn add_run002_provider_item(fixture: &Fixture) {
+    let path = fixture.corpus.join("monitor.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["request"]["items"] = json!([{"claim":"Reach"}, {"claim":"Short"}]);
+    request["request"]["documents"] = json!([
+        {"file":"run-002-s0.json"},
+        {"file":"run-002-s1.json"},
+        {"file":"run-002-s2.json"}
+    ]);
+    fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+}
+
+#[test]
+#[trace(
+    "FR-350-AC-32",
+    "FR-350-AC-33",
+    "FR-350-AC-34",
+    "FR-350-AC-35",
+    "FR-350-AC-36"
+)]
+fn native_monitor_batch_matches_independent_complete_run002_values() {
+    for (clause, category, final_position) in [("Reach", "success", 2), ("Short", "violation", 1)] {
+        let fixture = run002_fixture(clause);
+        let host = MonitorHost {
+            calls: Cell::new(0),
+            negotiations: Cell::new(0),
+        };
+        let execution = fixture.execute_with_host(&[], &host);
+        let expected = run002_expected(clause);
+        let actual_bytes = execution
+            .outputs
+            .get("V1-TOOL-004-operation")
+            .unwrap_or_else(|| {
+                panic!(
+                    "complete monitor doc missing; report={} outputs={:?}",
+                    report(&execution),
+                    execution.outputs.keys().collect::<Vec<_>>()
+                )
+            });
+        let actual: Value = serde_json::from_slice(actual_bytes).unwrap();
+        assert_eq!(actual, expected, "{clause}");
+        assert!(actual.get("result").is_none(), "{actual}");
+        assert_eq!(
+            actual["events"][final_position]["category"], category,
+            "{actual}"
+        );
+        assert_eq!(
+            report(&execution)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+                ["passed"],
+            1,
+            "{}",
+            report(&execution)
+        );
+        assert_eq!(host.calls.get(), 1);
+        assert_eq!(
+            host.negotiations.get(),
+            0,
+            "no provider items are negotiated"
+        );
+    }
+
+    let mut fixture = run002_fixture("Reach");
+    for (pointer, mutation) in [
+        ("/events/0/disposition/truth", json!(true)),
+        (
+            "/events/2/settlement/basis",
+            json!("decisive-counterexample"),
+        ),
+        ("/events/1/position", json!(9)),
+        (
+            "/events/1/disposition/temporal/counterexample/prefix/0/document/identity",
+            json!("mutated"),
+        ),
+    ] {
+        *fixture.value["vectors"][0]["expected"]["value"]
+            .pointer_mut(pointer)
+            .expect("the authored oracle member exists") = mutation;
+        let host = MonitorHost {
+            calls: Cell::new(0),
+            negotiations: Cell::new(0),
+        };
+        let execution = fixture.execute_with_host(&[], &host);
+        assert_eq!(
+            report(&execution)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+                ["failed"],
+            1,
+            "{pointer}: {}",
+            report(&execution)
+        );
+        assert_eq!(host.calls.get(), 1, "{pointer}");
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-34", "FR-350-AC-36")]
+fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
+    let mut fixture = run002_fixture("Reach");
+    let original_files = fixture.value["vectors"][0]["input"]["files"].clone();
+    for missing in [
+        "run-002.native",
+        "run-002-model.json",
+        "run-002-records.jsonl",
+        "run-002-s1.json",
+    ] {
+        fixture.value["vectors"][0]["input"]["files"] = json!(original_files
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|file| file["path"] != missing)
+            .cloned()
+            .collect::<Vec<_>>());
+        let host = MonitorHost {
+            calls: Cell::new(0),
+            negotiations: Cell::new(0),
+        };
+        let execution = fixture.execute_with_host(&[], &host);
+        assert_eq!(
+            report(&execution)["capabilities"][0]["vectors"][0]["outcome"],
+            "tool-failure",
+            "unlisted {missing}"
+        );
+        assert_eq!(
+            host.calls.get(),
+            0,
+            "unlisted {missing} refuses before execution"
+        );
+    }
+
+    fixture.value["vectors"][0]["input"]["files"] = original_files.clone();
+    let request_bytes = fs::read(fixture.corpus.join("monitor.json")).unwrap();
+    fixture.file("input", "monitor-copy.json", &request_bytes);
+    let duplicate_host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let duplicate = fixture.execute_with_host(&[], &duplicate_host);
+    assert_eq!(
+        report(&duplicate)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+            ["tool-failure"],
+        1
+    );
+    assert_eq!(
+        duplicate_host.calls.get(),
+        0,
+        "duplicate requests do not execute"
+    );
+
+    fixture.value["vectors"][0]["input"]["files"] = original_files.clone();
+    fs::write(fixture.corpus.join("monitor.json"), b"{").unwrap();
+    let malformed_host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let malformed = fixture.execute_with_host(&[], &malformed_host);
+    assert_eq!(
+        report(&malformed)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+            ["tool-failure"],
+        1
+    );
+    assert_eq!(
+        malformed_host.calls.get(),
+        0,
+        "malformed request does not execute"
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-33", "FR-350-AC-36")]
+fn native_monitor_provider_items_reach_the_host_and_are_written_to_the_summary() {
+    let mut fixture = run002_fixture("Reach");
+    add_run002_provider_item(&fixture);
+    let host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let execution = fixture.execute_with_host(&[], &host);
+    let actual = run002_actual(&execution);
+    assert_eq!(host.calls.get(), 1);
+    assert_eq!(
+        host.negotiations.get(),
+        2,
+        "both provider items are negotiated"
+    );
+    assert_eq!(actual["format"], "filament.monitor-run/1", "{actual}");
+    assert_eq!(
+        actual["summary"]["items"].as_array().unwrap().len(),
+        2,
+        "{actual}"
+    );
+    for (index, item) in actual["summary"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(item["request_index"], index, "{actual}");
+        assert!(item["record"].is_object(), "{actual}");
+    }
+    assert!(actual["summary"]["registry"].is_array(), "{actual}");
+
+    // This branch exercises only the comparator's provider-summary member;
+    // the independent no-items RUN002 oracle is asserted above.
+    fixture.value["vectors"][0]["expected"]["value"] = actual.clone();
+    let matched_host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let matched = fixture.execute_with_host(&[], &matched_host);
+    assert_eq!(
+        report(&matched)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]["passed"],
+        1,
+        "{}",
+        report(&matched)
+    );
+
+    let mut changed_item = actual;
+    changed_item["summary"]["items"][1]["record"]["diagnostic"]["cause"] =
+        json!("mutated-summary-item");
+    fixture.value["vectors"][0]["expected"]["value"] = changed_item;
+    let changed_host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let changed = fixture.execute_with_host(&[], &changed_host);
+    assert_eq!(
+        report(&changed)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]["failed"],
+        1,
+        "{}",
+        report(&changed)
+    );
 }
 
 #[test]

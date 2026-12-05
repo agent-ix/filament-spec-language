@@ -4380,10 +4380,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     {
                         (l == r) == (*operator == EqualityOperator::Equal)
                     }
+                    // FSpec FR-828 "Identities and types": a step identity compares as
+                    // its `Bytes` encoding, the type the checker gave it.
                     _ => outcome_into_stop(checked.evaluate(
                         self.world.types(),
-                        &left,
-                        &right,
+                        &fsl_semantics::source::identity_equality_operand(&left),
+                        &fsl_semantics::source::identity_equality_operand(&right),
                         self.meter,
                     ))?,
                 };

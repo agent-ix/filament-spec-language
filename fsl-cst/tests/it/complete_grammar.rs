@@ -265,6 +265,8 @@ const ACCEPTED_PRODUCTIONS: &[Production] = &[
     Production::GuaranteeInitial,
     Production::GuaranteeProgress,
     Production::GuaranteeEnvironment,
+    Production::InductionDeclaration,
+    Production::InductionMember,
     Production::CompositionDeclaration,
     Production::CompositionComponent,
     Production::CompositionGuarantee,

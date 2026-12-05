@@ -2734,10 +2734,15 @@ impl<'a> Engine<'a> {
     /// holds a word that neither a core keyword nor a selected extension's
     /// leading keyword accepted (FR-354): an identifier-shaped, non-reserved
     /// word every declaration alternative refused at its first token.
+    /// Induction member words are contextual inside `induction` only; when
+    /// they start a top-level declaration they are syntax errors (FR-1064).
+    #[implements("FR-1064-AC-1")]
     fn starts_unknown_declaration(&self, position: usize) -> bool {
         self.declaration_starts.get(position).copied() == Some(true)
             && self.tokens.get(position).is_some_and(|token| {
-                token.names() && !self.reserved_words.contains(token.spelling.as_ref())
+                token.names()
+                    && !matches!(token.spelling.as_ref(), "base" | "step" | "order")
+                    && !self.reserved_words.contains(token.spelling.as_ref())
             })
     }
 

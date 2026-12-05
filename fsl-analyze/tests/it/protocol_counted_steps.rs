@@ -3437,3 +3437,255 @@ fn checker_refusal(
         &Cancel::new(),
     )
 }
+
+/// `case`'s `Charge` clause through the production check, depth bound 8.
+fn check_charge(
+    case: &Case,
+) -> Result<
+    ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
+    fsl_analyze::model_check::ModelCheckRefusal,
+> {
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    check_charge_with(case, &letters)
+}
+
+/// `case`'s `Charge` clause through the production check with `letters`.
+fn check_charge_with(
+    case: &Case,
+    letters: &dyn ModelLetters,
+) -> Result<
+    ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
+    fsl_analyze::model_check::ModelCheckRefusal,
+> {
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters,
+        },
+        constraint: None,
+        max_depth: Some(8),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+}
+
+/// FSpec FR-828 "Identities and types" and FSL FR-894-AC-6 through the production
+/// check: an identity read compares equal to itself and unequal to `none` exactly where the step carries it. Each
+/// claim fails under the matching mutant of the equality route: a `!=` that
+/// answers `=`, an equality that is always true, or one that is always false.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn identity_equality_decides_through_the_production_check() {
+    let read = "filament::protocol::effect(Charge::Paid)";
+    let violated = |formula: &str| {
+        matches!(
+            production_check(&claim(formula)),
+            ModelCheckOutcome::Violated { .. }
+        )
+    };
+    assert!(
+        violated(&format!("always holds({read} = none)")),
+        "the read is `some` at the Paid step, so `= none` fails there"
+    );
+    assert!(
+        violated(&format!("always holds({read} != none)")),
+        "the read is `none` at position 0, so `!= none` fails there"
+    );
+    assert!(
+        !violated(&format!("always holds({read} = {read})")),
+        "an identity equals itself at every position"
+    );
+    assert!(
+        !violated(&format!("always holds(not ({read} != {read}))")),
+        "an identity is never unequal to itself"
+    );
+}
+
+/// FSpec FR-828-AC-6 (lazy half): a read of a protocol other than the checked
+/// subject's is never answered `none`. Both protocols are finite runs, so a
+/// read answered `none` closes the search and settles `Holds` (checked by
+/// mutating the evaluator to answer `none`); the check must not prove it.
+/// This is not the typed pre-run refusal that names the read, which main does
+/// not give yet.
+#[test]
+fn a_read_of_another_protocol_is_never_answered_none() {
+    let finite = "sequence Main { attempt Pay by w on M::Cell::touch contracts [TouchPre] \
+        as (p: Boolean) { true }; effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", finite, "d")
+        + &protocol("Other", "", finite, "d")
+        + &claim("always holds(not present(filament::protocol::effect(Other::Paid)))")
+            .replace("using tb over", "using t0 over");
+    let case = Case::new(&unit);
+    let outcome = check_charge(&case);
+    assert!(
+        !matches!(outcome, Ok(ModelCheckOutcome::Holds { .. })),
+        "{outcome:?}"
+    );
+}
+
+/// FSL FR-894 "Visibility" (a statement with no criterion of its own, so the
+/// tag is the requirement): the identity read at a position is
+/// the incoming step's, so a claim that reads a step identity sees every
+/// protocol step, and the same claim with no read keeps its bounded anchor
+/// set. Fails if a step-reading claim leaves steps invisible to partial-order
+/// reduction.
+#[trace("FR-894")]
+#[test]
+fn a_step_reading_claim_sees_every_protocol_step() {
+    let visible = |formula: &str| {
+        let case = charge_case(&claim(formula).replace("using tb over", "using t0 over"));
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("Charge").model.simulation.clone(),
+        )
+        .expect("the subject admits");
+        let letters = model
+            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .expect("the clause has letters");
+        fsl_analyze::model_check::every_protocol_step_is_visible_for_test(ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        })
+        .expect("the item prepares")
+    };
+    assert!(visible(READ_TAUTOLOGY));
+    assert!(!visible("always[0,2] holds(k.v = 0)"));
+}
+
+/// Production letters of a source clause that reads no step identity, over an
+/// `activation on each` protocol: the clause is not refused
+/// `StepReadInstanceScope` (a source clause reports an empty `Source`, which
+/// reads nothing). Fails if the on-each refusal treats any non-`Unread`
+/// report as a read.
+#[trace("FSpec-FR-828-AC-8")]
+#[test]
+fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
+    let refused = |formula: &str| {
+        let unit = contracts("self.v = 0")
+            + &protocol("Charge", "", CHARGE_RUN, "d")
+                .replace("on origin {", "on each (x: M::Cell) when (true) {");
+        let case =
+            Case::new(&(unit + &claim(formula).replace("using tb over", "using t0 over")));
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("Charge").model.simulation.clone(),
+        )
+        .expect("the subject admits");
+        let letters = model
+            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .expect("the clause has letters");
+        let request = ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Charge"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            constraint: None,
+            max_depth: Some(4),
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: Some(1),
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        };
+        matches!(
+            fsl_analyze::model_check::check_protocol(request, &Cancel::new()),
+            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
+        )
+    };
+    assert!(!refused("always holds(k.v = 0)"));
+    assert!(refused(READ_TAUTOLOGY), "the reading clause stays refused");
+}
+
+/// Production letters wrapped to count how often the engine fixes a protocol
+/// position (`at_step`), which it does, and turns the atom cache off, only
+/// for a clause that reads a step identity.
+struct PositionSpy<'a> {
+    inner: &'a dyn ModelLetters,
+    positions: std::cell::Cell<usize>,
+}
+
+impl ModelLetters for PositionSpy<'_> {
+    fn atom(
+        &self,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        self.inner.atom(atom, instance, state, meter)
+    }
+
+    fn activation(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        self.inner.activation(instance, state, meter)
+    }
+
+    fn step_reads(&self) -> fsl_eval::simulation::protocol::StepReads {
+        self.inner.step_reads()
+    }
+
+    fn at_step(&self, position: Option<fsl_semantics::model::object_environment::StepPosition>) {
+        self.positions.set(self.positions.get() + 1);
+        self.inner.at_step(position);
+    }
+
+    fn activation_reads(&self) -> crate::units::Reads {
+        self.inner.activation_reads()
+    }
+
+    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
+        self.inner.reads(atom)
+    }
+}
+
+/// FR-205-AC-17 with production letters: the engine fixes a protocol position
+/// (and so skips the atom-reading cache) only for a clause that reads a step
+/// identity. Fails if a source clause with no read, whose letters report an
+/// empty `Source`, is treated as reading.
+#[trace("FR-205-AC-17")]
+#[test]
+fn only_a_clause_that_reads_a_step_has_a_position_fixed() {
+    let positions = |formula: &str| {
+        let case = charge_case(&claim(formula).replace("using tb over", "using t0 over"));
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("Charge").model.simulation.clone(),
+        )
+        .expect("the subject admits");
+        let letters = model
+            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .expect("the clause has letters");
+        let spy = PositionSpy {
+            inner: &letters,
+            positions: std::cell::Cell::new(0),
+        };
+        check_charge_with(&case, &spy).expect("the protocol checks");
+        spy.positions.get()
+    };
+    assert_eq!(positions("always holds(k.v = 0)"), 0);
+    assert!(positions(READ_TAUTOLOGY) > 0);
+}
