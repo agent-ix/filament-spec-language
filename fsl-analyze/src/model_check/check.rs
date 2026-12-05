@@ -5538,6 +5538,19 @@ where
         }
         let reads_position = last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
+        // FSpec FR-828: a clause that reads step identities reads them at the
+        // step into this node. A node whose step the search did not retain has
+        // no position, so the read stays refused rather than guessed.
+        let reads_steps = !matches!(letters.step_reads(), StepReads::Unread);
+        if reads_steps {
+            letters.at_step(match &node.parent {
+                Some((_, ParentStep::Stored(transition))) => {
+                    self.system.step_position(Some(transition))
+                }
+                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
+                Some((_, ParentStep::Reconstruct { .. })) => None,
+            });
+        }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;
@@ -5623,7 +5636,7 @@ where
             // disk-backed seen set. Avoid retaining another full exact key
             // per model state as an atom-reading cache key; reads are pure
             // and can be recomputed for the spilled run.
-            let cached = if self.spill_memory_ceiling_bytes.is_none() {
+            let cached = if self.spill_memory_ceiling_bytes.is_none() && !reads_steps {
                 node.identity
                     .memory()
                     .and_then(|identity| self.atom_readings.get(identity))
@@ -5663,7 +5676,9 @@ where
                             )
                             .into(),
                         })?;
-                    if self.spill_memory_ceiling_bytes.is_some() {
+                    // A step read depends on the step into the node, which the
+                    // state-keyed cache does not hold.
+                    if self.spill_memory_ceiling_bytes.is_some() || reads_steps {
                         reading
                     } else {
                         self.retain_atom_reading(

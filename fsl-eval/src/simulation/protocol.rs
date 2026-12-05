@@ -4332,6 +4332,84 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         self.memory.atom_values(&state.memory, &state.model)
     }
 
+    /// FSpec FR-828 "Values at a position": the identities the step into the
+    /// position carries. A `send` step carries its message, a `receive` step
+    /// its delivery and that delivery's message, and an `effect` event its
+    /// effect occurrence, each at the step's own node; every other step, and
+    /// the initial position, carries none. The package route has no source
+    /// graph to index the protocol in and gives no position.
+    #[implements("FR-205-AC-17")]
+    fn step_position(
+        &self,
+        transition: Option<&ProtocolTransition>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        use filament_checked::node::StepIdentityField;
+        if self.package_program.is_some() {
+            return None;
+        }
+        let protocol = self
+            .model
+            .source_package()?
+            .graph()
+            .protocols()
+            .iter()
+            .position(|checked| checked.name == self.protocol_name)?;
+        let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
+        let Some(transition) = transition else {
+            return Some(position);
+        };
+        let node = |text: &str| self.program.node_of_text(text).map(|node| node.0);
+        let carried = match transition.kind() {
+            StepKind::Event => transition.business_effect().and_then(|effect| {
+                Some((
+                    StepIdentityField::Effect,
+                    node(effect.node())?,
+                    format!(
+                        "effect/{}/{}/{:?}/{}",
+                        effect.instance(),
+                        effect.node(),
+                        effect.path(),
+                        effect.ordinal()
+                    ),
+                ))
+            }),
+            StepKind::Send => transition.message().and_then(|message| {
+                Some((
+                    StepIdentityField::Message,
+                    node(transition.node()?)?,
+                    message_identity(message),
+                ))
+            }),
+            StepKind::Receive => {
+                let delivery = transition.delivery()?;
+                let at = node(transition.node()?)?;
+                return Some(
+                    position
+                        .carrying(
+                            StepIdentityField::Message,
+                            at,
+                            message_identity(delivery.message()).into_bytes(),
+                        )
+                        .carrying(
+                            StepIdentityField::Delivery,
+                            at,
+                            format!(
+                                "delivery/{}/{}",
+                                message_identity(delivery.message()),
+                                delivery.index()
+                            )
+                            .into_bytes(),
+                        ),
+                );
+            }
+            _ => None,
+        };
+        Some(match carried {
+            Some((field, at, identity)) => position.carrying(field, at, identity.into_bytes()),
+            None => position,
+        })
+    }
+
     fn blocked(
         &self,
         state: &Self::State,
@@ -4735,4 +4813,16 @@ mod tests {
         )
         .expect_err("the key has no encoding");
     }
+}
+
+/// The canonical text of a message occurrence, equal for two occurrences
+/// exactly when their instance, send node, thread path and ordinal are.
+fn message_identity(message: &MessageOccurrence) -> String {
+    format!(
+        "message/{}/{}/{:?}/{}",
+        message.instance(),
+        message.node(),
+        message.path(),
+        message.ordinal()
+    )
 }

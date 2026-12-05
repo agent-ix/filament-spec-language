@@ -274,6 +274,12 @@ pub trait ModelLetters {
         StepReads::Unread
     }
 
+    /// FSpec FR-828: fix the protocol position the next readings are taken
+    /// at, `None` for a position with no step to read. The engine calls it
+    /// before it reads a clause that reports step reads; the default is for
+    /// letters that read none.
+    fn at_step(&self, _position: Option<fsl_semantics::model::object_environment::StepPosition>) {}
+
     /// FR-156 "Atom footprints" for the activation: the locations the guarded
     /// activation's condition and the clause's capture initializers read,
     /// with the clause's `over` parameter as the receiver. A model check

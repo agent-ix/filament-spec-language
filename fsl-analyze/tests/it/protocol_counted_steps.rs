@@ -2614,104 +2614,99 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
     );
 }
 
-/// FR-205-AC-16 and AC-17 through the production derivation: the same
-/// unbounded `repeat`, read through the clause's own letters. A clause that
-/// captures the `Paid` identity keeps each iteration's ordinal apart, so the
-/// run reaches the depth bound 8 and is never proved; the same clause with no
-/// step read closes the loop after one iteration and settles `Holds`.
+/// The production check of `claim` over the unbounded `Charge` loop, with the
+/// clause's own letters (the evaluator, the step reads and the position each
+/// node is read at), to the depth bound 8.
+fn production_check(
+    claim: &str,
+) -> ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition> {
+    let case = charge_case(&claim.replace("using tb over", "using t0 over"));
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+    )
+    .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: Some(8),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    fsl_analyze::model_check::check_protocol(request, &Cancel::new()).expect("the protocol checks")
+}
+
+/// FR-205-AC-16 and AC-17 through the production letters: the same unbounded
+/// `repeat`, the clause evaluated by its own letters. A clause that reads the
+/// `Paid` effect keeps each iteration's ordinal apart, so the run reaches the
+/// depth bound 8 and is never proved; the same clause with no step read
+/// closes the loop after one iteration and settles `Holds`.
 #[trace("TC-650", "FR-205-AC-16", "FR-205-AC-17")]
 #[test]
 fn a_clause_that_reads_the_effect_is_never_proved_by_the_production_check() {
-    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
-        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
-        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
-    } }";
-    let check = |claim: String| {
-        let body = contracts("self.v = 0") + &protocol("Charge", "", run, "d") + &claim;
-        let case = Case::new(&body);
-        let model = fsl_eval::simulation::model::ModelSystem::new(
-            case.subject("Charge").model.simulation.clone(),
-        )
-        .expect("the subject admits");
-        let clause_letters = model
-            .clause_letters(&case.checked.graph().temporal_clauses()[0])
-            .expect("the clause has letters");
-        let letters = ClauseReads {
-            atoms: CellV(|value| value == 0),
-            reads: clause_letters.step_reads(),
-        };
-        let mut limits = ModelCheckLimits::default();
-        limits.limits.max_states = 2000;
-        let request = ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            workers: 1,
-            temporal_clock_selections: &case.temporal_clock_selections,
-            subject: case.subject("Charge"),
-            item: ModelCheckItem::Clause {
-                clause: case.clause(),
-                letters: &letters,
-            },
-            constraint: None,
-            max_depth: Some(8),
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-            limits,
-            ignore_memory_constraints: false,
-        };
-        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
-            .expect("the protocol checks")
-    };
-    let silent = check(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
+    let silent = production_check(&claim("always holds(k.v = 0)"));
     assert!(
         matches!(silent, ModelCheckOutcome::Holds { .. }),
         "an unread effect closes the loop: {silent:?}"
     );
-    let read = check(effect_reading_claim().replace("using tb over", "using t0 over"));
+    let capture = production_check(&effect_reading_claim());
     assert!(
-        matches!(read, ModelCheckOutcome::BoundReached { .. }),
-        "a read effect keeps its ordinals apart: {read:?}"
+        matches!(capture, ModelCheckOutcome::BoundReached { .. }),
+        "a captured effect read keeps its ordinals apart: {capture:?}"
+    );
+    let holds = production_check(&claim(
+        "always holds(present(filament::protocol::effect(Charge::Paid)) \
+         or not present(filament::protocol::effect(Charge::Paid)))",
+    ));
+    assert!(
+        matches!(holds, ModelCheckOutcome::BoundReached { .. }),
+        "a `holds` atom that reads the effect keeps its ordinals apart: {holds:?}"
     );
 }
 
-/// The `holds` atoms of a test cell with the step reads the clause's own
-/// letters report, so the production derivation is read while the atoms stay
-/// the fixture's.
-struct ClauseReads {
-    atoms: CellV,
-    reads: fsl_eval::simulation::protocol::StepReads,
-}
-
-impl ModelLetters for ClauseReads {
-    crate::units::unguarded!();
-
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.atoms.reads(atom)
-    }
-
-    fn atom(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        self.atoms.atom(atom, instance, state, meter)
-    }
-
-    fn captures(
-        &self,
-        _instance: &ModelInstance,
-        _state: &ModelSimState,
-        _meter: &mut Meter,
-    ) -> Result<fsl_eval::temporal::CaptureReading, AtomStop> {
-        Ok(fsl_eval::temporal::CaptureReading::Fixed)
-    }
-
-    fn step_reads(&self) -> fsl_eval::simulation::protocol::StepReads {
-        self.reads.clone()
-    }
+/// FSpec FR-828 "Values at a position": the read is `some` exactly at the
+/// `event` step of the node, so `never present(effect(Paid))` is violated
+/// there and by no earlier step, and the `Paid` node's own `attempt` step
+/// before it reads `none`.
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn an_effect_read_is_present_at_the_event_step_and_nowhere_else() {
+    let outcome = production_check(&claim(
+        "always holds(not present(filament::protocol::effect(Charge::Paid)))",
+    ));
+    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("the read is present at the Paid event: {outcome:?}");
+    };
+    let steps: Vec<_> = counterexample
+        .prefix
+        .iter()
+        .map(|step| step.transition.business_effect().is_some())
+        .collect();
+    assert_eq!(
+        steps.last(),
+        Some(&true),
+        "the violation is at the event step: {counterexample:?}"
+    );
+    assert_eq!(
+        steps.iter().filter(|effect| **effect).count(),
+        1,
+        "no earlier step reads the effect: {counterexample:?}"
+    );
 }
 
 /// The `Charge` run of the effect-reading tests: an unbounded `repeat` over an
