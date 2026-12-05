@@ -14,15 +14,17 @@
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
 # `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
-# spine; the spine protocol modules by the engine.
+# spine; the spine protocol modules by the engine. The result-side modules that
+# read engine and checker types (`outcome::counterexample`, `refinement_query`,
+# `reference_codec::output`) are owned by the engine.
 
 version = 1
 
 [ratchet]
-upward = 83
+upward = 82
 sideways = 0
 scc_modules = 34
-items_upward = 186
+items_upward = 181
 items_sideways = 0
 
 [[crates]]
@@ -56,6 +58,7 @@ paths = [
 name = "engine"
 rank = 3
 paths = [
+    "reference_codec::output",
     "refinement_query",
     "outcome::counterexample",
     "composite", "contract_check", "execute", "instance_records",
