@@ -34,6 +34,7 @@ mod run;
 pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
+pub(in crate::probability_certificate) use window::activation_members;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
@@ -3486,7 +3487,7 @@ impl Watch<'_> {
             // The window residual ages with the clocks it is placed with, which
             // a bare phase does not hold: [`next_window_delay`] and
             // [`window_state_after_delay`] move it.
-            Self::Residual { .. } => Err(ProbabilityDocumentError::Unsupported),
+            Self::Residual { .. } => Err(ProbabilityDocumentError::Malformed),
             Self::Steps(_) => {
                 let phase = match previous {
                     Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
@@ -4727,7 +4728,7 @@ pub(super) fn activation_prefix(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut roots = BTreeMap::new();
-    let graph = enumerate_digital_deadline(
+    let mut graph = enumerate_digital_deadline(
         system,
         timed,
         claim,
@@ -4747,6 +4748,24 @@ pub(super) fn activation_prefix(
         &mut BTreeSet::new(),
         Some(&mut roots),
     )?;
+    // FR-196: the instance is the key's instance member, not its binding.
+    let on_each_alone = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    ) && claim.over.is_none();
+    if on_each_alone {
+        // The first state at which the guard holds is the activation root, active;
+        // every state before it is waiting.
+        let activating = roots.keys().cloned().collect::<BTreeSet<_>>();
+        let rekey = |key: &ProbabilityProductKey| {
+            window::instance_window_key(key, key_binding, activating.contains(key))
+        };
+        window::rekey_graph(&mut graph, &rekey)?;
+        roots = roots
+            .into_iter()
+            .map(|(key, start)| Ok((rekey(&key)?, start)))
+            .collect::<Result<_, ProbabilityDocumentError>>()?;
+    }
     Ok((graph, roots))
 }
 

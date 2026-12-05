@@ -2805,9 +2805,10 @@ fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
 
 /// Source declares `Claim using inf` and `Other using ev`; the package route
 /// returns each claim's own selection in either lock order and either
-/// declaration order (FR-640-AC-16, FR-322-AC-661), not a lock-wide choice.
+/// declaration order (FR-531-AC-79, FSpec-FR-640-AC-16, FSpec-FR-322-AC-661),
+/// not a lock-wide choice.
 #[trace("FR-531-AC-79")]
-#[trace("FR-640-AC-16", "FR-322-AC-661")]
+#[trace("FSpec-FR-640-AC-16", "FSpec-FR-322-AC-661")]
 #[test]
 fn mixed_long_run_profiles_read_each_claims_own_selection() {
     use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};

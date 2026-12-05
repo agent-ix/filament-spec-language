@@ -533,10 +533,10 @@ impl Events<'_> {
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
         writer.begin_object()?;
-        writer.name("numerator")?;
-        self.text.integer(value.numerator(), writer)?;
         writer.name("denominator")?;
         self.text.integer(value.denominator(), writer)?;
+        writer.name("numerator")?;
+        self.text.integer(value.numerator(), writer)?;
         writer.end_object()
     }
     fn rows<S: Sink + ?Sized>(
@@ -560,44 +560,51 @@ impl Events<'_> {
 impl Encode for Events<'_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
+        // Members are written in RFC 8785 order: the writer is in-order.
         writer.begin_object()?;
+        writer.name("components")?;
+        writer.begin_array()?;
+        for (index, component) in self.document.components.iter().enumerate() {
+            writer.begin_object()?;
+            writer.name("bias")?;
+            self.rows(&component.bias, writer)?;
+            writer.name("gain")?;
+            self.ratio(&component.gain, writer)?;
+            if let (Some(policy), Some(choices)) = (&component.policy, self.choices.get(index)) {
+                writer.name("policy")?;
+                writer.begin_array()?;
+                for (row, choice) in policy.iter().zip(choices) {
+                    self.text.poll()?;
+                    writer.begin_object()?;
+                    writer.name("choice")?;
+                    choice.root().encode_into(writer)?;
+                    writer.name("state")?;
+                    self.text.key(&row.state, writer, false)?;
+                    writer.end_object()?;
+                }
+                writer.end_array()?;
+            }
+            writer.name("value")?;
+            self.ratio(&component.value, writer)?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
         writer.name("identity")?;
         writer.begin_object()?;
-        writer.name("node_id")?;
-        fsl_foundation::node_wire::encode_node_key(self.document.identity.node(), writer)?;
         writer.name("model")?;
         match self.document.identity.model() {
             Some(model) => writer.string(model.as_str())?,
             None => writer.null()?,
         }
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.document.identity.node(), writer)?;
         writer.name("ordinal")?;
         writer.integer(i128::from(self.document.identity.ordinal()))?;
         writer.end_object()?;
+        writer.name("kind")?;
+        writer.string("long-run")?;
         writer.name("objective")?;
         writer.begin_object()?;
-        writer.name("profile")?;
-        writer.string(if self.weight.is_some() {
-            WEIGHTED_PROFILE
-        } else {
-            PROFILE
-        })?;
-        if let Some(weight) = self.weight {
-            writer.name("weight")?;
-            writer.begin_array()?;
-            fsl_foundation::node_wire::encode_node_key(&weight.model, writer)?;
-            writer.string(weight.name.as_str())?;
-            writer.end_array()?;
-            writer.name("unit")?;
-            self.text.unit(weight.unit.as_ref(), writer)?;
-        }
-        writer.name("predicate_states")?;
-        writer.begin_array()?;
-        for (index, key) in self.document.predicate_states.iter().enumerate() {
-            self.text.key(key, writer, index != 0)?;
-        }
-        writer.end_array()?;
-        writer.name("optimization")?;
-        writer.string(self.document.optimization.as_str())?;
         writer.name("fairness")?;
         writer.begin_array()?;
         for record in &self.document.fairness {
@@ -605,38 +612,32 @@ impl Encode for Events<'_> {
             record.encode_into(writer)?;
         }
         writer.end_array()?;
-        writer.end_object()?;
-        writer.name("kind")?;
-        writer.string("long-run")?;
-        writer.name("values")?;
-        self.rows(&self.document.values, writer)?;
-        writer.name("components")?;
+        writer.name("optimization")?;
+        writer.string(self.document.optimization.as_str())?;
+        writer.name("predicate_states")?;
         writer.begin_array()?;
-        for (index, component) in self.document.components.iter().enumerate() {
-            writer.begin_object()?;
-            writer.name("value")?;
-            self.ratio(&component.value, writer)?;
-            writer.name("gain")?;
-            self.ratio(&component.gain, writer)?;
-            writer.name("bias")?;
-            self.rows(&component.bias, writer)?;
-            if let (Some(policy), Some(choices)) = (&component.policy, self.choices.get(index)) {
-                writer.name("policy")?;
-                writer.begin_array()?;
-                for (row, choice) in policy.iter().zip(choices) {
-                    self.text.poll()?;
-                    writer.begin_object()?;
-                    writer.name("state")?;
-                    self.text.key(&row.state, writer, false)?;
-                    writer.name("choice")?;
-                    choice.root().encode_into(writer)?;
-                    writer.end_object()?;
-                }
-                writer.end_array()?;
-            }
-            writer.end_object()?;
+        for (index, key) in self.document.predicate_states.iter().enumerate() {
+            self.text.key(key, writer, index != 0)?;
         }
         writer.end_array()?;
+        writer.name("profile")?;
+        writer.string(if self.weight.is_some() {
+            WEIGHTED_PROFILE
+        } else {
+            PROFILE
+        })?;
+        if let Some(weight) = self.weight {
+            writer.name("unit")?;
+            self.text.unit(weight.unit.as_ref(), writer)?;
+            writer.name("weight")?;
+            writer.begin_array()?;
+            fsl_foundation::node_wire::encode_node_key(&weight.model, writer)?;
+            writer.string(weight.name.as_str())?;
+            writer.end_array()?;
+        }
+        writer.end_object()?;
+        writer.name("values")?;
+        self.rows(&self.document.values, writer)?;
         writer.end_object()
     }
 }

@@ -105,11 +105,13 @@ use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
     ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
+#[cfg(feature = "test-support")]
+use fsl_eval::simulation::protocol::CycleReads;
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    visible as protocol_visible, AnchorName, Capacities, ClaimReads, CycleReads, DataRace,
-    MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
+    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     UnboundCapacity, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
@@ -377,6 +379,16 @@ pub enum ModelCheckRefusal {
         clause: String,
         /// The first capture, in source order, that a `holds` condition reads.
         capture: String,
+    },
+    /// A clause that reads a protocol step identity runs over an
+    /// `activation on each` subject (FSpec FR-828 "Instance scope of an
+    /// obligation"): its reads are evaluated inside one obligation instance
+    /// bound to one protocol instance lifetime, which FR-338's instance
+    /// bookkeeping does not provide yet, so the engine returns no verdict.
+    #[error("clause `{clause}` reads a step identity over an `activation on each` subject")]
+    StepReadInstanceScope {
+        /// The clause's name.
+        clause: String,
     },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
@@ -923,6 +935,24 @@ pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelC
         clause: clause.name().to_owned(),
         capture,
     })
+}
+
+/// FSpec FR-828 "Instance scope of an obligation": refuse a clause that reads
+/// a step identity over an `activation on each` subject, before any state is
+/// explored.
+pub(super) fn refuse_instance_scoped_step_read(
+    item: ModelCheckItem<'_>,
+    on_each: bool,
+) -> Result<(), ModelCheckRefusal> {
+    let ModelCheckItem::Clause { clause, letters } = item else {
+        return Ok(());
+    };
+    if on_each && !matches!(letters.step_reads(), StepReads::Unread) {
+        return Err(ModelCheckRefusal::StepReadInstanceScope {
+            clause: clause.name().to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// FR-126: decide `request`'s item over every behaviour of its subject,
@@ -1687,7 +1717,7 @@ pub fn check_protocol_with_cycle_reads(
     check_protocol_reading(
         request,
         &Reductions::default(),
-        reads,
+        &StepReads::Explicit(reads.clone()),
         cancel,
         &retained,
         None,
@@ -1701,7 +1731,7 @@ pub fn check_protocol_with_cycle_reads(
 fn check_protocol_reading(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
-    reads: &CycleReads,
+    reads: &StepReads,
     cancel: &Cancel,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -1839,6 +1869,7 @@ fn check_protocol_reading(
         };
     }
     refuse_capture_read(request.item)?;
+    refuse_instance_scoped_step_read(request.item, on_each)?;
     let mut protocol_run = ProtocolRun {
         accounting,
         item: &item,
@@ -1882,7 +1913,7 @@ fn check_protocol_reading(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_reads(reads.clone()),
+                                .with_step_reads(reads),
                             automaton,
                             bound,
                         )
@@ -1902,7 +1933,7 @@ fn check_protocol_reading(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_reads(reads.clone()),
+                                .with_step_reads(reads),
                             automaton,
                             Some(bound),
                         )
@@ -1921,7 +1952,7 @@ fn check_protocol_reading(
                             &system
                                 .with_channel_message_bound(channel_bound)
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_reads(reads.clone()),
+                                .with_step_reads(reads),
                             automaton,
                             Some(bound),
                         )
@@ -1970,7 +2001,7 @@ fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     partial_order: bool,
-    reads: &CycleReads,
+    reads: &StepReads,
     cancel: &Cancel,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -2046,7 +2077,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone()),
+                        .with_step_reads(reads),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -2078,7 +2109,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone()),
+                        .with_step_reads(reads),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -2105,7 +2136,7 @@ fn check_protocol_liveness(
                 &system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
-                    .with_cycle_reads(reads.clone()),
+                    .with_step_reads(reads),
                 None,
                 request.item,
                 request.temporal_clock_selections,
@@ -5536,6 +5567,21 @@ where
         }
         let reads_position = last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
+        // FSpec FR-828: a clause that reads step identities reads them at the
+        // step into this node. An exact-spill node creates its edge before its
+        // parent becomes `Reconstruct`, so that edge's read is evaluated with
+        // its step; a node reached only by reconstruction has no position and
+        // its read stays refused rather than guessed.
+        let reads_steps = !matches!(letters.step_reads(), StepReads::Unread);
+        if reads_steps {
+            letters.at_step(match &node.parent {
+                Some((_, ParentStep::Stored(transition))) => {
+                    self.system.step_position(Some(transition))
+                }
+                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
+                Some((_, ParentStep::Reconstruct { .. })) => None,
+            });
+        }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;
@@ -5621,7 +5667,7 @@ where
             // disk-backed seen set. Avoid retaining another full exact key
             // per model state as an atom-reading cache key; reads are pure
             // and can be recomputed for the spilled run.
-            let cached = if self.spill_memory_ceiling_bytes.is_none() {
+            let cached = if self.spill_memory_ceiling_bytes.is_none() && !reads_steps {
                 node.identity
                     .memory()
                     .and_then(|identity| self.atom_readings.get(identity))
@@ -5661,7 +5707,9 @@ where
                             )
                             .into(),
                         })?;
-                    if self.spill_memory_ceiling_bytes.is_some() {
+                    // A step read depends on the step into the node, which the
+                    // state-keyed cache does not hold.
+                    if self.spill_memory_ceiling_bytes.is_some() || reads_steps {
                         reading
                     } else {
                         self.retain_atom_reading(

@@ -909,7 +909,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3")]
     fn test_tempdir_uses_the_explicit_override() {
-        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let fixture = tempfile::tempdir().expect("scratch directory");
         let base = fixture.path().join("chosen-temp-root");
         std::fs::create_dir(&base).expect("override directory");
 
@@ -925,7 +925,7 @@ mod tests {
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3")]
     fn test_tempdir_refuses_an_explicit_override_with_ancestor_cargo_config() {
-        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let fixture = tempfile::tempdir().expect("scratch directory");
         let base = fixture.path().join("chosen-temp-root");
         std::fs::create_dir(&base).expect("override directory");
         let cargo_config = fixture.path().join(".cargo");
@@ -946,7 +946,7 @@ mod tests {
     #[test]
     #[trace("TC-1397")]
     fn test_tempdir_does_not_fall_back_when_an_explicit_override_is_unusable() {
-        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let fixture = tempfile::tempdir().expect("scratch directory");
         let missing = fixture.path().join("missing-temp-root");
 
         let error = test_tempdir_at(Some(&missing))

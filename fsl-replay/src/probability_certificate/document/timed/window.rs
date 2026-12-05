@@ -1580,35 +1580,24 @@ pub(super) fn rebuild(
         cancel,
         &mut GraphWork::metered(meter),
     )?;
-    if let Some(activation) = activation {
+    // One activation's window product (FR-196): the key also carries the
+    // instance and activation phase members, as the producer writes them.
+    let unbound = matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Each { .. }
+    ) && claim.over.is_none();
+    let instance = activation.or(binding_override.filter(|_| unbound));
+    if let Some(activation) = instance {
         let rekey = |key: &ProbabilityProductKey| {
             let phase = key_activation_phase(key).map_err(ProbabilityDocumentError::Graph)?;
-            activation_key(key, activation, phase).map_err(ProbabilityDocumentError::Graph)
+            let key = if unbound {
+                unbind_key(key).map_err(ProbabilityDocumentError::Graph)?
+            } else {
+                key.clone()
+            };
+            activation_key(&key, activation, phase).map_err(ProbabilityDocumentError::Graph)
         };
-        let mut states = BTreeMap::new();
-        for (key, mut state) in graph.states {
-            for choice in &mut state.choices {
-                for edge in choice {
-                    edge.target = rekey(&edge.target)?;
-                }
-            }
-            states.insert(rekey(&key)?, state);
-        }
-        graph.states = states;
-        graph.initial = rekey(&graph.initial)?;
-        graph.scheduler_actions = graph
-            .scheduler_actions
-            .into_iter()
-            .map(|(key, actions)| Ok((rekey(&key)?, actions)))
-            .collect::<Result<_, ProbabilityDocumentError>>()?;
-        if let Some(actions) = graph.actions_by_state.take() {
-            graph.actions_by_state = Some(
-                actions
-                    .into_iter()
-                    .map(|(key, actions)| Ok((rekey(&key)?, actions)))
-                    .collect::<Result<_, ProbabilityDocumentError>>()?,
-            );
-        }
+        rekey_graph(&mut graph, &rekey)?;
         terminals = terminals
             .into_iter()
             .map(|(key, terminal)| Ok((rekey(&key)?, terminal)))
@@ -1616,6 +1605,75 @@ pub(super) fn rebuild(
         activated = activated.iter().map(&rekey).collect::<Result<_, _>>()?;
     }
     Ok((graph, terminals, activated))
+}
+
+/// Every key of `graph`, read through `rekey`.
+pub(super) fn rekey_graph(
+    graph: &mut CheckerGraph,
+    rekey: &dyn Fn(
+        &ProbabilityProductKey,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+) -> Result<(), ProbabilityDocumentError> {
+    let mut states = BTreeMap::new();
+    for (key, mut state) in std::mem::take(&mut graph.states) {
+        for choice in &mut state.choices {
+            for edge in choice {
+                edge.target = rekey(&edge.target)?;
+            }
+        }
+        states.insert(rekey(&key)?, state);
+    }
+    graph.states = states;
+    graph.initial = rekey(&graph.initial)?;
+    graph.initial_states = std::mem::take(&mut graph.initial_states)
+        .iter()
+        .map(|key| rekey(key))
+        .collect::<Result<_, ProbabilityDocumentError>>()?;
+    graph.scheduler_actions = std::mem::take(&mut graph.scheduler_actions)
+        .into_iter()
+        .map(|(key, actions)| Ok((rekey(&key)?, actions)))
+        .collect::<Result<_, ProbabilityDocumentError>>()?;
+    if let Some(actions) = graph.actions_by_state.take() {
+        graph.actions_by_state = Some(
+            actions
+                .into_iter()
+                .map(|(key, actions)| Ok((rekey(&key)?, actions)))
+                .collect::<Result<_, ProbabilityDocumentError>>()?,
+        );
+    }
+    Ok(())
+}
+
+/// A key of one activation's window product (FR-196): the binding member null
+/// (the instance is the evaluation binding, not a key binding), the instance member
+/// `instance`, and the phase (`Active` when `activating`, else read from the monitor).
+pub(super) fn instance_window_key(
+    key: &ProbabilityProductKey,
+    instance: &filament_exact::ObjectReference,
+    activating: bool,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let phase = if activating {
+        crate::ActivationPhase::Active
+    } else {
+        key_activation_phase(key).map_err(ProbabilityDocumentError::Graph)?
+    };
+    let key = unbind_key(key).map_err(ProbabilityDocumentError::Graph)?;
+    activation_key(&key, instance, phase).map_err(ProbabilityDocumentError::Graph)
+}
+
+/// `key` with its binding member null: an `on each` claim with no `over` has
+/// no binding of its own (FR-196), only the instance member.
+fn unbind_key(
+    key: &ProbabilityProductKey,
+) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
+    let mut product: serde_json::Value = serde_json::from_slice(key.as_bytes())
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    *product
+        .get_mut(1)
+        .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)? = serde_json::Value::Null;
+    let bytes = fsl_foundation::canonical_json::encode(&product)
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
 /// The activation phase of an ordinary key of an `on each` window claim.
@@ -1639,6 +1697,20 @@ pub(super) fn key_activation_phase(
     })
 }
 
+/// FR-196's instance and activation members of a product key: the instance's
+/// canonical text and the phase's key spelling.
+#[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
+pub(in crate::probability_certificate) fn activation_members(
+    activation: &filament_exact::ObjectReference,
+    phase: crate::ActivationPhase,
+) -> Result<(serde_json::Value, serde_json::Value), ExactProbabilityGraphError> {
+    let text = fsl_eval::simulation::model::reference_canonical_text(activation)
+        .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
+    let each: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    Ok((each, serde_json::Value::from(phase.tag())))
+}
+
 #[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
 pub(super) fn activation_key(
     key: &ProbabilityProductKey,
@@ -1650,10 +1722,7 @@ pub(super) fn activation_key(
     let members = product
         .as_array_mut()
         .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
-    let text = fsl_eval::simulation::model::reference_canonical_text(activation)
-        .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
-    let each: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let (each, phase) = activation_members(activation, phase)?;
     // FR-196: the instance and activation members of the key. The binding
     // member keeps the claim's `over` binding; the key being read is an
     // ordinary one, with both members null.
@@ -1661,7 +1730,7 @@ pub(super) fn activation_key(
         return Err(ExactProbabilityGraphError::InvalidDigitalKey);
     }
     members[2] = each;
-    members[3] = serde_json::Value::from(phase.tag());
+    members[3] = phase;
     let bytes = fsl_foundation::canonical_json::encode(&product)
         .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))

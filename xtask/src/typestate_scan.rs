@@ -744,7 +744,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 18] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 23] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -783,6 +783,42 @@ mod tests {
             S3_CONSTRUCTOR.file,
             Some("FslCheckedGraph"),
             "with_unit_refusals",
+        ),
+        // S3 (QSL-4184): the last stage of `check_retaining_protocols`, split
+        // out of it; it assembles the one graph that entry point returns and
+        // is `pub(super)` to the checker module.
+        (
+            "fsl-semantics/src/check/retaining.rs",
+            None,
+            "stage_assemble_graph",
+        ),
+        // S3 (QSL-4167): the source-use-budget entry. It charges the budget,
+        // then delegates to `check_with_protocol_continuation_and_cancel` or
+        // `check_with_cancel`; it builds no graph itself.
+        (
+            "fsl-semantics/src/check/temporal_source.rs",
+            Some(S3_CONSTRUCTOR.receiver),
+            "check_with_source_use_budget",
+        ),
+        // The package route's owner for that entry: it runs
+        // `check_with_source_use_budget` and records the graph's identity; it
+        // builds no graph itself.
+        (
+            "fsl-package/src/emit/use_budget.rs",
+            Some("UseEmissionBudget"),
+            "check_source",
+        ),
+        // S4 (QSL-4167): `link` and `link_with` after the prepared-owner
+        // check; each delegates to them and attaches the owner.
+        (
+            "fsl-package/src/checked.rs",
+            Some("CheckedPackage"),
+            "link_prepared",
+        ),
+        (
+            "fsl-package/src/checked.rs",
+            Some("CheckedPackage"),
+            "link_with_prepared",
         ),
         // S4: the link step, and its dependency-bearing form (E4).
         ("fsl-package/src/checked.rs", Some("CheckedPackage"), "link"),

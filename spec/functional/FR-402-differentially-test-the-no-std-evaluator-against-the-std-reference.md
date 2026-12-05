@@ -233,8 +233,10 @@ payload for it, as stated.
   strings; `fault` carries `stage` and `invariant`, the `InternalFault`'s;
   `storage` carries `parameter`; `unsupported` carries `backend` and
   `cause`, the `UnsupportedEntry`'s members, which neither compared
-  evaluator returns (FR-401); `cancelled`, `supplied` and
-  `unsupported_helper` carry no payload member. `cancelled` is only a
+  evaluator returns (FR-401); `admission`, `body`, `limit`, `cancelled`,
+  `supplied` and `unsupported_helper` carry no payload member (the record is
+  the arm name alone, because their payload types have no public member this
+  record names). `cancelled` is only a
   pre-charge Begin failure. A charge that a cancelled handle denies is
   recorded as the evaluation it returns, the `incomplete` outcome at that
   charge (FR-262).
@@ -249,6 +251,7 @@ payload for it, as stated.
 | `undefined` | `reason`: the kernel `Undefined` variant in snake case | `Outcome::Undefined` |
 | `family_refused` | `code`, `cause`: the `CatalogCoded` cause's `catalog_code()` code and cause | `FamilyResult::Refused` |
 | `family_undefined` | `reason`, `fields`: the `UndefinedCoded` cause's `undefined_record()` reason and fields (an object of strings) | `FamilyResult::Undefined` |
+| `family_incomplete` | `code`, `cause`: the `CatalogCoded` cause's `catalog_code()` code and cause | `FamilyResult::Incomplete` |
 
 Version 1 encodes `Boolean` and `Integer` results only. A run that completes
 with a value of any other kind has no compared record: the builder refuses it
@@ -258,9 +261,10 @@ that case as failing.
 `<location>` SHALL be `{"origin": <origin>, "path": [...]}`: `origin` is
 `{"kind": <Origin variant in snake case>}` plus that variant's fields under
 their `filament-semantic-value` field names (a `String` as a JSON string, a
-`usize` as a decimal string, and `ModelOperationClause`'s `kind`, an
-`OperationClauseKind`, as its variant in snake case: `requires` or
-`ensures`), and `path` is `Location::path()`.
+`usize` as a decimal string), except that `ModelOperationClause`'s `kind`
+field, an `OperationClauseKind`, is written as `clause_kind`, because `kind`
+already names the origin variant; its value is the variant in snake case,
+`requires` or `ensures`. `path` is `Location::path()`.
 
 `<loss>` SHALL be `{"location": <location>, "kind": <ValueLoss variant in
 snake case>}` (`decimal`, `ieee_exact` or `ieee_flags`). Version 1 compares a
@@ -300,17 +304,31 @@ The FSL-owned corpus SHALL be:
    an expression becomes a nullary function whose body is that expression),
    each with `expected` `null`:
    - `fr262/ac1/count-100000`, `fr262/ac1/count-100000-short` and
-     `fr262/ac1/count-100000-exact`: FR-262-AC-1's `count` called with
+     `fr262/ac1/count-100000-exact`: FR-262-AC-1's program (the function `tally`; `count` is a reserved word) called with
      `100000`, at a `work_units` limit that fits, at one unit below the
      reference spend and at exactly the reference spend;
    - `fr262/ac5/two-arguments` and `fr262/ac5/literal`: FR-262-AC-5's source
      call with two argument applications, and a standalone literal;
    - `fr402/count-3`, `fr402/count-3-short` and `fr402/count-3-boolean`: the
-     `count` program called with `3` at default limits, at one unit below
+     `tally` program called with `3` at default limits, at one unit below
      its reference spend, and with the argument `WitnessValue::Boolean(true)`;
    - `tc069/01` to `tc069/14`: TC-069's fourteen signed `div`, `rem`, `+`,
-     `-`, `*` and negation vectors, in the order
-     `tests/runtime_evaluation_cases/scalars.rs` lists them.
+     `-`, `*` and negation vectors, in this order, each a nullary function
+     returning the expression's `Integer` value: `7 div 3`, `-7 div 3`,
+     `7 div -3`, `-7 div -3`, `7 rem 3`, `-7 rem 3`, `7 rem -3`,
+     `-7 rem -3`, `0 div -3`, `0 rem -3`, `4 + 6`, `-4 - 6`, `-2 * 5` and
+     `-(-10)`. Integer `div` and `rem` have no meaning until a law is chosen
+     (FR-670), so every corpus unit that uses `div` or `rem`, these and each
+     generated one, carries the header line
+     `profile d = "filament.value.integer-division.truncating/v1";` and its
+     functions use the `v` profile. Under that law the quotient rounds toward
+     zero and the remainder takes the dividend's sign, so the values are
+     2, -2, -2, 2, 1, -1, 1, -1, 0, 0, 10, -10, -10 and 10.
+   - The `limits` of the `-short` and `-exact` cases are the reference
+     spend `w` of the unlimited case (`work_units`) and `w - 1`, derived by
+     hand from the kernel charge table, never read back from either
+     implementation's record; `count-100000` runs at a `work_units` limit
+     well above `w`.
    A case joins the corpus by adding its record to this file, in `case_id`
    order.
 2. The generated cases, from FSL's own deterministic generator (no
@@ -331,7 +349,7 @@ The FSL-owned corpus SHALL be:
    parameter a `Boolean` parameter or literal. The case calls `f0` with
    arguments drawn from its parameters' domains; its `limits` is empty for an
    even `i` and sets `work_units` to a draw from 0 to 2000 for an odd `i`.
-   Its source identity labels are `authority` `fsl`, `identity`
+   A unit that uses `div` or `rem` carries the truncating-law header line above. Its source identity labels are `authority` `fsl`, `identity`
    `generated/<i>`, `revision_namespace` `none` and `revision` `0`, and it has
    no dependencies. The same seed and count SHALL yield byte-identical case
    records. A generated unit that the admission refuses fails the run as a

@@ -71,6 +71,13 @@ pub(super) fn derive(
                 if let Some(finding) = expansion.refused {
                     return Err(reset_long_run::refused_finding(&finding, budget.cancel));
                 }
+                // With no operation to take, the tightest bound of every clock
+                // decides where time stops: a strict one is only approached, so
+                // its flow ends at no attained endpoint (FR-204-AC-44). This is
+                // the producer's rule, read from the one timed owner.
+                if expansion.steps.is_empty() && !TimedSystem::upper_bounds_attained(&bounds) {
+                    eligible = false;
+                }
                 for step in &expansion.steps {
                     budget.work(
                         step.resets()
@@ -216,5 +223,75 @@ mod tests {
         free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
         assert!(derive(&graph, &timed, &mut budget).unwrap().is_empty(),
             "a positive-support reset permits unbounded cumulative residence despite a finite clock bound");
+    }
+
+    /// The producer's rule, checked independently: with no operation to take, a
+    /// strict bound on any clock is only approached, so a certificate that
+    /// carries a lock fact there is fabricated and its fact is not derived.
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn a_persistent_lock_fact_needs_every_clocks_tightest_bound_attained() {
+        let cases: [(&[&str], &[&str], bool); 5] = [
+            (&["x"], &["x < 3 ms"], false),
+            (&["x"], &["x < 3 ms", "x <= 5 ms"], false),
+            (&["x"], &["x <= 3 ms", "x < 5 ms"], true),
+            (&["x"], &["x <= 3 ms"], true),
+            (&["x", "y"], &["x <= 5 ms", "y < 1 ms"], false),
+        ];
+        for (clocks, bounds, locked) in cases {
+            let document = crate::timed_world::document(clocks, &[]);
+            let invariants = bounds
+                .iter()
+                .enumerate()
+                .map(|(index, bound)| {
+                    format!("time invariant B{index} when {{ true }} {{ self.{bound} }}\n")
+                })
+                .collect::<String>();
+            let body = format!(
+                "{}\n{invariants}\
+                probabilistic Upper using inf on M over (c: M::Call) under every scheduler on origin \
+                {{ long_run_fraction holds(c.x <= rational(1, 2) ms) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE
+            );
+            let world =
+                crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+            let system = world.system();
+            let original = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .find(|claim| claim.name == "Upper")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let limits =
+                crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
+                    &crate::ExactProbLimits::default(),
+                    system.meter_limits(),
+                );
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+            let mut graph =
+                enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+            // The stage graph itself: free qualification already refuses a
+            // strict end with no operation, and this test reads the rule of
+            // `derive` on its own, as a tampered certificate's lock fact
+            // would reach it.
+            let facts = derive(&graph, &timed, &mut budget).unwrap();
+            assert_eq!(
+                facts.contains(&graph.roots[0].1),
+                locked,
+                "{bounds:?} on {clocks:?}"
+            );
+        }
     }
 }

@@ -2622,7 +2622,7 @@ mod tests {
         assert!(matches!(failure, StageFailure::Fault(_)));
     }
 
-    #[trace("TC-783", "FR-298-AC-2")]
+    #[trace("TC-783", "FR-298-AC-2", "FR-290-AC-4")]
     #[test]
     fn proved_item_text_shows_its_certification_beside_the_verdict_even_with_diagnostics() {
         let text = text_of(&proved_document(), &RenderSources::from_sources([]));

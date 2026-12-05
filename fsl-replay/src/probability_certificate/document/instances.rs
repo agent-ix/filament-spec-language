@@ -148,10 +148,23 @@ pub fn write_on_each_window_document(
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     poll(cancel)?;
-    let mut roots = document
-        .roots
-        .iter()
-        .map(|root| {
+    // The reader orders roots by the decoded initial key; base64url text order
+    // does not preserve byte order.
+    let text = |reference: &ObjectReference| {
+        fsl_eval::simulation::model::reference_canonical_text(reference)
+            .map_err(|_| ProbabilityDocumentError::Malformed)
+    };
+    let mut sources = Vec::with_capacity(document.roots.len());
+    for root in &document.roots {
+        let over = root.over.as_ref().map(text).transpose()?;
+        sources.push((root.initial_index, &root.initial, over, text(&root.instance)?, root));
+    }
+    sources.sort_by(|left, right| {
+        (left.0, left.1, &left.2, &left.3).cmp(&(right.0, right.1, &right.2, &right.3))
+    });
+    let roots = sources
+        .into_iter()
+        .map(|(_, _, _, _, root)| {
             let mut activation_rows = root.activations.iter().collect::<Vec<_>>();
             activation_rows.sort_by(|left, right| left.key.cmp(&right.key));
             let activations = activation_rows
@@ -220,13 +233,6 @@ pub fn write_on_each_window_document(
             })
         })
         .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
-    roots.sort_by(|left, right| {
-        left.initial_index
-            .cmp(&right.initial_index)
-            .then_with(|| left.initial.cmp(&right.initial))
-            .then_with(|| left.over.cmp(&right.over))
-            .then_with(|| left.instance.cmp(&right.instance))
-    });
     if roots.windows(2).any(|pair| {
         pair[0].initial_index == pair[1].initial_index
             && pair[0].initial == pair[1].initial
@@ -3353,25 +3359,25 @@ impl Events<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
-        writer.name("node_id")?;
-        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("model")?;
         match self.identity.model() {
             Some(model) => writer.string(model.as_str())?,
             None => writer.null()?,
         }
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("ordinal")?;
         writer.integer(i128::from(self.identity.ordinal()))?;
         writer.end_object()?;
+        writer.name("kind")?;
+        writer.string(kind)?;
         writer.name("objective")?;
         writer.begin_object()?;
-        writer.name("profile")?;
-        writer.string(PROFILE)?;
         writer.name("optimization")?;
         writer.string(self.optimization)?;
-        writer.end_object()?;
-        writer.name("kind")?;
-        writer.string(kind)
+        writer.name("profile")?;
+        writer.string(PROFILE)?;
+        writer.end_object()
     }
 
     fn part<S: filament_canonical::Sink + ?Sized>(
@@ -3384,31 +3390,15 @@ impl Events<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head(kind, writer)?;
-        writer.name("values")?;
-        writer.begin_array()?;
-        for row in rows {
-            writer.begin_object()?;
-            writer.name("state")?;
-            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
-            writer.name("value")?;
-            writer.begin_object()?;
-            writer.name("numerator")?;
-            writer.string(&row.value.numerator().to_string())?;
-            writer.name("denominator")?;
-            writer.string(&row.value.denominator().to_string())?;
-            writer.end_object()?;
-            writer.end_object()?;
-        }
-        writer.end_array()?;
         if let Some(policy) = policy {
             writer.name("policy")?;
             writer.begin_array()?;
             for (state, choice) in policy {
                 writer.begin_object()?;
-                writer.name("state")?;
-                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.name("choice")?;
                 choice.encode_into(writer)?;
+                writer.name("state")?;
+                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.end_object()?;
             }
             writer.end_array()?;
@@ -3424,6 +3414,22 @@ impl Events<'_> {
             writer.end_object()?;
         }
         writer.end_array()?;
+        writer.name("values")?;
+        writer.begin_array()?;
+        for row in rows {
+            writer.begin_object()?;
+            writer.name("state")?;
+            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
+            writer.name("value")?;
+            writer.begin_object()?;
+            writer.name("denominator")?;
+            writer.string(&row.value.denominator().to_string())?;
+            writer.name("numerator")?;
+            writer.string(&row.value.numerator().to_string())?;
+            writer.end_object()?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
         writer.end_object()
     }
 }
@@ -3433,27 +3439,31 @@ impl filament_canonical::Encode for Events<'_> {
         &self,
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
+        // RFC 8785 member order: `conditional` precedes `identity`.
         writer.begin_object()?;
+        writer.name("conditional")?;
+        writer.begin_object()?;
+        match &self.parts {
+            Some(parts) => {
+                writer.name("denominator")?;
+                self.part("exact", parts.denominator, parts.ranking, None, writer)?;
+                writer.name("mode")?;
+                writer.string("ratio")?;
+                writer.name("numerator")?;
+                self.part("exact", parts.numerator, parts.ranking, None, writer)?;
+            }
+            None => {
+                writer.name("mode")?;
+                writer.string("vacuous")?;
+            }
+        }
+        writer.end_object()?;
         self.head("conditional", writer)?;
         if self.parts.is_none() {
             writer.name("values")?;
             writer.begin_array()?;
             writer.end_array()?;
         }
-        writer.name("conditional")?;
-        writer.begin_object()?;
-        writer.name("mode")?;
-        match &self.parts {
-            Some(parts) => {
-                writer.string("ratio")?;
-                writer.name("numerator")?;
-                self.part("exact", parts.numerator, parts.ranking, None, writer)?;
-                writer.name("denominator")?;
-                self.part("exact", parts.denominator, parts.ranking, None, writer)?;
-            }
-            None => writer.string("vacuous")?,
-        }
-        writer.end_object()?;
         writer.end_object()
     }
 }
@@ -3499,25 +3509,25 @@ impl OptimumEvents<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
-        writer.name("node_id")?;
-        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("model")?;
         match self.identity.model() {
             Some(model) => writer.string(model.as_str())?,
             None => writer.null()?,
         }
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
         writer.name("ordinal")?;
         writer.integer(i128::from(self.identity.ordinal()))?;
         writer.end_object()?;
+        writer.name("kind")?;
+        writer.string(kind)?;
         writer.name("objective")?;
         writer.begin_object()?;
-        writer.name("profile")?;
-        writer.string(PROFILE)?;
         writer.name("optimization")?;
         writer.string(self.optimization)?;
-        writer.end_object()?;
-        writer.name("kind")?;
-        writer.string(kind)
+        writer.name("profile")?;
+        writer.string(PROFILE)?;
+        writer.end_object()
     }
 
     fn part<S: filament_canonical::Sink + ?Sized>(
@@ -3530,31 +3540,15 @@ impl OptimumEvents<'_> {
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head(kind, writer)?;
-        writer.name("values")?;
-        writer.begin_array()?;
-        for row in rows {
-            writer.begin_object()?;
-            writer.name("state")?;
-            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
-            writer.name("value")?;
-            writer.begin_object()?;
-            writer.name("numerator")?;
-            writer.string(&row.value.numerator().to_string())?;
-            writer.name("denominator")?;
-            writer.string(&row.value.denominator().to_string())?;
-            writer.end_object()?;
-            writer.end_object()?;
-        }
-        writer.end_array()?;
         if let Some(policy) = policy {
             writer.name("policy")?;
             writer.begin_array()?;
             for (state, choice) in policy {
                 writer.begin_object()?;
-                writer.name("state")?;
-                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.name("choice")?;
                 choice.encode_into(writer)?;
+                writer.name("state")?;
+                writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
                 writer.end_object()?;
             }
             writer.end_array()?;
@@ -3570,6 +3564,22 @@ impl OptimumEvents<'_> {
             writer.end_object()?;
         }
         writer.end_array()?;
+        writer.name("values")?;
+        writer.begin_array()?;
+        for row in rows {
+            writer.begin_object()?;
+            writer.name("state")?;
+            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
+            writer.name("value")?;
+            writer.begin_object()?;
+            writer.name("denominator")?;
+            writer.string(&row.value.denominator().to_string())?;
+            writer.name("numerator")?;
+            writer.string(&row.value.numerator().to_string())?;
+            writer.end_object()?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
         writer.end_object()
     }
 }
@@ -3580,7 +3590,6 @@ impl filament_canonical::Encode for OptimumEvents<'_> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        self.head("conditional", writer)?;
         writer.name("conditional")?;
         writer.begin_object()?;
         writer.name("mode")?;
@@ -3601,6 +3610,7 @@ impl filament_canonical::Encode for OptimumEvents<'_> {
             writer,
         )?;
         writer.end_object()?;
+        self.head("conditional", writer)?;
         writer.end_object()
     }
 }
@@ -6007,6 +6017,64 @@ mod window_root_tests {
         assert_eq!(mapped.len(), 2);
         assert_eq!(mapped[&(0, None, c)].reset.value, Some(value(1, 4)));
         assert_eq!(mapped[&(0, None, d)].reset.value, Some(value(3, 4)));
+    }
+
+    /// Two roots whose base64url text order is the reverse of their decoded
+    /// key order. The writer orders roots by the decoded key, as the reader
+    /// requires.
+    #[trace("TC-709", "FR-204-AC-57")]
+    #[test]
+    fn timed_window_roots_written_in_decoded_key_order_read_back() {
+        // Model-state keys that differ only in one identity letter, so the
+        // byte order of the keys is the letter order; take the first pair
+        // whose base64url text sorts the other way.
+        let named = |letter: char| {
+            let mut model: serde_json::Value =
+                serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
+            model["semantic"]["entries"][0]["value"]["entries"][0]["key"]["identity"] =
+                serde_json::Value::String(letter.to_string());
+            ProbabilityProductKey::for_model_state(None, &serde_json::to_vec(&model).unwrap())
+                .unwrap()
+        };
+        let encoded = |key: &ProbabilityProductKey| URL_SAFE_NO_PAD.encode(key.as_bytes());
+        let (low, high) = ('a'..='z')
+            .flat_map(|first| ('a'..='z').map(move |second| (first, second)))
+            .map(|(first, second)| (named(first), named(second)))
+            .find(|(low, high)| low < high && encoded(high) < encoded(low))
+            .expect("some letter pair sorts differently as bytes and as text");
+        let rooted = |initial: &ProbabilityProductKey, result: Rational| {
+            let mut window = root(instance("c"), result);
+            window.initial = initial.clone();
+            window.reset.values[0].state = initial.clone();
+            window
+        };
+        let identity = ObligationIdentity::new(
+            NodeKey::new("test/timed", vec![PathSegment::Text("Probe".into())], 0).unwrap(),
+            None,
+            0,
+        );
+        // Given high first, so the writer must reorder to decoded-key order.
+        let document = OnEachWindowDocument {
+            identity: identity.clone(),
+            roots: vec![rooted(&high, value(3, 4)), rooted(&low, value(1, 4))],
+        };
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        let cancel = Cancel::new();
+        let bytes = write_on_each_window_document(&document, limits, &cancel).unwrap();
+        let wire: WireOnEachWindow = serde_json::from_slice(&bytes).unwrap();
+        let written: Vec<_> = wire.roots.iter().map(|root| root.initial.clone()).collect();
+        assert_eq!(written, [encoded(&low), encoded(&high)]);
+        assert_eq!(
+            timed_window_identity(&bytes, limits, &cancel).unwrap(),
+            identity
+        );
     }
 
     #[trace("TC-709", "FR-204-AC-57")]

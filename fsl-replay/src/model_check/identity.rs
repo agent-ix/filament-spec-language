@@ -24,7 +24,7 @@ use fsl_package::{
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackageRead, AdmittedPackages,
     AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmissionGraph,
     EmissionIdentity, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
-    V2ReadLimits,
+    UseEmissionBudget, V2ReadLimits,
 };
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
@@ -298,12 +298,22 @@ fn read_back<'a>(
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
-    let emission = match emit_checked_for_analysis_with_cancel(
-        package,
-        temporal_clock_selections,
-        cancel,
-        emit,
-    ) {
+    // A package that carries its original prepared source owner is emitted by
+    // an explicit independent operation: this read supplies its own owner under
+    // `emit` and borrows the retained captures, as `read_evaluation_package` does.
+    let analysis = if package.has_original_source_operation() {
+        let mut owner = UseEmissionBudget::new(emit, cancel);
+        let emitted = match package.source_emission_operation(&mut owner) {
+            Ok(mut operation) => {
+                operation.emit_for_analysis_with_cancel(temporal_clock_selections, cancel, emit)
+            }
+            Err(refusal) => AnalysisEmission::Refused(refusal),
+        };
+        emitted
+    } else {
+        emit_checked_for_analysis_with_cancel(package, temporal_clock_selections, cancel, emit)
+    };
+    let emission = match analysis {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
             return Ok(IdentityRead::Retained(Box::new(graph)))

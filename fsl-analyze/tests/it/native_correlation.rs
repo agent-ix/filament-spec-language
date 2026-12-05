@@ -1607,3 +1607,61 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
         );
     });
 }
+
+/// FR-205-AC-17: the package route reads a clause's step reads from the
+/// admitted package, by field. The clause captures the message of `Tx` (a
+/// send) and the delivery of `Rx` (a receive), so the expected sets are
+/// derived by hand: the message set is the `Tx` node alone, the delivery set
+/// the `Rx` node alone, no effect, and every read resolved. A swap of the two
+/// sets fails the equality.
+#[test]
+#[trace("FR-205-AC-17")]
+fn the_package_route_reports_message_and_delivery_reads_by_field() {
+    use fsl_eval::simulation::model::ProtocolDefinition;
+    use fsl_eval::simulation::protocol::StepReads;
+    use std::collections::BTreeSet;
+
+    let clause = "temporal Reads using t0 over (k: M::Cell) clock \"model-steps\" on origin \
+        { capture m: Option<filament::protocol::Message> = filament::protocol::message(P::Tx); \
+        capture d: Option<filament::protocol::Delivery> = filament::protocol::delivery(P::Rx); \
+        always holds(k.v = 0) }\n";
+    let fixture = Fixture::with_prelude(
+        "",
+        "",
+        &controls("", ""),
+        true,
+        clause,
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let key = fixture.checked.graph().temporal_clauses()[0].identity();
+    fixture.with_routes(true, |_, native| {
+        let ProtocolDefinition::Package(form) = native
+            .model
+            .simulation
+            .input
+            .protocol_definition("P")
+            .expect("P")
+        else {
+            panic!("native")
+        };
+        let node = |name: &str| {
+            form.controls
+                .iter()
+                .find(|control| control.path.last().is_some_and(|last| last == name))
+                .unwrap_or_else(|| panic!("{name}"))
+                .node
+                .node_id
+                .clone()
+        };
+        let model = ModelSystem::new(native.model.simulation.clone()).expect("native model");
+        assert_eq!(
+            model.package_clause_step_reads(&key),
+            StepReads::Package {
+                message: BTreeSet::from([node("Tx")]),
+                delivery: BTreeSet::from([node("Rx")]),
+                effect: BTreeSet::new(),
+                exact: true,
+            }
+        );
+    });
+}

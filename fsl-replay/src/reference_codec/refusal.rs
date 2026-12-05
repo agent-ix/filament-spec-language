@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The catalog code, cause, pointer and cancellation of a reference refusal.
+
+use super::{ReferenceCodecError, ReferenceFailure};
+use fsl_eval::simulation::model::ModelKeyError;
+use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
+
+pub(crate) fn catalog_error_code(cause: &fsl_package::ReferenceCatalogError) -> Code {
+    use fsl_package::ReferenceCatalogError;
+    match cause {
+        ReferenceCatalogError::Normalization(_) | ReferenceCatalogError::Allocation => {
+            Code::ResourceExhausted
+        }
+        ReferenceCatalogError::Denied(_) => Code::StageLimitExceeded,
+        ReferenceCatalogError::Projection(error) => match error.code {
+            filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
+            | filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage => {
+                Code::StageLimitExceeded
+            }
+            filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType => {
+                Code::UnknownRequiredFeature
+            }
+            filament_contract_model::ExactTypeProjectionErrorCode::UnknownNode
+            | filament_contract_model::ExactTypeProjectionErrorCode::ForeignNode
+            | filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+            | filament_contract_model::ExactTypeProjectionErrorCode::IncompleteIdentityWitness
+            | filament_contract_model::ExactTypeProjectionErrorCode::MismatchedIdentityWitness
+            | filament_contract_model::ExactTypeProjectionErrorCode::ConflictingIdentityWitness
+            | filament_contract_model::ExactTypeProjectionErrorCode::UnresolvedSelectedDeclaration => Code::InvalidPackage,
+        },
+        ReferenceCatalogError::UnknownDeclaration
+        | ReferenceCatalogError::ConflictingMapping
+        | ReferenceCatalogError::ForeignModel => Code::ForeignReference,
+    }
+}
+
+pub(crate) fn catalog_error_cause(
+    cause: &fsl_package::ReferenceCatalogError,
+) -> Option<&'static str> {
+    match cause {
+        fsl_package::ReferenceCatalogError::Normalization(cause) => Some(
+            fsl_semantics::model::observation::normalization_limit_record(cause)
+                .catalog
+                .cause(),
+        ),
+        fsl_package::ReferenceCatalogError::Denied(denied) => Some(match denied.kind {
+            filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+            filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+        }),
+        fsl_package::ReferenceCatalogError::Projection(error) => Some(error.code.as_str()),
+        fsl_package::ReferenceCatalogError::Allocation => None,
+        fsl_package::ReferenceCatalogError::UnknownDeclaration
+        | fsl_package::ReferenceCatalogError::ConflictingMapping
+        | fsl_package::ReferenceCatalogError::ForeignModel => Some("foreign-model-selection"),
+    }
+}
+
+/// The catalog code of a codec refusal. A well-formed reference the selected
+/// observation does not hold is a dangling reference, the one code its cause
+/// `absent-target-in-complete-population` belongs to (FR-106).
+#[implements("FR-940-AC-62")]
+pub(crate) fn reference_error_code(error: &ReferenceCodecError) -> Code {
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match error {
+        ReferenceCodecError::HelperUnavailable { .. } => Code::UnknownRequiredFeature,
+        ReferenceCodecError::IdentityCopy { cause, .. } => match cause {
+            filament_exact::IdentityCopyError::Policy(source) => key_code(source),
+            filament_exact::IdentityCopyError::Allocation { .. }
+            | filament_exact::IdentityCopyError::Capacity { .. } => Code::ResourceExhausted,
+        },
+        ReferenceCodecError::Universe { .. } => Code::RuntimeInvariant,
+        ReferenceCodecError::Normalization { cause, .. } => Code::from_code(
+            fsl_semantics::model::observation::normalization_limit_record(cause)
+                .catalog
+                .code(),
+        )
+        .unwrap_or(Code::ResourceExhausted),
+        ReferenceCodecError::Native { cause, .. } => match cause {
+            AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
+                Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
+            }
+            AdmissionFailure::Fault(_) => Code::RuntimeInvariant,
+        },
+        ReferenceCodecError::Refused { reason, .. } => match reason {
+            ReferenceFailure::MalformedWire
+            | ReferenceFailure::UnknownDeclaration
+            | ReferenceFailure::MissingObservation
+            | ReferenceFailure::InvalidIdentity
+            | ReferenceFailure::MissingPopulation
+            | ReferenceFailure::WrongPopulation => Code::InvalidRuntimeInput,
+            ReferenceFailure::UnknownObject => Code::DanglingReference,
+            ReferenceFailure::ForeignCatalog
+            | ReferenceFailure::ForeignObservation
+            | ReferenceFailure::IncompatibleUniverse => Code::ForeignReference,
+            ReferenceFailure::DepthLimit => Code::ResourceExhausted,
+        },
+        ReferenceCodecError::Key { source, .. } => key_code(source),
+        ReferenceCodecError::Transition { .. } => Code::InvalidRuntimeInput,
+    }
+}
+
+fn key_code(error: &ModelKeyError) -> Code {
+    match error {
+        ModelKeyError::Cancelled(_) => Code::Cancelled,
+        ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
+        ModelKeyError::Encoding(error) => match error {
+            fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+            fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+            fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
+        },
+        ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
+    }
+}
+
+pub(crate) fn reference_error_pointer(error: &ReferenceCodecError) -> &str {
+    match error {
+        ReferenceCodecError::HelperUnavailable { pointer, .. }
+        | ReferenceCodecError::Normalization { pointer, .. }
+        | ReferenceCodecError::IdentityCopy { pointer, .. }
+        | ReferenceCodecError::Universe { pointer, .. }
+        | ReferenceCodecError::Native { pointer, .. }
+        | ReferenceCodecError::Transition { pointer, .. }
+        | ReferenceCodecError::Refused { pointer, .. }
+        | ReferenceCodecError::Key { pointer, .. } => pointer,
+    }
+}
+
+pub(crate) fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str> {
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match error {
+        ReferenceCodecError::HelperUnavailable { .. } => Some("helper-unavailable"),
+        ReferenceCodecError::Normalization { .. } => Some("normalization-limit"),
+        ReferenceCodecError::Native { cause, .. } => match cause {
+            AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
+                Some(record.catalog.cause())
+            }
+            AdmissionFailure::Fault(_) => None,
+        },
+        ReferenceCodecError::Refused { reason, .. } => Some(match reason {
+            ReferenceFailure::MalformedWire | ReferenceFailure::UnknownDeclaration => {
+                "wrong-value-kind"
+            }
+            ReferenceFailure::ForeignCatalog => "foreign-model-selection",
+            ReferenceFailure::ForeignObservation => "foreign-observation",
+            ReferenceFailure::MissingObservation => "missing-observation",
+            ReferenceFailure::UnknownObject => "absent-target-in-complete-population",
+            ReferenceFailure::IncompatibleUniverse => "foreign-universe",
+            ReferenceFailure::InvalidIdentity => "invalid-value",
+            ReferenceFailure::MissingPopulation => "missing-member",
+            ReferenceFailure::WrongPopulation => "wrong-role-mapping",
+            ReferenceFailure::DepthLimit => "nesting-depth",
+        }),
+        ReferenceCodecError::IdentityCopy { .. }
+        | ReferenceCodecError::Universe { .. }
+        | ReferenceCodecError::Transition { .. }
+        | ReferenceCodecError::Key { .. } => None,
+    }
+}
+
+pub(crate) fn reference_cancel_cause(
+    error: &ReferenceCodecError,
+) -> Option<filament_exact::CancelCause> {
+    match error {
+        ReferenceCodecError::Key {
+            source: ModelKeyError::Cancelled(cause),
+            ..
+        }
+        | ReferenceCodecError::IdentityCopy {
+            cause: filament_exact::IdentityCopyError::Policy(ModelKeyError::Cancelled(cause)),
+            ..
+        } => Some(*cause),
+        ReferenceCodecError::HelperUnavailable { .. }
+        | ReferenceCodecError::Normalization { .. }
+        | ReferenceCodecError::IdentityCopy { .. }
+        | ReferenceCodecError::Universe { .. }
+        | ReferenceCodecError::Key { .. }
+        | ReferenceCodecError::Native { .. }
+        | ReferenceCodecError::Refused { .. }
+        | ReferenceCodecError::Transition { .. } => None,
+    }
+}

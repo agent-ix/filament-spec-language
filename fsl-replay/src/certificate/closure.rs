@@ -87,7 +87,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     activates_on_each, check_protocol_bounds, live_instance_bound, Capacities, MemoryModel,
     ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
-    ProtocolSystem, Sc, SubjectMemory,
+    ProtocolSystem, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
@@ -535,6 +535,8 @@ fn check_protocol(
         )
         .map_err(ClosureRefusal::from_not_simulated)?;
     }
+    let step_reads = own_item_clause(&request.subject.model.package, &request.item.as_ref())?
+        .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = source
@@ -556,7 +558,7 @@ fn check_protocol(
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
-            .with_cycle_keys(BTreeSet::new())
+            .with_step_reads(&step_reads)
             .with_visited_quotient();
             check_protocol_system(
                 &system,
@@ -584,7 +586,7 @@ fn check_protocol(
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
-            .with_cycle_keys(BTreeSet::new())
+            .with_step_reads(&step_reads)
             .with_visited_quotient();
             check_protocol_system(
                 &system,
@@ -612,7 +614,7 @@ fn check_protocol(
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
-            .with_cycle_keys(BTreeSet::new())
+            .with_step_reads(&step_reads)
             .with_visited_quotient();
             check_protocol_system(
                 &system,

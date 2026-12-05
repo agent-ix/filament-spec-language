@@ -807,6 +807,7 @@ fn form_name(kind: &NodeKind<fsl_semantics::source::NodeId>) -> &'static str {
         | NodeKind::PopulationObjects { .. } => "population",
         NodeKind::ConvertScalar(..) => "scalar conversion",
         NodeKind::ProtocolReference { .. } => "protocol reference",
+        NodeKind::StepRead { .. } => "protocol step identity read",
         NodeKind::History { .. } => "history field",
         _ => "expression",
     }

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::{
     CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget, CheckedNodeId,
     CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm, NativeJoinBudget,
-    NativeJoinLocus, SelectedExactIdentity, TemporalForm,
+    NativeJoinLocus, ProtocolForm, SelectedExactIdentity, TemporalForm,
 };
 use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -224,7 +224,6 @@ type FormAtomSpan<'a, W, E> = dyn for<'p, 'entry> FnMut(
 
 struct FormResolution<'n, 'a, W: FormWork> {
     lookup: &'a dyn Fn(&CheckedNodeId) -> Option<&'n CheckedSemanticNodeV2>,
-    intervals: bool,
     malformed: &'a dyn Fn() -> BareClauseRefusal,
     atom_span: &'a mut FormAtomSpan<'a, W, W::Error>,
     work: &'a mut W,
@@ -394,6 +393,7 @@ impl<'p> BarePackage<'p> {
             declaration,
             term,
             &mut work,
+            false,
             |context, name, identity, constraint, work| {
                 let node = match keys.try_key(context, work.budget, work.locus) {
                     Ok(node) => node,
@@ -431,16 +431,18 @@ impl<'p> BarePackage<'p> {
         term: &CheckedTerm,
         work: &mut W,
     ) -> Result<Vec<FairnessConstraint>, W::Error> {
-        self.read_clause_fairness_with(declaration, term, work, |_, _, _, constraint, _| {
+        self.read_clause_fairness_with(declaration, term, work, true, |_, _, _, constraint, _| {
             Ok(constraint)
         })
     }
 
+    #[implements("FR-212-AC-3")]
     fn read_clause_fairness_with<'a, W: FairnessWork, T>(
         &'a self,
         declaration: &CheckedNodeId,
         term: &CheckedTerm,
         work: &mut W,
+        allow_protocol: bool,
         mut retain: impl FnMut(
             &CheckedNodeId,
             &str,
@@ -482,6 +484,9 @@ impl<'p> BarePackage<'p> {
                 name,
             } = target
             else {
+                if allow_protocol {
+                    continue;
+                }
                 work.node(declaration)?;
                 return Err(BareClauseRefusal::Pending {
                     fact: "fairness-target",
@@ -521,6 +526,198 @@ impl<'p> BarePackage<'p> {
             fairness.push(retain(structural, name, declaring, constraint, work)?);
         }
         Ok(fairness)
+    }
+
+    #[implements("FR-212-AC-3")]
+    fn read_clause_protocol_fairness<W: FairnessWork>(
+        &self,
+        declaration: &CheckedNodeId,
+        term: &CheckedTerm,
+        span: fsl_foundation::Span,
+        work: &mut W,
+    ) -> Result<
+        (
+            Vec<(
+                fsl_semantics::check::CheckedProtocolFairness,
+                fsl_foundation::Span,
+            )>,
+            Vec<fsl_semantics::check::PackageFairnessMember>,
+        ),
+        W::Error,
+    > {
+        use fsl_semantics::check::{
+            CheckedProtocolFairness, CheckedProtocolTarget, PackageFairnessMember,
+        };
+
+        let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
+        let CheckedTerm::Application { arguments, .. } = term else {
+            return Err(malformed().into());
+        };
+        let [_, _, _, _, CheckedTerm::Aggregate { members, .. }, _] = arguments.as_slice() else {
+            return Err(malformed().into());
+        };
+        work.items(members.len())?;
+        let mut protocols = Vec::new();
+        let mut order = Vec::new();
+        let mut pending_protocols = Vec::new();
+        let mut branch_targets = BTreeSet::new();
+        let mut operations = 0;
+        for (source, member) in members.iter().enumerate() {
+            work.visit()?;
+            let CheckedTerm::Reference { target } = member else {
+                return Err(malformed().into());
+            };
+            let Some(CheckedTerm::Application { operation, .. }) = self.package().term(target)
+            else {
+                return Err(malformed().into());
+            };
+            let read = operation.read().map_err(|_| malformed())?;
+            let Some(CheckedOperationMember::Fairness {
+                fairness_kind,
+                granularity,
+                target,
+            }) = read.member
+            else {
+                return Err(malformed().into());
+            };
+            match target {
+                CheckedFairnessTarget::Operation { .. } => {
+                    order.push(PackageFairnessMember::Operation(operations));
+                    operations += 1;
+                }
+                CheckedFairnessTarget::ParallelBranch { parallel, branch } => {
+                    work.node(&parallel)?;
+                    work.text(&branch)?;
+                    branch_targets.insert(parallel.clone());
+                    let index = pending_protocols.len();
+                    pending_protocols.push((parallel, branch, fairness_kind, granularity));
+                    order.push(PackageFairnessMember::Protocol {
+                        member: index,
+                        source,
+                    });
+                }
+                _ => {
+                    work.node(declaration)?;
+                    return Err(BareClauseRefusal::Pending {
+                        fact: "fairness-target",
+                        node: declaration.clone(),
+                    }
+                    .into());
+                }
+            }
+        }
+        if !pending_protocols.is_empty() {
+            let owners = self.protocol_branch_owners(&branch_targets, work)?;
+            for (parallel, branch, fairness_kind, granularity) in pending_protocols {
+                let (protocol, parallel_id, branches) =
+                    owners.get(parallel).ok_or_else(malformed)?;
+                if !branches.contains(branch.as_ref()) {
+                    return Err(malformed().into());
+                }
+                protocols.push((
+                    CheckedProtocolFairness {
+                        kind: match fairness_kind {
+                            CheckedFairnessKind::Weak => FairnessKind::Weak,
+                            CheckedFairnessKind::Strong => FairnessKind::Strong,
+                        },
+                        protocol: protocol.clone(),
+                        target: CheckedProtocolTarget::Branch {
+                            parallel: *parallel_id,
+                            branch: branch.to_string(),
+                        },
+                        granularity: match granularity {
+                            CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
+                            CheckedFairnessGranularity::Each => FairnessGranularity::Each,
+                        },
+                    },
+                    span,
+                ));
+            }
+        }
+        Ok((protocols, order))
+    }
+
+    #[implements("FR-212-AC-3")]
+    fn protocol_branch_owners<W: FairnessWork>(
+        &self,
+        targets: &BTreeSet<CheckedNodeId>,
+        work: &mut W,
+    ) -> Result<
+        BTreeMap<
+            CheckedNodeId,
+            (
+                String,
+                fsl_semantics::check::ProtocolNodeId,
+                BTreeSet<String>,
+            ),
+        >,
+        W::Error,
+    > {
+        use crate::protocol_view::{protocol_execution_view, ControlBody};
+
+        let package = self.package();
+        let nodes = &package.resolved_graph().nodes;
+        let complexity = nodes.len().max(package.source_map().len());
+        let view_work = complexity.saturating_mul(complexity);
+        work.items(targets.len())?;
+        let mut found = BTreeMap::new();
+        for node in nodes {
+            work.visit()?;
+            work.node(&node.node_id)?;
+            if package.node_kind(&node.node_id)
+                != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
+            {
+                continue;
+            }
+            // The package view indexes the package and derives declaration
+            // ordinals by matching controls to source-map rows. Charge the
+            // quadratic upper bound before that traversal so rejected work
+            // never starts without its existing native allowance.
+            for _ in 0..view_work {
+                work.visit()?;
+            }
+            let view = protocol_execution_view(package, &node.node_id)
+                .map_err(|_| BareClauseRefusal::from(fault("fairness-member-is-admitted")))?;
+            for control in &view.controls {
+                work.visit()?;
+                if !targets.contains(&control.node.node_id) {
+                    continue;
+                }
+                let ControlBody::Parallel { branches, .. } = &control.body else {
+                    return Err(
+                        BareClauseRefusal::from(fault("fairness-member-is-admitted")).into(),
+                    );
+                };
+                let mut labels = BTreeSet::new();
+                work.items(branches.len())?;
+                for (label, _) in branches {
+                    work.visit()?;
+                    work.text(label)?;
+                    if !labels.insert((*label).to_owned()) {
+                        return Err(
+                            BareClauseRefusal::from(fault("fairness-member-is-admitted")).into(),
+                        );
+                    }
+                }
+                work.text(&view.name)?;
+                work.node(&control.node.node_id)?;
+                if found
+                    .insert(
+                        control.node.node_id.clone(),
+                        (view.name.clone(), control.id, labels),
+                    )
+                    .is_some()
+                {
+                    return Err(
+                        BareClauseRefusal::from(fault("fairness-member-is-admitted")).into(),
+                    );
+                }
+            }
+        }
+        if targets.iter().any(|target| !found.contains_key(target)) {
+            return Err(BareClauseRefusal::from(fault("fairness-member-is-admitted")).into());
+        }
+        Ok(found)
     }
 
     /// The `holds` condition at use `position` of the `formula_graph()` of
@@ -1621,7 +1818,7 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim, true)
+        self.read_temporal_clause_form(claim)
     }
 
     /// Project several authentic naming rows of this owner through one paid
@@ -1638,7 +1835,7 @@ impl<'p> BarePackage<'p> {
         rows: &[&filament_contract_model::TemporalClauseName],
         budget: &mut NativeJoinBudget,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
-        self.temporal_clause_forms_for_use(rows, budget, true)
+        self.temporal_clause_forms_for_use(rows, budget)
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
@@ -1647,7 +1844,6 @@ impl<'p> BarePackage<'p> {
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
         budget: &mut NativeJoinBudget,
-        intervals: bool,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
         let locus = native_row::start(budget, "temporal_clause_forms")?;
         native_row::work(budget, locus, 1)?;
@@ -1693,7 +1889,6 @@ impl<'p> BarePackage<'p> {
                 },
                 FormResolution {
                     lookup: &|id: &CheckedNodeId| bodies.node(id),
-                    intervals,
                     malformed: &|| BareClauseRefusal::from(fault("clause-form-shape-is-admitted")),
                     atom_span:
                         &mut |position: usize,
@@ -1825,7 +2020,7 @@ impl<'p> BarePackage<'p> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget, true)
+        self.temporal_form_for_use(claim, budget)
     }
 
     /// Read intervals and exact atom spans of one actual claim.
@@ -1836,7 +2031,7 @@ impl<'p> BarePackage<'p> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget, true)
+        self.temporal_form_for_use(claim, budget)
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-69")]
@@ -1844,7 +2039,6 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
-        intervals: bool,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
         let root = self.temporal_use_root(
             claim,
@@ -1858,7 +2052,7 @@ impl<'p> BarePackage<'p> {
             .flatten()
             .find(|row| row.declaration == root.declaration && row.occurrence == root.occurrence)
             .ok_or(crate::checked_views::ViewRefusal::UnresolvedClause)?;
-        self.temporal_clause_forms_for_use(&[row], budget, intervals)?
+        self.temporal_clause_forms_for_use(&[row], budget)?
             .pop()
             .ok_or_else(|| crate::checked_views::ViewRefusal::UnresolvedClause.into())
     }
@@ -1874,7 +2068,7 @@ impl<'p> BarePackage<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim, true)
+        self.read_temporal_clause_form(claim)
     }
 
     /// Select the same admitted whole-Formula use for a legacy caller whose
@@ -1971,7 +2165,6 @@ impl<'p> BarePackage<'p> {
     fn read_temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        intervals: bool,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         let package = self.package();
         self.witness()?;
@@ -2008,7 +2201,6 @@ impl<'p> BarePackage<'p> {
             },
             FormResolution {
                 lookup: &|id: &CheckedNodeId| nodes.get(id).copied(),
-                intervals,
                 malformed: &|| BareClauseRefusal::from(malformed()),
                 atom_span: &mut |position: usize,
                                  _entry: &crate::checked_views::FormulaNodeUse<'_>,
@@ -2030,7 +2222,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-76", "FR-212-AC-3")]
     fn finish_temporal_clause_form<'n, W: FormWork>(
         &self,
         row: &filament_contract_model::TemporalClauseName,
@@ -2040,7 +2232,6 @@ impl<'p> BarePackage<'p> {
     ) -> Result<fsl_semantics::check::PackageClauseForm, W::Error> {
         let FormResolution {
             lookup,
-            intervals,
             malformed,
             atom_span,
             work,
@@ -2064,6 +2255,8 @@ impl<'p> BarePackage<'p> {
         let clock = clock.to_owned();
         // FSpec FR-322 "Clause declaration regions": the whole declaration.
         let span = region_span(&row.declaration_region);
+        let (protocol_fairness, fairness_order) =
+            self.read_clause_protocol_fairness(&node.node_id, &node.body, span, work)?;
         let mut binder =
             |id: &CheckedNodeId| -> Result<(String, filament_exact::ValueType), W::Error> {
                 work.visit()?;
@@ -2125,25 +2318,17 @@ impl<'p> BarePackage<'p> {
         let mut formula = Vec::with_capacity(uses.len());
         for (position, entry) in uses.iter().enumerate() {
             work.visit()?;
-            let pending = |fact| BareClauseRefusal::Pending {
-                fact,
-                node: entry.node.clone(),
-            };
-            let interval = match (&entry.interval, intervals) {
-                (None, _) => None,
-                (Some(interval), true) => {
+            let interval = match &entry.interval {
+                None => None,
+                Some(interval) => {
                     work.interval(interval)?;
                     match checked_interval(interval) {
                         Some(interval) => Some(interval),
                         None => {
                             work.node(entry.node)?;
-                            return Err(pending("interval").into());
+                            return Err(malformed().into());
                         }
                     }
-                }
-                (Some(_), false) => {
-                    work.node(entry.node)?;
-                    return Err(pending("interval").into());
                 }
             };
             let operand =
@@ -2216,6 +2401,8 @@ impl<'p> BarePackage<'p> {
             formula,
             temporal_intervals: Vec::new(),
             fairness,
+            protocol_fairness,
+            fairness_order,
             populations: Vec::new(),
         })
     }

@@ -92,6 +92,24 @@ fn incomplete(record: &AnalyzeRecord) {
     );
 }
 
+/// The General solve stopped at the policy-iteration limit: a bounded stop with
+/// no exact value and no completed certificate.
+fn policy_iteration_stop(world: &World, name: &str, record: &AnalyzeRecord) {
+    let limit = request(world, name).limits.max_policy_iterations;
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
+                value,
+                ..
+            })) if *value == limit
+        ),
+        "{record:#?}"
+    );
+    assert!(record.exact_probabilistic.is_none(), "a limit stop has no exact value");
+}
+
 #[trace("FR-204-AC-41", "FR-920-AC-6", "FR-922-AC-12")]
 #[test]
 fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
@@ -658,7 +676,10 @@ fn a_named_workload_free_delay_race_outside_the_stage_requires_the_general_route
         "probabilistic Race using inf on M over (c: M::Call) under W on origin \
         { long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }\n",
     );
-    incomplete(&settle(&world, "Race"));
+    // The General solve owns this race; its MEC has too many free-delay choices
+    // for the policy-iteration limit, so it stops without a value.
+    let record = settle(&world, "Race");
+    policy_iteration_stop(&world, "Race", &record);
 }
 
 #[trace("FSpec-FR-411-AC-12")]
@@ -685,6 +706,53 @@ fn an_undefined_on_each_reset_ratio_predicate_replays_before_the_general_route()
         "{:?}",
         record.settlement
     );
+}
+
+/// FR-875-AC-9: an `on each` activation guard that is undefined at the initial
+/// position (`6 mod 0`) is the stop locus. The timed replay reproduces that
+/// witness instead of refusing it for an instance that never activated.
+#[trace("FR-875-AC-9")]
+#[test]
+fn an_undefined_on_each_activation_guard_is_the_replayed_stop_locus() {
+    let world = timed_world::world_with_mode(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}\n function q using v(x: Integer): Integer pure {{ 6 mod x }}\n\
+         probabilistic Undefined using inf on M over (c: M::Call) under every scheduler \
+         on each (p: M::Call) when (q(p.phase) = 0) \
+         {{ long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 4) }}",
+            timed_world::DENSE
+        ),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let record = settle(&world, "Undefined");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{:?}",
+        record.settlement
+    );
+    // The stop is the waiting instance's guard read, not a claim predicate and
+    // not a guessed ratio, and it carries the guard's own cause.
+    let undefined = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("a concrete replayed counterexample")
+        .found
+        .undefined()
+        .expect("an undefined activation guard");
+    assert_eq!(
+        undefined.evaluation.site.locus,
+        fsl_replay::UndefinedLocus::Activation
+    );
+    assert_eq!(
+        undefined.evaluation.cause,
+        fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    );
+    assert!(record.exact_probabilistic.is_none());
 }
 
 #[trace("FR-204-AC-46", "FR-920-AC-9")]
@@ -725,7 +793,7 @@ fn a_partly_reachable_on_each_guard_cannot_reuse_an_origin_certificate() {
     );
 }
 
-#[trace("FR-204-AC-42", "FR-921-AC-25")]
+#[trace("FR-204-AC-42", "FR-204-AC-44", "FR-921-AC-25")]
 #[test]
 fn an_authored_empty_frame_operation_cannot_hide_an_unreset_age() {
     let extra = "pre Observe using v on M::Call::observe { self.phase = 0 and self.x = 2 ms }";
@@ -735,6 +803,12 @@ fn an_authored_empty_frame_operation_cannot_hide_an_unreset_age() {
         extra,
         &claim("Observe", "on origin", ">= rational(1, 2)"),
     );
+    // The unreset age keeps the claim off the reset stage. The empty-frame
+    // observation changes no state and adds no time, but under every
+    // scheduler `up` may also fire after `observe`'s window [2, 2] closed
+    // unfired. The free source cannot wait past that mandatory proposal, so
+    // the claim stops unavailable instead of proving the infimum 1/2 from an
+    // incomplete source (FR-204-AC-44).
     incomplete(&settle(&world, "Observe"));
 }
 
@@ -762,7 +836,7 @@ fn a_positive_time_full_reset_noop_remains_an_actual_macro_operation() {
     ));
 }
 
-#[trace("FR-204-AC-42", "FR-924-AC-8")]
+#[trace("FR-204-AC-42", "FR-204-AC-44", "FR-924-AC-8")]
 #[test]
 fn a_schedulable_zero_time_full_reset_operation_prevents_the_stage() {
     let extra = "pre Again using v on M::Call::again { self.phase = 0 and self.x = 0 ms }\n\
@@ -773,7 +847,20 @@ fn a_schedulable_zero_time_full_reset_operation_prevents_the_stage() {
         extra,
         &claim("Zero", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Zero"));
+    // The stage is prevented, and no General answer exists. Under every
+    // scheduler the free identities have free windows, not given delays: `up`
+    // (window after 1 ms) may fire after `again`'s window [0, 0] closed
+    // unfired, UnitDelay is admissible (FR-204 "Over every scheduler, each
+    // digital timed state's actions"), so the `again` cycle holds a delay exit
+    // and is no time-lock (an end component with no exit is). The free source
+    // races draw one proposal per identity and cannot wait past `again`'s
+    // mandatory one, so the source is incomplete: the claim stops unavailable.
+    // It is never Refuted 0 (FR-204-AC-44: an unproved classifier never
+    // fabricates a numerical answer) and not a proved 1/2, whose hand
+    // derivation needs the missing waits.
+    let record = settle(&world, "Zero");
+    incomplete(&record);
+    assert_restricted_r_requires_general(&world, "Zero", "zero-time full reset");
 }
 
 #[trace("FR-204-AC-43", "FR-196-AC-24", "FR-921-AC-25")]
@@ -1078,18 +1165,12 @@ fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
     );
     assert_general_lower_half(&optional, "Lower", "optional v");
 
-    // The complete aggregate source reaches its original working ceiling.
-    // A known hand-derived ratio must not turn that bounded run into a proof.
-    let working_ceiling = request(&aggregate, "Lower").limits.document.storage_bytes;
+    // The complete aggregate source is built within its working ceiling and
+    // then stops at the policy-iteration limit of the General solve. A known
+    // hand-derived ratio must not turn that bounded run into a proof.
     let record = settle(&aggregate, "Lower");
     let terminal = record.terminal().expect("aggregate timer clock settles");
-    assert!(
-        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, ..
-        }) if *value == working_ceiling),
-        "aggregate timer clock: expected the original working-budget stop, got {:?}",
-        terminal.value()
-    );
+    policy_iteration_stop(&aggregate, "Lower", &record);
     assert!(
         record.exact_probabilistic.is_none(),
         "aggregate timer clock: no accepted exact value"
@@ -1296,6 +1377,36 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
         );
         assert!(record.exact_probabilistic.is_none());
     }
+}
+
+/// FR-204 "Time-locks": an unproved or strict unreachable lock boundary is never
+/// made a terminal state, whether or not the model has other operations. The
+/// model has two: `Stay` (enabled on `[1, 2) ms`, resets `x`) and `Go`, whose
+/// phase 1 enables no operation. There time only approaches the strict bound
+/// 3 ms. A run that goes to phase 1 never lets time diverge, so it is no
+/// behaviour (FSpec FR-416) and no locked endpoint with payoff 0 may stand in
+/// for it: the claim has no fabricated numerical answer and stops with the
+/// route unavailable, as for an operation-free model. (The closed bound
+/// `x <= 3 ms`, a locked terminal of payoff 0, is the `<=` half of
+/// `an_unreached_strict_boundary_is_not_a_flow_to_lock`.)
+#[trace("FR-204-AC-44")]
+#[test]
+fn a_strict_boundary_in_a_state_with_no_operation_is_not_a_flow_to_lock() {
+    let package = timed_world::document(&["x"], &[("stay", &["x"]), ("go", &["phase", "x"])]);
+    let body = format!(
+        "{}\
+        pre Stay using v on M::Call::stay {{ self.phase = 0 and self.x >= 1 ms and self.x < 2 ms }}\n\
+        post Stayed using v on M::Call::stay {{ self.x = 0 ms }}\n\
+        pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
+        post Went using v on M::Call::go {{ self.phase = 1 and self.x = 0 ms }}\n\
+        time invariant Waiting when {{ self.phase = 0 }} {{ self.x <= 2 ms }}\n\
+        time invariant Stuck when {{ self.phase = 1 }} {{ self.x < 3 ms }}\n\
+        probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
+        {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}",
+        timed_world::DENSE
+    );
+    let world = timed_world::world(&package, PROFILES, &body);
+    incomplete(&settle(&world, "Lower"));
 }
 
 #[trace("FR-204-AC-44", "FR-921-AC-25")]

@@ -136,7 +136,13 @@ fn verdicts(item: &Value) -> &Vec<Value> {
 /// FR-895-AC-2 (TC-2530): `Placed` and `Got` on a causal cycle through the
 /// `Tell` correlation give the causal-order obligation of the pair
 /// `violated`, `misordered`, naming both, and the item is refuted at `Got`.
-#[trace("TC-2530", "FR-895-AC-2", "FSpec-FR-737-AC-1")]
+#[trace(
+    "TC-2530",
+    "FR-895-AC-2",
+    "FR-990-AC-12",
+    "FR-990-AC-14",
+    "FSpec-FR-737-AC-1"
+)]
 #[test]
 fn a_pair_on_a_causal_cycle_is_misordered() {
     let run = replay(
@@ -164,10 +170,13 @@ fn a_pair_on_a_causal_cycle_is_misordered() {
                 && verdict["obligation"]["node"] == "Flow::Main::Placed -> Flow::Main::Got"
         })
         .collect();
-    let [verdict] = misordered[..] else {
-        panic!("one misordered obligation: {item}");
+    // FR-990-AC-12: both the communication and the Message-edge causal-order
+    // rows remain, so the pair is published as two equal-looking rows.
+    let [first, second] = misordered[..] else {
+        panic!("two misordered obligations (communication and edge): {item}");
     };
-    assert_eq!(verdict["witness"], json!([0, 3]), "{item}");
+    assert_eq!(first["witness"], json!([0, 3]), "{item}");
+    assert_eq!(second, first, "{item}");
     assert_eq!(item["counterexample"]["trace_position"], 0, "{item}");
 }
 
@@ -2175,6 +2184,25 @@ fn control_results_in(prefix: &Value, node: &str) -> Vec<(String, Option<String>
         .collect()
 }
 
+/// The assessor's obligations as the analyzer publishes them: observed basis,
+/// `causal-edge` as `causal-order` and `join` as `control`. The production
+/// mapping is private to `obligation_outputs`, so this is the one test copy.
+fn published_obligations(obligations: &impl serde::Serialize) -> Value {
+    let mut obligations = serde_json::to_value(obligations).expect("serialized obligations");
+    for obligation in obligations.as_array_mut().expect("obligation array") {
+        obligation
+            .as_object_mut()
+            .expect("serialized obligation object")
+            .insert("basis".to_owned(), json!("observed"));
+        if obligation["obligation"]["kind"] == "causal-edge" {
+            obligation["obligation"]["kind"] = json!("causal-order");
+        } else if obligation["obligation"]["kind"] == "join" {
+            obligation["obligation"]["kind"] = json!("control");
+        }
+    }
+    obligations
+}
+
 /// Assert that the source assessor's batch and incremental results agree with
 /// the analyzer's incremental item, including every obligation prefix.
 fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) {
@@ -2193,29 +2221,10 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
         .expect("incremental item prefixes");
     assert_eq!(item_prefixes.len(), incremental.len());
     for (assessment, prefix) in incremental.iter().zip(item_prefixes) {
-        let mut obligations =
-            serde_json::to_value(&assessment.obligations).expect("prefix obligations");
-        for obligation in obligations.as_array_mut().expect("serialized obligations") {
-            obligation
-                .as_object_mut()
-                .expect("serialized obligation object")
-                .insert("basis".to_owned(), json!("observed"));
-            if obligation["obligation"]["kind"] == "causal-edge" {
-                obligation["obligation"]["kind"] = json!("causal-order");
-            }
-        }
+        let obligations = published_obligations(&assessment.obligations);
         assert_eq!(obligations, prefix["obligations"]);
     }
-    let mut obligations = serde_json::to_value(&batch.obligations).expect("batch obligations");
-    for obligation in obligations.as_array_mut().expect("serialized obligations") {
-        obligation
-            .as_object_mut()
-            .expect("serialized obligation object")
-            .insert("basis".to_owned(), json!("observed"));
-        if obligation["obligation"]["kind"] == "causal-edge" {
-            obligation["obligation"]["kind"] = json!("causal-order");
-        }
-    }
+    let obligations = published_obligations(&batch.obligations);
     assert_eq!(obligations, item["obligations"]);
 }
 
