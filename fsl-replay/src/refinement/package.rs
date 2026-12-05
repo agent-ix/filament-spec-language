@@ -760,12 +760,17 @@ step Impl::Counter::retryB -> stutter;
                 &mut budget,
             )
             .expect("the package joins its own identity supply");
-        let input = PackageModelInput::of(
+        let unread_transition = match PackageModelInput::of(
             &bare,
             world.package_provision(),
             ModelNormalizationLimits::default(),
-        )
-        .expect("the package model input admits");
+        ) {
+            Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+                form: fsl_package::UnreadModelForm::State,
+                node,
+            }) => node,
+            _ => panic!("ordinary model intake must retain its typed unread-state boundary"),
+        };
         let node = admitted
             .resolved_graph()
             .nodes
@@ -774,6 +779,49 @@ step Impl::Counter::retryB -> stutter;
             .expect("one refinement");
         let view =
             fsl_package::AnalysisView::refinement(&bare, &node.node_id).expect("protocol view");
+        let foreign_read = fsl_package::read_evaluation_emission(
+            world.package(),
+            &emitted,
+            fsl_semantics::library::LibraryName::new(emitted.package().name())
+                .expect("same library identity"),
+            world.package_provision(),
+            fsl_package::V2ReadLimits::fixture(),
+            fsl_package::EmitLimits::fixture(),
+            fsl_package::SourceWitnessSupplier::new(&emitted),
+        )
+        .expect("a separate bounded read of the same compiler emission");
+        let foreign_bare = BarePackage::new(foreign_read.admitted())
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("the separate read joins its authentic witnesses");
+        let foreign_view = fsl_package::AnalysisView::refinement(&foreign_bare, &node.node_id)
+            .expect("same node ordinal and nominal refinement in the separate owner");
+        let cancel = filament_exact::Cancel::new();
+        for views in [&[][..], std::slice::from_ref(&foreign_view)] {
+            assert!(
+                matches!(PackageModelInput::of_protocol_refinements_cancellable(
+                &bare, views, world.package_provision(), ModelNormalizationLimits::default(),
+                &cancel, &mut budget,
+            ), Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+                form: fsl_package::UnreadModelForm::State, node,
+            }) if node == unread_transition),
+                "unselected or foreign same-nominal rows cannot authorize a transition"
+            );
+        }
+        let input = PackageModelInput::of_protocol_refinements_cancellable(
+            &bare,
+            &[view],
+            world.package_provision(),
+            ModelNormalizationLimits::default(),
+            &cancel,
+            &mut budget,
+        )
+        .expect("the original selected protocol refinement covers its model derivatives");
         let missing_owner =
             RefinementKey::External(filament_contract_model::RefinementPackageNodeKey {
                 package: "missing/owner".into(),

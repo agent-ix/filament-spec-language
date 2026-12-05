@@ -7,8 +7,8 @@
 //! so no input that leaves the node out is built.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedSemanticNodeV2, CompositeTypeForm,
-    ModelForm, ScalarTypeForm, StateForm,
+    ApplicationOperator, CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOperationMember,
+    CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ModelForm, ScalarTypeForm, StateForm,
 };
 use ix_trace_rs::implements;
 
@@ -96,6 +96,83 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
 }
 
 impl BarePackage<'_> {
+    /// Read the model/control partition of selected protocol refinements.
+    /// A derived Boolean transition is covered only by its original concrete
+    /// operation row and the same authored clauses the model evaluator reads.
+    /// Ordinary model intake remains strict about every transition node.
+    pub fn first_unread_protocol_refinement_form(
+        &self,
+        refinements: &[crate::RefinementView<'_>],
+        model: Option<&fsl_semantics::model::state::StateModel>,
+        budget: &mut crate::NativeJoinBudget,
+    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
+        let locus = transition_locus();
+        crate::native_row::start(budget, locus.form)
+            .map_err(|error| transition_denial(error, budget))?;
+        let mut selected = Vec::new();
+        for refinement in refinements {
+            transition_work(budget)?;
+            if !std::ptr::eq(refinement.package(), self.package()) {
+                continue;
+            }
+            let Some(protocol) = refinement.protocol() else {
+                continue;
+            };
+            let (owner, protocol) = match protocol {
+                filament_contract_model::RefinementKey::Local(node) => (self, node),
+                filament_contract_model::RefinementKey::External(key) => {
+                    let Some(owner) = self
+                        .dependency_views()
+                        .iter()
+                        .find(|owner| owner.package().name() == key.package.as_ref())
+                    else {
+                        continue;
+                    };
+                    (owner, &key.node)
+                }
+            };
+            transition_items(budget, owner.package().resolved_graph().nodes.len())?;
+            if crate::AnalysisView::protocol_execution(owner, protocol).is_ok() {
+                transition_items(budget, 1)?;
+                selected.push(*refinement);
+            }
+        }
+        // These are the original own declarations, also consumed by
+        // PackageModelInput and projected by the operation evaluator.
+        for row in self.package().claim_names().unwrap_or_default() {
+            transition_work(budget)?;
+            crate::native_row::node(budget, locus, &row.declaration)
+                .map_err(|error| transition_denial(error, budget))?;
+            crate::native_row::text(budget, locus, &row.name)
+                .map_err(|error| transition_denial(error, budget))?;
+        }
+        transition_items(
+            budget,
+            self.package().claim_names().unwrap_or_default().len(),
+        )?;
+        let clauses = self.state_clause_declarations()?;
+        for node in &self.package().resolved_graph().nodes {
+            transition_work(budget)?;
+            let Some(form) = unread(self, node) else {
+                continue;
+            };
+            if form == UnreadModelForm::State
+                && self.package().node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::State(StateForm::Transition))
+                && transition_is_covered(self, node, &selected, &clauses, model, budget)?
+            {
+                continue;
+            }
+            if form != UnreadModelForm::TimedModel {
+                return Ok(Some((form, &node.node_id)));
+            }
+        }
+        Ok(self
+            .supply()
+            .and_then(|supply| supply.identities.source_objects().first())
+            .map(|row| (UnreadModelForm::SourceObject, &row.structural_node)))
+    }
+
     /// The first node, in the package's node order, of a form the package
     /// route's model-check input does not read yet. A source object is read
     /// by no node and is not one.
@@ -153,4 +230,290 @@ impl BarePackage<'_> {
             .first()
             .map(|row| (UnreadModelForm::SourceObject, &row.structural_node))
     }
+}
+
+fn transition_locus() -> filament_contract_model::NativeJoinLocus {
+    filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::Package,
+        form: "protocol_refinement_transition",
+    }
+}
+
+fn transition_denial(
+    error: crate::NativeRowError,
+    budget: &crate::NativeJoinBudget,
+) -> crate::BareSelectionFailure {
+    crate::BareSelectionFailure::NativeJoin(
+        crate::NativeJoinFailure::Rows(error).with_budget(budget),
+    )
+}
+
+fn transition_work(
+    budget: &mut crate::NativeJoinBudget,
+) -> Result<(), crate::BareSelectionFailure> {
+    crate::native_row::work(budget, transition_locus(), 1)
+        .map_err(|error| transition_denial(error, budget))
+}
+
+fn transition_items(
+    budget: &mut crate::NativeJoinBudget,
+    count: usize,
+) -> Result<(), crate::BareSelectionFailure> {
+    crate::native_row::items(budget, transition_locus(), count)
+        .map_err(|error| transition_denial(error, budget))
+}
+
+fn transition_node<'a>(
+    package: &'a BarePackage<'_>,
+    id: &CheckedNodeId,
+    budget: &mut crate::NativeJoinBudget,
+) -> Result<Option<&'a CheckedSemanticNodeV2>, crate::BareSelectionFailure> {
+    for node in &package.package().resolved_graph().nodes {
+        transition_work(budget)?;
+        if node.node_id == *id {
+            return Ok(Some(node));
+        }
+    }
+    Ok(None)
+}
+
+fn transition_clause<'a>(
+    node: &'a CheckedSemanticNodeV2,
+    kind: filament_contract_model::StateClauseKind,
+    anchor: &CheckedNodeId,
+) -> Option<(&'a [CheckedTerm], &'a CheckedNodeId)> {
+    let CheckedTerm::Application {
+        operator: ApplicationOperator::StateClause,
+        operation,
+        arguments,
+        ..
+    } = &node.body
+    else {
+        return None;
+    };
+    if !matches!(operation.read().ok()?.member, Some(CheckedOperationMember::StateClause { clause }) if *clause == kind)
+    {
+        return None;
+    }
+    let [CheckedTerm::Aggregate { members, .. }, CheckedTerm::Reference { target }, CheckedTerm::Reference { target: condition }] =
+        arguments.as_slice()
+    else {
+        return None;
+    };
+    (target == anchor).then_some((members.as_slice(), condition))
+}
+
+fn transition_is_covered(
+    package: &BarePackage<'_>,
+    node: &CheckedSemanticNodeV2,
+    refinements: &[crate::RefinementView<'_>],
+    clauses: &[crate::BareStateClauseDeclaration],
+    model: Option<&fsl_semantics::model::state::StateModel>,
+    budget: &mut crate::NativeJoinBudget,
+) -> Result<bool, crate::BareSelectionFailure> {
+    use crate::protocol_view::{argument, reference};
+    use filament_contract_model::StateClauseKind;
+    let CheckedTerm::Application {
+        operator: ApplicationOperator::StateTransition,
+        ..
+    } = &node.body
+    else {
+        return Ok(false);
+    };
+    let Some(anchor) = argument(node, "anchor").and_then(reference) else {
+        return Ok(false);
+    };
+    let Some((context, operation_name)) = package.operation_anchor(anchor) else {
+        return Ok(false);
+    };
+    let mut covered = false;
+    for refinement in refinements {
+        for row in refinement.steps() {
+            transition_work(budget)?;
+            if row.source_node.as_ref() == Some(anchor)
+                && refinement
+                    .objects()
+                    .iter()
+                    .any(|row| row.concrete_type == *context)
+            {
+                covered = true;
+            }
+        }
+    }
+    if !covered {
+        return Ok(false);
+    }
+    let Some(subject) = argument(node, "subject").and_then(reference) else {
+        return Ok(false);
+    };
+    let Some(post) = argument(node, "post").and_then(reference) else {
+        return Ok(false);
+    };
+    let Some(post_node) = transition_node(package, post, budget)? else {
+        return Ok(false);
+    };
+    let Some((parameters, condition)) =
+        transition_clause(post_node, StateClauseKind::Postcondition, anchor)
+    else {
+        return Ok(false);
+    };
+    let Some(self_parameter) = parameters.first().and_then(reference) else {
+        return Ok(false);
+    };
+    let Some(CheckedTerm::Aggregate {
+        members: inputs, ..
+    }) = argument(node, "inputs")
+    else {
+        return Ok(false);
+    };
+    if inputs.len() >= parameters.len()
+        || parameters.get(parameters.len() - inputs.len()..) != Some(inputs.as_slice())
+    {
+        return Ok(false);
+    }
+    if let Some(model) = model {
+        let Some(owner) = package.object_declaration_key(context) else {
+            return Ok(false);
+        };
+        let Some(operation) = model.operation_declaration(&owner, &operation_name) else {
+            return Ok(false);
+        };
+        if operation.parameters.len() != inputs.len() {
+            return Ok(false);
+        }
+    }
+    let Some(subject_node) = transition_node(package, subject, budget)? else {
+        return Ok(false);
+    };
+    let CheckedTerm::Application {
+        operator: ApplicationOperator::Query,
+        operation,
+        arguments,
+        ..
+    } = &subject_node.body
+    else {
+        return Ok(false);
+    };
+    let Ok(read) = operation.read() else {
+        return Ok(false);
+    };
+    let Some(CheckedOperationMember::Field {
+        declaration, name, ..
+    }) = read.member
+    else {
+        return Ok(false);
+    };
+    if declaration != context
+        || !package
+            .package()
+            .model_object_fields(context)
+            .ok()
+            .and_then(|fields| fields.field(name).cloned())
+            .is_some_and(|field| {
+                matches!(
+                    field.member_type(),
+                    Some(filament_contract_model::CheckedMemberType::Boolean)
+                )
+            })
+    {
+        return Ok(false);
+    }
+    let Some(deref) = arguments.first().and_then(reference) else {
+        return Ok(false);
+    };
+    let Some(deref_node) = transition_node(package, deref, budget)? else {
+        return Ok(false);
+    };
+    if !matches!(&deref_node.body, CheckedTerm::Application { operator: ApplicationOperator::Deref, arguments, .. }
+        if arguments.first().and_then(reference) == Some(self_parameter))
+    {
+        return Ok(false);
+    }
+    let Some(CheckedTerm::Aggregate { members: pre, .. }) = argument(node, "pre") else {
+        return Ok(false);
+    };
+    if pre.len() > 1 {
+        return Ok(false);
+    }
+    for (id, kind) in std::iter::once((post, StateClauseKind::Postcondition)).chain(
+        pre.iter()
+            .filter_map(reference)
+            .map(|id| (id, StateClauseKind::Precondition)),
+    ) {
+        let Some(clause_node) = transition_node(package, id, budget)? else {
+            return Ok(false);
+        };
+        let Some((clause_parameters, _)) = transition_clause(clause_node, kind, anchor) else {
+            return Ok(false);
+        };
+        if clause_parameters.first().and_then(reference) != Some(self_parameter)
+            || clause_parameters.len() < inputs.len()
+            || clause_parameters.get(clause_parameters.len() - inputs.len()..)
+                != Some(inputs.as_slice())
+        {
+            return Ok(false);
+        }
+        crate::native_row::node(budget, transition_locus(), id)
+            .map_err(|error| transition_denial(error, budget))?;
+        let Some(key) = package.node_key(id) else {
+            return Ok(false);
+        };
+        let Some(declaration) = clauses.iter().find(|clause| clause.identity == key) else {
+            return Ok(false);
+        };
+        package.project_state_clause(&key, &declaration.name)?;
+    }
+    if pre.iter().any(|term| reference(term).is_none()) {
+        return Ok(false);
+    }
+    // The post-state subject must occur outside pre(...) in the original
+    // condition. No state/control action is synthesized from this derivative.
+    transition_items(budget, 1)?;
+    let mut pending = vec![condition];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        transition_work(budget)?;
+        if id == subject {
+            return Ok(true);
+        }
+        if seen.contains(id) {
+            continue;
+        }
+        transition_items(budget, 1)?;
+        seen.insert(id);
+        let Some(expression) = transition_node(package, id, budget)? else {
+            return Ok(false);
+        };
+        if let CheckedTerm::Application {
+            operator,
+            arguments,
+            ..
+        } = &expression.body
+        {
+            if *operator == ApplicationOperator::Pre {
+                continue;
+            }
+            transition_items(budget, arguments.len())?;
+            let mut operands: Vec<_> = arguments.iter().collect();
+            while let Some(operand) = operands.pop() {
+                transition_work(budget)?;
+                match operand {
+                    CheckedTerm::Reference { target } => {
+                        transition_items(budget, 1)?;
+                        pending.push(target);
+                    }
+                    CheckedTerm::Binding { value, .. } => {
+                        transition_items(budget, 1)?;
+                        operands.push(value.as_ref());
+                    }
+                    CheckedTerm::Aggregate { members, .. } => {
+                        transition_items(budget, members.len())?;
+                        operands.extend(members.iter());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(false)
 }

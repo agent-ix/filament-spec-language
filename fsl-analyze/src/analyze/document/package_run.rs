@@ -665,6 +665,35 @@ fn with_package_settlement<R>(
     let composition_selected = named
         .iter()
         .any(|named| matches!(named, Named::Composition { .. }));
+    let mut protocol_refinements = Vec::new();
+    for selected in &named {
+        let Named::Refinement {
+            index, declaration, ..
+        } = selected
+        else {
+            continue;
+        };
+        if !matches!(
+            package.package().term(declaration),
+            Some(filament_contract_model::CheckedTerm::Refinement {
+                protocol: Some(_),
+                ..
+            })
+        ) {
+            continue;
+        }
+        let view = package
+            .refinement_with_fairness(declaration)
+            .map_err(|refusal| {
+                PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(*index),
+                    family: PendingFamily::RefinementFact(refusal.fact),
+                    node: Some(declaration.clone()),
+                    note: None,
+                })
+            })?;
+        protocol_refinements.push(view);
+    }
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
     let mut input = runnable
@@ -686,6 +715,15 @@ fn with_package_settlement<R>(
                         limits.normalization,
                     )
                 }
+            } else if !protocol_refinements.is_empty() {
+                PackageModelInput::of_protocol_refinements_cancellable(
+                    package,
+                    &protocol_refinements,
+                    binding.packages,
+                    limits.normalization,
+                    cancel,
+                    &mut budget,
+                )
             } else if composition_selected {
                 PackageModelInput::of_with_native_budget(
                     package,
