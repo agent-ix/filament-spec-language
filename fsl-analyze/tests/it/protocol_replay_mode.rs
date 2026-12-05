@@ -330,12 +330,12 @@ fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
     let order_nodes = u64::try_from(protocol.controls.controls.len()).expect("node count fits u64");
     let order_edges = u64::try_from(protocol.edges.len()).expect("edge count fits u64");
 
-    let effect = |business_effect: &str, registration: &str| {
+    let effect = |business_effect: &str, registration: &str, ordinal: u64| {
         json!({"kind":"effect", "node":"Pay::Main::Paid", "role":"w",
             "instance":"instance-1", "keys":{
                 "business_effect":business_effect, "attempt":"operation-1",
                 "registration":registration
-            }, "occurrence":{"path":[],"ordinal":0}})
+            }, "occurrence":{"path":[],"ordinal":ordinal}})
     };
     let attempt = |identity: &str, retry_of: Option<&str>| {
         let mut keys = json!({"compensation_attempt":identity,"registration":"r-1"});
@@ -346,8 +346,8 @@ fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
             "instance":"instance-1", "keys":keys, "outcome":"successful"})
     };
     let observations = json!([
-        effect("business-1", "r-1"),
-        effect("business-2", "r-2"),
+        effect("business-1", "r-1", 0),
+        effect("business-2", "r-2", 1),
         attempt("ca-1", None),
         attempt("ca-2", Some("ca-1"))
     ]);
@@ -451,6 +451,61 @@ fn compensation_limits_admit_exact_scopes_and_refuse_one_over() {
             "limit refusal publishes no compensation entry: {over}"
         );
     }
+}
+
+/// FR-895-AC-26 / FSpec FR-059-AC-14: recording resolves a subject-bound symbolic capacity.
+#[trace("FR-895-AC-26", "FSpec-FR-059-AC-14")]
+#[test]
+fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
+    let protocol = order_protocol(false)
+        .replace("capacity 4", "capacity symbolic(Bound)")
+        .replace(
+            "send Placed via Order as (placed: Ack) { true };",
+            "send Placed via Order as (placed: Ack) { true };\n\
+             send PlacedAgain via Order as (again: Ack) { true };",
+        );
+    let run = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "observations":[
+            {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer",
+             "instance":"w-1", "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}},
+            {"kind":"send", "node":"Flow::Main::PlacedAgain", "role":"Buyer",
+             "instance":"w-1", "keys":{"message":"m-2","delivery":"d-2"}, "record":{"ok":true}}
+        ],
+        "local_order":{"Buyer":[0,1]}, "correlations":[],
+        "closure":{"state":"open","premises":[]}
+    });
+    let ws = Workspace::new("recording-bound-capacity");
+    ws.write("recording.json", run.to_string().as_bytes());
+    let binding = json!({"type":"model-binding", "selection":"test/litmus"});
+    let item = json!({"claim":"Flow", "kind":"global-conformance",
+    "recording":recording_identity(), "temporal":{"subject":{"protocol":{
+        "protocol":"Flow",
+        "over":{"reference":{"population":"ix://test/litmus/cores","key":"core"}},
+        "roles":{"Buyer":binding,"Seller":binding},
+        "capacities":{"Bound":"1"}
+    }}}});
+    let snapshots = crate::litmus::Documents::new().snapshots.len();
+    let result = analyze(&litmus_request(
+        &ws,
+        &protocol,
+        json!({
+            "items":[item],
+            "documents":documents_with(snapshots,
+                json!({"file":"recording.json","identity":recording_identity()}))
+        }),
+    ));
+    let item = result.item(0);
+    assert_eq!(label(&item), "refuted", "{}", result.document());
+    let capacity = item["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|entry| entry["obligation"]["kind"] == "channel-premise")
+        .expect("channel premise");
+    assert_eq!(capacity["verdict"], "violated", "{}", result.document());
+    assert_eq!(capacity["cause"], "unexpected", "{}", result.document());
+    assert_eq!(capacity["witness"], json!([1]), "{}", result.document());
 }
 
 /// A closed recording of the `Tell` protocol: `Placed`, `Got`, `Note`,

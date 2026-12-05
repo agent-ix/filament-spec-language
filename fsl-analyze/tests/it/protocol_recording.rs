@@ -1173,6 +1173,58 @@ fn compensation_entries_publish_ordered_violations_and_retry_cause() {
     assert!(missing_entry.awaiting.is_empty());
 }
 
+/// FR-895-AC-47: a registration key identifies one complete forward binding.
+#[trace("FR-895-AC-47")]
+#[test]
+fn conflicting_registration_binding_is_refused_before_assessment() {
+    let package = paid_protocol();
+    let mut second = paid_effect_at("effect-2", "operation-2", 1);
+    second["keys"]["registration"] = json!("registration-1");
+    let run = paid_recording(json!([
+        paid_effect_at("effect-1", "operation-1", 0),
+        second
+    ]));
+
+    let refusal = assess_recording(&package, run.to_string().as_bytes())
+        .expect_err("a registration cannot bind two forward effects");
+    assert_eq!(refusal.cause(), "invalid-value");
+    assert_eq!(refusal.position(), Some(1));
+    assert!(refusal.to_string().contains("registration key"));
+}
+
+/// FR-895-AC-47 / FR-895-AC-49: a closed attempted recovery requires a forward effect.
+#[trace("FR-895-AC-47", "FR-895-AC-49")]
+#[test]
+fn closed_compensation_without_forward_effect_is_misordered() {
+    let package = paid_protocol();
+    let mut run = paid_recording(json!([
+        compensation_attempt("comp-1", "successful", None),
+        recovery("successful")
+    ]));
+    run["closure"]["state"] = json!("closed");
+    run["closure"]["premises"] = json!([
+        {"kind":"execution", "node":"Pay::Done"},
+        {"kind":"workflow", "node":"Pay::Main::Paid"}
+    ]);
+
+    let assessed =
+        assess_recording(&package, run.to_string().as_bytes()).expect("readable closed recording");
+    let entry = assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("compensation entry");
+    assert_eq!(entry.verdict, RecordingVerdict::Violated);
+    assert_eq!(
+        entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Misordered)
+    );
+    assert_eq!(
+        entry.violations,
+        ["compensation-before-forward-effect".to_owned()]
+    );
+}
+
 /// Trace: closed-path reachability.
 #[trace("FR-895-AC-1")]
 #[test]

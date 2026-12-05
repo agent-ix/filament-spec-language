@@ -199,11 +199,13 @@ fn recording_result(
             },
             None => None,
         };
+        let capacities = subject.map_or(&[][..], |subject| subject.capacities.as_slice());
         let assessment = match super::recording::assess_selected_recording(
             package,
             selected_protocol,
             &recording,
             population.as_deref(),
+            capacities,
             &compensation_limits,
         ) {
             Ok(assessment) => assessment,
@@ -239,6 +241,7 @@ fn recording_result(
                 selected_protocol,
                 &recording,
                 population.as_deref(),
+                capacities,
                 &compensation_limits,
             ) {
                 Ok(prefixes) => Some(prefixes),
@@ -1811,6 +1814,7 @@ fn replay_counterexample_in(
                 &subject.protocol,
                 recording,
                 None,
+                &subject.protocol.capacities,
                 &compensation_limits,
             )
             .map_err(ConformanceReplayRefusal::recording)?;

@@ -527,6 +527,7 @@ pub fn assess_recording_incrementally(
             None,
             prefix.to_string().as_bytes(),
             None,
+            &[],
             tables.as_ref(),
             &compensation_limits,
         )
@@ -541,6 +542,7 @@ pub(super) fn assess_selected_prefixes(
     selected_protocol: &str,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let tables = join_tables_of(input, Some(selected_protocol), bytes)?;
@@ -563,6 +565,7 @@ pub(super) fn assess_selected_prefixes(
             Some(selected_protocol),
             prefix.to_string().as_bytes(),
             population.as_deref(),
+            capacities,
             tables.as_ref(),
             compensation_limits,
         )
@@ -703,6 +706,7 @@ pub fn assess_recording_with_population(
         None,
         bytes,
         population,
+        &[],
         None,
         &compensation_limits,
     )
@@ -714,6 +718,7 @@ pub(super) fn assess_selected_recording(
     selected_protocol: &str,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_with_input(
@@ -721,6 +726,7 @@ pub(super) fn assess_selected_recording(
         Some(selected_protocol),
         bytes,
         population,
+        capacities,
         None,
         compensation_limits,
     )
@@ -779,6 +785,7 @@ fn assess_with_input(
     selected_protocol: Option<&str>,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
@@ -818,6 +825,7 @@ fn assess_with_input(
         &protocol,
         document,
         population,
+        capacities,
         join_tables,
         compensation_limits,
     )
@@ -833,6 +841,7 @@ fn assess_admitted_input(
     protocol: &CheckedProtocol<'_>,
     mut document: RecordingDocument,
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
@@ -918,7 +927,13 @@ fn assess_admitted_input(
     validate_observed_population_members(protocol, &document, population)?;
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
-    let mut obligations = assess_obligations(package, protocol, &document, closure_scope_complete)?;
+    let mut obligations = assess_obligations(
+        package,
+        protocol,
+        &document,
+        capacities,
+        closure_scope_complete,
+    )?;
     add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
     let trace_position = obligations
         .iter()
@@ -1047,7 +1062,7 @@ fn check_recording_compensation_limits(
         }
     }
 
-    let mut registrations = BTreeMap::<(String, Option<String>), BTreeSet<String>>::new();
+    let mut registrations = BTreeMap::<Option<String>, BTreeSet<String>>::new();
     let mut attempts = BTreeMap::<(Option<String>, String), BTreeSet<String>>::new();
     for observation in &document.observations {
         match observation.kind {
@@ -1055,13 +1070,8 @@ fn check_recording_compensation_limits(
                 let Some(registration) = observation.keys.get("registration") else {
                     continue;
                 };
-                let occurrence = serde_json::json!({
-                    "node": observation.node,
-                    "occurrence": observation.occurrence,
-                })
-                .to_string();
                 registrations
-                    .entry((occurrence, observation.instance.clone()))
+                    .entry(observation.instance.clone())
                     .or_default()
                     .insert(registration.to_string());
             }
@@ -1879,8 +1889,11 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
     Ok(())
 }
 
+#[implements("FR-895-AC-47")]
 fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefusal> {
     let mut facts = BTreeMap::<(String, String), serde_json::Value>::new();
+    let mut registration_instances = BTreeMap::<String, Option<String>>::new();
+    let mut registration_effects = BTreeMap::<String, serde_json::Value>::new();
     let mut messages = BTreeMap::<String, (Option<String>, Option<serde_json::Value>)>::new();
     let mut deliveries = BTreeMap::<String, (String, Option<String>)>::new();
     for (position, observation) in document.observations.iter().enumerate() {
@@ -1953,6 +1966,51 @@ fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefu
                 ));
             }
             _ => {}
+        }
+        if let Some(registration) = observation.keys.get("registration") {
+            let key = registration.to_string();
+            if matches!(
+                observation.kind,
+                ObservationKind::Effect
+                    | ObservationKind::CompensationAttempt
+                    | ObservationKind::Recovery
+            ) {
+                if let Some(instance) = registration_instances.get(&key) {
+                    if instance != &observation.instance {
+                        return Err(RecordingRefusal::new(
+                            "invalid-value",
+                            "registration key is reused with conflicting binding facts",
+                            Some(position),
+                        ));
+                    }
+                } else {
+                    registration_instances.insert(key.clone(), observation.instance.clone());
+                }
+            }
+            if observation.kind == ObservationKind::Effect {
+                let binding = serde_json::json!({
+                    "instance": observation.instance,
+                    "node": observation.node,
+                    "role": observation.role,
+                    "role_instance": observation.role_instance,
+                    "record": observation.record,
+                    "occurrence": observation.occurrence,
+                    "outcome": observation.outcome,
+                    "clocks": observation.clocks,
+                    "keys": observation.keys,
+                });
+                if registration_effects
+                    .get(&key)
+                    .is_some_and(|existing| existing != &binding)
+                {
+                    return Err(RecordingRefusal::new(
+                        "invalid-value",
+                        "registration key is reused with conflicting binding facts",
+                        Some(position),
+                    ));
+                }
+                registration_effects.entry(key).or_insert(binding);
+            }
         }
         let identity_kind = match observation.kind {
             ObservationKind::Attempt => Some("attempt"),
@@ -2034,6 +2092,7 @@ fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     closure_scope_complete: bool,
 ) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
     let mut obligations = Vec::new();
@@ -2045,7 +2104,7 @@ fn assess_obligations(
     await_window_obligations(protocol, document, &mut obligations)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(package, protocol, document, &mut obligations)?;
-    channel_premise_obligations(package, protocol, document, &mut obligations)?;
+    channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
     constraint_obligations(
         package,
         protocol,
@@ -2854,6 +2913,27 @@ fn compensation_registration_obligations(
                     )
                 });
         }
+        for (position, observation) in document.observations.iter().enumerate() {
+            if !matches!(
+                observation.kind,
+                ObservationKind::CompensationAttempt | ObservationKind::Recovery
+            ) {
+                continue;
+            }
+            let Some(registration) = observation.keys.get("registration") else {
+                continue;
+            };
+            registrations
+                .entry((observation.instance.clone(), registration.to_string()))
+                .or_insert_with(|| {
+                    (
+                        registration.clone(),
+                        observation.instance.clone(),
+                        Vec::new(),
+                        position,
+                    )
+                });
+        }
         let mut seen_attempts = BTreeSet::new();
         for (position, observation) in document.observations.iter().enumerate() {
             if observation.kind != ObservationKind::CompensationAttempt
@@ -2966,11 +3046,13 @@ fn compensation_registration_obligations(
             if registration_after_commit {
                 violations.push("registration-after-commit".to_owned());
             }
-            if effect_position.is_some_and(|effect| {
-                attempts
+            let compensation_before_effect = match effect_position {
+                Some(effect) => attempts
                     .iter()
-                    .any(|attempt| !causally_after(protocol, document, *attempt, effect))
-            }) {
+                    .any(|attempt| !causally_after(protocol, document, *attempt, effect)),
+                None => document.closure.state == "closed" && !attempts.is_empty(),
+            };
+            if compensation_before_effect {
                 violations.push("compensation-before-forward-effect".to_owned());
             }
             if after_commit {
@@ -3182,9 +3264,17 @@ fn channel_premise_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (channel_index, channel) in protocol.channels.iter().enumerate() {
+        let resolved_capacity = match &channel.capacity {
+            filament_semantic_value::protocol::ChannelCapacity::Literal(value) => Some(*value),
+            filament_semantic_value::protocol::ChannelCapacity::Symbolic(name) => capacities
+                .iter()
+                .find(|binding| binding.name == *name)
+                .map(|binding| binding.value),
+        };
         let mut sends = document
             .observations
             .iter()
@@ -3351,9 +3441,7 @@ fn channel_premise_obligations(
         if violated.is_none()
             && channel.overflow == filament_semantic_value::protocol::ChannelOverflow::Reject
         {
-            if let filament_semantic_value::protocol::ChannelCapacity::Literal(capacity) =
-                channel.capacity
-            {
+            if let Some(capacity) = resolved_capacity {
                 let receives_count = u64::try_from(receives.len()).unwrap_or(u64::MAX);
                 let count_limit = capacity.saturating_add(receives_count);
                 if u64::try_from(sends.len()).unwrap_or(u64::MAX) > count_limit {
@@ -3398,10 +3486,10 @@ fn channel_premise_obligations(
             || document.closure.state != "closed"
             || channel.delivery == ChannelDelivery::Unknown
             || occupancy_undecided
-            || matches!(
+            || (matches!(
                 channel.capacity,
                 filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
-            )
+            ) && resolved_capacity.is_none())
         {
             (RecordingVerdict::Pending, None)
         } else {
