@@ -5102,6 +5102,9 @@ fn emission_composites(
         .scope()
         .types()
         .composites()
+        .filter(|declaration| {
+            fsl_semantics::source::step_identity_kind(&declaration.key()).is_none()
+        })
         .chain(
             graph
                 .syntheses()

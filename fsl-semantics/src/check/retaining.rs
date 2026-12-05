@@ -5040,6 +5040,11 @@ pub(super) fn stage_lower_remaining<'a>(
         }
     }
     for composite in scope.types().composites() {
+        // Opaque runtime identity shapes acquire their node and occurrence
+        // only when a source read or capture references the identity type.
+        if step_read::identity_of_key(&composite.key()).is_some() {
+            continue;
+        }
         match lowering.composite_node(composite.key()) {
             Ok(node) => {
                 type_nodes.push((

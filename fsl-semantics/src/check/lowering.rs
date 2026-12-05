@@ -3226,8 +3226,8 @@ impl<'a> Lowering<'a> {
     where
         'a: 'v,
     {
-        // A step identity type (FSpec FR-322) is a node of its own, with no
-        // declaration.
+        // A step identity type has its own protocol node; its opaque
+        // runtime shape is not an authored tuple declaration.
         if let ValueType::Composite(declaration) = value_type {
             if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
                 return self

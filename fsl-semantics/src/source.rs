@@ -9,6 +9,7 @@ pub use crate::check::footprint;
 pub use crate::check::ir::CheckedBody;
 pub use crate::check::ir::{CheckedChildren, NodeChildIds};
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
+pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
 pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{AbstractionKey, NodeId};
