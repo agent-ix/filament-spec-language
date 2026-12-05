@@ -208,8 +208,7 @@ fn comparison(
     "FR-630-AC-13",
     "FR-630-AC-14",
     "FSpec-FR-368-AC-28",
-    "FSpec-FR-379-AC-15",
-    "FR-621-AC-39"
+    "FSpec-FR-379-AC-15"
 )]
 fn protocol_refinement_source_and_real_package_match_independent_oracles() {
     for (request, oracle) in [

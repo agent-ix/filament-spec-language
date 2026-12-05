@@ -119,7 +119,6 @@ fn composition_paths(
 #[trace(
     "FSpec-FR-492-AC-18",
     "FSpec-FR-520-AC-18",
-    "FR-621-AC-39",
     "FSpec-FR-331-AC-11",
     "FSpec-FR-331-AC-89",
     "FSpec-FR-491-AC-11"

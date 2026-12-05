@@ -725,7 +725,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-630-AC-13")]
+    #[trace("FR-630-AC-13", "FSpec-FR-425-AC-1")]
     fn package_protocol_rows_open_the_admitted_protocol_with_original_internal_classes() {
         use crate::refinement_cas::{key, Variant, World, SPEC, UNLIMITED};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
