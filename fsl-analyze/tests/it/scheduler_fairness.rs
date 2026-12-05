@@ -1126,7 +1126,15 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let evaluator = source_clause.evaluator_view();
         crate::package_protocol_forms::with_routes(
             &checked,
-            || subject(&checked, &documents, Vec::new(), "Pay", "c"),
+            || {
+                let mut route = subject(&checked, &documents, Vec::new(), "Pay", "c");
+                route
+                    .model
+                    .simulation
+                    .universes
+                    .retain(|universe| universe.population == crate::fill::key("cells"));
+                route
+            },
             "Pay",
             |source, package, _| {
                 let source_fairness = sc_system(source)

@@ -1212,15 +1212,6 @@ fn protocol_fairness_targets_preserve_source_package_analysis_without_sources() 
                 "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
                 "items": [{"claim": "Fair"}]}),
         );
-        if compensation {
-            let mut document: Value =
-                serde_json::from_slice(&std::fs::read(&path).expect("source request"))
-                    .expect("request JSON");
-            document["request"]["clocks"] = json!({
-                "c": {"kind": "timed", "unit": "ms"}
-            });
-            ws.write("analyze.json", document.to_string().as_bytes());
-        }
         let source = analyze(&path);
         assert_eq!(
             source.document()["items"][0]["record"]["result"],

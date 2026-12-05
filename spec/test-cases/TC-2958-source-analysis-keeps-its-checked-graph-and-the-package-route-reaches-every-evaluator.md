@@ -118,7 +118,7 @@ family as the source route does. Scope: FR-940-AC-4 to FR-940-AC-6, FR-940-AC-18
     emitted bytes after removing source files. Compare the complete item
     documents and exits. `Fill` uses the infinite-trace profile; `Pay` uses the
     timed profile for both its claim and compensation, with a dense `ms` model
-    clock and the compensation clock `c` selected as timed in `ms`. The scheduler
+    clock; its timed compensation clock takes no temporal binding row. The scheduler
     controls compare the admitted package
     form's targets, protocol identities, kind, granularity and first-occurrence
     order against the checked source, including two compensation templates
