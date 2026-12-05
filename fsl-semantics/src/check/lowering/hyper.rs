@@ -681,7 +681,7 @@ impl Lowering<'_> {
                     boolean,
                     &location,
                 )?;
-                group.push(GroupMember::Leaf(LeafTerm::reference(node)));
+                group.push(GroupMember::Leaf(LeafTerm::reference_node(node)));
             }
             members.push(TupleMember::Group(GroupTerm::new(group)));
         }

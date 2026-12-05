@@ -32,6 +32,7 @@ use filament_semantic_value::protocol::{
     ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector, ProtocolNodeKind,
 };
 use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
+use ix_trace_rs::implements;
 
 mod controls;
 
@@ -389,6 +390,13 @@ fn sorted(keys: impl IntoIterator<Item = NodeKey>) -> Vec<NodeKey> {
     keys.sort();
     keys.dedup();
     keys
+}
+
+fn sorted_nodes(nodes: impl IntoIterator<Item = NodeRef>) -> Vec<NodeRef> {
+    let mut nodes: Vec<_> = nodes.into_iter().collect();
+    nodes.sort();
+    nodes.dedup();
+    nodes
 }
 
 /// A channel's `delivery` text (FR-465 "Channel").
@@ -1027,7 +1035,7 @@ impl Lowering<'_> {
                     ),
                     MemberTerm::binding(
                         "requirements",
-                        BindingValue::Group(GroupTerm::references_nodes(sorted(
+                        BindingValue::Group(GroupTerm::references_nodes(sorted_nodes(
                             requirements.iter().cloned(),
                         ))),
                     ),
