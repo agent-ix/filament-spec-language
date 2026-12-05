@@ -133,21 +133,28 @@ pub(super) fn execute(
     .map_err(|error| Failure::decode("/package", format!("{error:?}")))?;
     let occurrences = fsl_package::protocol_occurrence_schemas_from_read(&package)
         .map_err(|error| Failure::decode("/package", error.to_string()))?;
+    let checked = package.resolved_graph();
+    let ids: Vec<_> = checked
+        .nodes
+        .iter()
+        .map(|node| node.node_id.clone())
+        .collect();
+    let graph =
+        fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
+            .map_err(|error| Failure::decode("/package", error.to_string()))?;
     let mut roles = Vec::new();
     for occurrence in occurrences {
-        let protocol = occurrence
-            .schema
-            .workflow
-            .path()
-            .into_iter()
-            .map(|segment| match segment {
-                filament_exact::PathSegment::Text(text) => Ok(text),
-                filament_exact::PathSegment::Node(_) => Err(Failure::decode(
-                    "/package",
-                    "protocol declaration path contains an index",
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?
+        let declaration = graph
+            .index_of(&occurrence.schema.workflow)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| checked.nodes.get(index))
+            .and_then(|node| node.declaration.as_ref())
+            .ok_or_else(|| Failure::decode("/package", "workflow has no original declaration"))?;
+        let protocol = declaration
+            .qualified_name
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>()
             .join(".");
         for role in occurrence.schema.roles {
             let member = role.model_member.ok_or_else(|| {
