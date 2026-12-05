@@ -2090,6 +2090,7 @@ pub(super) fn settle_items<'u>(
 /// probabilistic claims of `package` and name nothing the admitted package
 /// route reads differently: the families whose admitted forms qualify the
 /// program route for the package settlement (FR-940-AC-65).
+#[implements("FR-940-AC-65")]
 fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
@@ -2133,6 +2134,79 @@ fn selects_only_admitted_families(
                 && abstract_agrees
                 && (item.probabilistic.is_none()
                     || graph.probabilistic_model().claim(claim).is_some())
+                && item.hybrid.is_none()
+                && item.reductions.is_none()
+                && item.correspondence.is_none()
+                && item.premises.is_none()
+                && item.assessed_root.is_none()
+                && item.trace.is_none()
+                && item.traces.is_none()
+                && item.recording.is_none()
+                && item.population.is_none()
+                && item.assessment.is_none()
+                && item.simulation.is_none()
+        })
+}
+
+/// Whether `items` select only state-graph claims over a timed model of
+/// `package` and name nothing the admitted package route reads differently:
+/// the timed family whose admitted facts (time sources, clocks, resets,
+/// urgency) qualify the program route for the package settlement
+/// (FR-940-AC-65). Each claim is checked on its own: its `over` object type
+/// must be an object of a timed model with a static clock dimension, so an
+/// untimed model's claim beside a timed model stays on the source settlement.
+/// Temporal clauses (the package route negotiates their options and
+/// witness-sampling members differently), a `max_clocks` limit (the package
+/// route unroutes it where the source runs it under the clock budget), hybrid
+/// items, derived time-lock and race items, and probabilistic claims keep the
+/// source settlement, as does an item that sets `item_kind`, `profile`,
+/// `subject`, `max_depth` or another member the package route reads
+/// differently.
+#[implements("FR-940-AC-65")]
+fn selects_only_timed_claims(
+    package: &fsl_package::CheckedPackage,
+    items: Option<&[ItemSelection]>,
+) -> bool {
+    let graph = package.graph();
+    let Some(items) = items.filter(|items| !items.is_empty()) else {
+        return false;
+    };
+    graph.source_packages().is_empty()
+        && items.iter().all(|item| {
+            let Some(claim) = item.claim.as_deref() else {
+                return false;
+            };
+            let timed_state_graph = graph
+                .state_graph_claims()
+                .iter()
+                .filter(|graph_claim| graph_claim.name() == claim)
+                .any(|graph_claim| {
+                    graph_claim.over().is_some_and(|over| {
+                        graph
+                            .timed_models()
+                            .iter()
+                            .any(|timed| timed.dimension(&over.object).is_some())
+                    })
+                })
+                && !graph
+                    .temporal_clauses()
+                    .iter()
+                    .any(|clause| clause.clause().name() == claim);
+            timed_state_graph
+                && item.temporal.as_ref().is_none_or(|temporal| {
+                    temporal.item_kind.is_none()
+                        && temporal.profile.is_none()
+                        && temporal.subject.is_none()
+                        && temporal.abstract_subject.is_none()
+                        && temporal.max_depth.is_none()
+                        && temporal.max_history.is_none()
+                        && temporal.stutter_closure.is_none()
+                        && temporal.smt_encoding.is_none()
+                        && temporal
+                            .limits
+                            .is_none_or(|limits| limits.max_clocks.is_none())
+                })
+                && item.probabilistic.is_none()
                 && item.hybrid.is_none()
                 && item.reductions.is_none()
                 && item.correspondence.is_none()
@@ -2230,8 +2304,8 @@ enum AdmittedAttempt<R> {
     Fallback,
 }
 
-/// FR-940-AC-65: the program route's relation, refinement and hyper items
-/// settle over the strict read-back of the program's own emission through the
+/// FR-940-AC-65: the program route's relation, refinement, universal hyper
+/// and timed state-graph items settle over the strict read-back of the program's own emission through the
 /// same package settlement a package selection reaches, on one native
 /// allowance, the request's Cancel and its deadline. The source settlement
 /// keeps what that read-back does not carry (FR-940-AC-61, AC-66): an
@@ -2321,6 +2395,7 @@ fn settle_over_admitted_package<R>(
 )]
 #[implements("FR-620-AC-19")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-940-AC-65")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -2335,7 +2410,9 @@ fn with_settled_items<'u, R>(
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
-        if selects_only_admitted_families(package, routed.items.as_deref()) {
+        if selects_only_admitted_families(package, routed.items.as_deref())
+            || selects_only_timed_claims(package, routed.items.as_deref())
+        {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
                 settle_over_admitted_package(
                     package, packages, selections, catalog, routed, settle, &mut visit,
