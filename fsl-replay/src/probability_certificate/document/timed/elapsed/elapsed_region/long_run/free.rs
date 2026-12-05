@@ -86,11 +86,40 @@ fn finish(
 /// Retain exactly the Free prefixes that can complete a lawful original plan.
 /// All actual/committed stages, causal laws and original race inventories stay
 /// intact. An unestablished original start remains unavailable, never payoff zero.
-#[implements("FR-196-AC-29", "FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements("FR-196-AC-29", "FR-196-AC-30", "FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+pub(super) fn qualify_every(
+    graph: &mut SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    scale: u64,
+    caps: &[u64],
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    let race = (!matches!(claim.scheduler, ProbScheduler::Workload(_))).then_some(caps);
+    qualify_with(graph, timed, scale, race, budget)
+}
+
+/// The qualification without the free-race completeness refusal.
+#[cfg(test)]
 pub(super) fn qualify(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    qualify_with(graph, timed, scale, None, budget)
+}
+
+/// `race` is the source caps of a non-workload claim: under every scheduler a
+/// free identity's window may close unfired, so a lawful wait that is dropped
+/// although a free racer is legal there is a dead corner behind a mandatory
+/// earlier proposal. The source is then incomplete and unavailable, never a
+/// lock of payoff zero (FR-204-AC-44). Workload delays are fixed, not free.
+fn qualify_with(
+    graph: &mut SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    race: Option<&[u64]>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
     let one = Rational::from_integer(Integer::from(1_u64));
@@ -145,6 +174,23 @@ pub(super) fn qualify(
         if ready(node).is_some() && !lawful.contains(key) {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             excluded.insert(key.clone());
+        }
+    }
+    if let Some(caps) = race {
+        let source = SourceContext::new(timed, caps, scale);
+        for key in &excluded {
+            budget.work(1)?;
+            let node = graph.nodes.get(key).ok_or_else(unavailable)?;
+            let Some(original) = ready(node) else {
+                continue;
+            };
+            if node.tail != DigitalTail::Running {
+                continue;
+            }
+            let original = graph.nodes.get(original).ok_or_else(unavailable)?;
+            if plans::free_racer_legal_at(&original.frame, &node.frame, &source, budget)? {
+                return Err(unavailable());
+            }
         }
     }
     // No actual or committed stage may lose its original start/positive draw.

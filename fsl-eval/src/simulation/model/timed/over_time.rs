@@ -433,6 +433,25 @@ impl TimedSystem<'_, '_> {
         upper_included(&tightest)
     }
 
+    /// Whether every clock that `constraints` bound from above has its
+    /// tightest upper bound attained. A state with no step whose clocks are
+    /// all closed above can reach an attained end of time; one strict bound
+    /// on any clock only approaches it, so no lock is attained (FR-204-AC-44).
+    /// A clock with no upper bound is not constrained here.
+    #[implements("FR-204-AC-44")]
+    #[must_use]
+    pub fn upper_bounds_attained(constraints: &[PlaceConstraint]) -> bool {
+        constraints
+            .iter()
+            .filter(|constraint| {
+                matches!(
+                    constraint.op,
+                    ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+                )
+            })
+            .all(|constraint| Self::upper_bound_attained(constraints, constraint.place))
+    }
+
     /// FR-124's `deadlocked` over time: `state` is terminal after every
     /// admissible delay, is quiescent, and no `terminal` declaration
     /// intends it.
@@ -1214,6 +1233,25 @@ mod tests {
             &[bound(0, ClockOp::Equal, 3), loose],
             0
         ));
+        // Every clock must be closed above: one strict clock is only approached.
+        let strict_other = bound(1, ClockOp::Less, 1);
+        let closed_five = bound(0, ClockOp::LessOrEqual, 5);
+        assert!(!TimedSystem::upper_bounds_attained(&[
+            closed_five.clone(),
+            strict_other.clone()
+        ]));
+        assert!(TimedSystem::upper_bounds_attained(&[
+            closed_five.clone(),
+            bound(1, ClockOp::LessOrEqual, 1)
+        ]));
+        assert!(!TimedSystem::upper_bounds_attained(&[
+            bound(0, ClockOp::Less, 3),
+            bound(0, ClockOp::LessOrEqual, 5)
+        ]));
+        assert!(TimedSystem::upper_bounds_attained(&[
+            closed_five,
+            bound(1, ClockOp::GreaterOrEqual, 1)
+        ]));
         // Another place's bound, or no upper bound, attains nothing.
         assert!(!TimedSystem::upper_bound_attained(&[other], 0));
         assert!(!TimedSystem::upper_bound_attained(&[], 0));

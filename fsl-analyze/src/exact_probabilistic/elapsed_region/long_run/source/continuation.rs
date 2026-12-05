@@ -371,6 +371,51 @@ mod tests {
         }
     }
 
+    /// Another clock's strict bound stops time too: `x <= 5 ms` closed on the
+    /// witness clock does not make the state a persistent lock while `y < 1 ms`
+    /// is only approached. The same two closed bounds are attained.
+    #[trace("FR-204-AC-44")]
+    #[test]
+    fn a_persistent_lock_needs_every_clocks_tightest_bound_attained() {
+        for (second, locked) in [("<", false), ("<=", true)] {
+            let world = crate::timed_world::world(
+                &crate::timed_world::document(&["x", "y"], &[]),
+                "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+                &format!("{}\n\
+                    time invariant First when {{ true }} {{ self.x <= 5 ms }}\n\
+                    time invariant Second when {{ true }} {{ self.y {second} 1 ms }}\n\
+                    probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin {{\
+                    long_run_fraction holds(c.x <= rational(1,2) ms) weighted by delay >= rational(1,2) }}\n",
+                    crate::timed_world::DENSE),
+            );
+            with_source(
+                world,
+                |timed, _claim, _grid, source, work, cancel, limits, storage| {
+                    let root = source.product.initial[0].2;
+                    let mut meter = work.meter();
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        &mut meter,
+                        storage,
+                        limits.document.storage_bytes,
+                        cancel,
+                    );
+                    source
+                        .mark_ready_persistent_locks(timed, &mut admission)
+                        .unwrap();
+                    assert_eq!(
+                        source
+                            .product
+                            .decided
+                            .iter()
+                            .any(|(state, _)| *state == root),
+                        locked,
+                        "x <= 5 ms with y {second} 1 ms"
+                    );
+                },
+            );
+        }
+    }
+
     #[trace("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-17")]
     #[test]
     fn general_actual_ready_source_with_positive_reset_divergence_is_not_a_lock() {
