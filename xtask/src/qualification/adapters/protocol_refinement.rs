@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Semantic corpus projection of native protocol refinement and actual replay.
 
+use ix_trace_rs::implements;
 use fsl_command::unique_json::Deep;
 use fsl_replay::outcome::RefinementReplayOutput;
 use serde::Serialize;
@@ -38,6 +39,7 @@ enum ReplayProjection {
     },
 }
 
+#[implements("FR-350-AC-72")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
@@ -73,6 +75,7 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-350-AC-72")]
 pub(super) fn project(outcome: &Value) -> Result<Value, Failure> {
     let items = super::array(&outcome["items"], "/items")?;
     let [item] = items else {

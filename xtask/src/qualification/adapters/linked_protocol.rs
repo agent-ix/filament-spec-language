@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native compilation and admitted-package role ownership readback.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use fsl_command::command::{self, RequestOverrides, RunCause, RunLimits};
@@ -46,6 +47,7 @@ struct ByteSpan {
     end: u64,
 }
 
+#[implements("FR-350-AC-69")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
@@ -182,6 +184,7 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-350-AC-69")]
 fn projection(value: impl Serialize) -> Result<Execution, Failure> {
     let actual =
         serde_json::to_value(value).map_err(|error| Failure::decode("", error.to_string()))?;

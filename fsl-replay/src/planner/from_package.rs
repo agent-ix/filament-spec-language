@@ -86,6 +86,7 @@ pub enum DeclarationRefusal {
 /// carries for the subject `identity` (the S3 slot key's subject text),
 /// with empty snapshot, universe and proof-bound selections. Component peer
 /// assumptions are separate members of the slot identity.
+#[implements("FSpec-FR-492-AC-18")]
 pub fn subject_text(identity: &str) -> Result<String, KeyWireError> {
     super::key_build::subject_text(identity)
 }
@@ -146,6 +147,7 @@ pub struct CompositionPremise {
 ///
 /// [`DeclarationRefusal`] when `node` names no composition, or its
 /// dependency graph holds a cycle.
+#[implements("FSpec-FR-492-AC-18")]
 pub fn composition_premises(
     package: &CheckedPackage,
     node: &NodeKey,
@@ -265,6 +267,7 @@ pub(super) struct ItemKeyInput<'a> {
     pub extent: ExtentClass,
 }
 
+#[implements("FSpec-FR-492-AC-18")]
 pub(super) fn item_key_from_input(input: ItemKeyInput<'_>) -> Result<ItemKey, KeyWireError> {
     super::key_build::item_key(input, None).map_err(|_| KeyWireError)
 }
@@ -275,6 +278,7 @@ fn constraint_member(constraint: &FairnessConstraint) -> Result<String, KeyWireE
 }
 
 /// The item key of an S3 item-backed slot key, checked under `assumptions`.
+#[implements("FSpec-FR-492-AC-18")]
 fn item_key(key: &SemSlotKey, assumptions: &[u64]) -> Result<ItemKey, DeclarationRefusal> {
     let kind = match key.kind {
         Capability::OperationContract => ClaimKind::OperationContract,
@@ -508,6 +512,7 @@ fn guarantee_slot(
 }
 
 #[implements("FR-530-AC-11", "FR-530-AC-12")]
+#[implements("FSpec-FR-492-AC-18")]
 fn composition_declaration(
     composition: &CheckedComposition,
     identity: &str,

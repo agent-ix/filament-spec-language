@@ -342,6 +342,7 @@ impl SlotKey {
     /// [`KeyWireError`] when a member cannot be written.
     ///
     /// [`read_premise_item`]: super::read_premise_item
+    #[implements("FSpec-FR-492-AC-18")]
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         match self {
             Self::Item(key) => key.to_wire(),
@@ -357,6 +358,7 @@ impl ItemKey {
     /// # Errors
     ///
     /// [`KeyWireError`] when a member cannot be written.
+    #[implements("FSpec-FR-492-AC-18")]
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         let mut item = Map::new();
         if let Some(package) = &self.component_package {
@@ -494,6 +496,7 @@ fn read_operation(value: &Value, pointer: &str) -> Result<OperationRef, Fault> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-492-AC-18")]
 fn read_temporal(value: &Value, pointer: &str) -> Result<TemporalKey, Fault> {
     let members = object(value, pointer)?;
     // Every other temporal member (limits, horizon, sampling) is not a
@@ -591,6 +594,7 @@ fn read_premises(value: &Value, pointer: &str) -> Result<Vec<PremiseKey>, Fault>
 /// Read the slot-key members of a request item `item`, relative to
 /// `pointer`. Members that are not slot-key members are skipped.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-492-AC-18")]
 pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<ItemKey, Fault> {
     let kind_pointer = child(pointer, "kind");
     let kind = require(item, "kind", pointer)?;

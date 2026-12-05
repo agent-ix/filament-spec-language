@@ -583,6 +583,7 @@ pub struct ReachedLimit {
 impl ReachedLimit {
     /// Read a closed native limit/setting pair through the existing limit owner.
     /// The value remains the original configured allowance, including zero.
+    #[implements("FR-630-AC-14")]
     pub fn from_wire(name: &str, setting: &str, value: u64) -> Option<Self> {
         use filament_exact::LimitKind;
         [

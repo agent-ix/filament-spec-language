@@ -44,6 +44,7 @@ mod steps;
 mod tso;
 mod wire;
 
+use ix_trace_rs::implements;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
@@ -2524,11 +2525,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// The selected declaration's name on either native execution route.
+    #[implements("FR-630-AC-13")]
     pub fn protocol_name(&self) -> &str {
         &self.protocol_name
     }
 
     /// Declared binder names for a concrete protocol transition.
+    #[implements("FR-630-AC-13")]
     pub fn transition_binder_names(&self, transition: &ProtocolTransition) -> Option<Vec<String>> {
         let path = transition.node()?;
         if let Some(protocol) = self.protocol {
@@ -2573,6 +2576,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Binder value types in declaration order for a unique protocol node path.
+    #[implements("FR-630-AC-13")]
     pub fn protocol_node_binder_types(&self, node: &str) -> Vec<ValueType> {
         let matches = |path: &[String]| {
             if node.contains('/') {

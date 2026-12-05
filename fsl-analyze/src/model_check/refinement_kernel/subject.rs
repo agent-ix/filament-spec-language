@@ -208,6 +208,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
 }
 
 /// Keep the admitted protocol subject alive throughout checking, replay or output.
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 pub fn with_protocol_systems_with_initial_limit<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,

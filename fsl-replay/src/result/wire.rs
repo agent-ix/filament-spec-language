@@ -123,6 +123,7 @@ impl DisagreementCause {
     ///
     /// # Errors
     /// Returns the shared member/value refusal or missing hybrid context.
+    #[implements("FR-630-AC-14")]
     pub fn validate_json_shape(text: &str) -> Result<(), CauseCodecError> {
         let document = filament_canonical::read(text.as_bytes(), u64::MAX)?;
         let splice = Splice {
@@ -854,6 +855,7 @@ fn canonical_decimal(text: &str) -> Option<u64> {
 }
 
 impl RecordWire<ElementSlot> {
+    #[implements("FR-630-AC-14")]
     fn validate_syntax(self, elements: &[NodeRef<'_>]) -> Result<(), CauseCodecError> {
         let element = elements
             .get(self.deciding_element.0)

@@ -1193,6 +1193,7 @@ fn out_of_range_segment(value: &serde_json::Value, len: usize) -> Option<(String
 /// # Errors
 ///
 /// [`ComponentKeyRefusal::Package`].
+#[implements("FSpec-FR-492-AC-18")]
 pub fn check_component_key_package(
     package: Option<&str>,
     key: &serde_json::Value,
@@ -1214,6 +1215,7 @@ pub fn check_component_key_package(
 /// Equality also binds each index to that declaration's component guarantee,
 /// rather than resolving an integer in a package's semantic graph.
 #[implements("FR-530-AC-10", "FR-1044-AC-15")]
+#[implements("FSpec-FR-492-AC-18")]
 fn check_component_assumptions(
     key: &serde_json::Value,
     expected: &[usize],
@@ -1246,6 +1248,7 @@ fn check_component_assumptions(
 ///
 /// [`ComponentKeyRefusal`].
 #[implements("FR-1044-AC-15", "FR-530-AC-10")]
+#[implements("FSpec-FR-492-AC-18")]
 pub fn component_key_structural(
     graph: &WireGraph,
     package: Option<&str>,
@@ -1277,6 +1280,7 @@ pub fn component_key_structural(
 ///
 /// The message of the first id that has no held form.
 #[implements("FR-1044-AC-15", "FR-530-AC-10")]
+#[implements("FSpec-FR-492-AC-18")]
 pub fn component_key_held(
     graph: &WireGraph,
     key: &serde_json::Value,

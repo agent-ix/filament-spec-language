@@ -351,6 +351,7 @@ pub trait RefinementRead: sealed::Sealed {
     /// The original abstract internal classes.
     fn abstract_internal(&self) -> &[AbstractStepClass];
     /// Original internal class names from the selected native representation.
+    #[implements("FR-630-AC-13")]
     fn abstract_internal_names(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         Box::new(
             self.abstract_internal()

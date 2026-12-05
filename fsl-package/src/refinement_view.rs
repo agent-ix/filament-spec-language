@@ -105,18 +105,22 @@ impl<'p> RefinementView<'p> {
         self.ensure
     }
     /// The exact admitted abstract subject selection, retaining its dependency owner.
+    #[implements("FR-630-AC-13")]
     pub fn abstract_root(self) -> &'p RefinementKey {
         self.abstract_root
     }
     /// The original selected abstract protocol, including its dependency owner.
+    #[implements("FR-630-AC-13")]
     pub fn protocol(self) -> Option<&'p RefinementKey> {
         self.protocol
     }
     /// The admitted alias-free internal class spellings.
+    #[implements("FR-630-AC-13")]
     pub fn abstract_internal(self) -> &'p [Box<str>] {
         self.abstract_internal
     }
     /// The admitted correspondence of classes and their declaration nodes.
+    #[implements("FR-630-AC-13")]
     pub fn class_catalog(self) -> Option<&'p filament_contract_model::RefinementClassCatalog> {
         self.class_catalog
     }
@@ -181,6 +185,7 @@ pub(crate) fn refinement_view_with_fairness<'p>(
 }
 
 #[implements("FR-940-AC-54")]
+#[implements("FR-630-AC-13")]
 fn refinement_view_inner<'p>(
     package: &'p CheckedPackageV2,
     node: &CheckedNodeId,

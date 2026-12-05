@@ -264,6 +264,7 @@ impl SettlementRequest {
     ///
     /// # Errors
     /// A foreign declaration or the original FR-492 admission refusal.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
     pub fn read_bound_source(
         package: &CheckedPackage,
         dependencies: &DependencyGraphs,
@@ -287,6 +288,7 @@ impl SettlementRequest {
     ///
     /// # Errors
     /// Foreign ownership, unresolved held identities or the FR-492 refusal.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
     pub fn read_bound_admitted(
         owner: &fsl_package::BarePackage<'_>,
         dependencies: &DependencyGraphs,
@@ -345,6 +347,7 @@ impl SettlementRequest {
     ///
     /// # Errors
     /// The original planner settlement refusal.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
     pub fn settle_bound(
         &self,
         budget: Budget,
@@ -384,6 +387,7 @@ impl SettlementRequest {
 
 /// Pay for inspecting and retaining an original JSON value without allocating a
 /// serialized copy first. Serialization visits every original member and value.
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
 fn charge_original_json(
     value: &Value,
     budget: &mut NativeJoinBudget,
@@ -456,6 +460,7 @@ impl PlannerDeclaration {
     /// # Errors
     /// Missing or ambiguous original component requests, or an unchanged native
     /// accounting/identity-limit refusal.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     pub fn bind_original_requests(
         &mut self,
         requests: &[Value],
@@ -553,11 +558,13 @@ impl PlannerDeclaration {
 
     /// Public FR-331 requests, keyed by their original component slot.
     /// Each was projected under the original native allowance and dependency graph.
+    #[implements("FSpec-FR-492-AC-17")]
     pub fn public_component_requests(&self) -> &BTreeMap<usize, Value> {
         &self.public_original_requests
     }
 }
 
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 fn original_component_graph<'a>(
     slot: &DerivedSlot,
     graphs: &'a DependencyGraphs,
@@ -575,6 +582,7 @@ fn original_component_graph<'a>(
         .ok_or_else(|| Fault::invalid(pointer.to_owned()))
 }
 
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 fn normalize_bound_pair(
     pair: &Value,
     original: &Value,
@@ -590,6 +598,7 @@ fn normalize_bound_pair(
     compare_bound_pair(pair, original, normalized, pointer)
 }
 
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 fn compare_bound_pair(
     pair: &Value,
     original: &Value,
@@ -604,6 +613,7 @@ fn compare_bound_pair(
     Ok(pair)
 }
 
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 fn normalize_bound_pool_pair(
     declaration: &PlannerDeclaration,
     pair: &Value,
@@ -873,6 +883,7 @@ fn declare(
 }
 
 #[implements("FSpec-FR-491-AC-9")]
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 fn admit_parsed(
     owned_declaration: PlannerDeclaration,
     top: &Map<String, Value>,
@@ -1593,6 +1604,7 @@ fn normalized_fixed_point_key(key: &ItemKey) -> Result<String, KeyWireError> {
 }
 
 /// A slot's premise result, read and matched against the slot key.
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 fn read_slot_result(
     index: usize,
     slot: &Value,

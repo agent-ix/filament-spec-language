@@ -100,6 +100,7 @@ impl BarePackage<'_> {
     /// A derived Boolean transition is covered only by its original concrete
     /// operation row and the same authored clauses the model evaluator reads.
     /// Ordinary model intake remains strict about every transition node.
+    #[implements("FR-630-AC-13")]
     pub fn first_unread_protocol_refinement_form(
         &self,
         refinements: &[crate::RefinementView<'_>],
@@ -232,6 +233,7 @@ impl BarePackage<'_> {
     }
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_locus() -> filament_contract_model::NativeJoinLocus {
     filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::Package,
@@ -239,6 +241,7 @@ fn transition_locus() -> filament_contract_model::NativeJoinLocus {
     }
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_denial(
     error: crate::NativeRowError,
     budget: &crate::NativeJoinBudget,
@@ -248,6 +251,7 @@ fn transition_denial(
     )
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_work(
     budget: &mut crate::NativeJoinBudget,
 ) -> Result<(), crate::BareSelectionFailure> {
@@ -255,6 +259,7 @@ fn transition_work(
         .map_err(|error| transition_denial(error, budget))
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_items(
     budget: &mut crate::NativeJoinBudget,
     count: usize,
@@ -263,6 +268,7 @@ fn transition_items(
         .map_err(|error| transition_denial(error, budget))
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_node<'a>(
     package: &'a BarePackage<'_>,
     id: &CheckedNodeId,
@@ -277,6 +283,7 @@ fn transition_node<'a>(
     Ok(None)
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_clause<'a>(
     node: &'a CheckedSemanticNodeV2,
     kind: filament_contract_model::StateClauseKind,
@@ -303,6 +310,7 @@ fn transition_clause<'a>(
     (target == anchor).then_some((members.as_slice(), condition))
 }
 
+#[implements("FR-630-AC-13")]
 fn transition_is_covered(
     package: &BarePackage<'_>,
     node: &CheckedSemanticNodeV2,

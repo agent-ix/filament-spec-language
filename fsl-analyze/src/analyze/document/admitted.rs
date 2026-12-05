@@ -45,6 +45,7 @@ pub enum CompositionSettlementRefusal {
 }
 
 impl CompositionSettlementRefusal {
+    #[implements("FSpec-FR-492-AC-19")]
     fn with_original_budget(self, budget: &filament_contract_model::NativeJoinBudget) -> Self {
         use filament_contract_model::NativeJoinChargeKind;
         use fsl_replay::planner::{
@@ -80,6 +81,7 @@ impl CompositionSettlementRefusal {
     }
 
     /// The original native limit diagnostic, when native admission refused.
+    #[implements("FSpec-FR-492-AC-19")]
     pub fn native_limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
         match self {
             Self::NativeLimit { limit, .. } => Some(limit),
@@ -214,6 +216,7 @@ impl<'a> AnalyzeSelection<'a> {
     }
 
     /// The required status retained from the actual resolver, including derived items.
+    #[implements("FR-620-AC-19")]
     pub fn required(&self, index: RequestIndex) -> Option<bool> {
         self.required.get(&index).copied()
     }
@@ -239,6 +242,7 @@ pub struct AdmittedAnalyze<'a, E> {
 }
 
 impl<'a, E> AdmittedAnalyze<'a, E> {
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     fn composition_node(
         &self,
         request_index: u64,
@@ -264,6 +268,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// # Errors
     /// Preserves declaration, cumulative native-accounting, full-pair admission
     /// and planner settlement refusals. It never replenishes the original ledger.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     pub fn settle_composition_bound(
         &self,
         request_index: u64,
@@ -285,6 +290,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Ok(request.settle_bound(budget, self.certification)?)
     }
 
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     fn bound_source_declaration(
         &self,
         request_index: u64,
@@ -328,6 +334,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// # Errors
     /// Preserves original package declaration, accounting, request and settlement
     /// refusals with the same policy and independent planner budget.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     pub fn settle_composition_bound_admitted(
         &self,
         request_index: u64,
@@ -349,6 +356,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Ok(request.settle_bound(budget, self.certification)?)
     }
 
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     fn bound_admitted_declaration(
         &self,
         request_index: u64,

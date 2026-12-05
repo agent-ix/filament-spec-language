@@ -39,6 +39,7 @@ pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRo
     }
 }
 
+#[implements("FR-630-AC-13")]
 pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.abstract_side(),
@@ -46,6 +47,7 @@ pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     }
 }
 
+#[implements("FR-630-AC-13")]
 pub(crate) fn abstract_internal_names(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &str> + '_> {

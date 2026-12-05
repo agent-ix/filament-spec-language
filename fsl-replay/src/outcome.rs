@@ -1361,6 +1361,7 @@ pub struct OutcomeItemRecord {
 
 impl OutcomeItemRecord {
     /// The original terminal settlement owner.
+    #[implements("FR-621-AC-34")]
     pub const fn settled_by(&self) -> accounting::AccountingSettlement {
         self.settled_by
     }
@@ -3846,6 +3847,7 @@ pub enum OutcomeReadError {
 #[implements("FR-267-AC-33")]
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-38")]
+#[implements("FR-630-AC-14")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical = filament_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =

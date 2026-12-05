@@ -89,6 +89,7 @@ type ExpandedAndClassified = (
 
 impl<'a> AbstractProtocolSystem<'a> {
     /// Open a genuine admitted-package protocol while its subject remains live.
+    #[implements("FR-630-AC-13")]
     pub(super) fn new_package(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -299,6 +300,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The checked binder names of a step node, in the same order as its
     /// emitted record. Scalar binders use a one-field observation record.
+    #[implements("FR-630-AC-13")]
     pub fn binder_names(&self, transition: &ProtocolTransition) -> Option<Vec<String>> {
         match &self.0.inner {
             ProtocolSystemKind::Sc(system) => system.transition_binder_names(transition),
@@ -307,6 +309,7 @@ impl<'a> AbstractProtocolSystem<'a> {
         }
     }
 
+    #[implements("FR-630-AC-13")]
     pub fn protocol_name(&self) -> &str {
         &self.0.protocol
     }

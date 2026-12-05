@@ -271,6 +271,7 @@ type ClassesOf = fn(
 
 #[implements("FR-126-AC-26", "FR-126-AC-34")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
@@ -287,6 +288,7 @@ fn check_with(
     .map_err(open_refusal)?
 }
 
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn fsl_replay::RefinementWorld,
@@ -393,6 +395,7 @@ fn check_with_world(
     }
 }
 
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,

@@ -572,6 +572,7 @@ fn domain_key_wire(
     domain_key_wire_with(key, &|node| node_wire(graph, node))
 }
 
+#[implements("FSpec-FR-491-AC-11")]
 fn domain_key_wire_with(
     key: &DomainKey,
     node: &impl Fn(&NodeKey) -> Result<serde_json::Value, serde_json::Error>,
@@ -592,6 +593,7 @@ fn domain_key_wire_with(
 }
 
 /// Encode the original unbounded domains, using the route's node identity form.
+#[implements("FSpec-FR-491-AC-11")]
 pub(crate) fn unbounded_extent_wire<'a>(
     domains: impl IntoIterator<Item = (&'a DomainKey, DomainKind)>,
     finite_bound_available: bool,

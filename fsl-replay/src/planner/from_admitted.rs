@@ -417,6 +417,7 @@ fn clause<'a, 'p>(
 }
 
 impl<'a, 'p> PackageComposition<'a, 'p> {
+    #[implements("FSpec-FR-492-AC-18")]
     pub(super) fn from_node(
         root: &'a BarePackage<'p>,
         node: &NodeKey,
@@ -585,6 +586,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     /// Original view, witness, form, property and native refusals; no missing
     /// package fact is replaced by a source declaration or an empty fact set.
     #[implements("FSpec-FR-491-AC-9", "FR-530-AC-2")]
+    #[implements("FSpec-FR-492-AC-18")]
     pub fn from_view(
         root: &'a BarePackage<'p>,
         view: &CompositionView<'p>,

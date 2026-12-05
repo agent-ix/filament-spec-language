@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public refinement replay facts from the actual typed replay settlement.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 /// The replay target retained by a native refinement result.
@@ -47,6 +48,7 @@ impl RefinementReplayOutput {
     ///
     /// # Errors
     /// Returns the shared cause refusal or an unknown/inconsistent limit tuple.
+    #[implements("FR-630-AC-14")]
     pub fn validate_shape(&self) -> Result<(), crate::CauseCodecError> {
         match self {
             Self::ReproducedWithEvaluatedWitness { .. } => Ok(()),
@@ -68,6 +70,7 @@ impl RefinementReplayOutput {
     ///
     /// # Errors
     /// Preserves the existing disagreement-cause codec refusal.
+    #[implements("FR-630-AC-14")]
     pub fn from_settlement(
         refinement: &str,
         settlement: &crate::RefinementTraceSettlement,

@@ -1871,6 +1871,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
 
 /// Classify the original dependency-input refusal after its native owner has
 /// attached the diagnostic from the same cumulative ledger that refused it.
+#[implements("FR-630-AC-13")]
 fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Refusal {
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_replay::ProtocolSystemsRefusal;

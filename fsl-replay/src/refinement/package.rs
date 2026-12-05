@@ -114,6 +114,7 @@ impl MappingExpression for Expression<'_> {
         read::MappingExpressionView::Package(self)
     }
 
+    #[implements("FR-630-AC-13")]
     fn read(
         &self,
         system: &ModelSystem<'_>,
@@ -311,6 +312,7 @@ pub struct PackageRefinement<'a> {
     pub class_catalog: Option<&'a filament_contract_model::RefinementClassCatalog>,
 }
 
+#[implements("FR-630-AC-13")]
 fn selected<'a, 'p>(
     package: &'a BarePackage<'p>,
     key: &'a RefinementKey,
@@ -357,6 +359,7 @@ fn operation<'a>(
         .ok_or_else(unsupported)
 }
 
+#[implements("FR-630-AC-13")]
 fn source_operation<'a>(
     view: RefinementView<'_>,
     package: &BarePackage<'_>,
@@ -400,6 +403,7 @@ impl<'a> PackageRefinement<'a> {
     /// # Errors
     /// Names unsupported row forms, unavailable original identities or projection failures.
     #[implements("FR-940-AC-54")]
+    #[implements("FR-630-AC-13")]
     pub fn read(
         view: RefinementView<'a>,
         package: &BarePackage<'_>,
@@ -708,6 +712,7 @@ impl RefinementRead for PackageRefinement<'_> {
     fn abstract_internal(&self) -> &[AbstractStepClass] {
         &[]
     }
+    #[implements("FR-630-AC-13")]
     fn abstract_internal_names(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         Box::new(self.internal_classes.iter().map(AsRef::as_ref))
     }

@@ -116,6 +116,7 @@ impl From<SubjectRefusal> for ProtocolSystemsRefusal {
 /// Visit the actual abstract declaration owner, retaining its native input locally.
 /// Dependency admission spends the concrete invocation's original ledger and
 /// releases its lock before evaluation or the callback can acquire it again.
+#[implements("FR-630-AC-13")]
 pub fn with_refinement_abstract_world<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
@@ -400,6 +401,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
 }
 
 /// Keep the admitted protocol subject alive throughout replay and its output.
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 pub fn with_protocol_systems_with_initial_limit<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,

@@ -76,6 +76,7 @@ fn hidden_field_key_comparisons() -> usize {
     HIDDEN_FIELD_KEY_COMPARISONS.with(std::cell::Cell::get)
 }
 
+#[implements("FR-630-AC-13")]
 fn selected<'a, 'p>(
     package: &'a BarePackage<'p>,
     key: &'a RefinementKey,
@@ -122,6 +123,7 @@ fn operation<'a>(
         .ok_or_else(unsupported)
 }
 
+#[implements("FR-630-AC-13")]
 fn source_operation<'a>(
     view: RefinementView<'_>,
     package: &BarePackage<'_>,
@@ -155,6 +157,7 @@ fn source_operation<'a>(
 /// # Errors
 /// Names unsupported row forms, unavailable original identities or projection failures.
 #[implements("FR-940-AC-54")]
+#[implements("FR-630-AC-13")]
 pub fn read_package_refinement<'a>(
     view: RefinementView<'a>,
     package: &BarePackage<'_>,

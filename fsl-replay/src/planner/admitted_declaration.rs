@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-530, FR-940: the planner declaration of an authenticated composition.
 
+use ix_trace_rs::implements;
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
@@ -56,6 +57,7 @@ impl PlannerDeclaration {
     ///
     /// # Errors
     /// The original bounded owner resolution or declaration refusal.
+    #[implements("FSpec-FR-492-AC-18", "FSpec-FR-492-AC-19")]
     pub fn from_admitted_node(
         owner: &fsl_package::BarePackage<'_>,
         node: &filament_exact::NodeKey,

@@ -110,6 +110,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
     .map_err(|refusal| ReplayRefusal::RefinementSubject(Box::new(refusal)))?
 }
 
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn with_world_accounted<R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     refinement: &dyn RefinementRead,
@@ -184,6 +185,7 @@ fn with_world_accounted<R: ReplayCompletion>(
     }
 }
 
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn read_opened<R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     refinement: &dyn RefinementRead,

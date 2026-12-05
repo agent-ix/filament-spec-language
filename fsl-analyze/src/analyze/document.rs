@@ -5912,6 +5912,7 @@ mod composition_gate_tests {
 }
 
 /// The original checked requirement's extent, without deriving a new request.
+#[implements("FSpec-FR-491-AC-11")]
 fn source_request_extent(
     package: &CheckedPackage,
     item: &ClaimItem,
@@ -5935,6 +5936,7 @@ fn source_request_extent(
 }
 
 /// Encode the domains of an admitted requirement using the native identity form.
+#[implements("FSpec-FR-491-AC-11")]
 fn native_requirement_extent(
     extent: &fsl_semantics::family::ClaimExtent,
 ) -> Result<Value, serde_json::Error> {

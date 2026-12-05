@@ -60,6 +60,7 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-350-AC-70")]
 pub(super) fn command_limits(operands: &[String]) -> Result<CommandLimits, Failure> {
     let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;

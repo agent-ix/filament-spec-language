@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Full planner requests settled by the host's original admitted operation.
 
+use ix_trace_rs::implements;
 use fsl_analyze::analyze::document::CompositionSettlementRefusal;
 use fsl_command::command::{RunCause, RunLimits};
 use fsl_command::unique_json::Deep;
@@ -49,6 +50,7 @@ struct RefusalProjection<'a> {
     pointer: String,
 }
 
+#[implements("FR-350-AC-70")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
@@ -131,6 +133,7 @@ pub(super) fn execute(
     }
 }
 
+#[implements("FR-350-AC-70")]
 fn project(result: &PlannerResult, max_bytes: u64) -> Result<Execution, Failure> {
     let mut discharge = Vec::new();
     if let Some(record) = &result.discharge {
@@ -177,6 +180,7 @@ fn project(result: &PlannerResult, max_bytes: u64) -> Result<Execution, Failure>
     })
 }
 
+#[implements("FR-350-AC-70")]
 fn value(value: impl Serialize) -> Result<Execution, Failure> {
     let actual =
         serde_json::to_value(value).map_err(|error| Failure::decode("", error.to_string()))?;

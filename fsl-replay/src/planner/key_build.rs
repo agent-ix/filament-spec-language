@@ -312,6 +312,7 @@ fn encode(value: &impl Encode, scope: &Scope<'_>) -> Result<String, KeyBuildRefu
     String::from_utf8(output.bytes).map_err(|_| KeyWireError.into())
 }
 
+#[implements("FSpec-FR-492-AC-18")]
 pub(super) fn subject_text(identity: &str) -> Result<String, KeyWireError> {
     let scope = Scope::new(None, locus()).map_err(|_| KeyWireError)?;
     encode(

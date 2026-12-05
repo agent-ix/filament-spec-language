@@ -1063,6 +1063,7 @@ impl<'p> PackageModelInput<'p> {
     /// Build the existing model input for selected admitted protocol refinements.
     /// Only their authenticated, redundant Boolean transition rows may join
     /// the original model-operation clauses; ordinary intake remains strict.
+    #[implements("FR-630-AC-13")]
     pub fn of_protocol_refinements_cancellable(
         package: &'p BarePackage<'p>,
         refinements: &[fsl_package::RefinementView<'p>],
@@ -1183,6 +1184,7 @@ impl<'p> PackageModelInput<'p> {
         )
     }
 
+    #[implements("FR-630-AC-13")]
     fn of_trace_input_for_refinements(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,

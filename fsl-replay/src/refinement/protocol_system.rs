@@ -158,6 +158,7 @@ type ExpandedAndClassified = (
 
 impl<'a> AbstractProtocolSystem<'a> {
     /// Open a genuine admitted-package protocol while its subject remains live.
+    #[implements("FR-630-AC-13")]
     pub(super) fn new_package(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -384,6 +385,7 @@ impl<'a> AbstractProtocolSystem<'a> {
         }
     }
 
+    #[implements("FR-630-AC-13")]
     pub fn protocol_name(&self) -> &str {
         &self.protocol
     }

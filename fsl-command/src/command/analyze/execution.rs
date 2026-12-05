@@ -26,6 +26,7 @@ impl super::AnalyzeExecution<'_> {
     /// # Errors
     /// Returns original typed declaration, request and planner refusals. No caller
     /// premise supplies binding authority or replenishes native work allowances.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     pub fn settle_composition(
         &self,
         request_index: u64,
@@ -66,6 +67,7 @@ impl super::AnalyzeExecution<'_> {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     fn composition_dependency_graphs(
         &self,
     ) -> Result<fsl_replay::planner::DependencyGraphs, Box<crate::command::RunError>> {
@@ -171,6 +173,7 @@ impl<'a> AnalyzeInputs<'a> {
     }
 
     #[implements("FR-621-AC-34")]
+    #[implements("FR-620-AC-19")]
     pub(super) fn required(&self, selected: &AnalyzeSelection<'_>, index: u64) -> bool {
         usize::try_from(index)
             .ok()
