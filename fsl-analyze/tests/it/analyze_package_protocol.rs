@@ -2788,7 +2788,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             wire.clone(),
             &subject,
             &envelope,
-            None,
+            &letters,
             fsl_replay::ReplayLimits::default(),
         );
         let directory = ws.path(crate::analyze_cli_support::HANDOFF);
