@@ -355,6 +355,22 @@ fn an_identity_is_not_comparable_with_bytes() {
     }
 }
 
+/// The tuple slot used by equality is private to the identity encoding.
+#[trace("FSpec-TC-2068", "FSpec-FR-322-AC-482")]
+#[test]
+fn an_identity_encoding_is_not_a_public_tuple_projection() {
+    for body in [
+        "present(d) and value(d)[0] = value(d)[0]",
+        "present(o) and value(o)[0] = value(o)[0]",
+    ] {
+        refused_with(
+            &with_captures("Bad", body),
+            "ill_typed",
+            "operator-ineligible",
+        );
+    }
+}
+
 /// The causes of every refusal of checking `declarations`.
 fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
     let ctx = fsl_cst::ParserContext::new();

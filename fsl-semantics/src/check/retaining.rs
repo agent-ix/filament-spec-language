@@ -2855,10 +2855,26 @@ pub(super) fn original_protocol_index(
         .unwrap_or(checked_index)
 }
 
-#[implements("FSpec-FR-828-AC-10")]
+#[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3", "FSpec-FR-828-AC-10")]
 pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
     checkout!(cx; checked_protocols,checked_task_sets,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,embedding,hybrid_bodies,limits,model_objects,models,nodes_used,object_types,package_name,pending_types,precondition_reads,refusals,scope,self_clock_reading,self_clock_units,self_dimension_equivalences,self_extension_forms,self_held_extensions,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_nominal_spans,self_probabilistic,self_profile_selections,self_source_owners,self_state_graph_claims,self_synthesis_forms,self_task_set_forms,self_temporal_clauses,self_temporal_selections,self_time_sources,self_units,signatures,source,state_clause_names,task_sets_admitted);
+    if !checked_protocols.is_empty() && !self_temporal_clauses.is_empty() {
+        let invalid_identity_environment = || {
+            vec![SemanticCheckRefusal {
+                location: root(Origin::Expression),
+                cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "step-identity",
+                        "canonical-declarations-form-a-closed-environment",
+                    ),
+                )))),
+            }]
+        };
+        scope = scope
+            .with_step_identity_types(&package_name)
+            .ok_or_else(invalid_identity_environment)?;
+    }
     // FR-326: each `temporal` clause, checked through the `TemporalTrace`
     // family's contract under the unit's one temporal profile, then
     // FR-337: its `holds` conditions and `on each` guard typed over its
@@ -4683,6 +4699,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
     Ok(())
 }
 
+#[implements("FSpec-FR-322-AC-480")]
 pub(super) fn stage_lower_remaining<'a>(
     cx: &mut Cx<'_>,
     lowering: &mut lowering::Lowering<'a>,
@@ -5025,6 +5042,11 @@ pub(super) fn stage_lower_remaining<'a>(
         }
     }
     for composite in scope.types().composites() {
+        // Opaque runtime identity shapes acquire their node and occurrence
+        // only when a source read or capture references the identity type.
+        if step_read::identity_of_key(&composite.key()).is_some() {
+            continue;
+        }
         match lowering.composite_node(composite.key()) {
             Ok(node) => {
                 type_nodes.push((

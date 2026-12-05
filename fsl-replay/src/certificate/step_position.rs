@@ -13,6 +13,7 @@
 
 use filament_canonical::{to_vec, Limits};
 use filament_checked::node::StepIdentityField;
+use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use fsl_semantics::model::object_environment::StepPosition;
 use ix_trace_rs::implements;
@@ -23,7 +24,7 @@ use super::subject::SubjectPackage;
 /// `protocol` in the checker's own `package`: the identities `step` carries,
 /// each at the control node its path names, or the position of a step that
 /// carries none for the initial state and a terminal stutter (`step` is
-/// `None`). `None` when the package route gives no checked protocol to index
+/// `None`). `None` when the package gives no checked protocol to index
 /// or a node or identity does not resolve: the read then refuses rather than
 /// reading `none`.
 #[implements("FSpec-FR-828-AC-3")]
@@ -34,15 +35,18 @@ pub(crate) fn step_position(
     step: Option<&ProtocolTransition>,
     identity_bytes: u64,
 ) -> Option<StepPosition> {
-    let SubjectPackage::Source { package, .. } = package else {
-        return None;
+    let input = package.input();
+    let definition = input.protocol_definition(protocol)?;
+    let index = match package {
+        SubjectPackage::Source { package, .. } => package
+            .graph()
+            .protocols()
+            .iter()
+            .position(|checked| checked.name == protocol)?,
+        SubjectPackage::Package(_) => {
+            fsl_package::protocol_view::protocol_index(input.admitted_package()?, protocol)?
+        }
     };
-    let graph = package.graph();
-    let index = graph
-        .protocols()
-        .iter()
-        .position(|checked| checked.name == protocol)?;
-    let checked = &graph.protocols()[index];
     let mut position = StepPosition::none(index);
     let Some(step) = step else {
         return Some(position);
@@ -59,13 +63,18 @@ pub(crate) fn step_position(
         );
     }
     let limits = Limits::new(identity_bytes);
-    let node = |text: &str| {
-        checked
+    let node = |text: &str| match &definition {
+        ProtocolDefinition::Source(checked) => checked
             .controls
             .controls
             .iter()
             .find(|control| control.path.join("/") == text)
-            .map(|control| control.node.0)
+            .map(|control| control.node.0),
+        ProtocolDefinition::Package(checked) => checked
+            .controls
+            .iter()
+            .find(|control| control.path.join("/") == text)
+            .map(|control| control.id.0),
     };
     match step.kind() {
         StepKind::Event => match step.business_effect() {
