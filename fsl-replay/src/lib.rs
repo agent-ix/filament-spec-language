@@ -921,6 +921,10 @@ mod redaction_tests {
                 value: WitnessValue::Integer(1),
             }]),
             invocation: Some(crate::test_invocation_ref()),
+            observation: Some(crate::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "lib-test-observation".to_owned(),
+            }),
             source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),

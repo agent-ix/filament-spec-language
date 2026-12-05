@@ -327,6 +327,7 @@ pub(super) fn request_from_package(
             .expect("the fixture replay target is external"),
         source: witness_source(),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
@@ -341,6 +342,10 @@ pub(super) fn request_from_package(
     };
     if function_target {
         wire.invocation = Some(crate::test_invocation_ref());
+        wire.observation = Some(fsl_foundation::witness::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "frame-replay-function-observation".to_owned(),
+        });
         wire.source_invocation = Some(crate::test_invocation_ref());
     }
     wire

@@ -1670,6 +1670,10 @@ mod tests {
                 value: crate::witness::WitnessValue::Integer(42),
             }]),
             invocation: Some(crate::test_invocation_ref()),
+            observation: Some(ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "request-test-observation".to_owned(),
+            }),
             source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
             backend: "kani-backend-1".to_owned(),

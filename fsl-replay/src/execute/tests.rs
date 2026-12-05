@@ -536,6 +536,10 @@ fn request(
         ),
         source,
         invocation: Some(crate::test_invocation_ref()),
+        observation: Some(fsl_foundation::witness::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "execute-test-observation".to_owned(),
+        }),
         source_invocation,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
