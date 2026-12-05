@@ -293,7 +293,12 @@ fn a_repeat_body_runs_at_most_its_maximum() {
 
 /// The terminal record and JSON preserve the producer's exact warning
 /// identities; the shared reader enforces the closed warning shape.
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-31", "FSpec-FR-439-AC-9")]
+#[trace(
+    "FR-226-AC-6",
+    "FSpec-FR-331-AC-31",
+    "FSpec-FR-439-AC-9",
+    "FR-621-AC-37"
+)]
 #[test]
 fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     use fsl_foundation::{BackendId, RequestIndex};
@@ -323,14 +328,21 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         let wire = serde_json::to_value(OutcomeItem::from_terminal(&terminal))
             .expect("the terminal outcome writes");
         if model != Ra {
-            assert!(wire.get("warnings").is_none(), "{model:?}: {wire}");
+            assert!(
+                wire["accounting"].get("warnings").is_none(),
+                "{model:?}: {wire}"
+            );
             continue;
         }
-        assert_eq!(wire["warnings"], serde_json::json!(expected));
+        assert_eq!(wire["accounting"]["warnings"], serde_json::json!(expected));
         let read: Vec<RecordedWarning> =
-            serde_json::from_value(wire["warnings"].clone()).expect("shared warning reader");
+            serde_json::from_value(wire["accounting"]["warnings"].clone())
+                .expect("shared warning reader");
         assert_eq!(read.len(), 1);
-        assert_eq!(serde_json::to_value(&read).unwrap(), wire["warnings"]);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            wire["accounting"]["warnings"]
+        );
 
         let with_cross_check = terminal
             .with_cross_check(fsl_replay::CrossCheckRun::Absent {
@@ -341,7 +353,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         let combined = serde_json::to_value(OutcomeItem::from_terminal(&with_cross_check))
             .expect("combined warnings write");
         assert_eq!(
-            combined["warnings"],
+            combined["accounting"]["warnings"],
             serde_json::json!([
                 expected[0], {"code": "cross-check-absent", "tool": "z3"}
             ])
@@ -514,7 +526,7 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
 
 /// Subject warnings survive disagreement while the primary evidence is
 /// re-settled by the existing cross-check table.
-#[trace("FR-226-AC-6", "FR-290-AC-16")]
+#[trace("FR-226-AC-6", "FR-290-AC-16", "FR-621-AC-37")]
 #[test]
 fn load_buffering_warnings_survive_cross_check_disagreement() {
     use fsl_foundation::{BackendId, RequestIndex};
@@ -580,7 +592,7 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         assert_eq!(disagreed.warnings().collect::<Vec<_>>(), expected_warnings);
         let wire = serde_json::to_value(OutcomeItem::from_terminal(&disagreed)).unwrap();
         assert_eq!(
-            wire["warnings"],
+            wire["accounting"]["warnings"],
             serde_json::to_value(expected_warnings).unwrap()
         );
         assert!(wire.get("basis").is_none());

@@ -5,7 +5,7 @@
 //! position of an observation in the `observations` array never orders it,
 //! and a pair on a causal cycle is misordered.
 
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
@@ -2389,6 +2389,7 @@ fn control_results_in(prefix: &Value, node: &str) -> Vec<(String, Option<String>
 /// The assessor's obligations as the analyzer publishes them: observed basis,
 /// `causal-edge` as `causal-order` and `join` as `control`. The production
 /// mapping is private to `obligation_outputs`, so this is the one test copy.
+#[implements("FSpec-FR-059-AC-8")]
 fn published_obligations(obligations: &impl serde::Serialize) -> Value {
     let mut obligations = serde_json::to_value(obligations).expect("serialized obligations");
     for obligation in obligations.as_array_mut().expect("obligation array") {
@@ -2396,6 +2397,11 @@ fn published_obligations(obligations: &impl serde::Serialize) -> Value {
             .as_object_mut()
             .expect("serialized obligation object")
             .insert("basis".to_owned(), json!("observed"));
+        if obligation["obligation"]["kind"] == "channel-premise"
+            && obligation.get("witness").is_none()
+        {
+            obligation["witness"] = json!([]);
+        }
         if obligation["obligation"]["kind"] == "causal-edge" {
             obligation["obligation"]["kind"] = json!("causal-order");
         } else if obligation["obligation"]["kind"] == "join" {
