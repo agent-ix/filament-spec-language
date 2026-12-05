@@ -223,7 +223,12 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
     }
     let live_value = live_value.expect("the live activation keeps its effect identity");
     assert!(!removed.is_empty(), "the closure reaches the removing step");
-    for mutation in ["retained-dead", "missing-vector", "extra-unread"] {
+    for mutation in [
+        "retained-dead",
+        "missing-vector",
+        "extra-unread",
+        "added-unread",
+    ] {
         let mut forged = certificate.clone();
         let index = removed[0];
         let mut key: serde_json::Value =
@@ -245,6 +250,11 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
             filament_canonical::to_vec(&key, filament_canonical::Limits::new(u64::MAX))
                 .expect("canonical key"),
         );
+        if mutation == "added-unread" {
+            let added = forged.states[index].clone();
+            forged.states[index] = certificate.states[index].clone();
+            forged.states.push(added);
+        }
         assert!(
             matches!(
                 check(&forged),
@@ -258,6 +268,54 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
             check(&forged)
         );
     }
+}
+
+/// Unreached but admitted configurations remain harmless members of a
+/// closure superset. The known capture vector is validated, while only the
+/// actual reached conjunction is expanded by the checker.
+#[trace("TC-525", "FR-338-AC-27")]
+#[test]
+fn fr_338_ac_27_valid_capture_vectors_allow_unreached_superset_states() {
+    let clause = "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin { \
+        capture n: Int[0, 3] = k.v; \
+        always holds(k.v >= n) and always holds(k.v <= 3) }\n";
+    let case = Case::new(
+        &(contracts("self.v = 0") + &protocol("Charge", CHANNEL, &charge(), "d") + clause),
+    );
+    let outcome = run_case(&case, "Charge", None, None).expect("capture conjunction");
+    let ModelCheckOutcome::Holds {
+        certificate: fsl_replay::ProofCertificate::Closure(mut certificate),
+        ..
+    } = outcome
+    else {
+        panic!("the capture conjunction carries its proof: {outcome:?}");
+    };
+    let mut added = certificate.states[0].clone();
+    let mut key: serde_json::Value =
+        serde_json::from_slice(added.automaton_state.as_bytes()).expect("key JSON");
+    let obligations = key[2][1][0][0].as_array_mut().expect("obligations");
+    assert!(
+        obligations.len() >= 2,
+        "the reached conjunction has both always obligations"
+    );
+    obligations.pop();
+    added.automaton_state = fsl_eval::automaton::AutomatonStateKey::imported(
+        filament_canonical::to_vec(&key, filament_canonical::Limits::new(u64::MAX))
+            .expect("canonical key"),
+    );
+    assert!(
+        !certificate.states.contains(&added),
+        "the strict sub-conjunction is unreachable"
+    );
+    certificate.states.push(added);
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("letters");
+    assert_eq!(
+        crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, &certificate),
+        fsl_replay::TemporalCertificateCheck::Accepted
+    );
 }
 
 /// The pre-capture TP-1 state spelling is a golden byte contract. The

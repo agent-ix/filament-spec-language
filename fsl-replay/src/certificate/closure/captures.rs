@@ -65,6 +65,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             .map_err(|error| self.automaton_error(error))?;
         let mut queue = VecDeque::new();
         let mut visited = IdentitySet::default();
+        let mut mismatched = BTreeSet::new();
         let mut zero = ZeroEdges::<S, ProductStateRef>::new();
         for (_, _, state_key, state) in initial {
             let position = self.capture_position(None);
@@ -87,6 +88,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 lanes,
                 CertificateRule::InitialMissing,
                 &mut visited,
+                &mut mismatched,
             )? {
                 queue.push_back(pending);
             }
@@ -129,6 +131,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     lanes,
                     CertificateRule::SuccessorMissing,
                     &mut visited,
+                    &mut mismatched,
                 )? {
                     queue.push_back(next);
                 }
@@ -165,6 +168,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     lanes,
                     CertificateRule::SuccessorMissing,
                     &mut visited,
+                    &mut mismatched,
                 )? {
                     queue.push_back(next);
                 }
@@ -173,20 +177,25 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if let Some(at) = self.fair_zero_states(zero)?.into_iter().min() {
             return Err(Self::reject(CertificateRule::WitnessFails, at));
         }
-        // Every capture-bearing offered state must have a derivation from
-        // the independent activation seam. Keeping a valid reached state
-        // beside a forged vector does not hide the admission negative.
-        let mut foreign = self
-            .members
-            .iter()
-            .filter(|offered| {
-                keys.admit_lanes(offered.automaton_state.as_bytes()).is_ok()
-                    && !visited.contains(*offered)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        foreign.sort();
-        if let Some(offered) = foreign.into_iter().next() {
+        // Admission validates capture facts, not reachability. A supplied
+        // superset may contain other structurally admitted configurations
+        // with a vector derived at a genuine activation (FR-338). It may
+        // not add an unread, mistyped, stale or invented capture vector.
+        let mut derived = BTreeSet::new();
+        for reached in visited.iter() {
+            derived.extend(vectors(&reached.automaton_state, keys.max_key_bytes())?);
+        }
+        for offered in self.members.iter() {
+            self.poll()?;
+            if keys.admit_lanes(offered.automaton_state.as_bytes()).is_ok()
+                && vectors(&offered.automaton_state, keys.max_key_bytes())?
+                    .iter()
+                    .any(|vector| !derived.contains(vector))
+            {
+                mismatched.insert(offered.clone());
+            }
+        }
+        if let Some(offered) = mismatched.into_iter().next() {
             return Err(Self::reject(CertificateRule::ShapeMismatch, offered));
         }
         Ok(())
@@ -474,6 +483,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         lanes: Vec<Lane>,
         missing: CertificateRule,
         visited: &mut IdentitySet<ProductStateRef>,
+        mismatches: &mut BTreeSet<ProductStateRef>,
     ) -> Step<Option<Pending<S>>> {
         let key = self.capture_key(keys, monitor, letters, &lanes)?;
         let at = self.product_of(state_key, key)?;
@@ -493,11 +503,12 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     offered.model_state == at.model_state
                         && erased(&offered.automaton_state) == erased(&at.automaton_state)
                 })
-                .next()
-                .is_some();
-            if !mismatched {
+                .cloned()
+                .collect::<Vec<_>>();
+            if mismatched.is_empty() {
                 return Err(Self::reject(missing, at));
             }
+            mismatches.extend(mismatched);
             // Continue deriving the expected closure despite a foreign cv.
             // The final comparison then selects the least foreign offered
             // product state, independently of breadth-first walk order.
@@ -514,6 +525,37 @@ impl<S: ClauseConstraints> Check<'_, S> {
         self.reached += 1;
         Ok(Some(Pending { state, at, lanes }))
     }
+}
+
+/// Complete canonical vectors carried by one already structurally admitted
+/// key. Comparing the full vector includes its capture nodes and bound
+/// status, so a live value cannot masquerade as a removed capture.
+fn vectors(key: &AutomatonStateKey, max_bytes: u64) -> Step<Vec<Vec<u8>>> {
+    let value: serde_json::Value = serde_json::from_slice(key.as_bytes())
+        .map_err(|_| fault("an-admitted-capture-key-is-json"))?;
+    let branches = value
+        .get(2)
+        .and_then(|state| state.get(1))
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| fault("an-admitted-capture-key-has-branches"))?;
+    let mut vectors = Vec::new();
+    for branch in branches {
+        let obligations = branch
+            .get(0)
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| fault("an-admitted-capture-branch-has-obligations"))?;
+        for obligation in obligations {
+            let vector = obligation
+                .as_array()
+                .and_then(|members| members.last())
+                .ok_or_else(|| fault("an-admitted-capture-obligation-has-a-vector"))?;
+            let bytes =
+                filament_canonical::to_vec(vector, filament_canonical::Limits::new(max_bytes))
+                    .map_err(|_| ClosureRefusal::Encoding)?;
+            vectors.push(bytes);
+        }
+    }
+    Ok(vectors)
 }
 
 /// Compare formula structure while retaining all other state facts. Only

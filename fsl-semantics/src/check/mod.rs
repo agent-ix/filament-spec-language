@@ -1844,6 +1844,7 @@ impl TemporalClauseNode {
             claim: _,
             over: _,
             formula_nodes: _,
+            capture_parameters: _,
             conditions,
             aggregates,
             guard,
