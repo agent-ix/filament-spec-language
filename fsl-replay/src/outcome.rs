@@ -5152,7 +5152,8 @@ mod tests {
                     OutcomeItem::from_state_graph(RequestIndex::new(index), &record(max_depth))
                 })
                 .collect(),
-        );
+        )
+        .with_empty_analyze_members();
 
         let bytes = document.to_bytes().expect("state-graph outcome writes");
         let wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
