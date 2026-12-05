@@ -292,3 +292,100 @@ impl Funding for Scope<'_, '_> {
         Scope::retain(self, bytes).is_ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::funding::{self, Stop};
+    use super::*;
+    use filament_exact::{
+        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
+    };
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use ix_trace_rs::trace;
+
+    fn limits(work_units: u64) -> ScalarLimits {
+        ScalarLimits {
+            integer_bits: 4096,
+            decimal_digits: 1000,
+            scale_expansion: 1000,
+            text_input_bytes: 1000,
+            text_scalars: 1000,
+            normalized_scalars: 1000,
+            unit_edges: 100,
+            value_occurrences: 1000,
+            work_units,
+            result_units: 1000,
+        }
+    }
+
+    /// The funding the task-prefix replay spends from is the caller's own
+    /// meter and handle: an already cancelled handle returns its cause before
+    /// any work; a meter with zero available work stops natively on the first
+    /// charge; a meter the caller already charged is continued, not reset; and
+    /// an ample meter funds the same work (the control). This tests the
+    /// replay's resource scope; the honest and forged-step outcomes of the
+    /// replayed prefix are exercised by the analyze task-product tests.
+    #[trace("FR-237-AC-16")]
+    #[test]
+    fn task_replay_funding_is_the_callers_handle_and_meter() {
+        let new = |work| {
+            let cancel = Cancel::new();
+            let meter = Meter::new(limits(work)).with_cancel(cancel.clone());
+            (cancel, meter)
+        };
+
+        let (cancel, mut meter) = new(10);
+        cancel.cancel(CancelCause::Deadline);
+        let mut resources = TaskReplayResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+        };
+        assert!(matches!(
+            Scope::borrow(&mut resources),
+            Err(TaskReplayResourceRefusal::Cancelled(CancelCause::Deadline))
+        ));
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
+
+        let (cancel, mut meter) = new(0);
+        let mut resources = TaskReplayResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+        };
+        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
+        assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));
+        assert!(matches!(
+            scope.denied(),
+            TaskReplayResourceRefusal::Accounting(_)
+        ));
+        drop(scope);
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
+
+        let (cancel, mut meter) = new(3);
+        meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
+            .expect("caller prefix");
+        let mut resources = TaskReplayResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+        };
+        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
+        assert!(funding::spend(&scope, 1).is_ok());
+        assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));
+        drop(scope);
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
+
+        let (cancel, mut meter) = new(1000);
+        let mut resources = TaskReplayResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+        };
+        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
+        assert!(funding::spend(&scope, 10).is_ok());
+        drop(scope);
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 10);
+    }
+}
