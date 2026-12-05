@@ -953,6 +953,7 @@ mod projection_tests {
     use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
+    #[derive(Debug)]
     struct FieldCause;
 
     impl IncompleteCoded for FieldCause {
@@ -976,7 +977,7 @@ mod projection_tests {
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     #[test]
     fn refinement_row_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let result = reading(&incomplete_outcome(), None, &mut meter).expect("row is read");
         let RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(snapshot)) = result else {
             panic!("funded refinement projection preserves its fields");
@@ -993,7 +994,7 @@ mod projection_tests {
     fn refinement_row_projection_exhaustion_stays_typed() {
         let mut meter = Meter::new(ScalarLimits {
             projection_bytes: 0,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         });
         let result = reading(&incomplete_outcome(), None, &mut meter).expect("row is read");
         let RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete)) = result else {

@@ -1967,7 +1967,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         SpineLimits::default(),
     )
     .unwrap();
-    let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits::default());
+    let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
     let outcome = convert_outcome(
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
@@ -2000,7 +2000,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         SpineLimits::default(),
     )
     .unwrap();
-    let mut limits = filament_exact::ScalarLimits::default();
+    let mut limits = crate::test_support::scalar_limits();
     limits.projection_bytes = 0;
     let mut meter = filament_exact::Meter::new(limits);
     let outcome = convert_outcome(
@@ -2056,7 +2056,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             evaluation(outcome),
             graph,
             &sources,
-            &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
         )
     };
 
@@ -2696,7 +2696,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             evaluation,
             package.graph(),
             &[],
-            &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
         )
         .unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
@@ -2710,7 +2710,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         evaluate(q(vec![4])),
         package.graph(),
         &[],
-        &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
     )
     .unwrap();
     assert_eq!(completed.category().exit_code(), 0);

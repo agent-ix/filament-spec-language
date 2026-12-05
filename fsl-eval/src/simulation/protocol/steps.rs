@@ -1629,11 +1629,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .into_iter()
                 .map(|label| Value::Boolean(is_completed(label)))
                 .collect();
+            let mut meter = self.model.fresh_meter();
             let evaluation = self
                 .evaluator
-                .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
+                .evaluate_join_predicate(function, arguments, &mut meter)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match super::evaluation_verdict(evaluation)? {
+            return match super::evaluation_verdict(evaluation, &mut meter)? {
                 Verdict::True => Ok(true),
                 Verdict::False => Ok(false),
                 Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => Err(ExpansionStop {

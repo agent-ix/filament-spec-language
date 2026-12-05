@@ -178,7 +178,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                 Some(predicate) => Some(predicate.condition().0.root().location()),
                 None => evaluation.location.as_ref(),
             };
-            match verdict(&evaluation.outcome, location) {
+            match verdict(&evaluation.outcome, location, meter) {
                 Verdict::True => {}
                 Verdict::False => return Ok(MatchReading::Fails),
                 Verdict::Undecided(outcome) => {

@@ -35,7 +35,8 @@ pub fn snapshot(
             let mut copied = BTreeMap::new();
             for (name, value) in fields.iter() {
                 let bytes = name.len().saturating_add(value.len());
-                charge_projection_bytes(meter, Integer::from(bytes))?;
+                charge_projection_bytes(meter, Integer::from(bytes))
+                    .map_err(SnapshotFailure::Incomplete)?;
                 copied.insert(name.to_owned(), value.to_owned());
             }
             Some(copied)
@@ -118,7 +119,7 @@ mod tests {
     fn limits(projection_bytes: u64) -> ScalarLimits {
         ScalarLimits {
             projection_bytes,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         }
     }
 

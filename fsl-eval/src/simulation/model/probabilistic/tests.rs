@@ -485,10 +485,12 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
             .unwrap();
         assert_eq!(evaluated.outcome, ClauseSetOutcome::Incomplete);
         assert_eq!(evaluated.results.len(), 2);
+        let entry = &mut evaluated.results[1];
+        let clause_evaluation = &entry.evaluation.evaluation;
         let contracts::Verdict::Undecided(ClauseOutcome::Incomplete(denied)) = contracts::verdict(
-            &evaluated.results[1].evaluation.evaluation.outcome,
-            evaluated.results[1].evaluation.evaluation.location.as_ref(),
-            &mut evaluated.results[1].meter,
+            &clause_evaluation.outcome,
+            clause_evaluation.location.as_ref(),
+            &mut entry.meter,
         ) else {
             panic!("the second clause is unpaid")
         };

@@ -2199,7 +2199,7 @@ mod projection_tests {
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     #[test]
     fn plan_source_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let RuleStop::FamilyIncomplete(snapshot) = plan_incomplete_stop(&FieldCause, &mut meter)
         else {
             panic!("funded plan projection preserves the incomplete fields");
@@ -2216,7 +2216,7 @@ mod projection_tests {
     fn plan_source_projection_exhaustion_stays_typed() {
         let mut meter = Meter::new(ScalarLimits {
             projection_bytes: 0,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         });
         let RuleStop::MeterIncomplete(incomplete) = plan_incomplete_stop(&FieldCause, &mut meter)
         else {

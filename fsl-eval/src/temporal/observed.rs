@@ -1926,7 +1926,7 @@ mod tests {
             frame_depth: 0,
             peak_live_occurrences: 0,
         };
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let result = ObservedLetters::reading(
             &mut stopped,
             TemporalPosition::new(1),
@@ -1961,7 +1961,7 @@ mod tests {
             frame_depth: 0,
             peak_live_occurrences: 0,
         };
-        let mut limits = ScalarLimits::default();
+        let mut limits = crate::test_support::scalar_limits();
         limits.projection_bytes = 0;
         let mut meter = Meter::new(limits);
         assert!(matches!(
@@ -2000,7 +2000,7 @@ mod tests {
             TemporalPosition::new(1),
             Ok(evaluation),
             HOLDS_CODES,
-            &mut Meter::new(Default::default()),
+            &mut Meter::new(crate::test_support::scalar_limits()),
         );
         assert_eq!(reading, Err(LetterStop::Refused));
         let Some(HoldsStop::Refused { at, evaluation }) = stopped else {
@@ -2051,7 +2051,7 @@ mod tests {
             TemporalPosition::new(2),
             Ok(evaluation),
             HOLDS_CODES,
-            &mut Meter::new(Default::default()),
+            &mut Meter::new(crate::test_support::scalar_limits()),
         );
         assert_eq!(reading, Err(LetterStop::Refused));
         let Some(HoldsStop::Refused { at, evaluation }) = stopped else {
@@ -2281,7 +2281,8 @@ impl PackageLetters<'_> {
             }
         };
         let mut refused = None;
-        let reading = observed_aggregate::reading(evaluation, &mut refused);
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
+        let reading = observed_aggregate::reading(evaluation, &mut refused, &mut meter);
         if let Some(evaluation) = refused {
             self.stopped = Some(if self.context.is_some() {
                 HoldsStop::RefusedUse {

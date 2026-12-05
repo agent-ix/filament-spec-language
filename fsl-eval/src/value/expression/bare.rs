@@ -2400,7 +2400,7 @@ pub(crate) fn evaluate_model_relation_tuple(
             body.projection().frame_slots(),
             arguments,
         )?;
-    super::settle_model_relation_evaluation(evaluation)
+    super::settle_model_relation_evaluation(evaluation, meter)
 }
 
 #[cfg(test)]

@@ -1273,7 +1273,7 @@ mod family_incomplete_atom_tests {
     fn reading_preserves_semantic_incomplete_at_the_atom_boundary() {
         let outcome =
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause)));
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome, None, &mut meter) else {
             panic!("a semantic incomplete remains distinct at the atom boundary")
         };
@@ -1303,13 +1303,21 @@ mod family_incomplete_atom_tests {
             charge_point: ChargePoint::FunctionCall,
         }));
         assert!(matches!(
-            reading(&meter, None, &mut Meter::new(Default::default())),
+            reading(
+                &meter,
+                None,
+                &mut Meter::new(crate::test_support::scalar_limits())
+            ),
             Err(AtomStop::Incomplete(_))
         ));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
         assert!(matches!(
-            reading(&refused, None, &mut Meter::new(Default::default())),
+            reading(
+                &refused,
+                None,
+                &mut Meter::new(crate::test_support::scalar_limits())
+            ),
             Err(AtomStop::Refused(_))
         ));
     }
@@ -1319,7 +1327,7 @@ mod family_incomplete_atom_tests {
     fn projection_exhaustion_at_the_atom_boundary_keeps_typed_meter_incomplete() {
         let outcome =
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause)));
-        let mut limits = ScalarLimits::default();
+        let mut limits = crate::test_support::scalar_limits();
         limits.projection_bytes = 0;
         let mut meter = Meter::new(limits);
         let Err(AtomStop::Incomplete(incomplete)) = reading(&outcome, None, &mut meter) else {

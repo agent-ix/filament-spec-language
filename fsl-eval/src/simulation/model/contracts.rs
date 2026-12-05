@@ -441,7 +441,6 @@ pub(super) fn conjunction(
         ClauseSetOutcome::False => {
             let entry = evaluation
                 .results
-                .iter()
                 .iter_mut()
                 .find(|entry| {
                     matches!(

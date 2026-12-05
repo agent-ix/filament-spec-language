@@ -1036,6 +1036,7 @@ pub(crate) const UNMETERED: filament_exact::ScalarLimits = filament_exact::Scala
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The Work charge point of the translation: one `ChargePoint::GraphExpand`

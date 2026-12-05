@@ -5,7 +5,7 @@
 //! sample and each fixed capture after it. The finite-window route reads a
 //! duration window against the trace's time stamps through it.
 
-use filament_eval::{FamilyOutcome, FamilyResult};
+use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
 use fsl_package::CheckedPackage;
 use fsl_semantics::source::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
@@ -282,6 +282,7 @@ mod projection_tests {
     use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
+    #[derive(Debug)]
     struct FieldCause;
 
     impl IncompleteCoded for FieldCause {
@@ -311,7 +312,7 @@ mod projection_tests {
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     #[test]
     fn aggregate_condition_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let result = reading(evaluation(), &mut None, &mut meter);
         let Err(LetterStop::FamilyIncomplete(snapshot)) = result else {
             panic!("funded aggregate projection preserves the incomplete fields");
@@ -328,7 +329,7 @@ mod projection_tests {
     fn aggregate_condition_projection_exhaustion_stays_typed() {
         let mut meter = Meter::new(ScalarLimits {
             projection_bytes: 0,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         });
         let result = reading(evaluation(), &mut None, &mut meter);
         let Err(LetterStop::Incomplete(incomplete)) = result else {

@@ -1547,7 +1547,7 @@ mod tests {
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     #[test]
     fn trace_subject_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let LetterStop::FamilyIncomplete(snapshot) = snapshot_letter(&FieldCause, &mut meter)
         else {
             panic!("funded trace-subject projection preserves fields");
@@ -1564,7 +1564,7 @@ mod tests {
     fn trace_subject_projection_exhaustion_stays_typed() {
         let mut meter = Meter::new(ScalarLimits {
             projection_bytes: 0,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         });
         let LetterStop::Incomplete(incomplete) = snapshot_letter(&FieldCause, &mut meter) else {
             panic!("trace-subject projection exhaustion remains typed");

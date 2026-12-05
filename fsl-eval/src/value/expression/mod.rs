@@ -4294,6 +4294,7 @@ mod tests {
     use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
     use ix_trace_rs::trace;
 
+    #[derive(Debug)]
     struct FieldCause;
 
     impl IncompleteCoded for FieldCause {
@@ -4313,7 +4314,7 @@ mod tests {
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     #[test]
     fn reward_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let failure = reward_incomplete_failure(&FieldCause, &mut meter);
         assert_eq!(
             failure.semantic_incomplete.as_ref().unwrap().fields,
@@ -4328,7 +4329,7 @@ mod tests {
     fn reward_snapshot_exhaustion_preserves_typed_meter_incomplete() {
         let mut meter = Meter::new(ScalarLimits {
             projection_bytes: 0,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         });
         let failure = reward_incomplete_failure(&FieldCause, &mut meter);
         let incomplete = failure.meter_incomplete.as_ref().unwrap();

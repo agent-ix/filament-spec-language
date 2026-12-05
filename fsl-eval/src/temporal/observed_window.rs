@@ -242,6 +242,7 @@ mod projection_tests {
     use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
+    #[derive(Debug)]
     struct FieldCause;
 
     impl IncompleteCoded for FieldCause {
@@ -261,7 +262,7 @@ mod projection_tests {
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     #[test]
     fn observed_window_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let Err(LetterStop::FamilyIncomplete(snapshot)) = incomplete_read(&FieldCause, &mut meter)
         else {
             panic!("funded window projection preserves the incomplete fields");
@@ -278,7 +279,7 @@ mod projection_tests {
     fn observed_window_projection_exhaustion_stays_typed() {
         let mut meter = Meter::new(ScalarLimits {
             projection_bytes: 0,
-            ..ScalarLimits::default()
+            ..crate::test_support::scalar_limits()
         });
         let Err(LetterStop::Incomplete(incomplete)) = incomplete_read(&FieldCause, &mut meter)
         else {

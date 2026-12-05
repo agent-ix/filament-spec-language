@@ -3583,7 +3583,7 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         frame_depth: 0,
         peak_live_occurrences: 0,
     };
-    let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits::default());
+    let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
     let reason = stopped_reason(
         evaluation,
         unit.compiled.package.graph(),

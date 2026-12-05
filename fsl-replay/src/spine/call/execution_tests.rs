@@ -9,10 +9,12 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
     UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{Charge, ChargePoint, Cancel, CancelCause, Integer, LimitKind, Meter, ScalarLimits, Value};
-use filament_semantic_value::catalog::{Category, InternalFault};
+use filament_exact::{
+    Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits, Value,
+};
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
@@ -537,7 +539,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             evaluation,
             unit.package().graph(),
             &sources,
-            &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
         )
         .expect("the evaluation renders");
         assert_eq!(

@@ -6710,7 +6710,7 @@ mod tests {
     #[test]
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     fn clause_outcome_snapshot_preserves_funded_projection_fields() {
-        let mut meter = Meter::new(ScalarLimits::default());
+        let mut meter = Meter::new(crate::test_support::scalar_limits());
         let outcome = ClauseOutcome::from_incomplete_cause(&ProjectedCause, &mut meter, None);
         let ClauseOutcome::FamilyIncomplete(snapshot) = outcome else {
             panic!("funded projection remains a family incomplete");
@@ -6725,7 +6725,7 @@ mod tests {
     #[test]
     #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
     fn clause_outcome_snapshot_keeps_projection_exhaustion_typed() {
-        let mut limits = ScalarLimits::default();
+        let mut limits = crate::test_support::scalar_limits();
         limits.projection_bytes = 0;
         let mut meter = Meter::new(limits);
         let outcome = ClauseOutcome::from_incomplete_cause(&ProjectedCause, &mut meter, None);
