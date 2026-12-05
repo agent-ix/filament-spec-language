@@ -94,7 +94,6 @@ use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
-pub(crate) use derived_item::NoLetters;
 pub(crate) use clause_item::{
     read_package, replay_budget, replay_protocol_over, request_and_envelope, ProtocolReplayInputs,
     ReplayShape, WireParts,
@@ -103,6 +102,7 @@ pub use clause_item::{
     ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
 };
 pub(crate) use derived_item::derived_target;
+pub(crate) use derived_item::NoLetters;
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exact::claim_identity;
@@ -5122,6 +5122,8 @@ mod tests {
                 cause: None,
                 basis: "explored".to_owned(),
                 witness: None,
+                violations: Vec::new(),
+                awaiting: Vec::new(),
             }],
             closure: fsl_replay::ConformanceClosureOutput {
                 state: "closed".to_owned(),

@@ -336,6 +336,23 @@ pub struct HybridItem {
     pub options: std::collections::BTreeMap<String, String>,
 }
 
+/// The request's lowerable limits for recording compensation assessment.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RecordingCompensationLimits {
+    /// Definitions inspected for one established effect.
+    pub max_compensation_definitions: Option<std::num::NonZeroU64>,
+    /// Registrations retained by one registry.
+    pub max_compensation_registrations: Option<std::num::NonZeroU64>,
+    /// Nodes in one authored compensation causal order.
+    pub max_compensation_order_nodes: Option<std::num::NonZeroU64>,
+    /// Edges in one authored compensation causal order.
+    pub max_compensation_order_edges: Option<std::num::NonZeroU64>,
+    /// Distinct attempts held by one registration.
+    pub max_compensation_attempts: Option<std::num::NonZeroU64>,
+    /// Bytes in one offered protocol identity.
+    pub max_compensation_identity_bytes: Option<std::num::NonZeroU64>,
+}
+
 /// Temporal request settings, with no separately supplied model subject.
 #[derive(Clone)]
 pub struct TemporalItem {
@@ -388,6 +405,8 @@ pub struct TemporalItem {
     /// The most live instances one activation holds (FSpec FR-428); EN-1's
     /// default when absent.
     pub max_live_instances: Option<u64>,
+    /// The recording-mode compensation limits (FSpec FR-059, FR-636).
+    pub recording_compensation_limits: RecordingCompensationLimits,
 }
 
 /// FSL FR-1033: a protocol subject as a request binds it (FSpec FR-433's
@@ -449,6 +468,7 @@ impl Default for TemporalItem {
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
+            recording_compensation_limits: RecordingCompensationLimits::default(),
         }
     }
 }
@@ -1415,6 +1435,7 @@ fn work<'a>(
                                         item.options.assessment
                                             == Some(AssessmentMode::Incremental),
                                         limits.replay,
+                                        _form.recording_compensation_limits,
                                     )
                                 }
                                 None => {

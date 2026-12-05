@@ -1439,6 +1439,7 @@ pub struct ConformanceReplayOutput {
 }
 
 /// One FR-990 verdict and its evidence.
+#[implements("FR-990-AC-15")]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformanceObligationOutput {
     /// The obligation's typed protocol identity.
@@ -1453,6 +1454,12 @@ pub struct ConformanceObligationOutput {
     /// The witness index or recording observations supporting a result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub witness: Option<serde_json::Value>,
+    /// FR-059 compensation ordering and retry violations, when any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<String>,
+    /// FR-059 inputs still expected on an open compensation entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub awaiting: Vec<String>,
 }
 
 /// The independent FR-990 closure record.
@@ -6627,6 +6634,8 @@ mod tests {
                     cause: None,
                     basis: "explored".to_owned(),
                     witness: None,
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 }],
                 closure: ConformanceClosureOutput {
                     state: "closed".to_owned(),

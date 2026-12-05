@@ -295,6 +295,18 @@ pub enum ModelCheckLimit {
     MaxRelationTuples,
     /// FR-636's per-channel `temporal.limits.max_messages` bound.
     ProtocolMaxMessages,
+    /// FSpec FR-059's recording compensation definition bound.
+    CompensationMaxDefinitions,
+    /// FSpec FR-059's recording compensation registry bound.
+    CompensationMaxRegistrations,
+    /// FSpec FR-059's authored compensation causal-order node bound.
+    CompensationMaxOrderNodes,
+    /// FSpec FR-059's authored compensation causal-order edge bound.
+    CompensationMaxOrderEdges,
+    /// FSpec FR-059's per-registration compensation-attempt bound.
+    CompensationMaxAttempts,
+    /// FSpec FR-059's offered protocol-identity byte bound.
+    CompensationMaxIdentityBytes,
     /// FR-194: the values a window aggregate of a required clause may hold
     /// (FR-941); setting `monitor.max_window_values`.
     MaxWindowValues,
@@ -411,6 +423,12 @@ impl ModelCheckLimit {
             Self::MaxWitnessSet => "max_witness_set",
             Self::MaxRelationTuples => "max_relation_tuples",
             Self::ProtocolMaxMessages => "max_messages",
+            Self::CompensationMaxDefinitions => "max_compensation_definitions",
+            Self::CompensationMaxRegistrations => "max_compensation_registrations",
+            Self::CompensationMaxOrderNodes => "max_compensation_order_nodes",
+            Self::CompensationMaxOrderEdges => "max_compensation_order_edges",
+            Self::CompensationMaxAttempts => "max_compensation_attempts",
+            Self::CompensationMaxIdentityBytes => "max_compensation_identity_bytes",
             Self::MaxWindowValues => "max_window_values",
             Self::Statistical(limit) => limit.as_str(),
             Self::ZoneMaxSymbolicStates => "max_symbolic_states",
@@ -497,6 +515,12 @@ impl ModelCheckLimit {
             Self::MaxWitnessSet => "model_check.max_witness_set",
             Self::MaxRelationTuples => "model_check.max_relation_tuples",
             Self::ProtocolMaxMessages => "temporal.limits.max_messages",
+            Self::CompensationMaxDefinitions => "conformance.max_compensation_definitions",
+            Self::CompensationMaxRegistrations => "conformance.max_compensation_registrations",
+            Self::CompensationMaxOrderNodes => "conformance.max_compensation_order_nodes",
+            Self::CompensationMaxOrderEdges => "conformance.max_compensation_order_edges",
+            Self::CompensationMaxAttempts => "conformance.max_compensation_attempts",
+            Self::CompensationMaxIdentityBytes => "conformance.max_compensation_identity_bytes",
             Self::MaxWindowValues => "monitor.max_window_values",
             Self::Statistical(limit) => limit.setting(),
             Self::ZoneMaxSymbolicStates => "zone_check.max_symbolic_states",

@@ -922,6 +922,76 @@ count_members! {
     read_max_solver_time => "temporal.limits.max_solver_time",
 }
 
+fn compensation_count<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+    member: &str,
+    maximum: u64,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    let value = count(decoder, member, 1)?;
+    if value > maximum {
+        return Err(serde::de::Error::custom(format!(
+            "{member} {value} exceeds its published maximum {maximum}"
+        )));
+    }
+    Ok(NonZeroU64::new(value))
+}
+
+fn read_max_compensation_definitions<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    compensation_count(
+        decoder,
+        "temporal.limits.max_compensation_definitions",
+        10_000,
+    )
+}
+
+fn read_max_compensation_registrations<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    compensation_count(
+        decoder,
+        "temporal.limits.max_compensation_registrations",
+        10_000,
+    )
+}
+
+fn read_max_compensation_order_nodes<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    compensation_count(
+        decoder,
+        "temporal.limits.max_compensation_order_nodes",
+        40_000,
+    )
+}
+
+fn read_max_compensation_order_edges<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    compensation_count(
+        decoder,
+        "temporal.limits.max_compensation_order_edges",
+        100_000,
+    )
+}
+
+fn read_max_compensation_attempts<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    compensation_count(decoder, "temporal.limits.max_compensation_attempts", 10_000)
+}
+
+fn read_max_compensation_identity_bytes<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
+    compensation_count(
+        decoder,
+        "temporal.limits.max_compensation_identity_bytes",
+        65_536,
+    )
+}
+
 /// An integer request bound, retaining out-of-range integer tokens until the
 /// item kind determines whether they are a request error or an item refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1005,6 +1075,24 @@ pub struct TemporalLimitsSelection {
     /// `max_live_instances` (FSpec FR-428).
     #[serde(default, deserialize_with = "read_max_live_instances")]
     pub max_live_instances: Option<NonZeroU64>,
+    /// `max_compensation_definitions` (FSpec FR-059).
+    #[serde(default, deserialize_with = "read_max_compensation_definitions")]
+    pub max_compensation_definitions: Option<NonZeroU64>,
+    /// `max_compensation_registrations` (FSpec FR-059).
+    #[serde(default, deserialize_with = "read_max_compensation_registrations")]
+    pub max_compensation_registrations: Option<NonZeroU64>,
+    /// `max_compensation_order_nodes` (FSpec FR-059).
+    #[serde(default, deserialize_with = "read_max_compensation_order_nodes")]
+    pub max_compensation_order_nodes: Option<NonZeroU64>,
+    /// `max_compensation_order_edges` (FSpec FR-059).
+    #[serde(default, deserialize_with = "read_max_compensation_order_edges")]
+    pub max_compensation_order_edges: Option<NonZeroU64>,
+    /// `max_compensation_attempts` (FSpec FR-059).
+    #[serde(default, deserialize_with = "read_max_compensation_attempts")]
+    pub max_compensation_attempts: Option<NonZeroU64>,
+    /// `max_compensation_identity_bytes` (FSpec FR-059).
+    #[serde(default, deserialize_with = "read_max_compensation_identity_bytes")]
+    pub max_compensation_identity_bytes: Option<NonZeroU64>,
     /// `max_solver_steps` (FSpec FR-368).
     #[serde(default, deserialize_with = "read_max_solver_steps")]
     pub max_solver_steps: Option<NonZeroU64>,
@@ -1021,6 +1109,16 @@ impl TemporalLimitsSelection {
         self.max_store_buffer.is_some()
             || self.max_messages.is_some()
             || self.max_live_instances.is_some()
+    }
+
+    /// Whether any recording-only compensation limit was supplied.
+    fn sets_recording_compensation_limits(&self) -> bool {
+        self.max_compensation_definitions.is_some()
+            || self.max_compensation_registrations.is_some()
+            || self.max_compensation_order_nodes.is_some()
+            || self.max_compensation_order_edges.is_some()
+            || self.max_compensation_attempts.is_some()
+            || self.max_compensation_identity_bytes.is_some()
     }
 
     /// Whether a limit no explicit-state EN-1 run reads is set.
@@ -1356,6 +1454,12 @@ impl ItemSelection {
                     || temporal
                         .limits
                         .is_some_and(|limits| limits.sets_other_engine_limits())
+                    || temporal.limits.is_some_and(|limits| {
+                        limits.sets_recording_compensation_limits()
+                            && (self.kind.as_deref()
+                                != Some(Capability::GlobalConformance.to_wire())
+                                || self.recording.is_none())
+                    })
                     // EN-6's task-product search reads `max_task_product_work`
                     // for a schedulability item; no other item does.
                     || (self
@@ -3831,6 +3935,14 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
         item.max_live_instances = limits.max_live_instances.map(NonZeroU64::get);
+        item.recording_compensation_limits = super::request::RecordingCompensationLimits {
+            max_compensation_definitions: limits.max_compensation_definitions,
+            max_compensation_registrations: limits.max_compensation_registrations,
+            max_compensation_order_nodes: limits.max_compensation_order_nodes,
+            max_compensation_order_edges: limits.max_compensation_order_edges,
+            max_compensation_attempts: limits.max_compensation_attempts,
+            max_compensation_identity_bytes: limits.max_compensation_identity_bytes,
+        };
         set(limits.max_witness_set, &mut item.limits.max_witness_set);
         set(
             limits.max_relation_tuples,

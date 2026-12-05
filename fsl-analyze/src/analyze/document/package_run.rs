@@ -4294,6 +4294,12 @@ impl<'a> WorkInputs<'_, 'a> {
                                 incremental: item.options.assessment
                                     == Some(super::super::request::AssessmentMode::Incremental),
                                 replay_limits: self.limits.replay,
+                                compensation_limits: match item.form.as_ref() {
+                                    Some(super::super::request::ItemForm::Temporal(form)) => {
+                                        form.recording_compensation_limits
+                                    }
+                                    _ => crate::analyze::request::RecordingCompensationLimits::default(),
+                                },
                             },
                         )
                     }
