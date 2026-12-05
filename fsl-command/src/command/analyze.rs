@@ -2088,6 +2088,7 @@ pub(super) fn settle_items<'u>(
 /// probabilistic claims of `package` and name nothing the admitted package
 /// route reads differently: the families whose admitted forms qualify the
 /// program route for the package settlement (FR-940-AC-65).
+#[implements("FR-940-AC-65")]
 fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
@@ -2388,6 +2389,7 @@ fn settle_over_admitted_package<R>(
 )]
 #[implements("FR-620-AC-19")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-940-AC-65")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
