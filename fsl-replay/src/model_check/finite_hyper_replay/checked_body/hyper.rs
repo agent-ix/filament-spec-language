@@ -115,6 +115,7 @@ impl<'a> Context<'a> {
     }
 
     #[implements("FR-487-AC-9")]
+    #[implements("FR-487-AC-13")]
     pub(super) fn reference<C: Cursor<'a>>(
         &self,
         node: C,
@@ -250,6 +251,7 @@ impl Stack<'_, '_> {
 
 /// Execute the actual selected checked body on the original atom's meter.
 #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
+#[implements("FR-487-AC-13")]
 pub(crate) fn evaluate_hyper_atom(
     package: &SubjectPackage<'_>,
     clause: &CheckedHyperClause,
