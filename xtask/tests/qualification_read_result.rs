@@ -29,12 +29,25 @@ impl Fixture {
             fs::write(corpus.join(path), bytes).unwrap();
             files.push(json!({"kind": "input", "path": path}));
         }
+        // The required-class rule wants an authored positive and refusal vector
+        // per capability, so a companion of the other class always passes.
+        let class = if expected["disposition"] == "refusal" { "refusal" } else { "positive" };
+        let (companion_class, companion_document, companion_expected) = if class == "refusal" {
+            ("positive", PROTOCOL.as_bytes().to_vec(), json!({"disposition": "value", "value": serde_json::from_str::<Value>(PROTOCOL).unwrap()}))
+        } else {
+            ("refusal", with(PROTOCOL, |v| v["format"] = json!("native-run-result/1")), refusal("unsupported-version", Some("format")))
+        };
+        fs::write(corpus.join("inputs/companion.json"), companion_document).unwrap();
+        let vector = |id: &str, class: &str, files: Value, expected: Value| json!({"id": id, "capability_id": "V1-EVID-007", "class": class,
+            "subject": {"consumer_type": "tool", "operation": "read-result"},
+            "applicability": {"consumer_types": ["tool"]},
+            "input": {"files": files}, "expected": expected});
         let value = json!({
             "contract_version": "filament.conformance-corpus/v1",
-            "vectors": [{"id": "V1-EVID-007-operation", "capability_id": "V1-EVID-007", "class": "positive",
-                "subject": {"consumer_type": "tool", "operation": "read-result"},
-                "applicability": {"consumer_types": ["tool"]},
-                "input": {"files": files}, "expected": expected}],
+            "vectors": [
+                vector("V1-EVID-007-operation", class, json!(files), expected),
+                vector("V1-EVID-007-companion", companion_class, json!([{"kind": "input", "path": "inputs/companion.json"}]), companion_expected),
+            ],
             "results": [],
             "coverage": {"primary": [{"capability_id": "V1-EVID-007",
                 "applicability": {"consumer_types": ["tool"], "semantic_profiles": ["filament.value.complete/v1"]}}],
