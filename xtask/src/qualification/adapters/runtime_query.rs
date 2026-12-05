@@ -421,7 +421,7 @@ pub(super) fn request<'a>(
         other |= document
             .get("format")
             .and_then(Value::as_str)
-            .is_some_and(|format| matches!(format, "native-run/1" | "native-analyze/1"));
+            .is_some_and(super::native_run::is_native_request_label);
     }
     if selected.is_some()
         && (other

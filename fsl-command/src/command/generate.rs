@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::RunLimits;
 
-const FORMAT: &str = "native-generate/1";
+const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
 static NEXT_OUTPUT_STAGE: AtomicU64 = AtomicU64::new(0);
