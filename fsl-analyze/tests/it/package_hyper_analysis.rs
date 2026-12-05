@@ -174,9 +174,9 @@ fn on_both_routes(name: &str, body: &str, items: Value) -> (Run, Run) {
     (source, package)
 }
 
-/// FR-940-AC-70: the package hyper evaluator admits and replays the same
+/// FR-940-AC-72: the package hyper evaluator admits and replays the same
 /// reference-literal counterexample as checked-source analysis.
-#[trace("FR-487-AC-13", "FR-940-AC-70")]
+#[trace("FR-487-AC-13", "FR-940-AC-72")]
 #[test]
 fn a_package_hyper_reference_literal_matches_source_and_replays() {
     let ws = Workspace::new("package-hyper-reference-literal-parity");
@@ -220,7 +220,7 @@ fn a_package_hyper_reference_literal_matches_source_and_replays() {
 
 /// FR-940 package admission refuses a stale object literal before evaluating
 /// the hyper body or observing a trace tuple.
-#[trace("FR-487-AC-13", "FR-940-AC-70")]
+#[trace("FR-487-AC-13", "FR-940-AC-72")]
 #[test]
 fn a_package_hyper_reference_literal_outside_the_population_is_refused_before_observation() {
     let ws = Workspace::new("package-hyper-reference-literal-stale-binding");

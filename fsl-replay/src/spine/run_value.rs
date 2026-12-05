@@ -38,11 +38,14 @@ mod read_oracle;
 #[cfg(test)]
 mod read_stack_tests;
 mod references;
+pub(crate) use crate::reference_codec::refusal::{
+    catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
+    reference_error_code, reference_error_pointer,
+};
 pub(crate) use crate::NormalizationReferenceBudget;
 pub(crate) use references::{
-    catalog_error_cause, catalog_error_code, catalog_refusal, reference_cancel_cause,
-    reference_error_cause, reference_error_code, reference_error_pointer, reference_helper_details,
-    reference_refusal, take_normalization_refusal, write_run_value, SuppliedReferenceAdmission,
+    catalog_refusal, reference_helper_details, reference_refusal, take_normalization_refusal,
+    write_run_value, SuppliedReferenceAdmission,
 };
 
 /// The unit bound an argument's quantity violates (FSpec FR-154 "Unit

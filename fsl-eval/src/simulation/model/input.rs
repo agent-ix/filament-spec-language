@@ -1390,7 +1390,7 @@ impl<'p> PackageModelInput<'p> {
                     form,
                     self.model.type_environment(),
                     position_limit,
-                    fsl_semantics::check::ModelTimeBinding {
+                    fsl_semantics::source::ModelTimeBinding {
                         model: source.model.clone(),
                         source: source.source.clone(),
                         unit: source.unit.clone(),
@@ -3873,7 +3873,7 @@ impl ModelEvaluator for BarePackage<'_> {
         CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn hyper_reference_bindings(
         &self,
         clause: &CheckedHyperClause,
@@ -3891,7 +3891,7 @@ impl ModelEvaluator for BarePackage<'_> {
         .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
@@ -3926,7 +3926,7 @@ impl ModelEvaluator for BarePackage<'_> {
         Ok(literals.into_iter().collect())
     }
 
-    #[implements("FR-487-AC-13", "FR-940-AC-70")]
+    #[implements("FR-487-AC-13", "FR-940-AC-72")]
     fn evaluate_bound_hyper_holds(
         &self,
         clause: &CheckedHyperClause,

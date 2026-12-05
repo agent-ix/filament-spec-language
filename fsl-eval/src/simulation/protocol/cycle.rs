@@ -68,6 +68,34 @@ impl CycleReads {
     }
 }
 
+/// The protocol step identities a checked item reads, as its letters report
+/// them, before they are resolved against the protocol system that keys its
+/// cycles (FR-205-AC-16, FR-205-AC-17, FSpec FR-828).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StepReads {
+    /// The item reads no step identity.
+    Unread,
+    /// A source-route clause's reads, by protocol control node.
+    Source(fsl_semantics::source::ClauseStepReads),
+    /// A package-route clause's reads, by package node. `exact` is false when
+    /// the package could not resolve every read, so the sets hold only the
+    /// conservative fallback and every node counts as read.
+    Package {
+        /// The `send` and `receive` nodes whose message identity is read.
+        message: BTreeSet<fsl_package::CheckedNodeId>,
+        /// The `receive` nodes whose delivery identity is read.
+        delivery: BTreeSet<fsl_package::CheckedNodeId>,
+        /// The `effect` nodes whose occurrence identity is read.
+        effect: BTreeSet<fsl_package::CheckedNodeId>,
+        /// Whether every read was resolved to its node.
+        exact: bool,
+    },
+    /// The item's reads are not known: every identity counts as read.
+    Unknown,
+    /// Reads already resolved against a protocol system.
+    Explicit(CycleReads),
+}
+
 type MessageLabels = BTreeMap<MessageOccurrence, MessageOccurrence>;
 type DeliveryLabels = BTreeMap<(MessageOccurrence, u64), u64>;
 type NextOrdinals = BTreeMap<(String, ThreadPath), (u64, u64)>;
@@ -156,6 +184,65 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         self = self.with_cycle_read_sets(message, delivery);
         self.effect_reads = effect;
         self
+    }
+
+    /// Select the cycle-key reads of a checked item from the step identities
+    /// its letters read (FR-205-AC-16, FR-205-AC-17). An effect node read
+    /// keeps its occurrence ordinals; every other effect node canonicalizes.
+    /// A message or delivery read keeps the labels of every channel of the
+    /// protocol, which is wider than the one read channel and so only ever
+    /// keeps more distinctions than needed. A read that does not resolve
+    /// against this system's route counts as a read of everything.
+    #[must_use]
+    #[implements("FR-205-AC-17")]
+    pub fn with_step_reads(self, reads: &StepReads) -> Self {
+        let cycle = self.cycle_reads_of(reads);
+        self.with_cycle_reads(cycle)
+    }
+
+    fn cycle_reads_of(&self, reads: &StepReads) -> CycleReads {
+        let channels = || -> BTreeSet<String> {
+            self.program
+                .channels
+                .iter()
+                .map(|channel| channel.name.clone())
+                .collect()
+        };
+        let everything = || CycleReads {
+            message: channels(),
+            delivery: channels(),
+            effect: EffectReads::All,
+        };
+        let by_presence = |read: bool| if read { channels() } else { BTreeSet::new() };
+        match (reads, &self.package_program) {
+            (StepReads::Explicit(cycle), _) => cycle.clone(),
+            (StepReads::Unread, _) => CycleReads::unread(),
+            (StepReads::Unknown, _) => everything(),
+            (StepReads::Source(reads), None) => CycleReads {
+                message: by_presence(!reads.message.is_empty() || !reads.delivery.is_empty()),
+                delivery: by_presence(!reads.delivery.is_empty()),
+                effect: self.effect_reads_of_nodes(&reads.effect),
+            },
+            (
+                StepReads::Package {
+                    message,
+                    delivery,
+                    effect,
+                    exact,
+                },
+                Some(_),
+            ) => {
+                if !exact {
+                    return everything();
+                }
+                CycleReads {
+                    message: by_presence(!message.is_empty() || !delivery.is_empty()),
+                    delivery: by_presence(!delivery.is_empty()),
+                    effect: self.effect_reads_of_targets(effect, true),
+                }
+            }
+            (StepReads::Source(_), Some(_)) | (StepReads::Package { .. }, None) => everything(),
+        }
     }
 
     /// FR-205's canonical state for an explicit delivery read set. The

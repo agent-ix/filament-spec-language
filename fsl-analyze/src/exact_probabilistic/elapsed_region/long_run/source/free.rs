@@ -42,6 +42,62 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    /// Under every scheduler a free identity's window may close unfired, so
+    /// waiting past an earlier free proposal is a legal behaviour. The
+    /// source races draw one proposal per enabled free identity and cannot
+    /// continue past it. A lawful wait that is dropped although some free
+    /// identity of its original Ready is still legal there is therefore a
+    /// dead corner behind a mandatory proposal: the source is incomplete,
+    /// and no lock or payoff may be derived from it (FR-204-AC-44).
+    /// Workload races fix every identity's delay and are not affected.
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    fn refuse_dead_corner_behind_mandatory_proposal(
+        &mut self,
+        eligible: &[bool],
+    ) -> Result<(), Error> {
+        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+            return Ok(());
+        }
+        for at in 0..self.source.positions.len() {
+            self.work(1)?;
+            let position = &self.source.positions[at];
+            let GeneralLongRunControl::Free { ready, .. } = &position.control else {
+                continue;
+            };
+            if eligible[at] || position.tail != DigitalTail::Running {
+                continue;
+            }
+            let ready = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?
+                .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+            // A Free position carries the commit timer as one extra entry; the
+            // windows are regions of the live clocks alone.
+            let region = self.source.positions[at].geometry.region.without_timer();
+            let windows = self.current_windows(ready)?;
+            for window in windows.iter() {
+                self.work(1)?;
+                let declared = self
+                    .system
+                    .input()
+                    .probabilistic
+                    .delays()
+                    .iter()
+                    .any(|declaration| {
+                        let operation = declaration.operation();
+                        self.system
+                            .operation_text(operation.declaring().clone(), operation.name())
+                            == Some(window.identity.operation.as_str())
+                    });
+                if !declared && window.regions.iter().any(|legal| legal == &region) {
+                    return Err(
+                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage
+                            .into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A Free prefix is a part of an ORIGINAL complete race, or a qualified
     /// idle interval. Accounting past every possible finish is not a new
     /// scheduler action and supplies neither a lock nor a terminal payoff.
@@ -122,6 +178,7 @@ where
             },
             &mut self.admission,
         )?;
+        self.refuse_dead_corner_behind_mandatory_proposal(&eligible)?;
         let mut reachable = Vec::new();
         Self::reserve_capacity(&mut self.admission, &mut reachable, count)?;
         Self::collection_work(&mut self.admission, Some(count))?;

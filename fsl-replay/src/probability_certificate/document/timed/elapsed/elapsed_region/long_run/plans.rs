@@ -190,6 +190,48 @@ pub(super) fn eligible_racers(
     eligible_racers_with(ready, None, given, source, budget)
 }
 
+/// Whether some free original racer, taken alone, may legally fire in the
+/// wait region `target` of its original Ready. A wait that no complete race
+/// reaches although a free racer is legal there lies behind a mandatory
+/// earlier proposal: the free source cannot continue past that proposal, so it
+/// is not a complete source race (FR-204-AC-44). Given racers are not free.
+#[implements("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+pub(super) fn free_racer_legal_at(
+    ready: &Frame,
+    target: &Frame,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<bool, Error> {
+    let eligible = eligible_racers(ready, &[], source, budget)?;
+    for racer in &eligible {
+        budget.work(1)?;
+        let (cells, ages, live_caps) = complete_cells(
+            ready,
+            &[],
+            std::slice::from_ref(racer),
+            source,
+            budget,
+        )?;
+        for cell in &cells {
+            let mut branch = cell.fork(budget)?;
+            branch.minimum(&[0], budget)?;
+            let mut target_caps = live_caps.clone();
+            target_caps.push(1);
+            if branch.prefire_region(
+                &target.region,
+                &ready.live_slots,
+                &target_caps,
+                &ages,
+                0,
+                budget,
+            )? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Eligibility uses every complete window branch on this actual Ready fiber.
 #[implements(
     "FR-204-AC-20",

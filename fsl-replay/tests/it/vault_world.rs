@@ -2125,6 +2125,100 @@ mod tp4 {
         );
     }
 
+    /// FR-290-AC-17, the SMT row: an accepted bounded certificate settles
+    /// `proved`, `certified`; the same proof with no certificate, and with
+    /// one step's rule replaced by `hole`, settles `proved`, `uncertified`;
+    /// a certificate whose query is encoded at depth 2 settles
+    /// `inconclusive`, `CertificateRejected { QueryMismatch, Unrolling }`,
+    /// never `proved`; each `proved` record carries exactly one certification
+    /// and names the SMT backend's `BackendId`.
+    #[trace("TC-774", "FR-290-AC-17")]
+    #[test]
+    fn the_smt_row_settles_certified_uncertified_and_rejected_by_the_ac_17_table() {
+        let world = tp2_world();
+        let request = tp2_request(&world);
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+        let query_at = |depth| {
+            encode_smt_query(
+                &world.subject(),
+                SmtItem::Clause(clause),
+                SmtQueryKind::Unrolling { depth },
+                &request.smt_encoding,
+            )
+            .expect("the depth is admitted")
+        };
+        let certificate = |query: Vec<u8>, proof: Vec<u8>| {
+            Some(SmtProofCertificate::BoundedComplete {
+                format: ProofFormat::Alethe,
+                unrolling: RefutedQuery { query, proof },
+            })
+        };
+        let settle = |certificate| {
+            let settlement = settle_smt_proof_with_evidence(
+                &request,
+                &SmtProofOutcome {
+                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                    certificate,
+                },
+                None,
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the fixture native construction succeeds");
+            TerminalRecord::from_smt_settlement(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                &settlement,
+            )
+            .expect("no cross-check handed")
+        };
+        let proved = |certification| TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 3 },
+            certification,
+        };
+
+        let query = query_at(3);
+        let accepted = settle(certificate(
+            query.clone(),
+            bounded_always_refutation(&query, &[0, 1, 2, 3]),
+        ));
+        assert_eq!(
+            accepted.value(),
+            &proved(fsl_replay::Certification::Certified)
+        );
+        let uncertified = [
+            settle(None),
+            settle(certificate(
+                query.clone(),
+                b"(step t0 (cl) :rule hole)".to_vec(),
+            )),
+        ];
+        for record in &uncertified {
+            assert_eq!(
+                record.value(),
+                &proved(fsl_replay::Certification::Uncertified)
+            );
+        }
+        for record in uncertified.iter().chain([&accepted]) {
+            assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
+        }
+
+        let shallow = query_at(2);
+        let rejected = settle(certificate(
+            shallow.clone(),
+            bounded_always_refutation(&shallow, &[0, 1, 2]),
+        ));
+        assert_eq!(
+            rejected.value(),
+            &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::QueryMismatch,
+                at: CertificateLocus::Query {
+                    part: fsl_replay::QueryPart::Unrolling,
+                },
+            })
+        );
+    }
+
     /// FR-315-AC-30: a fault while rebuilding the base query. A clause whose
     /// profile is altered after S3 faults the encoder. Since QSL-3501 commit H
     /// the checker request names the clause by its claim occurrence and the

@@ -9,7 +9,7 @@ use crate::analyze_cli_support::{
 };
 
 const POPULATION: &str = "population";
-const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
+pub(crate) const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
 const OTHER_RUN_NAME: &str = r#"{"node":"Other","package":"analyze-unit"}"#;
 
 fn run_items(
@@ -76,11 +76,14 @@ fn population(closure: &str, traces: Value) -> Value {
 fn trace(identity: &str, states: &[(u64, u64)]) -> Value {
     json!({
         "identity": identity,
-        "states": states.iter().map(|(inp, res)| json!({"inp": inp, "res": res})).collect::<Vec<_>>(),
+        "states": states
+            .iter()
+            .map(|(inp, res)| canonical_state(OBS_RUN_NAME, &inp.to_string(), &res.to_string()))
+            .collect::<Vec<_>>(),
     })
 }
 
-fn canonical_state(record_name: &str, inp: &str, res: &str) -> Value {
+pub(crate) fn canonical_state(record_name: &str, inp: &str, res: &str) -> Value {
     json!({
         "type": "record",
         "name": record_name,
@@ -271,29 +274,33 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
     assert_eq!(item["record"]["diagnostic"]["detail"]["found"], 4);
 }
 
-/// FR-898/FSpec FR-739: every repeated identity is invalid runtime input,
-/// at the second identity member, including an identical repeated trace.
-#[trace("TC-2535", "FR-898-AC-4", "FSpec-FR-739-AC-1")]
+/// FSpec FR-739-AC-3: a repeated trace identity in a finite population is
+/// refused at `/traces/1/identity`, whether or not the records match; the
+/// population is never folded.
+#[trace("TC-2535", "FR-898-AC-8", "FSpec-FR-739-AC-3", "FSpec-FR-520-AC-15")]
 #[test]
-fn repeated_trace_identities_refuse_at_the_second_identity_even_when_records_match() {
-    for (name, second_res) in [
-        ("finite-hyper-identical-duplicate", "0"),
-        ("finite-hyper-conflicting-duplicate", "1"),
-    ] {
-        let ws = Workspace::new(name);
-        let repeated = request(
-            &ws,
-            DET,
-            population(
-                "closed",
-                json!([
-                    canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
-                    canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", second_res)]),
-                ]),
-            ),
-        );
-        assert_invalid_at(&repeated, "/traces/1/identity");
-    }
+fn repeated_trace_identities_are_refused_whether_or_not_records_match() {
+    let ws = Workspace::new("finite-hyper-identical-duplicate");
+    let identical = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([trace("a", &[(0, 0)]), trace("a", &[(0, 0)])]),
+        ),
+    );
+    assert_invalid_at(&identical, "/traces/1/identity");
+
+    let ws = Workspace::new("finite-hyper-conflicting-duplicate");
+    let conflicting = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([trace("a", &[(0, 0)]), trace("a", &[(0, 1)])]),
+        ),
+    );
+    assert_invalid_at(&conflicting, "/traces/1/identity");
 }
 
 /// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.

@@ -317,7 +317,7 @@ impl BusinessEffectOccurrence {
     }
 
     #[implements("FR-1048-AC-2")]
-    fn enc(&self) -> Enc {
+    pub(crate) fn enc(&self) -> Enc {
         Enc::tagged(
             "business-effect-occurrence",
             vec![

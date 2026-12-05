@@ -1731,6 +1731,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         // that refusal, an undefined hyper constraint and missing form data;
         // they do not claim those settlements are required by FR-281.
         ModelCheckRefusal::CaptureRead { .. }
+        | ModelCheckRefusal::StepReadInstanceScope { .. }
         | ModelCheckRefusal::FormNotDecided { form: None }
         | ModelCheckRefusal::Hyper(
             HyperRefusal::ConstraintUndefined { .. } | HyperRefusal::FormNotDecided { form: None },

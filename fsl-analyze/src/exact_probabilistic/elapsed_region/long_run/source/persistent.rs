@@ -75,6 +75,14 @@ impl Source {
                 if let Some(finding) = expansion.refused {
                     return Err(Error::Timed(timed.refused_stop(finding)));
                 }
+                // With no operation to take, the tightest bound of every clock
+                // decides where time stops; a strict one is only approached, so
+                // its flow ends at no attained endpoint (FR-204-AC-44).
+                if expansion.steps.is_empty() && !TimedSystem::upper_bounds_attained(&invariants)
+                {
+                    bad[at] = true;
+                    continue;
+                }
                 for step in &expansion.steps {
                     admission
                         .work(

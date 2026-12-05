@@ -41,7 +41,9 @@ pub use claim::{
     PackageGuard, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbForm,
     ProbScheduler, ReachTarget, Weighting,
 };
-pub(crate) use model::{check, precondition_reads, site_spans, ProbabilisticInput, Unresolved};
+pub(crate) use model::{
+    check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
+};
 pub use model::{
     CheckedProbabilisticModel, Delay, DelayDistribution, PackageDelay, PackageDelayFamily,
     PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter,

@@ -352,7 +352,7 @@ fn a_gap_in_one_scope_leaves_the_other_scope_complete() {
 /// `FSPEC_CORPUS_DIR` to its `proposals/conformance-corpus-v1/fixtures`.
 /// Each of this slice's capabilities must settle `passed`.
 #[test]
-#[ignore = "needs an FSpec checkout named by FSPEC_CORPUS_DIR"]
+#[ignore = "QSL-4219: needs the FSpec corpus checkout named by FSPEC_CORPUS_DIR"]
 #[trace("FR-350-AC-63", "FR-350-AC-64", "FR-350-AC-65")]
 fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
     let corpus = std::env::var("FSPEC_CORPUS_DIR")

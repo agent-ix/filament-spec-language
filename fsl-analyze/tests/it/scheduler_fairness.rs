@@ -1240,6 +1240,155 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     );
 }
 
+/// FR-338: the independent closure checker re-admits the package-route
+/// branch fairness target and refuses a proof set missing a reached successor.
+#[trace("FR-212-AC-3", "FR-338-AC-1")]
+#[test]
+fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
+    use fsl_replay::{check_protocol_components, ProofCertificate, TemporalCertificateCheck};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let fairness = "fair weak whole Chatter::Both::s;";
+    let body = contracts("self.v = 0")
+        + &eventually_with(fairness)
+        + &protocol(
+            "Chatter",
+            &format!("{CHANNEL} requires temporal Eventually; terminal any;"),
+            &chatter_run(),
+            "d",
+        );
+    let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
+    assert_eq!(chatter.clause().protocol_fairness().count(), 1);
+    let selections = tcb_01_event_position_selection(&chatter.checked);
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &chatter.checked,
+        &selections,
+        EmitLimits::fixture(),
+    )
+    .expect("the authored protocol fairness target emits");
+    let admitted = fsl_package::admit_checked_package(
+        emitted.package().bytes(),
+        &chatter.documents.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("the emitted package admits");
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let identities = emitted
+        .identity_rows(&admitted, &mut join_budget)
+        .expect("the package identity rows join");
+    let equality = emitted
+        .equality_witness(&admitted, &mut join_budget)
+        .expect("the package equality witness joins");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut join_budget,
+        )
+        .expect("the admitted package supply joins");
+    let input = PackageModelInput::of(
+        &bare,
+        &chatter.documents.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the package model input is complete");
+    let package_subject = || {
+        let mut package = chatter.subject();
+        package.model.simulation.input = input.input();
+        package.memory = ResolvedMemory::resolve_package(
+            &bare
+                .protocol_execution_named("Chatter")
+                .expect("the protocol selection reads")
+                .expect("Chatter is selected"),
+            &[],
+        )
+        .expect("the package fairness route resolves");
+        package
+    };
+    assert!(package_subject()
+        .model
+        .simulation
+        .source_package()
+        .is_none());
+
+    let limits = ModelCheckLimits::default();
+    let outcome = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &selections,
+            subject: chatter.subject(),
+            item: chatter.item(),
+            constraint: None,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits,
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect("the package-route closure producer runs");
+    let certificate = match outcome {
+        ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(certificate),
+            ..
+        } => certificate,
+        other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
+    };
+    let evaluator_clause = chatter.clause().evaluator_view();
+    let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause)
+        .expect("the package declares the authored temporal clause")
+        .occurrence()
+        .clone();
+    let (_, package_evaluator) = input
+        .temporal_clause_with_source(&claim, u64::MAX)
+        .unwrap_or_else(|refusal| {
+            panic!("the package input resolves its emitted claim occurrence: {refusal:?}")
+        });
+    assert_eq!(
+        package_evaluator.protocol_fairness(),
+        evaluator_clause.protocol_fairness(),
+        "the package reader preserves the producer's authored protocol target"
+    );
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        package_subject(),
+        &[],
+        chatter.item(),
+        None,
+        None,
+        None,
+        Some(&claim),
+    )
+    .expect("the package route resolves the checked claim");
+    assert_eq!(
+        check_protocol_components(&request, &certificate, &limits, &Cancel::new())
+            .expect("the package-route checker admits"),
+        TemporalCertificateCheck::Accepted,
+        "the checker reconstructs the authored branch fairness target from the package"
+    );
+    let mut forged = certificate;
+    assert!(
+        forged.closure.states.len() > 1,
+        "the closure includes a reached successor"
+    );
+    forged.closure.states.pop();
+    assert!(
+        matches!(
+            check_protocol_components(&request, &forged, &limits, &Cancel::new())
+                .expect("the forged proof remains well-formed"),
+            TemporalCertificateCheck::Rejected(_)
+        ),
+        "the checker refuses a set missing a reached protocol member"
+    );
+}
+
 /// QSL-4214 part A, source route: `clause_constraints` resolves the clause's
 /// authored protocol-node targets. `fair weak whole Chatter::Both::s` adds
 /// one constraint over the reachable transitions; with `&[]` (the former

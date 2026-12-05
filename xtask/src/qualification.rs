@@ -26,8 +26,9 @@ pub mod specialized_test_fixture;
 #[path = "backend_agreement.rs"]
 pub mod backend_agreement;
 
-const USAGE: &str = "usage: cargo xtask qualify --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]";
+const USAGE: &str = "usage: cargo xtask qualify [--corpus <dir>] [--capability <id>]... [--limit <setting>=<value>]... [--text]";
 const CORPUS_FILE: &str = "complete-v1.json";
+const PUBLISHED_CORPUS_DIRECTORY: &str = "proposals/conformance-corpus-v1/fixtures";
 const SCHEMA_FILE: &str = "proposals/conformance-corpus-v1/schema.json";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -505,6 +506,8 @@ struct Report {
     counts: Counts,
     coverage: CoverageReport,
     capabilities: Vec<CapabilityReport>,
+    /// Every inventory capability with its executed vector counts.
+    inventory: Vec<InventoryRow>,
     /// FR-567: the parts the verdict covers, in the order they ran.
     parts: Vec<crate::qualify::PartReport>,
 }
@@ -646,8 +649,14 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let args = parse_args(operands)?;
     let limits = fsl_replay::CallerLimits::from_operands(args.limits.iter().map(String::as_str))
         .map_err(|error| Error::QualificationRefusal(error.to_string()))?;
-    let corpus_root = fs::canonicalize(&args.corpus).map_err(|error| {
-        Error::QualificationRefusal(format!("{}: {error}", args.corpus.display()))
+    // No `--corpus`: the corpus the standard publishes, from the same pinned
+    // FSpec view as the schema.
+    let corpus_path = args
+        .corpus
+        .clone()
+        .unwrap_or_else(|| fspec.join(PUBLISHED_CORPUS_DIRECTORY));
+    let corpus_root = fs::canonicalize(&corpus_path).map_err(|error| {
+        Error::QualificationRefusal(format!("{}: {error}", corpus_path.display()))
     })?;
     if !corpus_root.is_dir() {
         return Err(Error::QualificationRefusal(format!(
@@ -994,6 +1003,11 @@ fn execute_prepared(
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
     let counts = count_outcomes(&capability_reports);
+    let inventory = inventory_rows(
+        filament_specification::V1_CAPABILITIES,
+        &corpus.coverage.primary,
+        &capability_reports,
+    );
     let corpus_failures: Vec<String> = capability_reports
         .iter()
         .filter(|capability| capability.outcome != CapabilityOutcome::Passed)
@@ -1031,6 +1045,7 @@ fn execute_prepared(
             percent: (counts.passed as f64 * 100.0) / scope_ids.len() as f64,
         },
         counts,
+        inventory,
         capabilities: capability_reports,
         parts,
     };
@@ -1051,7 +1066,7 @@ fn execute_prepared(
 }
 
 struct Args {
-    corpus: PathBuf,
+    corpus: Option<PathBuf>,
     capabilities: Vec<String>,
     limits: Vec<String>,
     text: bool,
@@ -1097,7 +1112,7 @@ fn parse_args(operands: &[OsString]) -> Result<Args> {
         index += 1;
     }
     Ok(Args {
-        corpus: corpus.ok_or(Error::Usage(USAGE))?,
+        corpus,
         capabilities,
         limits,
         text,
@@ -1520,6 +1535,13 @@ fn render_text(report: &Report) -> String {
             output.push_str(&format!("  {failure}\n"));
         }
     }
+    output.push_str(&format!("inventory: {} capabilities\n", report.inventory.len()));
+    for row in &report.inventory {
+        output.push_str(&format!(
+            "inventory/{}: {} positive={} refusal={} result={}\n",
+            row.capability_id, row.class, row.positive, row.refusal, row.result
+        ));
+    }
     for capability in &report.capabilities {
         output.push_str(&format!(
             "{}: {:?} [{}]\n",
@@ -1548,6 +1570,59 @@ fn render_text(report: &Report) -> String {
         }
     }
     output
+}
+
+/// One inventory capability in the coverage report.
+#[derive(Debug, Serialize)]
+struct InventoryRow {
+    capability_id: String,
+    class: &'static str,
+    /// Positive vectors executed in this run.
+    positive: usize,
+    /// Refusal vectors executed in this run.
+    refusal: usize,
+    /// The settled result; `missing-primary` when the corpus has no
+    /// `coverage.primary` row for the capability.
+    result: String,
+}
+
+/// Every inventory capability, ascending by id. This lists; the normative
+/// full-inventory gap and its failure are the policy model's, not this report's.
+fn inventory_rows(
+    inventory: &[filament_specification::InventoryCapability<'_>],
+    primary: &[Capability],
+    capabilities: &[CapabilityReport],
+) -> Vec<InventoryRow> {
+    let mut rows = inventory
+        .iter()
+        .map(|row| {
+            let settled = capabilities
+                .iter()
+                .find(|capability| capability.capability_id == row.id);
+            let executed = |class: &str| {
+                settled
+                    .and_then(|capability| capability.vector_counts.get(class))
+                    .map_or(0, |counts| counts.executed)
+            };
+            let has_primary = primary.iter().any(|cap| cap.capability_id == row.id);
+            InventoryRow {
+                capability_id: row.id.to_owned(),
+                class: match row.class {
+                    filament_specification::CapabilityClass::Required => "required",
+                    filament_specification::CapabilityClass::Integrity => "integrity",
+                },
+                positive: executed("positive"),
+                refusal: executed("refusal"),
+                result: match settled {
+                    _ if !has_primary => "missing-primary".to_owned(),
+                    Some(capability) => format!("{:?}", capability.outcome).to_ascii_lowercase(),
+                    None => "out-of-scope".to_owned(),
+                },
+            }
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+    rows
 }
 
 fn json_equal(left: &Value, right: &Value) -> bool {

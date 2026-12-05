@@ -86,7 +86,7 @@ pub use access::{
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
-pub use cycle::{CycleReads, EffectReads};
+pub use cycle::{CycleReads, EffectReads, StepReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,
@@ -2567,8 +2567,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Build the same fairness set from the admitted package protocol form.
-    /// Package controls use checked-package node identities, so source
-    /// `ProtocolNodeId` targets cannot be resolved against them directly.
+    /// Package controls use checked-package node identities, so each admitted
+    /// target is resolved through the package program's control map.
+    #[implements("FR-212-AC-3")]
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -2579,12 +2580,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 name: self.protocol_name.clone(),
             });
         };
-        if let Some(target) = authored_targets.first() {
-            return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: target.protocol().to_owned(),
-            });
-        }
-
         let mut members = Vec::new();
         for constraint in authored {
             let operation = constraint.operation();
@@ -2599,6 +2594,37 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 ProtocolTarget::Operation {
                     name: name.to_owned(),
                 },
+                constraint.granularity(),
+                FairnessOrigin::Authored,
+            ));
+        }
+
+        for constraint in authored_targets {
+            let unknown = || ProtocolFairnessError::UnknownProtocolTarget {
+                name: constraint.protocol().to_owned(),
+            };
+            if constraint.protocol() != package.name {
+                return Err(unknown());
+            }
+            let target = match constraint.target() {
+                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                    parallel,
+                    branch,
+                } => {
+                    let id = fsl_package::protocol_view::ProtocolNodeId(parallel.index());
+                    let control = package.controls.get(&id).ok_or_else(unknown)?;
+                    if control.operation != fsl_package::protocol_view::ControlOperation::Parallel
+                        || !control.branches.iter().any(|(label, _)| label == branch)
+                    {
+                        return Err(unknown());
+                    }
+                    ProtocolTarget::branch(control.path.join("/"), branch.clone())
+                }
+                _ => return Err(unknown()),
+            };
+            members.push(ProtocolFairness::new(
+                constraint.kind(),
+                target,
                 constraint.granularity(),
                 FairnessOrigin::Authored,
             ));
@@ -4323,6 +4349,73 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
 
     fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState> {
         self.memory.atom_values(&state.memory, &state.model)
+    }
+
+    /// FSpec FR-828 "Values at a position": the identities the step into the
+    /// position carries. A `send` step carries its message, a `receive` step
+    /// its delivery and that delivery's message, and an `effect` event its
+    /// effect occurrence, each at the step's own node; every other step, and
+    /// the initial position, carries none. The package route has no source
+    /// graph to index the protocol in, and a node or identity that does not
+    /// resolve has no encoding: each gives no position, so the read refuses
+    /// rather than reading `none`.
+    #[implements("FR-205-AC-17")]
+    fn step_position(
+        &self,
+        transition: Option<&ProtocolTransition>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        use filament_checked::node::StepIdentityField;
+        if self.package_program.is_some() {
+            return None;
+        }
+        let protocol = self
+            .model
+            .source_package()?
+            .graph()
+            .protocols()
+            .iter()
+            .position(|checked| checked.name == self.protocol_name)?;
+        let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
+        let Some(transition) = transition else {
+            return Some(position);
+        };
+        let identity = self.identity_limits();
+        let bytes = |enc: crate::simulation::model::encode::Enc| {
+            crate::simulation::key::canonical_bytes(&enc, identity).ok()
+        };
+        let node = |text: &str| self.program.node_of_text(text).map(|node| node.0);
+        match transition.kind() {
+            StepKind::Event => match transition.business_effect() {
+                Some(effect) => Some(position.carrying(
+                    StepIdentityField::Effect,
+                    node(effect.node())?,
+                    bytes(effect.enc())?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Send => match transition.message() {
+                Some(message) => Some(position.carrying(
+                    StepIdentityField::Message,
+                    node(transition.node()?)?,
+                    bytes(message.enc())?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Receive => {
+                let delivery = transition.delivery()?;
+                let at = node(transition.node()?)?;
+                Some(
+                    position
+                        .carrying(
+                            StepIdentityField::Message,
+                            at,
+                            bytes(delivery.message().enc())?,
+                        )
+                        .carrying(StepIdentityField::Delivery, at, bytes(delivery.enc())?),
+                )
+            }
+            _ => Some(position),
+        }
     }
 
     fn blocked(

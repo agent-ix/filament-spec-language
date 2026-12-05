@@ -34,6 +34,7 @@ mod run;
 pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
+pub(in crate::probability_certificate) use window::activation_members;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
@@ -3761,7 +3762,7 @@ impl Watch<'_> {
             // The window residual ages with the clocks it is placed with, which
             // a bare phase does not hold: [`next_window_delay`] and
             // [`window_state_after_delay`] move it.
-            Self::Residual { .. } => Err(ProbabilityDocumentError::Unsupported),
+            Self::Residual { .. } => Err(ProbabilityDocumentError::Malformed),
             Self::Steps(_) => {
                 let phase = match previous {
                     Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
