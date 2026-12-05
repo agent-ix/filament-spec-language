@@ -897,6 +897,80 @@ fn qsl_2750_empty_missing_is_refused_on_other_trace_kinds() {
     assert_eq!(summary["clauses"], clean_summary["clauses"]);
 }
 
+/// FR-350-AC-35: a listed second snapshot is admitted at its incoming
+/// position, and its owning FR-106 refusal is retained in the batch event.
+#[test]
+#[trace("FR-350-AC-35")]
+fn batch_reports_second_snapshot_admission_at_its_trace_position() {
+    const UNIT: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.event-position.false-extension/v1";
+model M = "test/counter";
+temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin { eventually holds(c.value = 2) }
+"#;
+    let case = Case::new();
+    case.write("batch.native", UNIT.as_bytes());
+    case.write(
+        "model.json",
+        include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json"),
+    );
+    for (index, value) in [0, 9].into_iter().enumerate() {
+        case.json(
+            &format!("s{index}.json"),
+            &json!({
+                "format":"filament.state.snapshot/v1",
+                "identity":{"authority":"test","identity":format!("bad-{index}")},
+                "observation":"current",
+                "model":{"identity":"test/counter"},
+                "anchor":{"kind":"initialization","name":"start"},
+                "populations":[{"population":"ix://test/counter/counters","complete":true,
+                    "objects":[{"key":"c1","type":"ix://test/counter/Counter",
+                        "fields":{"value":{"integer":value.to_string()}}}]}]
+            }),
+        );
+    }
+    case.write(
+        "records.jsonl",
+        b"{\"observation\":\"s0\"}\n{\"observation\":\"s1\"}\n",
+    );
+    let path = case.json(
+        "request.json",
+        &json!({"format":"native-monitor/1","request":{
+            "program":{"source":{"file":"batch.native","authority":"test","identity":"counter-monitor","document":"CounterMonitor","formal_revision":1}},
+            "models":[{"format":"semantic-ir/2.0.0","source":{"file":"model.json","authority":"test","identity":"counter-model","document":"CounterModel","formal_revision":1}}],
+            "clauses":[{"name":"Reach","over":{"reference":{"population":"ix://test/counter/counters","key":"c1"}}}],
+            "trace":{"kind":"finite"},"observations":{"s0":"s0.json","s1":"s1.json"},"records":"records.jsonl"
+        }}),
+    );
+    let result = fsl_command::command::run_with_limits_and_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides::default(),
+        &crate::negotiation::Fr290,
+    )
+    .expect("the batch run records the snapshot refusal");
+    let document = result.value.as_value();
+    let event = document["events"]
+        .as_array()
+        .and_then(|events| events.last())
+        .expect("the second record event");
+    assert_eq!(event["record"], 1, "{document}");
+    assert_eq!(event["position"], 1, "{document}");
+    assert_eq!(event["category"], "refusal", "{document}");
+    assert_eq!(
+        event["disposition"]["diagnostics"][0]["code"], "invalid_runtime_input",
+        "{document}"
+    );
+    assert_eq!(
+        event["disposition"]["diagnostics"][0]["cause"], "invalid-value",
+        "{document}"
+    );
+    assert_eq!(
+        event["disposition"]["diagnostics"][0]["details"]["member"], "fields",
+        "{document}"
+    );
+}
+
 /// STD705 RUN002's independently authored window and snapshot identities,
 /// using this target's existing Counter model (the same value range and inc operation).
 #[test]

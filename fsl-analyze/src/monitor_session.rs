@@ -35,7 +35,7 @@ use fsl_replay::spine::{
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode, TemporalProfile};
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
-    admit_record_sample, document_reference, AdmissionFailure,
+    admit_record_sample, admit_trace_snapshot, document_reference, AdmissionFailure,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,7 @@ pub struct MonitorOpen<'a> {
     pub ledger: Option<ProgressLedger>,
     /// FR-056's package input.
     pub packages: &'a PackageInput,
+    /// The snapshots the request listed, provisioned by document identity.
     /// The sources the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// The FR-050 clock configurations a clock-bearing kind needs.
@@ -734,6 +735,7 @@ impl<'a> MonitorSession<'a> {
     /// The position an observation names, checked against the kind and the
     /// retained watermark.
     #[implements("FR-643-AC-10")]
+    #[implements("FR-350-AC-35")]
     fn admit_observation<'o>(
         &self,
         observation_in: &MonitorObservation<'o>,
@@ -834,6 +836,35 @@ impl<'a> MonitorSession<'a> {
                     .ok_or_else(|| observation("position", "missing-member"))?;
                 if std::str::from_utf8(bytes).is_err() {
                     return Err(observation("position", "invalid-value"));
+                }
+                // A session receives snapshots one at a time, so admit the
+                // selected document here before advancing any clause. This
+                // preserves the owning FR-106 failure and the incoming trace
+                // position instead of letting evaluation turn it into a
+                // clause-level refusal at the previous position.
+                for clause in &self.request.clauses {
+                    let node = self.node(&clause.name)?;
+                    match admit_trace_snapshot(
+                        self.package.graph().model_inputs(),
+                        self.package.graph().scope().types(),
+                        self.request.packages,
+                        self.limits.normalization,
+                        &BTreeMap::from([(reference.clone(), bytes.to_vec())]),
+                        &reference,
+                        self.limits.observation,
+                        &node.named_populations(),
+                    ) {
+                        Ok(_) => {}
+                        Err(AdmissionFailure::Fault(fault)) => {
+                            return Err(StageFailure::Fault(fault));
+                        }
+                        Err(failure) => {
+                            return Err(StageFailure::Refused(MonitorRefusal::Admission {
+                                position: usize::try_from(self.seen).unwrap_or(usize::MAX),
+                                failure: Box::new(failure),
+                            }));
+                        }
+                    }
                 }
                 (reference, AdmittedValue::Snapshot(bytes))
             }

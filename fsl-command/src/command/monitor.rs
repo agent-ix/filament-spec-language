@@ -270,6 +270,10 @@ fn session_refusal_event(
     position: Option<u64>,
     refusal: &MonitorRefusal,
 ) -> Result<Value> {
+    let position = match refusal {
+        MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
+        _ => position,
+    };
     let document = refusal.document();
     let disposition = serde_json::to_value(&document).map_err(RunCause::Output)?;
     Ok(json!({
@@ -780,7 +784,8 @@ fn read_inputs(
     let mut snapshots = BTreeMap::new();
     for (key, file) in &request.observations {
         let remaining = intake.remaining;
-        snapshots.insert(key.clone(), intake.file(file, remaining)?);
+        let bytes = intake.file(file, remaining)?;
+        snapshots.insert(key.clone(), bytes);
     }
     let ledger = request
         .ledger
