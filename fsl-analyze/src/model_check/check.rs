@@ -389,7 +389,9 @@ pub enum ModelCheckRefusal {
         clause: String,
     },
     /// A step identity read cannot be resolved in this check.
-    #[error("invalid_runtime_input/invalid-value: clause {clause:?} reads {read:?}, which {cause}")]
+    #[error(
+        "invalid_runtime_input/invalid-value: clause {clause:?} reads {read:?}, which {cause}"
+    )]
     StepRead {
         /// The clause name.
         clause: String,
@@ -397,7 +399,6 @@ pub enum ModelCheckRefusal {
         read: String,
         /// Why the read has no value here.
         cause: StepReadCause,
-    },
     },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
@@ -746,14 +747,32 @@ type Step<T> = Result<T, Halt>;
 
 /// Run `read` at the protocol position `position` when there is one: the
 /// scope in which a step identity read has a value (FSpec FR-828).
-fn at_position<R>(
-    position: Option<&fsl_eval::simulation::protocol::StepPosition>,
-    read: impl FnOnce() -> R,
-) -> R {
-    match position {
-        Some(position) => fsl_eval::simulation::protocol::with_step_position(position, read),
-        None => read(),
+/// Encode this clause's identity reads at one protocol position into the
+/// EN-1 product key.
+fn step_read_signature(
+    position: &fsl_semantics::model::object_environment::StepPosition,
+    reads: impl Iterator<Item = (StepIdentityField, usize)>,
+) -> Vec<u8> {
+    let mut signature = Vec::new();
+    for (field, node) in reads {
+        signature.push(match field {
+            StepIdentityField::Message => 0,
+            StepIdentityField::Delivery => 1,
+            StepIdentityField::Effect => 2,
+        });
+        signature.extend_from_slice(&u64::try_from(node).unwrap_or(u64::MAX).to_be_bytes());
+        match position.identity(field, node) {
+            Some(bytes) => {
+                signature.push(1);
+                signature.extend_from_slice(
+                    &u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_be_bytes(),
+                );
+                signature.extend_from_slice(bytes);
+            }
+            None => signature.push(0),
+        }
     }
+    signature
 }
 
 /// What reading a position found, and the instance that found it.
@@ -995,7 +1014,11 @@ pub(super) fn refuse_instance_scoped_step_read(
     Ok(())
 }
 
-type CheckedStepRead = (StepIdentityField, usize, fsl_semantics::source::ProtocolNodeId);
+type CheckedStepRead = (
+    StepIdentityField,
+    usize,
+    fsl_semantics::source::ProtocolNodeId,
+);
 
 #[implements("FSpec-FR-828-AC-6")]
 fn checked_step_reads(item: ModelCheckItem<'_>) -> Vec<CheckedStepRead> {
@@ -1016,9 +1039,12 @@ fn has_step_reads(reads: &StepReads) -> bool {
     match reads {
         StepReads::Unread => false,
         StepReads::Source(reads) => !reads.targets.is_empty(),
-        StepReads::Package { message, delivery, effect, .. } => {
-            !(message.is_empty() && delivery.is_empty() && effect.is_empty())
-        }
+        StepReads::Package {
+            message,
+            delivery,
+            effect,
+            ..
+        } => !(message.is_empty() && delivery.is_empty() && effect.is_empty()),
         StepReads::Unknown => true,
         StepReads::Explicit(reads) => {
             !reads.message.is_empty()
@@ -1029,77 +1055,6 @@ fn has_step_reads(reads: &StepReads) -> bool {
 }
 
 #[implements("FSpec-FR-828-AC-6")]
-fn step_read_refusal(
-    item: ModelCheckItem<'_>,
-    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    (field, protocol_index, node): CheckedStepRead,
-    cause: StepReadCause,
-) -> ModelCheckRefusal {
-    let ModelCheckItem::Clause { clause, .. } = item else {
-        return fault("only-a-clause-reads-steps");
-    };
-    let field = fsl_semantics::source::step_identity_field_wire(field);
-    let read = input
-        .source
-        .and_then(|source| source.graph().protocols().get(protocol_index))
-        .map(|protocol| {
-            let node = protocol
-                .controls
-                .control(node)
-                .map(|control| control.name.clone())
-                .unwrap_or_else(|| format!("node {}", node.0));
-            format!("filament::protocol::{field}({}::{node})", protocol.name)
-        })
-        .unwrap_or_else(|| {
-            format!("filament::protocol::{field}(protocol {protocol_index} node {})", node.0)
-        });
-    ModelCheckRefusal::StepRead {
-        clause: clause.name().to_owned(),
-        read,
-        cause,
-    }
-}
-
-#[implements("FSpec-FR-828-AC-6")]
-pub(super) fn refuse_step_reads_over_model(
-    item: ModelCheckItem<'_>,
-    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-) -> Result<(), ModelCheckRefusal> {
-    if let Some(read) = checked_step_reads(item).into_iter().next() {
-        return Err(step_read_refusal(item, input, read, StepReadCause::ModelSubject));
-    }
-    Ok(())
-}
-
-#[implements("FSpec-FR-828-AC-6")]
-fn refuse_step_reads_over_protocol(
-    item: ModelCheckItem<'_>,
-    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    protocol: Option<usize>,
-    each_activated: bool,
-    engine: Option<&'static str>,
-) -> Result<(), ModelCheckRefusal> {
-    let reads = checked_step_reads(item);
-    let Some(first) = reads.first().copied() else {
-        return Ok(());
-    };
-    if let Some(other) = reads
-        .iter()
-        .copied()
-        .find(|(_, target, _)| protocol.is_some_and(|own| own != *target))
-    {
-        return Err(step_read_refusal(item, input, other, StepReadCause::OtherProtocol));
-    }
-    let cause = if each_activated {
-        Some(StepReadCause::InstanceScope)
-    } else {
-        engine.map(StepReadCause::Engine)
-    };
-    if let Some(cause) = cause {
-        return Err(step_read_refusal(item, input, first, cause));
-    }
-    Ok(())
-}
 fn step_read_refusal(
     item: ModelCheckItem<'_>,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -1183,7 +1138,6 @@ fn refuse_step_reads_over_protocol(
         return Err(step_read_refusal(item, input, first, cause));
     }
     Ok(())
-}
 }
 
 /// FR-126: decide `request`'s item over every behaviour of its subject,
@@ -1995,11 +1949,12 @@ fn check_protocol_reading(
                 if clause.property_form() == Some(PropertyForm::Liveness)
         );
         let spilling = request.spill_memory_ceiling_bytes.is_some();
+        refuse_instance_scoped_step_read(request.item, each_activated)?;
         refuse_step_reads_over_protocol(
             request.item,
             input,
             input.evaluator.protocol_index(&subject.protocol),
-            each_activated,
+            false,
             if liveness {
                 Some("liveness")
             } else if spilling {
@@ -5472,9 +5427,9 @@ where
         // FSpec FR-828: a clause that reads step identities reads the step
         // into a position, so two steps into one model state that read
         // different identities are two product states.
-        if let Some(position) = self.position_of(node)? {
+        if let Some(position) = self.position_of(node) {
             key.extend_from_slice(b"\0step-reads");
-            key.extend_from_slice(&position.read_signature(self.step_reads()));
+            key.extend_from_slice(&step_read_signature(&position, self.step_reads()));
         }
         let reach = match self.item {
             Item::Clause {
@@ -5516,23 +5471,22 @@ where
     /// FSpec FR-828: the protocol position `node` enters, when the item's
     /// clause reads a step identity; `None` otherwise. A node of a model
     /// subject has none.
+    /// The protocol position this node enters, when the clause reads a step
+    /// identity. Main's object environment owns the position representation.
     fn position_of(
         &self,
         node: &Node<S::State, S::TransitionId>,
-    ) -> Step<Option<fsl_eval::simulation::protocol::StepPosition>> {
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
         if self.step_reads().next().is_none() {
-            return Ok(None);
+            return None;
         }
-        let incoming = match &node.parent {
-            Some((_, ParentStep::Stored(transition))) => Some(transition),
-            Some((_, ParentStep::Stutter)) | None => None,
-            Some((_, ParentStep::Reconstruct { .. })) => {
-                return Err(fault("step-reads-retain-parent-transitions").into());
+        match &node.parent {
+            Some((_, ParentStep::Stored(transition))) => {
+                self.system.step_position(Some(transition))
             }
-        };
-        self.system
-            .step_position(incoming)
-            .map_err(|_| fault("a-step-identity-has-a-canonical-encoding").into())
+            Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
+            Some((_, ParentStep::Reconstruct { .. })) => None,
+        }
     }
 
     /// Create the product state of `node`'s model state reached with the
@@ -5905,13 +5859,22 @@ where
         }
         let reads_position = last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
-        let position = self.position_of(node)?;
+        let reads_steps = has_step_reads(&letters.step_reads());
+        if reads_steps {
+            letters.at_step(match &node.parent {
+                Some((_, ParentStep::Stored(transition))) => {
+                    self.system.step_position(Some(transition))
+                }
+                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
+                Some((_, ParentStep::Reconstruct { .. })) => None,
+            });
+        }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;
             let mut meter = Meter::new(self.meter);
-            let reading = at_position(position.as_ref(), || {
-                letters.activation(
+            let reading = letters
+                .activation(
                     binding,
                     &self.system.atom_state(
                         node.state
@@ -5920,17 +5883,16 @@ where
                     ),
                     &mut meter,
                 )
-            })
-            .map_err(|stop| match atom_refusal(stop) {
-                Ok(refusal) => Halt::Refusal(refusal),
-                Err(incomplete) => Self::stopped(
-                    ModelCheckLimit::EvaluationMeter {
-                        counter: incomplete.limit_kind,
-                    },
-                    incomplete.limit,
-                )
-                .into(),
-            })?;
+                .map_err(|stop| match atom_refusal(stop) {
+                    Ok(refusal) => Halt::Refusal(refusal),
+                    Err(incomplete) => Self::stopped(
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: incomplete.limit_kind,
+                        },
+                        incomplete.limit,
+                    )
+                    .into(),
+                })?;
             match reading {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
@@ -5955,8 +5917,8 @@ where
         if capturing && reads_position {
             self.poll()?;
             let mut meter = Meter::new(self.meter);
-            let reading = at_position(position.as_ref(), || {
-                letters.captures(
+            let reading = letters
+                .captures(
                     binding,
                     &self.system.atom_state(
                         node.state
@@ -5965,17 +5927,16 @@ where
                     ),
                     &mut meter,
                 )
-            })
-            .map_err(|stop| match atom_refusal(stop) {
-                Ok(refusal) => Halt::Refusal(refusal),
-                Err(incomplete) => Self::stopped(
-                    ModelCheckLimit::EvaluationMeter {
-                        counter: incomplete.limit_kind,
-                    },
-                    incomplete.limit,
-                )
-                .into(),
-            })?;
+                .map_err(|stop| match atom_refusal(stop) {
+                    Ok(refusal) => Halt::Refusal(refusal),
+                    Err(incomplete) => Self::stopped(
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: incomplete.limit_kind,
+                        },
+                        incomplete.limit,
+                    )
+                    .into(),
+                })?;
             if let CaptureReading::Undefined { capture, cause } = reading {
                 let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
                 let kind =
@@ -5995,7 +5956,7 @@ where
             // and can be recomputed for the spilled run.
             // A reading that depends on the step into the position is not a
             // function of the model state, so it is never cached by state.
-            let cached = if self.spill_memory_ceiling_bytes.is_none() && position.is_none() {
+            let cached = if self.spill_memory_ceiling_bytes.is_none() && !reads_steps {
                 node.identity
                     .memory()
                     .and_then(|identity| self.atom_readings.get(identity))
@@ -6014,8 +5975,8 @@ where
                     if let Some(probe) = self.probe {
                         probe.safety_atom();
                     }
-                    let reading = at_position(position.as_ref(), || {
-                        letters.atom(
+                    let reading = letters
+                        .atom(
                             EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
                             binding,
                             &self.system.atom_state(
@@ -6025,18 +5986,17 @@ where
                             ),
                             &mut meter,
                         )
-                    })
-                    .map_err(|stop| match atom_refusal(stop) {
-                        Ok(refusal) => Halt::Refusal(refusal),
-                        Err(incomplete) => Self::stopped(
-                            ModelCheckLimit::EvaluationMeter {
-                                counter: incomplete.limit_kind,
-                            },
-                            incomplete.limit,
-                        )
-                        .into(),
-                    })?;
-                    if self.spill_memory_ceiling_bytes.is_some() || position.is_some() {
+                        .map_err(|stop| match atom_refusal(stop) {
+                            Ok(refusal) => Halt::Refusal(refusal),
+                            Err(incomplete) => Self::stopped(
+                                ModelCheckLimit::EvaluationMeter {
+                                    counter: incomplete.limit_kind,
+                                },
+                                incomplete.limit,
+                            )
+                            .into(),
+                        })?;
+                    if self.spill_memory_ceiling_bytes.is_some() || reads_steps {
                         reading
                     } else {
                         self.retain_atom_reading(
