@@ -2569,7 +2569,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Build the same fairness set from the admitted package protocol form.
     /// Package controls use checked-package node identities, so each admitted
     /// target is resolved through the package program's control map.
-    #[implements("FR-212-AC-3")]
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -2607,6 +2607,15 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 return Err(unknown());
             }
             let target = match constraint.target() {
+                filament_checked::model::protocol::CheckedProtocolTarget::Root => ProtocolTarget::Root,
+                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                    let id = fsl_package::protocol_view::ProtocolNodeId(node.index());
+                    let control = package.controls.get(&id).ok_or_else(unknown)?;
+                    if control.operation != fsl_package::protocol_view::ControlOperation::Attempt {
+                        return Err(unknown());
+                    }
+                    ProtocolTarget::AttemptNode { node: control.path.join("/") }
+                }
                 filament_checked::model::protocol::CheckedProtocolTarget::Branch {
                     parallel,
                     branch,
@@ -2620,7 +2629,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     }
                     ProtocolTarget::branch(control.path.join("/"), branch.clone())
                 }
-                _ => return Err(unknown()),
+                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate { index } => {
+                    let template = package.templates.get(*index).ok_or_else(unknown)?;
+                    ProtocolTarget::CompensationTemplate { template: template.name.clone() }
+                }
             };
             members.push(ProtocolFairness::new(
                 constraint.kind(),
