@@ -109,6 +109,7 @@ struct Charges {
     value_occurrences: String,
     work_units: String,
     result_units: String,
+    projection_bytes: String,
 }
 
 impl From<ScalarLimits> for Charges {
@@ -124,6 +125,7 @@ impl From<ScalarLimits> for Charges {
             value_occurrences,
             work_units,
             result_units,
+            projection_bytes,
         } = limits;
         Self {
             integer_bits: integer_bits.to_string(),
@@ -136,6 +138,7 @@ impl From<ScalarLimits> for Charges {
             value_occurrences: value_occurrences.to_string(),
             work_units: work_units.to_string(),
             result_units: result_units.to_string(),
+            projection_bytes: projection_bytes.to_string(),
         }
     }
 }
@@ -524,7 +527,7 @@ mod tests {
                     value_occurrences: 0,
                     work_units: 0,
                     result_units: 0,
-                    projection_bytes: 0,
+                    projection_bytes: 23,
                 },
             ))
             .with_pre_call(Box::new(stop));
@@ -533,11 +536,13 @@ mod tests {
             let wire: Value = serde_json::from_str(&encoded).unwrap();
             assert_eq!(wire["value"], Value::Null);
             assert_eq!(wire["settlement"], "inconclusive");
+            assert_eq!(wire["charges"]["projection_bytes"], "23");
             assert!(wire["charges"]
                 .as_object()
                 .unwrap()
-                .values()
-                .all(|charge| charge == "0"));
+                .iter()
+                .filter(|(name, _)| name.as_str() != "projection_bytes")
+                .all(|(_, charge)| charge == "0"));
             let supplied = &wire["supplied"];
             assert_eq!(supplied["phase"], "conversion");
             assert_eq!(supplied["parameter"], 3);

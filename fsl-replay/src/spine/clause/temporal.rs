@@ -2032,14 +2032,14 @@ fn evaluate_sampled(
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
         Some(HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation)?, Some(at.index()))
+            (context.refused(evaluation, &mut meter)?, Some(at.index()))
         }
         Some(HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot)?,
+            context.refused_at_slot(evaluation, &slot, &mut meter)?,
             Some(at.index()),
         ),
         Some(HoldsStop::UseAt { failure, slot }) => {

@@ -98,7 +98,7 @@ pub(crate) fn admitted_clause_occurrence(
 #[implements("FR-621-AC-31")]
 pub(crate) fn confirms_state_graph(
     package: &CheckedPackage,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     claim: &CheckedStateGraphClaim,
     expected: &OccurrenceKey,
     temporal_clock_selections: &[TemporalClockSelection],
@@ -138,7 +138,7 @@ pub(crate) fn confirms_state_graph(
 #[implements("FR-621-AC-31")]
 pub(crate) fn confirms_hyper(
     package: &CheckedPackage,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &CheckedHyperClause,
     expected: &OccurrenceKey,
     temporal_clock_selections: &[TemporalClockSelection],
@@ -223,7 +223,7 @@ impl Read {
 #[implements("FR-621-AC-31")]
 fn read_back(
     package: &CheckedPackage,
-    domain_packages: &fsl_semantics::model::intake::PackageInput,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
