@@ -1326,11 +1326,16 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         .expect("the package declares the authored temporal clause")
         .occurrence()
         .clone();
-    input
+    let (_, package_evaluator) = input
         .temporal_clause_with_source(&claim, u64::MAX)
         .unwrap_or_else(|refusal| {
             panic!("the package input resolves its emitted claim occurrence: {refusal:?}")
         });
+    assert_eq!(
+        package_evaluator.protocol_fairness(),
+        evaluator_clause.protocol_fairness(),
+        "the package reader preserves the producer's authored protocol target"
+    );
     let request = fsl_analyze::model_check::protocol_certificate_request(
         package_subject(),
         &[],

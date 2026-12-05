@@ -3043,7 +3043,12 @@ pub enum PackageFairnessMember {
     /// An index into `PackageClauseForm::fairness`.
     Operation(usize),
     /// A protocol fairness index and its source member index.
-    Protocol { member: usize, source: usize },
+    Protocol {
+        /// An index into `PackageClauseForm::protocol_fairness`.
+        member: usize,
+        /// The first written occurrence's index in the clause fairness set.
+        source: usize,
+    },
 }
 
 /// Why no package form of a temporal clause was built (FR-940): a fact the
