@@ -906,7 +906,7 @@ fn batch_reports_second_snapshot_admission_at_its_trace_position() {
 profile v = "filament.value.complete/v1";
 profile t0 = "filament.temporal.event-position.false-extension/v1";
 model M = "test/counter";
-temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin { eventually holds(c.value = 2) }
+temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin { eventually[0,1] holds(c.value = 2) }
 "#;
     let case = Case::new();
     case.write("batch.native", UNIT.as_bytes());
