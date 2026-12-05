@@ -1060,6 +1060,7 @@ mod tests {
                 LimitKind::ValueOccurrences,
                 LimitKind::WorkUnits,
                 LimitKind::ResultUnits,
+                LimitKind::ProjectionBytes,
                 LimitKind::LiveOccurrences,
             ]
             .map(|counter| ModelCheckLimit::EvaluationMeter { counter }),
