@@ -24,7 +24,6 @@ use fsl_foundation::walk::{
     debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
 };
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -1414,14 +1413,12 @@ pub(super) fn lift(
         .chain(owed.dues().iter().map(|due| due.rank))
         .max()
         .unwrap_or(0);
-    let parts = BigInt::from(classes) + 1;
+    let parts = Integer::from(u64::from(classes)).add(&Integer::from(1_u64));
     let value = |whole: u64, rank: u32| -> Option<Rational> {
-        let numerator = BigInt::from(whole) * &parts + BigInt::from(rank);
-        Rational::new(
-            Integer::from(numerator),
-            Integer::from(&parts * BigInt::from(base)),
-        )
-        .ok()
+        let numerator = Integer::from(whole)
+            .mul(&parts)
+            .add(&Integer::from(u64::from(rank)));
+        Rational::new(numerator, parts.mul(&Integer::from(base))).ok()
     };
     let mut model = Vec::with_capacity(places.len());
     for (place, cap) in places.iter().zip(caps) {
