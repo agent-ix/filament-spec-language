@@ -124,12 +124,16 @@ fn both_routes(claim: &str, reductions: Value) -> (Run, Run) {
 }
 
 fn both_routes_over(run: &str, claim: &str, reductions: Value) -> (Run, Run) {
+    both_routes_with_declarations(&body_over(run, claim), reductions)
+}
+
+fn both_routes_with_declarations(body: &str, reductions: Value) -> (Run, Run) {
     let ws = Workspace::new("protocol-por");
     let (documents, package_document) = protocol_documents();
     let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
     let source_path = request_over(
         &ws,
-        &unit_text(&body_over(run, claim)),
+        &unit_text(body),
         &package_document,
         &snapshots,
         json!({
@@ -361,14 +365,18 @@ fn a_terminal_stutter_reads_no_step_identity_in_replay() {
 /// and the self comparison never is; a package route that cannot project a
 /// step read, that answers `none` for every read, or that reads the wrong
 /// protocol's step differs from the source route here.
-#[trace("TC-2068", "FSpec-FR-828-AC-3")]
+#[trace("FSpec-TC-2068", "FSpec-FR-828-AC-3")]
 #[test]
 fn identity_equality_settles_alike_on_the_package_route() {
     let read = "filament::protocol::effect(Independent::Paid)";
     let claims = [
         (format!("always holds({read} = none)"), Some("refuted")),
         (format!("always holds({read} != none)"), Some("refuted")),
-        (format!("always holds({read} = {read})"), None),
+        (format!("always holds({read} = {read})"), Some("proved")),
+        (
+            format!("always holds(({read} != none) = present({read}))"),
+            Some("proved"),
+        ),
     ];
     for (claim, expected) in claims {
         let (source, package) = both_routes(&claim, json!({}));
@@ -384,5 +392,22 @@ fn identity_equality_settles_alike_on_the_package_route() {
                 "{claim}: the package route settles as the source route ({member}): {package}"
             );
         }
+    }
+}
+
+/// A second protocol's controls use that protocol's own index, even when
+/// the package carries an earlier protocol with the same local node names.
+#[trace("FSpec-TC-2068", "FSpec-FR-828-AC-3")]
+#[test]
+fn identity_equality_uses_the_selected_protocol_on_both_routes() {
+    let read = "filament::protocol::effect(Independent::Paid)";
+    let body = body_over(BOTH_RUN, &format!("always holds({read} = none)"));
+    let start = body.find("protocol Independent").expect("subject protocol");
+    let end = body.find("temporal StableA").expect("claim declaration");
+    let earlier = body[start..end].replace("Independent", "Earlier");
+    let body = format!("{}{earlier}{}", &body[..start], &body[start..]);
+    let (source, package) = both_routes_with_declarations(&body, json!({}));
+    for route in [source, package] {
+        assert_eq!(route.item(0)["record"]["result"], "refuted", "{}", route.document());
     }
 }

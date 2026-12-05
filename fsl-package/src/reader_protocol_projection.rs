@@ -4695,6 +4695,9 @@ pub(crate) fn node_value_type(
         if let Some(clock) = clock_reference_carrier_type(index, id)? {
             return Ok(clock);
         }
+        if let Some(identity) = step_identity_carrier_type(index, id)? {
+            return Ok(identity);
+        }
     }
     if matches!(
         error.code,
@@ -5060,6 +5063,27 @@ fn clock_reference_carrier_type(
         fsl_semantics::model::clock_reference::reference_type(),
         layers,
     )))
+}
+
+/// The admitted identity declaration supplies the runtime composite key;
+/// its option wrappers retain the identity instead of erasing it to Bytes.
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
+fn step_identity_carrier_type(
+    index: &TypeReader<'_>,
+    id: &CheckedNodeId,
+) -> Result<Option<ValueType>, TypeError> {
+    let Some(carrier) = index.node(id).map(|node| &node.semantic_type) else {
+        return Ok(None);
+    };
+    let Some((layers, leaf)) = type_layers(index, carrier)? else {
+        return Ok(None);
+    };
+    if !matches!(leaf.body, CheckedTerm::StepIdentityType { .. }) {
+        return Ok(None);
+    }
+    let key = index.graph.key(&leaf.node_id)
+        .map_err(|_| fault("reader-step-identity-has-structural-key"))?;
+    Ok(Some(wrap_layers(ValueType::Composite(key), layers)))
 }
 
 /// The type the type node `id` declares, as a source-object row's data entry
