@@ -691,6 +691,7 @@ pub fn translate_per_activation(
     clause: &CheckedTemporalClause,
     by_kind: bool,
     max_states: u64,
+    meter: Meter,
 ) -> Result<PropertyAutomaton, AutomatonError> {
     translate_formula(
         clause.formula(),
@@ -704,6 +705,7 @@ pub fn translate_per_activation(
         },
         max_states,
         None,
+        meter,
     )
 }
 

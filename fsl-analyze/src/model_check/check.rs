@@ -1463,14 +1463,17 @@ fn check_safety<'a>(
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
-        prepare(request.item, max_automaton_states, Counting::Every)?;
-    let automaton = per_activation_automaton(
+    };
+    let automaton = match per_activation_automaton(
         &mut item,
         request.item,
         Counting::Every,
         max_automaton_states,
-    )?
-    .unwrap_or(automaton);
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(rebuilt) => rebuilt.unwrap_or(automaton),
+        Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
+    };
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -1975,13 +1978,16 @@ fn check_protocol_reading(
             && matches!(request.item, ModelCheckItem::Clause { letters, .. }
                 if letters.step_reads().reads_any());
     }
-    let automaton = per_activation_automaton(
+    let automaton = match per_activation_automaton(
         &mut item,
         request.item,
         Counting::ByKind,
         max_automaton_states,
-    )?
-    .unwrap_or(automaton);
+        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(rebuilt) => rebuilt.unwrap_or(automaton),
+        Err(refusal) => return prepare_stop(refusal),
+    };
     let mut protocol_run = ProtocolRun {
         accounting,
         item: &item,
@@ -7099,6 +7105,7 @@ fn per_activation_automaton(
     request_item: ModelCheckItem<'_>,
     counting: Counting,
     max_states: u64,
+    meter: Meter,
 ) -> Result<Option<Box<dyn SafetyAutomaton>>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, .. } = request_item else {
         return Ok(None);
@@ -7108,9 +7115,13 @@ fn per_activation_automaton(
         return Ok(None);
     }
     let evaluator_clause = clause.evaluator_view();
-    let automaton =
-        translate_per_activation(&evaluator_clause, counting == Counting::ByKind, max_states)
-            .map_err(ModelCheckRefusal::Translation)?;
+    let automaton = translate_per_activation(
+        &evaluator_clause,
+        counting == Counting::ByKind,
+        max_states,
+        meter,
+    )
+    .map_err(ModelCheckRefusal::Translation)?;
     if let Item::Clause {
         atoms,
         when,
