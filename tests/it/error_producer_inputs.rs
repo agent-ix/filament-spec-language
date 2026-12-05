@@ -1928,7 +1928,7 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     let package = fsl_package::CheckedPackage::link(graph);
     // The ordinary emission entry cannot discard a real per-protocol
     // refusal. Its declared guard names the required result-preserving API.
-    let refusal = fsl_package::emit_checked_for_fixture(&package, fsl_package::EmitLimits::new(1_048_576))
+    let refusal = fsl_package::emit_checked(&package, fsl_package::EmitLimits::new(1_048_576))
         .expect_err("per-protocol results are required");
     assert!(matches!(
         refusal,

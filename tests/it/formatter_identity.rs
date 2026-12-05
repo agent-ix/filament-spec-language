@@ -98,7 +98,7 @@ fn private_state_source_identity(document: Vec<u8>, body: &str) {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("original private TC465 S3: {refusals:?}"));
-    let original = fsl_package::emit_checked_for_fixture(
+    let original = fsl_package::emit_checked(
         &fsl_package::CheckedPackage::link(graph),
         EmitLimits::fixture(),
     )
@@ -206,7 +206,7 @@ fn protocol_attempt_identity(declarations: &str) {
                 &crate::reward_evaluator::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{revision}: protocol S3 refuses: {refusals:?}"));
-        let emission = fsl_package::emit_checked_for_fixture(
+        let emission = fsl_package::emit_checked(
             &fsl_package::CheckedPackage::link(graph),
             EmitLimits::fixture(),
         )
@@ -437,7 +437,7 @@ fn state_fixture_identity(case: usize) {
         let (source, _) = semantic_models::config_unit_with_body(&document, &body);
         subtype_fixture_diagnostics(&graph, &source);
     }
-    let original = fsl_package::emit_checked_for_fixture(
+    let original = fsl_package::emit_checked(
         &fsl_package::CheckedPackage::link(graph),
         EmitLimits::fixture(),
     )
@@ -744,7 +744,7 @@ fn state_generated_occurrences_have_authored_regions() {
         selected_model_roots > 0,
         "selected model object declarations have generated alias occurrences"
     );
-    let original = fsl_package::emit_checked_for_fixture(
+    let original = fsl_package::emit_checked(
         &fsl_package::CheckedPackage::link(graph),
         EmitLimits::fixture(),
     )
@@ -911,7 +911,7 @@ fn ieee_fixture_identity(text: &str) {
                 &crate::reward_evaluator::ZeroRewardEvaluator,
             )
             .expect("the owning IEEE profile admits the fixture");
-        let emission = fsl_package::emit_checked_for_fixture(
+        let emission = fsl_package::emit_checked(
             &fsl_package::CheckedPackage::link(graph),
             EmitLimits::fixture(),
         )
