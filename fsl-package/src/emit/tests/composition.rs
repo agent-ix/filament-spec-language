@@ -112,15 +112,10 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
     let declarations =
         PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, imports)
             .expect("the dependency assembles");
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
         .expect("the dependency checks");
     let package = Arc::new(
-        CheckedPackage::link_with(
+        CheckedPackage::link_with_prepared(
             graph,
             dependencies
                 .iter()
@@ -130,6 +125,7 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
                 })
                 .collect(),
             crate::EmitLimits::fixture(),
+            owner,
         )
         .expect("the dependency closure links"),
     );

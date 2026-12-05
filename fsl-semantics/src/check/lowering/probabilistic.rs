@@ -963,6 +963,7 @@ impl Lowering<'_> {
                 root_site: cx.at,
                 tick_intervals: false,
                 interval_site: Some(&|node| cx.claim.interval_location(node)),
+                written_interval: None,
             },
             cx.boolean.clone(),
             cx.scope,
@@ -1591,6 +1592,7 @@ mod stack_safe_tests {
             over: None,
             over_node: None,
             time_unit: None,
+            activation: None,
             form: PackageProbabilityClaimBody::MeanTime {
                 until: fixture_key("until"),
                 slots: 0,

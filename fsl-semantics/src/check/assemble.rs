@@ -798,7 +798,9 @@ impl AssemblyCause {
                 TopologyFault::TargetCycle => "definition-cycle",
             },
             Self::IllFormedBounds(
-                TypeFormFault::UnitArithmetic(_) | TypeFormFault::IneligibleMapKey,
+                TypeFormFault::UnitArithmetic(_)
+                | TypeFormFault::IneligibleMapKey
+                | TypeFormFault::StepIdentityOutsideCapture,
             ) => "operator-ineligible",
             Self::IllFormedBounds(_) | Self::OverNotObjectType { .. } => "type-mismatch",
             Self::ImportedTypeName { .. } => "operator-ineligible",
@@ -3571,6 +3573,16 @@ fn check_names(
                 }
             }
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
+                // FSpec FR-828: a reserved step identity type is admitted only as a
+                // temporal clause's capture type, which this walk does not visit.
+                _ if super::step_read::IdentityKind::named(&name.name).is_some() => {
+                    errors.push(AssemblyError {
+                        cause: AssemblyCause::IllFormedBounds(
+                            TypeFormFault::StepIdentityOutsideCapture,
+                        ),
+                        span: form.span,
+                    });
+                }
                 // FR-091: a native spelling is a candidate beside the unit's
                 // own forms, so it resolves only when the unit declares none.
                 None | Some(0) if is_native_scalar_name(&name.name) => {}
@@ -3667,7 +3679,8 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         | TypeFormFault::EmptyTextBounds
         | TypeFormFault::EmptyCardinality
         | TypeFormFault::UnitArithmetic(_)
-        | TypeFormFault::IneligibleMapKey) => AssemblyCause::IllFormedBounds(fault),
+        | TypeFormFault::IneligibleMapKey
+        | TypeFormFault::StepIdentityOutsideCapture) => AssemblyCause::IllFormedBounds(fault),
         TypeFormFault::UnitIdentity(cause) => {
             AssemblyCause::handle(NodeKeyRefusal::Identity(cause))
         }

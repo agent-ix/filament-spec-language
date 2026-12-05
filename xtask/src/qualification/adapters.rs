@@ -25,6 +25,8 @@ mod library_subjects;
 mod native_analyze;
 mod native_run;
 mod read_result;
+mod qualify_corpus;
+mod refinement_gate;
 mod replay;
 mod runtime_authority;
 mod runtime_authority_observation;
@@ -49,11 +51,17 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
 }
 
 pub(super) struct Schemas {
+    fspec: PathBuf,
     call: jsonschema::JSONSchema,
     replay: jsonschema::JSONSchema,
 }
 
 impl Schemas {
+    /// The FSpec checkout whose published schema this runner reads.
+    pub(super) fn fspec(&self) -> &Path {
+        &self.fspec
+    }
+
     pub(super) fn new(fspec: &Path, corpus: &Value) -> crate::error::Result<Self> {
         let path = fspec.join("proposals/checked-package-v2/schema.json");
         let bytes = fs::read(&path).map_err(|error| {
@@ -81,6 +89,7 @@ impl Schemas {
                 .map_err(|error| crate::error::Error::QualificationRefusal(error.to_string()))
         };
         Ok(Self {
+            fspec: fspec.to_path_buf(),
             call: compile("CallInput")?,
             replay: compile("ReplayRequest")?,
         })
@@ -654,7 +663,7 @@ fn execute(
             }
         }
         (consumer, operation) => {
-            library_subjects::execute(inputs, consumer, operation, overrides, analysis)
+            library_subjects::execute(inputs, consumer, operation, overrides, analysis, schemas)
                 .unwrap_or_else(|| {
                     Err(Failure::decode(
                         "/subject",

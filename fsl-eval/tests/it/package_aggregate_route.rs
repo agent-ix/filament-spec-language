@@ -9,8 +9,8 @@ use fsl_eval::temporal::evidence::{
 use fsl_eval::temporal::{AggregateSample, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{
-    emit_checked_with_temporal_selections, read_evaluation_emission, CheckedPackage,
-    ClockConfiguration, TemporalClockSelection, V2ReadLimits,
+    read_evaluation_emission, CheckedPackage, ClockConfiguration, TemporalClockSelection,
+    V2ReadLimits,
 };
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::library::LibraryName;
@@ -56,11 +56,17 @@ fn with_routes<R>(
         Vec::new(),
     )
     .expect("the unit assembles");
-    let graph = declarations
-        .check(
+    let mut owner = fsl_package::UseEmissionBudget::new(
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    );
+    let graph = owner
+        .check_source(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            false,
         )
         .expect("the aggregate clause checks");
     let selection = graph
@@ -76,13 +82,13 @@ fn with_routes<R>(
             )
         })
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link(graph);
-    let emission = emit_checked_with_temporal_selections(
-        &package,
-        &selection,
-        fsl_package::EmitLimits::fixture(),
-    )
-    .expect("the checked package emits");
+    let package = CheckedPackage::link_prepared(graph, owner).expect("original source owner links");
+    let emission = package
+        .original_source_operation()
+        .and_then(|mut operation| {
+            operation.emit_with_temporal_selections(&selection, fsl_package::EmitLimits::fixture())
+        })
+        .expect("the checked package emits");
     let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let read = read_evaluation_emission(
         &package,

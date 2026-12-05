@@ -539,11 +539,11 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     };
     nodes.push(node);
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role,
         ordinal: occurrence.ordinal,
         regions: vec![region],
-        temporal_intervals: None,
     });
     if records
         .insert(
@@ -867,11 +867,11 @@ pub(super) fn append(
             body,
         });
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role,
             ordinal: occurrence.ordinal,
             regions: vec![region],
-            temporal_intervals: None,
         });
         if records
             .insert(

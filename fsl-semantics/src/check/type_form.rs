@@ -64,6 +64,13 @@ pub(crate) trait TypeNames {
         Vec::new()
     }
 
+    /// The package a step identity type (FSpec FR-828) is minted in, when
+    /// this resolution is a temporal clause's capture type, the one place
+    /// the reserved identity types are admitted.
+    fn step_identity_package(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether `name` names a selected package's Rational value type with
     /// no constraints (FR-505-AC-6), which has no checked type and no
     /// canonical-key row (FSpec FR-144-AC-33).
@@ -123,6 +130,58 @@ impl TypeNames for SourceScope<'_> {
 
     fn unbounded_rational(&self, name: &str) -> bool {
         SourceScope::unbounded_rational(self, name)
+    }
+}
+
+/// A declaration's type names, with the reserved step identity types of
+/// `package` admitted: what a temporal clause's capture type resolves
+/// through (FSpec FR-828 "Surface syntax").
+pub(crate) struct CaptureTypeNames<'a> {
+    names: SourceScope<'a>,
+    package: &'a str,
+}
+
+impl<'a> CaptureTypeNames<'a> {
+    /// `names`, admitting the identity types minted in `package`.
+    pub(crate) fn new(names: SourceScope<'a>, package: &'a str) -> Self {
+        Self { names, package }
+    }
+}
+
+impl TypeNames for CaptureTypeNames<'_> {
+    fn named_types(&self, name: &str) -> &[ValueType] {
+        self.names.named_types(name)
+    }
+
+    fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
+        self.names.object_type_named(name)
+    }
+
+    fn unit_named(&self, name: &str) -> Option<UnitId> {
+        self.names.unit_named(name)
+    }
+
+    fn unit_packages(&self, name: &str) -> Vec<String> {
+        self.names.unit_packages(name)
+    }
+
+    fn unbounded_rational(&self, name: &str) -> bool {
+        self.names.unbounded_rational(name)
+    }
+
+    fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
+        self.names.unit_value(id)
+    }
+
+    fn nominal_unit_node(
+        &self,
+        key: &filament_exact::NodeKey,
+    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
+        self.names.nominal_unit_node(key)
+    }
+
+    fn step_identity_package(&self) -> Option<&str> {
+        Some(self.package)
     }
 }
 
@@ -227,6 +286,9 @@ pub enum TypeFormFault {
     /// The `Clock` type, which S2 builds (FR-393) and no S3 check resolves
     /// yet (FR-230).
     ClockNotChecked,
+    /// A reserved step identity type (FSpec FR-828) named outside a
+    /// temporal clause's capture type.
+    StepIdentityOutsideCapture,
     /// A quantity unit operation rejected by the owning quantity core.
     UnitArithmetic(IllTypedCause),
     /// A compound unit identity refused its bounded structural encoding.
@@ -260,7 +322,7 @@ impl TypeFormError {
                 name,
                 loci: vec![location.clone()],
             },
-            TypeFormFault::IneligibleMapKey => {
+            TypeFormFault::IneligibleMapKey | TypeFormFault::StepIdentityOutsideCapture => {
                 CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
             }
             TypeFormFault::IntegerOutsideI128(outside) => CheckCause::IntegerOutsideI128(outside),
@@ -356,6 +418,12 @@ fn named_type(
         } else {
             Err(fault(form, TypeFormFault::AmbiguousName(name.name.clone())))
         };
+    }
+    if let Some(kind) = crate::check::step_read::IdentityKind::named(&name.name) {
+        return names
+            .step_identity_package()
+            .and_then(|package| kind.value_type(package))
+            .ok_or_else(|| fault(form, TypeFormFault::StepIdentityOutsideCapture));
     }
     let native = native_scalar_named(&name.name);
     match (names.named_types(&name.name), native) {

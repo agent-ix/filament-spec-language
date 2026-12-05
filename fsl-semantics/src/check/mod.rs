@@ -142,7 +142,9 @@ pub mod imports;
 pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
+mod temporal_source;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
+pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
@@ -176,6 +178,7 @@ mod refinement;
 mod refusal;
 mod region;
 mod reward_validation;
+pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
 /// Test-only helpers for S3 check fixtures.
 pub mod test_support {
@@ -227,10 +230,11 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
     ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
     Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
+    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
+    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
+    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -322,6 +326,7 @@ pub use lowering::{
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
+    StepReadTerm,
 };
 pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
@@ -5580,6 +5585,7 @@ impl PackageDeclarations {
             &source,
             &package_name,
         );
+        scope.set_step_targets(&package_name, &checked_protocols);
         let temporal_declarations = temporal_clause::TemporalDeclarations {
             scope: &scope,
             selections: &self.temporal_selections,
@@ -6267,7 +6273,12 @@ impl PackageDeclarations {
                 &[]
             }
         };
-        lowering.begin_protocols(self.protocols.len());
+        lowering.begin_protocols(
+            self.protocols
+                .iter()
+                .map(|protocol| protocol.name.name.clone())
+                .collect(),
+        );
         let temporal_positions: BTreeMap<usize, usize> = checked_temporal
             .iter()
             .enumerate()
@@ -6333,7 +6344,35 @@ impl PackageDeclarations {
         let deferred_protocol_fairness: BTreeSet<usize> = checked_temporal
             .iter()
             .enumerate()
-            .filter_map(|(dense, (source, checked, _))| {
+            .filter_map(|(dense, (source, checked, conditions))| {
+                // FSpec FR-828: a clause that reads a step of a protocol with
+                // attempts lowers after the protocol's nodes are settled.
+                let reads_attempts = conditions.all().any(|condition| {
+                    condition
+                        .body
+                        .root()
+                        .step_read_protocols()
+                        .into_iter()
+                        .any(|read| {
+                            protocol_places
+                                .get(read)
+                                .copied()
+                                .flatten()
+                                .and_then(|place| protocol_list.get(place))
+                                .is_some_and(|protocol| {
+                                    protocol
+                                        .checked
+                                        .controls
+                                        .controls
+                                        .iter()
+                                        .any(|control| control.step() == ControlStep::Attempt)
+                                        || !protocol.checked.obligations.compensations.is_empty()
+                                })
+                        })
+                });
+                if reads_attempts {
+                    return Some(dense);
+                }
                 checked
                     .protocol_fairness()
                     .any(|(fairness, _)| {

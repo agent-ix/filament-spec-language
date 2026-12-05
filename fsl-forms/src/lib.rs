@@ -52,6 +52,10 @@ mod syntax;
 mod synthesis_verify;
 mod task_set;
 
+/// Fixed source-form fixtures for downstream native qualification.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 /// FR-286: the typed refusal pairs produced by forms validation.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("ill_typed", "operator-ineligible"),

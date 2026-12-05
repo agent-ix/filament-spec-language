@@ -177,6 +177,7 @@ impl BarePackage<'_> {
             profile,
             time_unit,
             declaration_index: reader.declaration_index,
+            activation: None,
         }))
     }
 }

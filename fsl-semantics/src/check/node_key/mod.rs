@@ -528,6 +528,65 @@ pub enum BodyTerm {
     Composition(CompositionTerm),
     /// An `extension`/`extension_form` node's body (FSpec FR-469).
     Extension(ExtensionTerm),
+    /// A `protocol`/`step_read` or `protocol`/`step_identity_type` node's body
+    /// (FSpec FR-322 "Protocol step identity reads", FR-828).
+    StepRead(StepReadTerm),
+}
+
+/// A protocol step identity read's body (FSpec FR-322, FR-828): the carrier
+/// of one read of `field` at `target`, or, with no target, the identity type
+/// node of that field's kind.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct StepReadTerm {
+    field: filament_checked::node::StepIdentityField,
+    target: Option<NodeRef>,
+}
+
+impl StepReadTerm {
+    /// The carrier of a read of `field` at the protocol node `target`.
+    pub(crate) fn read(field: filament_checked::node::StepIdentityField, target: NodeRef) -> Self {
+        Self {
+            field,
+            target: Some(target),
+        }
+    }
+
+    /// The identity type node of `field`'s kind.
+    pub(crate) fn identity_type(field: filament_checked::node::StepIdentityField) -> Self {
+        Self {
+            field,
+            target: None,
+        }
+    }
+
+    /// The field read, or the field whose kind the identity type node is.
+    pub fn field(&self) -> filament_checked::node::StepIdentityField {
+        self.field
+    }
+
+    /// The protocol node read, or `None` for an identity type node.
+    pub fn target(&self) -> Option<&NodeRef> {
+        self.target.as_ref()
+    }
+
+    fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
+        Self {
+            field: self.field,
+            target: self.target.as_ref().map(map),
+        }
+    }
+}
+
+impl DebugWith for StepReadTerm {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
+        f.debug_struct("StepReadTerm")
+            .field("field", &self.field)
+            .field(
+                "target",
+                &self.target.as_ref().map(|target| With(target, table)),
+            )
+            .finish()
+    }
 }
 
 /// One `modifies` entry of a `state`/`frame` node's body (FSpec FR-340's
@@ -702,6 +761,7 @@ impl DebugWith for BodyTerm {
                 .debug_tuple("Extension")
                 .field(&With(term, table))
                 .finish(),
+            Self::StepRead(term) => f.debug_tuple("StepRead").field(&With(term, table)).finish(),
         }
     }
 }
@@ -1408,7 +1468,8 @@ impl BodyTerm {
             | Self::Abstraction(_)
             | Self::ImplementationGuarantee(_)
             | Self::Composition(_)
-            | Self::Extension(_) => None,
+            | Self::Extension(_)
+            | Self::StepRead(_) => None,
         }
     }
 
@@ -1429,7 +1490,8 @@ impl BodyTerm {
             | Self::Abstraction(_)
             | Self::Extension(_)
             | Self::ImplementationGuarantee(_)
-            | Self::Composition(_) => {}
+            | Self::Composition(_)
+            | Self::StepRead(_) => {}
         }
     }
 
@@ -1448,7 +1510,8 @@ impl BodyTerm {
             | Self::Abstraction(_)
             | Self::Extension(_)
             | Self::ImplementationGuarantee(_)
-            | Self::Composition(_) => Vec::new(),
+            | Self::Composition(_)
+            | Self::StepRead(_) => Vec::new(),
         }
     }
 
@@ -1504,6 +1567,11 @@ impl BodyTerm {
             Self::Extension(term) => {
                 for target in term.targets()? {
                     visit(target);
+                }
+            }
+            Self::StepRead(term) => {
+                if let Some(target) = term.target() {
+                    visit(target.require_admitted()?.clone());
                 }
             }
             Self::Leaf(_) | Self::Aggregate(_) => {}
@@ -1572,6 +1640,11 @@ impl BodyTerm {
             Self::ImplementationGuarantee(term) => term.for_each_ref(visit),
             Self::Composition(term) => term.for_each_ref(visit),
             Self::Extension(term) => term.for_each_ref(visit),
+            Self::StepRead(term) => {
+                if let Some(target) = term.target() {
+                    visit(target);
+                }
+            }
             Self::Leaf(_) | Self::Aggregate(_) => {}
         }
         self.for_each_leaf(&mut |leaf| match leaf {
@@ -1677,6 +1750,7 @@ impl BodyTerm {
             }
             Self::Composition(term) => Self::Composition(term.map_refs(map)),
             Self::Extension(term) => Self::Extension(term.map_refs(map)),
+            Self::StepRead(term) => Self::StepRead(term.map_refs(map)),
         }
     }
 }

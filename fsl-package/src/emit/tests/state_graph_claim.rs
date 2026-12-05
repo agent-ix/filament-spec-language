@@ -55,15 +55,15 @@ pub(super) struct Compiled {
 
 pub(super) fn compile(unit: &str) -> Compiled {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    let (graph, owner) = check_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);
     Compiled { emission, wire }

@@ -747,6 +747,7 @@ fn package_input_refusal(
 
 /// A selected clause is distinct from an absent claim name, including when
 /// its checked form reaches a stage limit.
+#[implements("FR-940-AC-6")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::check::PackageClauseRefusal,
@@ -957,6 +958,7 @@ mod package_intake_tests {
             populations: Vec::new(),
             fairness: Vec::new(),
             formula: vec![fsl_semantics::check::PackageFormulaNode::Constant(true)],
+            temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
         assert!(

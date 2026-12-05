@@ -5,7 +5,7 @@ resolver = "2"
 exclude = ["fuzz"]
 
 [workspace.dependencies]
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "62a6c7d9fbca7bf067822970bf941aa8a14fd661" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "3bb70de46a17a2943eb746c4bb7f89f74342d4af" }
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
@@ -112,6 +112,9 @@ filament-observation = { workspace = true }
 # FR-660: acceptance reads the pinned standard only through its published
 # file API; production code has no need for this dependency.
 filament-specification = { workspace = true }
+# FR-1037-AC-3: the synthesis refusal acceptance test consumes the shared
+# independently authored V1-RUN-019 packet without copying its files.
+fsl-conformance = { path = "fsl-conformance", features = ["test-support"] }
 # Non-core request-file intake exercised by the root acceptance tests. The
 # plan certificate and replay cases inject faults through test-only support.
 fsl-command = { path = "fsl-command", features = ["test-support"] }

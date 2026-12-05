@@ -258,7 +258,7 @@ pub(crate) fn request<'a>(
     for (_, bytes) in snapshots {
         documents.push(bytes.clone());
     }
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         checked,
         temporal_clock_selections,
         fsl_package::EmitLimits::fixture(),
