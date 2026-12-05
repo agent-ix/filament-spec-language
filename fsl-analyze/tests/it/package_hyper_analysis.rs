@@ -6,7 +6,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request, label, package_selection, request_members, Run, Workspace, HANDOFF,
+    analyze, counter_request, counter_request_with, label, package_selection, request_members, Run,
+    Workspace, HANDOFF,
 };
 
 fn universal_parity(bound: u64, expected: &str) {
@@ -215,6 +216,66 @@ fn a_package_hyper_reference_literal_matches_source_and_replays() {
             "{}",
             package.document()
         );
+    }
+}
+
+/// A universe member absent initially needs an explicit trace component;
+/// an unindexed literal refuses on both routes before it can yield evidence.
+#[test]
+fn an_unindexed_created_hyper_reference_is_refused_on_both_routes() {
+    let ws = Workspace::new("package-hyper-unindexed-created-reference");
+    let body = "hyper NamesW using t0 over behaviours (c: M::Counter) \
+        forall trace a of M forall trace b of M \
+        { always holds(c = M::Counter#\"w\") }";
+    let mut members = request_members(Some(json!([{"claim": "NamesW"}])));
+    members["documents"] = json!([{"file": "start.json"}, {"file": "wide.json"}]);
+    members["subject"] = json!({
+        "initial_states": [{"authority": "test", "identity": "start"}],
+        "universes": [{"authority": "test", "identity": "wide"}],
+        "proof_bounds": []
+    });
+    let request = counter_request_with(&ws, body, members.clone());
+    ws.write(
+        "start.json",
+        &crate::analyze_cli_support::counter_snapshot(&[("v", 0)]),
+    );
+    let mut wide: Value = serde_json::from_slice(&crate::analyze_cli_support::counter_snapshot(&[
+        ("v", 0),
+        ("w", 0),
+    ]))
+    .expect("the universe snapshot is JSON");
+    wide["identity"]["identity"] = json!("wide");
+    ws.write("wide.json", wide.to_string().as_bytes());
+    let source = analyze(&request);
+    let (members, _) = package_selection(&ws, &members);
+    ws.write("program.fsl", b"not a native unit");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("remove retained sources");
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    for run in [&source, &package] {
+        let document = run.document();
+        let text = document.to_string();
+        assert_eq!(run.exit, 20, "{text}");
+        assert!(
+            text.contains("ill_typed") && text.contains("operator-ineligible"),
+            "{text}"
+        );
+        let items = document["items"].as_array().expect("an outcome has items");
+        if let Some(item) = items.first() {
+            assert!(
+                item.get("counterexample").is_none() && item.get("replay").is_none(),
+                "{text}"
+            );
+        } else {
+            assert_eq!(document["category"], "refusal", "{text}");
+        }
     }
 }
 

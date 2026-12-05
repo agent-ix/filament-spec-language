@@ -3482,6 +3482,57 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
     what: "source checked form on the package route",
 };
 
+fn package_hyper_literal_restrictions(
+    package: &BarePackage<'_>,
+    clause: &CheckedHyperClause,
+) -> Result<
+    (
+        Vec<(EffectiveId, Vec<u8>)>,
+        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+    ),
+    super::LettersRefusal,
+> {
+    let claim = clause
+        .occurrence()
+        .ok_or(super::LettersRefusal::HyperClauseOccurrenceMissing)?;
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
+    let mut literals = BTreeSet::new();
+    let mut barred = BTreeSet::new();
+    for (index, formula) in clause.formula().nodes().iter().enumerate() {
+        if !matches!(
+            formula,
+            filament_checked::model::temporal::FormulaNode::Holds
+        ) {
+            continue;
+        }
+        let term = package
+            .project_hyper_holds(&claim, index)
+            .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
+        let mut index = 0;
+        while let Some(kind) = term.projection().kind(index) {
+            if let filament_checked::node::NodeKind::ReferenceLiteral {
+                object_type,
+                identity,
+            } = kind
+            {
+                literals.insert((object_type.clone(), identity.clone()));
+                if !term
+                    .projection()
+                    .location(index)
+                    .is_some_and(|location| term.component_reads().contains_key(location))
+                {
+                    barred.insert(super::reference_bindings::ReferenceLiteralKey {
+                        object_type: object_type.clone(),
+                        identity: identity.clone(),
+                    });
+                }
+            }
+            index += 1;
+        }
+    }
+    Ok((literals.into_iter().collect(), barred))
+}
+
 impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
@@ -3879,9 +3930,13 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
+        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause)?;
+        literals.retain(|(object_type, _)| system.model.type_key(object_type.clone()).is_some());
+        barred.retain(|literal| system.model.type_key(literal.object_type.clone()).is_some());
         super::ReferenceBindings::with_literals(
             &system.reference_bindings,
-            self.hyper_reference_literals(clause)?,
+            literals,
+            barred,
             &system.model,
             system.types,
             &system.populations,
@@ -3896,34 +3951,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedHyperClause,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
-        let claim = clause
-            .occurrence()
-            .ok_or(super::LettersRefusal::HyperClauseOccurrenceMissing)?;
-        let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-        let mut literals = BTreeSet::new();
-        for (index, formula) in clause.formula().nodes().iter().enumerate() {
-            if !matches!(
-                formula,
-                filament_checked::model::temporal::FormulaNode::Holds
-            ) {
-                continue;
-            }
-            let term = self
-                .project_hyper_holds(&claim, index)
-                .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
-            let mut index = 0;
-            while let Some(kind) = term.projection().kind(index) {
-                if let filament_checked::node::NodeKind::ReferenceLiteral {
-                    object_type,
-                    identity,
-                } = kind
-                {
-                    literals.insert((object_type.clone(), identity.clone()));
-                }
-                index += 1;
-            }
-        }
-        Ok(literals.into_iter().collect())
+        package_hyper_literal_restrictions(self, clause).map(|(literals, _)| literals)
     }
 
     #[implements("FR-487-AC-13", "FR-940-AC-72")]

@@ -459,6 +459,7 @@ impl<'a> ModelSystem<'a> {
                 .with_literals(
                     self.evaluator()
                         .temporal_reference_literals(&clause.evaluator_view(), key),
+                    BTreeSet::new(),
                     &self.model,
                     self.types,
                     &self.populations,

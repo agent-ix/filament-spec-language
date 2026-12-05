@@ -131,9 +131,12 @@ impl<'a> Context<'a> {
                 // Unindexed constants use an admitted binding. Admission
                 // checks agreement across components declaring this type.
                 self.reference_bindings.and_then(|bindings| {
-                    bindings
-                        .iter()
-                        .position(|bindings| bindings.get(object_type, identity).is_some())
+                    bindings.iter().position(|bindings| {
+                        matches!(
+                            bindings.get(object_type, identity),
+                            Some(ReferenceBinding::Fixed(_))
+                        )
+                    })
                 })
             })
             .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?;
