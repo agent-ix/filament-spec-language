@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use filament_exact::{Integer, Value};
 use fsl_analyze::analyze::{BackendTool, Engine};
-use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderVerdict};
+use fsl_analyze::provider::{
+    ExternalProvider, ProviderPluginInput, ProviderRequest, ProviderVerdict,
+};
 use fsl_route::Mode;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -33,6 +35,7 @@ const THREE: &str = "function Three using v(n: Integer): Boolean pure { n = 3 }\
 #[derive(Debug)]
 struct Spy {
     verdict: ProviderVerdict,
+    diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
     seen: Arc<Mutex<Vec<Json>>>,
 }
 
@@ -46,7 +49,18 @@ impl ExternalProvider for Spy {
             .lock()
             .expect("the spy's log")
             .push(serde_json::to_value(request).expect("the request serializes"));
-        answers(request, vec![self.verdict.clone(); request.items().len()])
+        let answers = answers(request, vec![self.verdict.clone(); request.items().len()]);
+        match self.diagnostic.as_ref() {
+            Some(diagnostic) => answers
+                .into_iter()
+                .map(|answer| {
+                    answer.with_plugin_input(ProviderPluginInput::Diagnostic(Box::new(
+                        diagnostic.clone(),
+                    )))
+                })
+                .collect(),
+            None => answers,
+        }
     }
 }
 
@@ -57,6 +71,14 @@ fn spy(verdict: ProviderVerdict) -> (Engine, Arc<Mutex<Vec<Json>>>) {
 fn spy_for(
     verdict: ProviderVerdict,
     kind: fsl_semantics::check::Capability,
+) -> (Engine, Arc<Mutex<Vec<Json>>>) {
+    spy_for_with_diagnostic(verdict, kind, None)
+}
+
+fn spy_for_with_diagnostic(
+    verdict: ProviderVerdict,
+    kind: fsl_semantics::check::Capability,
+    diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
 ) -> (Engine, Arc<Mutex<Vec<Json>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let members = fsl_route::ManifestMembers {
@@ -78,6 +100,7 @@ fn spy_for(
         BackendTool::new("test-provider", "1").expect("a tool"),
         Box::new(Spy {
             verdict,
+            diagnostic,
             seen: Arc::clone(&seen),
         }),
     )
@@ -221,6 +244,43 @@ fn a_provider_unknown_value_item_over_a_package_equals_the_source() {
         &item("Even"),
         &ProviderVerdict::Unknown,
     );
+}
+
+/// FR-621 keeps an external provider's separate diagnostic on the package
+/// route's outcome document, matching the source route's diagnostic owner.
+#[trace("FR-281-AC-27", "FR-621-AC-18")]
+#[test]
+fn package_run_preserves_provider_diagnostic_once_at_document_level() {
+    let ws = Workspace::new("pkg-provider-diagnostic");
+    let requested = item("Even");
+    let (members, _) = package_selection(&ws, &request_members(Some(requested)));
+    let package = json!({"format": "native-analyze/1", "request": members});
+    let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+        Some("invalid-value"),
+        "invalid_runtime_input",
+        None,
+        "provider diagnostic",
+    );
+    let (engine, seen) = spy_for_with_diagnostic(
+        ProviderVerdict::Unknown,
+        fsl_semantics::check::Capability::ValueValidity,
+        Some(diagnostic.clone()),
+    );
+    let run = analyze_with_providers(
+        &ws.write("analyze-package.json", package.to_string().as_bytes()),
+        vec![engine],
+    );
+    let document = run.document();
+    assert_eq!(
+        document["diagnostics"],
+        json!([serde_json::to_value(diagnostic).expect("diagnostic serializes")]),
+        "the provider diagnostic appears exactly once at document level: {document}"
+    );
+    assert!(
+        document["items"][0].get("diagnostics").is_none(),
+        "{document}"
+    );
+    assert_eq!(seen.lock().expect("provider request log").len(), 1);
 }
 
 /// FR-290: an item naming a backend nobody registered settles the same

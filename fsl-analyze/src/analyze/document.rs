@@ -5542,6 +5542,7 @@ fn with_settlement<'a, R>(
                         diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
                         details: outcome.details,
+                        diagnostics: outcome.diagnostics,
                         item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
                         graphs: outcome.graphs,
@@ -5973,6 +5974,7 @@ struct SettledParts {
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
     details: Vec<super::ItemDetail>,
+    diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
     graphs: super::DocumentGraphs,
@@ -5990,6 +5992,7 @@ struct SettledParts {
     reason = "The single owning writer receives the existing settled, evidence and route contexts directly."
 )]
 #[implements("FR-621-AC-36")]
+#[implements("FR-621-AC-18")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -6032,7 +6035,14 @@ fn write_run(
         &BTreeMap::new(),
         &outcome.item_diagnostics,
     )
-    .map_err(|_| AnalyzeDocumentError::Fault)?;
+    .map_err(|_| AnalyzeDocumentError::Fault)?
+    .with_diagnostics(
+        outcome
+            .diagnostics
+            .into_iter()
+            .map(|(_, diagnostic)| diagnostic)
+            .collect(),
+    );
     let mut category = base.category();
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     document["operation"] =
@@ -7032,6 +7042,7 @@ mod unlisted_rejection_route_tests {
                 diagnostic_items: Vec::new(),
                 counterexamples: Vec::new(),
                 details: Vec::new(),
+                diagnostics: Vec::new(),
                 item_diagnostics: BTreeMap::new(),
                 protocol_conformance: BTreeMap::new(),
                 graphs: super::super::DocumentGraphs::default(),

@@ -521,6 +521,7 @@ pub fn settle_package_call(
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-1048-AC-4")]
+#[implements("FR-621-AC-18")]
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FSpec-FR-520-AC-12")]
 fn settle_package_run_inner(
@@ -1271,6 +1272,15 @@ fn with_package_settlement<R>(
             .filter(|record| !record.item_diagnostics.is_empty())
             .map(|record| (record.request_index, record.item_diagnostics.clone()))
             .collect();
+        let diagnostics = records
+            .iter()
+            .filter_map(|record| {
+                record
+                    .provider_diagnostic
+                    .clone()
+                    .map(|diagnostic| (record.request_index, diagnostic))
+            })
+            .collect();
         let protocol_conformance = records
             .iter()
             .filter_map(|record| {
@@ -1348,6 +1358,7 @@ fn with_package_settlement<R>(
                 diagnostic_items,
                 counterexamples,
                 details,
+                diagnostics,
                 item_diagnostics,
                 protocol_conformance,
                 graphs: super::super::DocumentGraphs {
