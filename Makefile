@@ -2,7 +2,7 @@
 # Long lanes outside `ci` and `CI_CHECKS`: `fuzz-deep-input` and `proofs` (the
 # Kani harnesses, which need `cargo kani` on PATH). Run them by hand or from a
 # scheduled job.
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -94,6 +94,12 @@ limit-literals:
 # carries the `FSpec-` prefix and is not read).
 trace-ids:
 	cargo run --package xtask -- trace-ids
+
+# QSL-4184: fails when a non-test function in the named crates (default:
+# fsl-semantics and fsl-conformance) spans more than 1,000 lines. No allow-list.
+# In no gate and no test until the last split.
+function-size:
+	cargo run --package xtask -- function-size
 
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a

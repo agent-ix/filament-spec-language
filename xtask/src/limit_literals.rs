@@ -171,7 +171,7 @@ pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error
 /// symbolic link to a directory is not followed.
 #[ix_trace_rs::string_edge]
 #[implements("FR-356-AC-10")]
-fn production_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn production_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let files = walk::rs_files(dir, |path, kind| {
         let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
         // `tests` and `*_tests` modules are compiled under `cfg(test)`.
