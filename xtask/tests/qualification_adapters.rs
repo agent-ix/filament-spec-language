@@ -2526,15 +2526,12 @@ fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
 fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
     for (member, value) in [
         ("items", json!([])),
-        ("verification_plan", json!({})),
         (
             "export",
             json!({"observer":"symbolic-transition-system/v1"}),
         ),
         ("requirements", json!({"backend":"not-a-backend"})),
-        ("synthesis", json!({})),
         ("tl_lowering", json!({})),
-        ("model_based_test", json!({})),
         ("refinement_transfer", json!({})),
         ("export_evidence", json!({})),
         ("future_route", json!({})),

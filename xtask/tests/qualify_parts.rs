@@ -80,7 +80,7 @@ fn decimal_parity_fixture() -> TempDir {
             "applicability":{"consumer_types":["monitor"]},
             "subject":{"consumer_type":"runtime","operation":"run"},
             "input":{"files":[{"kind":"source","path":"unit.native"}]},
-            "expected":{"disposition":"refusal","code":"invalid_syntax"}
+            "expected":{"disposition":"refusal","code":"invalid_syntax","cause":"unexpected-token"}
         }],
         "results":[],
         "coverage":{
@@ -1077,7 +1077,9 @@ fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_input
     inputs.count = 0;
     let run = || run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new()).unwrap();
     let report = run();
-    assert_eq!(report.not_selected, 4);
+    // One more vector is not selected: the authored refusal vector the
+    // capability requires (FSpec-FR-311-AC-5).
+    assert_eq!(report.not_selected, 5);
     assert!(report.unbuildable.is_empty(), "{report:?}");
     assert_eq!(report.backends[0].findings.len(), 1);
     let finding = &report.backends[0].findings[0];
