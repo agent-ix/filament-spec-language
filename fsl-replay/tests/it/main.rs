@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Integration tests that reach `fsl-replay` through its public facade only.
 
+pub(crate) fn replay_with_model_input(
+    wire: fsl_replay::ReplayRequestWire,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages =
+        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+            .expect("fixture model packages admit");
+    fsl_replay::replay(wire, &packages, limits)
+}
+
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 

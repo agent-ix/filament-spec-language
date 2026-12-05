@@ -341,7 +341,7 @@ mod tests {
         let cancel = Cancel::new();
         let models: AdmittedModels = select(
             parsed,
-            &fsl_semantics::model::intake::PackageInput::default(),
+            &fsl_semantics::model::intake::ModelPackageInput::default(),
             limits.model,
             &cancel,
         )

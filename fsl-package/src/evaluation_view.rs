@@ -12,7 +12,7 @@ use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, AdmissionUsage, DocumentRef, ModelSelections,
     Observation, ObservationLimits,
@@ -73,7 +73,7 @@ impl<'package> AdmittedEvaluationView<'package> {
     pub fn admit_protocol_observation(
         &self,
         model: &DomainPackageRef,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,

@@ -1402,7 +1402,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-39")]
 fn source_object_probability_route(
     package: &BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     items: &[ItemSelection],
 ) -> Result<bool, PackageRunError> {
@@ -4168,6 +4168,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-54")]
     #[implements("FR-940-AC-55")]
     #[implements("FR-940-AC-64")]
+    #[implements("FR-621-AC-37")]
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
@@ -4415,6 +4416,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         item.request_index,
                         item.claim.clone(),
                         selection,
+                        item.options.max_cases,
                     ),
                 }
             }

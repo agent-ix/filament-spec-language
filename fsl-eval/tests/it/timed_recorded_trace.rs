@@ -20,7 +20,7 @@ use fsl_semantics::check::{
     TemporalProfile, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 
 /// `Ack` over the record trace subject `r: Reading` on the clock role
 /// `"plant"` (FR-642-AC-1).
@@ -56,7 +56,8 @@ fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<CheckedTemporalClau
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
     let models = admit_unit(
         &built.selections().models,
         &packages,

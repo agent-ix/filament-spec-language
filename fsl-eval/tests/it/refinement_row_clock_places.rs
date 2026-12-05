@@ -81,7 +81,7 @@ fn evaluate(row: usize, receiver: &str) -> Evaluation {
 /// while a reference field is updated.
 fn evaluate_row_outcome(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     row: usize,
     receiver: &str,
     state: &ModelState,

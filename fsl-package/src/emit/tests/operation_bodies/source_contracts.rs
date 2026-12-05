@@ -153,8 +153,8 @@ fn assert_invalid_body(source: &str) {
     void.as_object_mut().expect("operation").remove("returns");
     let document = package(vec![query("ConfigVersion", "score", None), void], &[]);
     let text = unit(source, &["Config"]);
-    let inputs = fsl_semantics::model::intake::package_input([document.as_slice()])
-        .expect("original model input");
+    let inputs =
+        fsl_model_intake::package_input([document.as_slice()]).expect("original model input");
     let mut declarations =
         assemble_with_models(text.as_bytes(), &inputs).expect("operation body forms assemble");
     let linked = declarations.link_dispatch(Default::default());

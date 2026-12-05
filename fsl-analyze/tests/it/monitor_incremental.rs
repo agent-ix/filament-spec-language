@@ -21,7 +21,7 @@ use fsl_replay::spine::{
     TimestampedWindow, TraceBinding, TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits};
 use ix_trace_rs::trace;
 
@@ -65,7 +65,7 @@ struct World {
     unit: spine::CheckedUnit,
     sources: Vec<Source>,
     selections: Vec<TemporalClockSelection>,
-    packages: PackageInput,
+    packages: ModelPackageInput,
 }
 
 fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
@@ -119,8 +119,8 @@ fn world_source(source: &str) -> World {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "monitor-incremental");
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no domain package");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no domain package");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,

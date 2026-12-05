@@ -30,7 +30,7 @@ struct Emitted {
 struct UnitParts {
     unit: String,
     document: Vec<u8>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 /// The unit text selecting the package holding `operations` of `Counter`
@@ -39,7 +39,7 @@ struct UnitParts {
 fn unit_of(operations: &[&str], overrides: &[(&str, Value)]) -> UnitParts {
     let document = crate::emit::tests::wire_bytes(&fixture::document(operations, overrides))
         .expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -64,7 +64,7 @@ fn emit(operations: &[&str], overrides: &[(&str, Value)]) -> Emitted {
 
 fn emit_document(document: Value, operations: &[&str]) -> Emitted {
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -100,7 +100,7 @@ fn emit_document(document: Value, operations: &[&str]) -> Emitted {
 fn emit_without_operation_posts(operations: &[&str], overrides: &[(&str, Value)]) -> Emitted {
     let document = crate::emit::tests::wire_bytes(&fixture::document(operations, overrides))
         .expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -453,7 +453,7 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
         .expect("Ledger declares pay");
     pay["frame"]["modifies"] = json!([ledger_fixture::id("Ledger/ledger_id")]);
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -622,11 +622,8 @@ fn same_operation_name_keeps_its_document_and_declaring_identity() {
     second["package"]["identity"] = json!("test/orders-secondary");
     let first_bytes = crate::emit::tests::wire_bytes(&first).unwrap();
     let second_bytes = crate::emit::tests::wire_bytes(&second).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([
-        first_bytes.as_slice(),
-        second_bytes.as_slice(),
-    ])
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input([first_bytes.as_slice(), second_bytes.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -694,7 +691,7 @@ fn process_and_state_machine_operations_are_carried_without_persistence_rows() {
     k2_fixture::type_named_mut(&mut document, "Fulfilment")["operations"] =
         json!([k2_fixture::operation("Fulfilment", "start")]);
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -747,7 +744,7 @@ fn inherited_operations_have_no_subtype_effect_row() {
 fn systems_interface_and_inherited_operations_are_not_effect_declarations() {
     let document = abstraction_fixture::document();
     let document = crate::emit::tests::wire_bytes(&document).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1073,7 +1070,7 @@ fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type()
     );
 
     let parts = unit_of(&operations, &overrides);
-    assert_eq!(parts.packages.len(), 1, "one supplied document");
+    assert_eq!(parts.packages.iter().count(), 1, "one supplied document");
     let selection = DomainPackageRef {
         identity: fixture::PACKAGE.to_owned(),
     };

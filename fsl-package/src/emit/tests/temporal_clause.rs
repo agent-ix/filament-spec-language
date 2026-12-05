@@ -244,7 +244,7 @@ pub(super) fn fixture_clock(
 }
 
 pub(super) fn check_graph(unit: &str) -> fsl_semantics::CheckedGraph {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -288,7 +288,7 @@ pub(super) fn prepared_graph(
     limits: EmitLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), EmitRefusal> {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner = crate::UseEmissionBudget::new(limits, cancel);
@@ -327,7 +327,7 @@ fn check_graph_with_s3_input_limit(
     (fsl_semantics::CheckedGraph, crate::UseEmissionBudget),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner =
@@ -1882,7 +1882,7 @@ fn record_of(
     filament_semantic_value::bound::DomainKey,
     fsl_semantics::family::Requirements,
 ) {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -2031,7 +2031,7 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
     // The trigger node's `expression` occurrence and its type node's `type`
     // occurrence are located at the binder's name.
     let text = unit(INFINITE, &declared_on("Each", &guarded, BODY));
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -2074,7 +2074,7 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
         INFINITE,
         &declared_on("Each", &each("q", " when (true)"), BODY),
     );
-    let truth_packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let truth_packages = fsl_model_intake::package_input([document()]).unwrap();
     let truth_declarations =
         assemble_with_models(truth_text.as_bytes(), &truth_packages).expect("assembles");
     let truth_regions = truth_declarations.regions();
@@ -2122,7 +2122,7 @@ fn refused_on(activation: &str, body: &str) -> (Code, Option<&'static str>, u64,
 /// The code and tag of the one refusal of the unit `text`, and the start
 /// offset of its region.
 fn refused_in(text: &str) -> (Code, Option<&'static str>, u64) {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let refusals = declarations
@@ -2258,7 +2258,7 @@ fn refusal_of(
     body: &str,
 ) -> (fsl_semantics::check::SemanticCheckRefusal, String) {
     let text = unit(INFINITE, &declared_on("Each", activation, body));
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let refusals = assemble_with_models(text.as_bytes(), &packages)
         .expect("assembles")
         .check(
@@ -2601,7 +2601,7 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
 
     // The capture node and its type node are located at the capture's name.
     let text = unit(INFINITE, &declared_on("Each", &activation, CAPTURES));
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations

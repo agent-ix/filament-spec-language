@@ -4,7 +4,7 @@
 //! Every stage is timed alone, on inputs prepared outside the timing, so
 //! each stage's figure is its own cost:
 //!
-//! - `model/intake/{parse,admit,read_records}/<n>`: `PackageDocument::parse`
+//! - `model/intake/{parse,admit,read_records}/<n>`: `fsl_model_intake::parse_document`
 //!   (the one parse intake makes), `intake::admit` (which
 //!   includes that parse) and `intake::read_records` (FCD's validator and
 //!   the per-node reader, over the parsed document).

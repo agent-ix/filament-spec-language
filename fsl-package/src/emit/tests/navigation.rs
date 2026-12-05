@@ -113,7 +113,7 @@ fn applications<'w>(wire: &'w Value, identity: &str) -> Vec<&'w Value> {
 #[test]
 fn a_navigation_lowers_to_one_navigate_application_over_the_reference() {
     let document = navigation_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

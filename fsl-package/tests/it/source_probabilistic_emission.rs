@@ -20,7 +20,7 @@ use fsl_semantics::{
     },
     model::{
         accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input, PackageInput},
+        intake::{admit_unit, ModelPackageInput},
     },
 };
 use ix_trace_rs::trace;
@@ -44,7 +44,8 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-    let inputs: PackageInput = package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let selected = admit_unit(
         &unit.selections().models,
         &inputs,
@@ -654,7 +655,8 @@ fn check_units_named(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    let inputs: PackageInput = package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())

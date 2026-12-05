@@ -321,6 +321,7 @@ impl<'a> PackageInvariantSubject<'a> {
         )?;
         fsl_replay::replay_model_trace_from_package(
             wire,
+            self.binding.packages,
             self.supply,
             &fsl_replay::ModelTraceSubject {
                 timed: None,

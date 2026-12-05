@@ -71,9 +71,8 @@ pub(super) fn assert_tuple_evaluator_parity(
                 .expect("model fixture")
         })
         .collect();
-    let packages =
-        fsl_semantics::model::intake::package_input(model_documents.iter().map(Vec::as_slice))
-            .expect("model fixtures admit");
+    let packages = fsl_model_intake::package_input(model_documents.iter().map(Vec::as_slice))
+        .expect("model fixtures admit");
     let snapshots: fsl_semantics::model::observation::DocumentProvision = request["request"]
         ["documents"]
         .as_array()
@@ -536,7 +535,11 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
 fn ordered_handoff(
     ws: &Workspace,
     separate_models: bool,
-) -> (Value, Vec<u8>, fsl_semantics::model::intake::PackageInput) {
+) -> (
+    Value,
+    Vec<u8>,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     ordered_handoff_with_body(ws, separate_models, "pre(x.self.h) = pre(x.self.h) and pre(y.self.h) = pre(y.self.h) and x.self.l = x.i and y.self.l = y.i")
 }
 
@@ -544,7 +547,11 @@ fn ordered_handoff_with_body(
     ws: &Workspace,
     separate_models: bool,
     body: &str,
-) -> (Value, Vec<u8>, fsl_semantics::model::intake::PackageInput) {
+) -> (
+    Value,
+    Vec<u8>,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     let declarations = format!("post OtherStep using v on N::Vault::step {{ self.l = i }}\nrelation Ordered using v over (y: N::Vault::step, x: V::Vault::step) {{ {body} }}\ninvariant Sibling using v on V::Vault at current {{ true }}");
     let (unit, model, other, snapshots, extra) = if separate_models {
         let (unit, model, other, snapshot) =
@@ -578,8 +585,7 @@ fn ordered_handoff_with_body(
     if let Some(other) = &other {
         documents.push(other);
     }
-    let packages =
-        fsl_semantics::model::intake::package_input(documents).expect("domain packages admit");
+    let packages = fsl_model_intake::package_input(documents).expect("domain packages admit");
     let (members, bytes) = package_selection(ws, &request["request"]);
     (members, bytes, packages)
 }

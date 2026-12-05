@@ -15,8 +15,8 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_foundation::{RequestIndex, SourceIdentity};
+use fsl_model_intake::package_input;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -47,7 +47,7 @@ pub(super) fn compile_source(
     source: &str,
 ) -> (
     spine::CheckedUnit,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     compile_source_with(source, DOMAIN)
 }
@@ -57,7 +57,7 @@ pub(super) fn compile_source_with(
     domain: &[u8],
 ) -> (
     spine::CheckedUnit,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     compile_with_mode(source, domain, None)
 }
@@ -67,7 +67,7 @@ pub(super) fn compile_kernel_source_with(
     domain: &[u8],
 ) -> (
     spine::CheckedUnit,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     compile_with_mode(
         source,
@@ -82,7 +82,7 @@ fn compile_with_mode(
     check_mode: Option<filament_semantic_value::checking::CheckMode>,
 ) -> (
     spine::CheckedUnit,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     try_compile_with_mode(source, domain, check_mode).unwrap()
 }
@@ -93,7 +93,7 @@ pub(super) fn try_compile_source_with(
 ) -> Result<
     (
         spine::CheckedUnit,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
     ),
     spine::FrontEndFailure,
 > {
@@ -107,7 +107,7 @@ fn try_compile_with_mode(
 ) -> Result<
     (
         spine::CheckedUnit,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
     ),
     spine::FrontEndFailure,
 > {
@@ -115,7 +115,7 @@ fn try_compile_with_mode(
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = package_input([domain]).unwrap();
+    let packages = fsl_model_intake::package_input([domain]).unwrap();
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,

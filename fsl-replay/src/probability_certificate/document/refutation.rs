@@ -927,6 +927,7 @@ fn classified_union(
 /// Admit any subsystem certificate a probabilistic counterexample may carry:
 /// long-run, this role's value bounds, or FR-1043's mean evidence.
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+#[implements("FR-875-AC-4")]
 pub(in crate::probability_certificate) fn admit_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -957,6 +958,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
         }
         ProfileDispatch::OnEachWindow => {
             return super::instances::admit_on_each_window_subsystem(bytes, limits, cancel);
+        }
+        ProfileDispatch::OnEach => {
+            return super::instances::admit_on_each_optimum_subsystem(bytes, limits, cancel);
         }
         _ => {}
     }

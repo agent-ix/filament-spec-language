@@ -7,9 +7,9 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
+use fsl_model_intake::package_input;
 use fsl_replay::ModelCheckLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
 
@@ -25,7 +25,7 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     let (package, relation, document) =
         relation_claims::package_and_relation(Vault::Secure, declaration);
     let documents = [document.as_slice()];
-    let packages = package_input(documents).expect("the package input admits");
+    let packages = fsl_model_intake::package_input(documents).expect("the package input admits");
     let mut snapshots = DocumentProvision::default();
     let initial = vec![
         hyper_world::snapshot(&mut snapshots, "zero", &[("v", (0, 0))], None, None),

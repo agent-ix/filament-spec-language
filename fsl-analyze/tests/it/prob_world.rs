@@ -29,7 +29,7 @@ use fsl_semantics::check::{
     RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
@@ -303,7 +303,7 @@ impl Model {
 pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     pub(crate) provision: fsl_analyze::analyze::SourceProvision,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
     universe: PopulationUniverse,
@@ -552,7 +552,8 @@ impl World {
                     .as_slice(),
             );
         }
-        let packages = package_input(documents).expect("the fixture model packages admit");
+        let packages =
+            fsl_model_intake::package_input(documents).expect("the fixture model packages admit");
         let (selection, supplement) = if mixed_workload {
             (
                 "model Other = \"test/mixed-workload\";\n",
@@ -675,7 +676,7 @@ impl World {
         if other.package != analyzed.package {
             documents.push(other.document(false));
         }
-        let packages = package_input(documents.iter().map(Vec::as_slice))
+        let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
             .expect("the fixture model packages admit");
         let texts = [analyzed.unit_and_document().0, other.unit_and_document().0];
         let order: [usize; 2] = if analyzed_first { [0, 1] } else { [1, 0] };

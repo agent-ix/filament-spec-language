@@ -239,7 +239,7 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         max: 3,
         link: false,
     });
-    let domain = fsl_semantics::model::intake::package_input([domain_bytes.as_slice()])
+    let domain = fsl_model_intake::package_input([domain_bytes.as_slice()])
         .expect("the model domain admits");
     fsl_package::admit_checked_package(
         emitted_bytes,

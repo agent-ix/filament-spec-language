@@ -96,7 +96,7 @@ fn admit<R>(
         .map_err(|error| Failure::decode("/fixture/checked_claim", error)));
     let package = ingress!(LibraryName::new(&input.package)
         .map_err(|error| Failure::decode("/fixture/package", error.to_string())));
-    let packages = match ingress!(Ok(intake::package_input(
+    let packages = match ingress!(Ok(fsl_model_intake::package_input(
         model_bytes.iter().map(Vec::as_slice)
     ))) {
         Ok(packages) => packages,

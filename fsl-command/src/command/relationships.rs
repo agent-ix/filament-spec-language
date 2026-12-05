@@ -212,7 +212,7 @@ fn invalid(path: &str, reason: impl Into<String>) -> RunCause {
 pub(super) fn validate_package_mappings(
     selection: &Value,
     model_identities: impl IntoIterator<Item = String>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<std::collections::BTreeSet<String>> {
     let selection = fsl_replay::spine::RelationshipSelection::read(selection)
         .map_err(|error| invalid(&error.path, error.reason))?;

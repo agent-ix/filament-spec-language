@@ -17,12 +17,12 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_foundation::{RequestIndex, SourceIdentity};
+use fsl_model_intake::package_input;
 use fsl_package::{ModelIdentity, ObligationIdentity};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{
     write_probability_certificate, ProbabilityDocumentError, ProbabilityDocumentLimits,
 };
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -65,13 +65,13 @@ fn compile_source(
     source: &str,
 ) -> (
     spine::CheckedUnit,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity = SourceIdentity::new("test", "certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = package_input([DOMAIN]).unwrap();
+    let packages = fsl_model_intake::package_input([DOMAIN]).unwrap();
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,

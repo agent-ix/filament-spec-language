@@ -17,13 +17,14 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{
-    charges, check_envelope_target, domain_packages, recompile, wrong_target,
-    MalformedOperationReason, ReplayRefusal,
+    charges, check_envelope_target, recompile, wrong_target, MalformedOperationReason,
+    ReplayRefusal,
 };
 use crate::bounds::ReplayLimits;
 use crate::identity::DefinitionSourceRef;
@@ -193,6 +194,7 @@ impl FrameReplayResult {
 #[implements("FR-116-AC-1")]
 pub fn replay_frame(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
@@ -216,7 +218,7 @@ pub fn replay_frame(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, &limits)?;
+    let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().graph();
@@ -252,7 +254,7 @@ pub fn replay_frame(
                 "checked-frame-source-is-in-package-reference",
             ))
         })?;
-    let packages = domain_packages(&request)?;
+    let packages = packages;
     // FR-106 reads the invocation and its snapshots only from the byte
     // provision, by their identity labels.
     let documents = request.byte_provision().snapshots();

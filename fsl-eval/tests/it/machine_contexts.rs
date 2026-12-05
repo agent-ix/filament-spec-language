@@ -32,7 +32,7 @@ const NATIVE: &str = "ix://filament/native";
 /// object type `Pump` in the populations `Q` and `Spare`, and the clauses.
 struct Orders {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     model: Json,
 }
 

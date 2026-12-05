@@ -3,12 +3,14 @@
 //! operation `redefines` (FR-710 grammar) reach the checked model, where
 //! FR-081 and FR-082 decide them.
 
+use crate::{neutral_package_input, reward_evaluator, TEST_PACKAGE_NAME};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_model_intake::compile_model_unit_with_causes;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::{
-    admit, admit_unit, package_input, read_records, PackageInput, UnitIntakeCause,
+    admit, admit_unit, read_records, ModelPackageInput, UnitIntakeCause,
 };
 use fsl_semantics::model::normalize::ModelRefusalCause;
 use ix_trace_rs::trace;
@@ -31,7 +33,7 @@ object Child extends Base {
 population children: Child;
 ";
 
-fn compile(model: &str) -> Result<PackageInput, Vec<fsl_forms::cst::CompleteDiagnostic>> {
+fn compile(model: &str) -> Result<ModelPackageInput, Vec<fsl_forms::cst::CompleteDiagnostic>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_forms::cst::parse(
         &qsl3309_parser_context,
@@ -41,11 +43,8 @@ fn compile(model: &str) -> Result<PackageInput, Vec<fsl_forms::cst::CompleteDiag
         fsl_forms::cst::Limits::default(),
     )
     .expect("source metadata admitted");
-    fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )?;
-    Ok(package_input([model.as_bytes()]).expect("a compiled model unit is package input"))
+    let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())?;
+    Ok(neutral_package_input(compiled.identity(), model.as_bytes()))
 }
 
 /// The causes `compile` refuses `model` with, and the text each is at.
@@ -59,11 +58,8 @@ fn compile_refusals(model: &str) -> Vec<(&'static str, String)> {
         fsl_forms::cst::Limits::default(),
     )
     .expect("source metadata admitted");
-    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-        &parsed,
-        ModelNormalizationLimits::default(),
-    )
-    .expect_err("the model unit is refused");
+    let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+        .expect_err("the model unit is refused");
     diagnostics
         .iter()
         .map(|diagnostic| {
@@ -85,7 +81,7 @@ invariant I using P on M::Child at current { self.total >= 0 }
 
 /// Every cause the checker refuses the unit with over `packages`, from model
 /// intake through the checked graph.
-fn check_causes(packages: &PackageInput) -> Vec<&'static str> {
+fn check_causes(packages: &ModelPackageInput) -> Vec<&'static str> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -110,7 +106,7 @@ fn check_causes(packages: &PackageInput) -> Vec<&'static str> {
     };
     let mut declarations = match PackageDeclarations::assemble(
         parsed.source().reference().clone(),
-        crate::TEST_PACKAGE_NAME.to_owned(),
+        TEST_PACKAGE_NAME.to_owned(),
         built,
         models,
         Vec::new(),
@@ -135,7 +131,7 @@ fn check_causes(packages: &PackageInput) -> Vec<&'static str> {
     match declarations.check(
         CheckMode::Linked,
         CheckingLimits::default(),
-        &crate::reward_evaluator::ZeroRewardEvaluator,
+        &reward_evaluator::ZeroRewardEvaluator,
     ) {
         Ok(_) => Vec::new(),
         Err(refusals) => {
@@ -457,8 +453,10 @@ fn machine_and_process_inheritance_keeps_the_declared_supertype() {
         process.identity_fields[0].node, "ix://example/shop/BaseProcess/id",
         "the retained subtype key is the inherited original field"
     );
-    let wire: serde_json::Value =
-        serde_json::from_slice(&packages["example/shop"]).expect("the compiled document is JSON");
+    let wire = packages
+        .get("example/shop")
+        .expect("the compiled document is present")
+        .tree();
     let child = wire["types"]
         .as_array()
         .expect("the document has types")
@@ -501,11 +499,9 @@ fn an_object_extending_another_meaning_refuses_at_its_declaration() {
             fsl_forms::cst::Limits::default(),
         )
         .expect("source metadata admitted");
-        let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
-            &parsed,
-            ModelNormalizationLimits::default(),
-        )
-        .expect_err("a wrong-meaning supertype never produces a document");
+        let diagnostics =
+            compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+                .expect_err("a wrong-meaning supertype never produces a document");
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("one wrong-meaning refusal for {parent}: {diagnostics:#?}");
         };
@@ -728,11 +724,8 @@ fn non_object_disallowed_members_preserve_the_exact_parser_diagnostic() {
         )
         .expect("source metadata admits");
         assert!(!parsed.is_admissible());
-        let compiler = fsl_semantics::model::intake::compile_model_unit_with_causes(
-            &parsed,
-            ModelNormalizationLimits::default(),
-        )
-        .expect_err("invalid source produces no model");
+        let compiler = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+            .expect_err("invalid source produces no model");
         assert_eq!(compiler.as_slice(), parsed.diagnostics());
         let [diagnostic] = compiler.as_slice() else {
             panic!("one parser refusal: {compiler:#?}");

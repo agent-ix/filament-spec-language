@@ -69,18 +69,48 @@ fn run(
     let artifacts: Vec<_> = entries
         .iter()
         .map(|entry| FenceArtifact {
-            input: fsl_semantics::model::intake::ArtifactInput {
-                path: &entry.path,
-                bytes: &entry.bytes,
-            },
+            path: &entry.path,
+            bytes: &entry.bytes,
             identity: SourceIdentity::new("test", format!("ix://test/{}", entry.path)),
         })
         .collect();
     let module_roots = [PathBuf::from(MODULE)];
+    let intake_artifacts: Vec<_> = entries
+        .iter()
+        .map(|entry| fsl_model_intake::ArtifactInput {
+            path: &entry.path,
+            bytes: &entry.bytes,
+        })
+        .collect();
+    let admitted = fsl_model_intake::package_input_from_inventory(
+        std::path::Path::new(ROOT),
+        &intake_artifacts,
+        &module_roots,
+        limits.spine.model.intake.input_bytes,
+        cancel,
+    )
+    .map_err(|failure| {
+        fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
+            code: fsl_foundation::Code::InvalidModelBinding,
+            detail: failure.to_string(),
+        })
+    })?;
+    let metadata = admitted
+        .artifacts
+        .iter()
+        .map(|(path, artifact)| {
+            (
+                path.clone(),
+                super::FenceArtifactMetadata {
+                    id: artifact.id.clone(),
+                },
+            )
+        })
+        .collect();
     let request = FenceCheckRequest {
-        root: std::path::Path::new(ROOT),
         inventory: &artifacts,
-        module_roots: &module_roots,
+        package: &admitted.input,
+        artifacts: &metadata,
         alias: "Accounts",
     };
     check_fences(&request, limits, cancel).map(|staged| staged.into_value())
@@ -413,7 +443,7 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
             &Cancel::new(),
         ),
         Err(fsl_foundation::diagnostic::StageFailure::Refused(
-            FilamentFenceCheckCause::Intake(_)
+            FilamentFenceCheckCause::Intake { .. }
         ))
     ));
 

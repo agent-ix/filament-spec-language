@@ -33,7 +33,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_semantics::check::{PackageDeclarations, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -522,12 +522,12 @@ fn declarations_from_source(
     package_name: &str,
     text: &str,
 ) -> PackageDeclarations {
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     declarations_from_packages(packages, package_name, text)
 }
 
 fn declarations_from_packages(
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     package_name: &str,
     text: &str,
 ) -> PackageDeclarations {
@@ -573,7 +573,7 @@ pub(crate) fn package_with_documents(
     body: &str,
     documents: &[Vec<u8>],
 ) -> CheckedPackage {
-    let packages = package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
     let graph = declarations_from_packages(packages, "package", &unit_text_with(profiles, body))
         .check(
             CheckMode::Linked,
@@ -591,7 +591,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
     let text = unit_text_with(PROTOCOL_PROFILE, body);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
@@ -684,14 +684,14 @@ pub(crate) fn fill_unit(two_pre: &str, members: &str) -> String {
 
 /// A subject's documents: the domain package and the snapshots.
 pub(crate) struct Documents {
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
 }
 
 impl Documents {
     pub(crate) fn new() -> Self {
         Self {
-            packages: package_input([document().as_slice()]).unwrap(),
+            packages: fsl_model_intake::package_input([document().as_slice()]).unwrap(),
             snapshots: BTreeMap::new(),
         }
     }
@@ -864,7 +864,8 @@ pub(crate) fn compiled_with(
             path: "counter.native",
             bytes: unit_text_with(profiles, body).as_bytes(),
         },
-        [document.as_slice()],
+        &fsl_model_intake::package_input([document.as_slice()])
+            .expect("fixture model packages admit"),
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),

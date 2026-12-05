@@ -798,7 +798,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let replay = |key: &str| {
         let mut payload = payload.clone();
         payload.over_binding = Some(bound(key));
-        let refused = replay_model_trace_with_temporal_selections(
+        let refused = crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
                 &world.package,
                 &[],

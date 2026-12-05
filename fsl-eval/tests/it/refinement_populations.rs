@@ -61,7 +61,7 @@ fn integer(value: i64) -> Value {
 
 struct World {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
 }
 
 impl World {

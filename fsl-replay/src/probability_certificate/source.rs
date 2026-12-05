@@ -15,6 +15,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::node_wire::{node_key_from_text, node_key_to_json};
 use fsl_foundation::source::{Source, SourceReadCause, SourceReadError};
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::implements;
 use serde_json::value::RawValue;
@@ -31,6 +32,8 @@ pub struct ProbabilitySourceRequest<'a> {
     pub package_name: &'a str,
     /// Complete source, domain-package and snapshot provision.
     pub provision: &'a ByteProvision,
+    /// Neutral FSL model packages validated by the outer intake adapter.
+    pub packages: &'a ModelPackageInput,
     /// Requested structural claim identity, independent of the certificate.
     pub item: &'a ObligationIdentity,
     /// Initial document identities; exactly one is admitted by the profile.
@@ -134,6 +137,8 @@ pub struct ProbabilityPackageRequest<'a> {
     pub package_name: Option<&'a str>,
     /// Complete source, domain-package and snapshot provision.
     pub provision: &'a ByteProvision,
+    /// Neutral FSL model packages validated by the outer intake adapter.
+    pub packages: &'a ModelPackageInput,
     /// Requested structural claim identity, independent of the certificate.
     pub item: &'a ObligationIdentity,
     /// Initial document identities; exactly one is admitted by the profile.
@@ -220,6 +225,7 @@ pub fn check_probability_certificate_package(
             expected_source: &expected,
             package_name: &name,
             provision: request.provision,
+            packages: request.packages,
             item: request.item,
             initial: request.initial,
             universes: request.universes,
@@ -303,8 +309,8 @@ fn check_recompiled(
             });
         }
     }
-    for bytes in request.provision.package_documents() {
-        let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    for (identity, _) in request.packages.iter() {
+        let actual = request.packages.source_bytes(identity).unwrap_or_default();
         if actual > limits.spine.model.intake.input_bytes {
             return Err(ProbabilitySourceError::ProvisionLimit {
                 setting: "intake.input_bytes",
@@ -313,8 +319,7 @@ fn check_recompiled(
             });
         }
     }
-    let packages = fsl_semantics::model::intake::package_input_shared(request.provision.package_documents())
-        .map_err(|refusal| ProbabilitySourceError::Packages(Box::new(refusal)))?;
+    let packages = request.packages;
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,

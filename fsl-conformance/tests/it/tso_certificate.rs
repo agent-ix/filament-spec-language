@@ -30,7 +30,7 @@ use fsl_replay::{
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::check::{PackageDeclarations, Reward, RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -181,7 +181,7 @@ fn document() -> Vec<u8> {
 }
 
 struct Documents {
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: DocumentRef,
     universes: Vec<PopulationUniverse>,
@@ -201,7 +201,8 @@ impl Documents {
         let bytes = snapshot.to_string().into_bytes();
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot names itself");
-        let packages = package_input([document().as_slice()]).expect("the model admits");
+        let packages =
+            fsl_model_intake::package_input([document().as_slice()]).expect("the model admits");
         let snapshots = BTreeMap::from([(initial.clone(), bytes)]);
         let universes = [("cells", vec!["x"]), ("cores", vec!["core"])]
             .into_iter()
@@ -280,7 +281,8 @@ impl Documents {
 
 fn checked_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let models = package_input([document().as_slice()]).expect("model package input");
+    let models =
+        fsl_model_intake::package_input([document().as_slice()]).expect("model package input");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:tso-certificate"),

@@ -227,7 +227,7 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::spine::DependencyInput::default(),
         crate::StageLimits::default(),
         crate::ReplayLimits::default(),

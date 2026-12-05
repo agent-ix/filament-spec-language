@@ -46,6 +46,7 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" 
 proptest = { version = "1.12.0", optional = true, default-features = false, features = ["std"] }
 fsl-proptest-policy = { path = "../fsl-proptest-policy", optional = true }
 
+fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 

@@ -59,7 +59,7 @@ pub(super) struct PlanRun<'r, 'i> {
     /// The `synthesis` member as the caller sent it.
     pub member: &'r Json,
     /// The domain packages of the request's models, by identity.
-    pub packages: &'r fsl_semantics::model::intake::PackageInput,
+    pub packages: &'r fsl_semantics::model::intake::ModelPackageInput,
     /// The request's files.
     pub intake: &'r mut Intake<'i>,
 }

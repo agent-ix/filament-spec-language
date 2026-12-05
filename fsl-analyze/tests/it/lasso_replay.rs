@@ -72,7 +72,7 @@ pub(crate) fn replay_with(
     payload: TemporalCounterexample,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let (node, occurrence) = clause_identity(fixture);
-    replay_model_trace_with_temporal_selections(
+    crate::model_intake_support::replay_model_trace_with_temporal_selections(
         request(
             &fixture.package,
             &fixture.temporal_clock_selections,
@@ -122,7 +122,7 @@ fn replay_package_with(
     );
     wire.byte_provision.clear();
     let (node, occurrence) = clause_identity(fixture);
-    fsl_replay::replay_model_trace_from_package(
+    crate::model_intake_support::replay_model_trace_from_package(
         wire,
         fsl_replay::HandoffSupply {
             dependencies: &[],
@@ -345,7 +345,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         &fixture.unit,
     );
     let envelope = envelope_at(payload, node_id, occurrence);
-    let result = replay_model_trace_with_temporal_selections(
+    let result = crate::model_intake_support::replay_model_trace_with_temporal_selections(
         wire,
         &subject_of(&fixture),
         &envelope,
@@ -529,7 +529,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
     let payload = found(&fixture, is_three);
     let (node, occurrence) = clause_identity(&fixture);
     let replay_at = |node, occurrence| {
-        replay_model_trace_with_temporal_selections(
+        crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
                 &fixture.package,
                 &fixture.temporal_clock_selections,
@@ -601,7 +601,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |counterexample| {
-            replay_model_trace_with_temporal_selections(
+            crate::model_intake_support::replay_model_trace_with_temporal_selections(
                 request(
                     &fixture.package,
                     &fixture.temporal_clock_selections,
@@ -649,7 +649,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         |counterexample| {
             let mut open = counterexample.clone();
             open.prefix.pop();
-            replay_model_trace_with_temporal_selections(
+            crate::model_intake_support::replay_model_trace_with_temporal_selections(
                 request(
                     &fixture.package,
                     &fixture.temporal_clock_selections,
@@ -1010,7 +1010,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
         panic!("expected a violation, got {outcome:?}");
     };
     let (clause_node, occurrence) = clause_identity(&fixture);
-    let result = replay_model_trace_with_temporal_selections(
+    let result = crate::model_intake_support::replay_model_trace_with_temporal_selections(
         request(
             &fixture.package,
             &fixture.temporal_clock_selections,

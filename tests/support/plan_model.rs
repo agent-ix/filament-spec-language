@@ -29,12 +29,16 @@ pub(crate) fn compile(model: &str) -> Vec<u8> {
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the authored planning model source is admitted");
-    let packages = fsl_semantics::model::intake::package_input_from_sources([(
-        "example/config-version",
-        &source,
-    )])
-    .expect("the small planning model compiles to package input");
-    packages["example/config-version"].as_ref().clone()
+    let packages =
+        fsl_model_intake::package_input_from_sources([("example/config-version", &source)])
+            .expect("the small planning model compiles to package input");
+    serde_json::to_vec(
+        packages
+            .get("example/config-version")
+            .expect("the compiled package is present")
+            .tree(),
+    )
+    .expect("the neutral package value serializes")
 }
 
 /// Write the named finite planning model beside the genuine spine corpus.

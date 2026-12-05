@@ -126,7 +126,7 @@ fn a_null_expression_is_refused_at_check_with_its_locus() {
         .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::default(),
+            &fsl_semantics::model::intake::ModelPackageInput::default(),
             limits.model,
             &cancel,
         )

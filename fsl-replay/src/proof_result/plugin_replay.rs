@@ -138,7 +138,11 @@ impl PluginReplayContext {
                 source.text().as_bytes().to_vec(),
             )
         });
-        let documents: Vec<Vec<u8>> = models.packages().values().map(|bytes| bytes.as_ref().clone()).collect();
+        let documents: Vec<Vec<u8>> = models
+            .packages()
+            .values()
+            .map(|document| document.to_json_bytes())
+            .collect();
         let byte_provision = sources
             .collect::<BTreeMap<_, _>>()
             .into_iter()

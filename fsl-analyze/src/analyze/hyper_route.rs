@@ -1025,6 +1025,7 @@ impl ReplayEnvelope<'_, '_> {
         };
         match fsl_replay::replay_model_graph_with_temporal_selections(
             wire,
+            self.binding.packages,
             &subject,
             &selections,
             self.limits.replay,

@@ -2046,7 +2046,7 @@ mod tests {
         let replay_unknown_edition = || {
             let source = SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source");
             let bytes = b"language \"ix:native\" edition \"future\";\n";
-            let packages = fsl_semantics::model::intake::PackageInput::default();
+            let packages = fsl_semantics::model::intake::ModelPackageInput::default();
             let dependencies = fsl_replay::spine::DependencyInput::default();
             let call = fsl_replay::spine::Call::new(
                 "never-called".to_owned(),

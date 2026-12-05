@@ -1673,7 +1673,7 @@ mod tests {
                 path: "hybrid.native",
                 bytes: source.as_bytes(),
             },
-            std::iter::empty::<&[u8]>(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),

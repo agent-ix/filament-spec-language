@@ -54,7 +54,7 @@ use fsl_semantics::check::{
     PackageDeclarations,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use serde_json::{json, Value as Json};
@@ -245,6 +245,10 @@ fn operation(name: &str, input: bool, modifies: &[&str]) -> Json {
 /// The domain package, with the `busy` field and the `mix` operation when
 /// `busy`.
 pub(crate) fn document(busy: bool, reset: bool) -> Vec<u8> {
+    document_with_symmetry(busy, reset, true)
+}
+
+fn document_with_symmetry(busy: bool, reset: bool, symmetric: bool) -> Vec<u8> {
     let vault = ident("Vault");
     let constructs: Vec<Json> = [
         ("object_type", meaning::OBJECT_TYPE),
@@ -293,7 +297,7 @@ pub(crate) fn document(busy: bool, reset: bool) -> Vec<u8> {
             "identity": population, "displayName": population,
             "kind": {"module": PACKAGE, "name": "population"},
             "members": [vault], "extent": "closed", "origin": origin(&population),
-            "symmetric": true,
+            "symmetric": symmetric,
         }],
     })
     .to_string()
@@ -343,7 +347,7 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "hyper"),
@@ -463,7 +467,7 @@ pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     pub(crate) clause: CheckedHyperClause,
     pub(crate) evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
     pub(crate) max_candidates: u64,
@@ -585,6 +589,28 @@ impl World {
         Self::build(vault, false, snapshots, universe, declaration)
     }
 
+    /// Reference-literal controls observe identity, so FR-150 requires a
+    /// population without a symmetry declaration.
+    pub(crate) fn with_identity_snapshots(
+        vault: Vault,
+        snapshots: Vec<Vec<(&str, (i64, i64))>>,
+        universe: &[&str],
+        declaration: &str,
+    ) -> Self {
+        Self::assemble_with_mode(
+            vault,
+            false,
+            snapshots,
+            None,
+            Vec::new(),
+            universe.iter().map(|key| (*key).to_owned()).collect(),
+            declaration,
+            "",
+            CheckMode::Linked,
+            false,
+        )
+    }
+
     /// The vault, started from `starts`, with the vault again as a second
     /// model under alias `N`: the world of a clause over two aliases.
     pub(crate) fn with_second_model(
@@ -623,6 +649,7 @@ impl World {
             declaration,
             function,
             CheckMode::Kernel,
+            true,
         );
         world.other_universe = Some(vec![KEY.to_owned()]);
         world
@@ -694,6 +721,7 @@ impl World {
             declaration,
             function,
             CheckMode::Kernel,
+            true,
         )
     }
 
@@ -733,6 +761,7 @@ impl World {
             declaration,
             function,
             CheckMode::Kernel,
+            true,
         )
     }
 
@@ -758,6 +787,7 @@ impl World {
             declaration,
             "",
             CheckMode::Linked,
+            true,
         )
     }
 
@@ -775,8 +805,9 @@ impl World {
         declaration: &str,
         function: &str,
         mode: CheckMode,
+        symmetric: bool,
     ) -> Self {
-        let document = document(vault.busy(), reset);
+        let document = document_with_symmetry(vault.busy(), reset, symmetric);
         let other = second_starts.as_ref().map(|_| other_document(&document));
         let other = other.as_deref();
         let documents: Vec<&[u8]> = std::iter::once(document.as_slice()).chain(other).collect();
@@ -817,7 +848,7 @@ impl World {
             package,
             clause,
             evaluator_clause,
-            packages: package_input(documents.iter().copied()).unwrap(),
+            packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
             snapshots,
             initial,
             max_candidates: 1_000_000,

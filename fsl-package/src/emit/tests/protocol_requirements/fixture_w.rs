@@ -596,8 +596,7 @@ fn library() -> fsl_semantics::library::LibraryName {
 
 fn check_tc134(unit: &str) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let domain = document();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{PROFILES_W}\
@@ -1045,7 +1044,7 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
 #[test]
 fn w_missing_required_temporal_refuses_before_a_package_exists() {
     let document = document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{PROFILES_W}model M = \"acme/orders\";\n{}",
         W.replace(
@@ -1087,7 +1086,7 @@ fn w_missing_required_temporal_refuses_before_a_package_exists() {
 #[test]
 fn a_canonical_relationship_binds_through_real_model_intake() {
     let document = document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
                 profile P = \"filament.model.complete/v1\";\n\
                 profile p = \"filament.protocol.finite-global/v1\";\n\
@@ -1182,8 +1181,7 @@ fn tc134_timed_graph_with(
     edit: impl FnOnce(String) -> String,
 ) -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
     let domain = document();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\
@@ -1621,8 +1619,7 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
 #[test]
 fn tc134_compensation_rejects_a_protocol_profile_alias() {
     let domain = document();
-    let packages =
-        fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\

@@ -63,6 +63,7 @@ smallvec = "1.16.0"
 test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
+fsl-model-intake = { path = "../fsl-model-intake" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }

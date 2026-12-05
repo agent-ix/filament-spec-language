@@ -26,6 +26,26 @@ use crate::witness::{WitnessField, WitnessSlot};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
+fn replay_composite_parity_with_input(
+    wire: crate::ReplayRequestWire,
+    claim: CompositeParityClaim,
+    evidence: FalsifiedParity,
+    limits: crate::ReplayLimits,
+) -> CompositeParityReport {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay_composite_parity(wire, &packages, claim, evidence, limits)
+}
+
+fn settle_verified_shadow_with_input(
+    wire: crate::ReplayRequestWire,
+    claim: CompositeParityClaim,
+    evidence: VerifiedShadow,
+    limits: crate::ReplayLimits,
+) -> VerifiedShadowReport {
+    let packages = crate::package_input_for_wire(&wire);
+    crate::settle_verified_shadow(wire, &packages, claim, evidence, limits)
+}
+
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\
      function f using v(a: Q, b: Q): Boolean pure { a = b }\n\
      function g using v(a: Q): Boolean pure { a != Q { x: 1, s: sequence[] } }\n\
@@ -67,7 +87,7 @@ fn unit() -> Unit {
     .into_value();
     let models = select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -90,14 +110,14 @@ fn unit() -> Unit {
         checked,
         emitted,
         package: fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
-        packages: fsl_semantics::model::intake::PackageInput::default(),
+        packages: fsl_semantics::model::intake::ModelPackageInput::default(),
         model_limits: SpineLimits::default().model,
     };
     let composed = crate::spine::compose(
         identity,
         IDENTITY,
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -274,7 +294,8 @@ impl Unit {
             ReplayLimits::default(),
         )
         .unwrap();
-        let compiled = recompile(&decoded, &limits).unwrap();
+        let packages = crate::package_input_for_wire(&wire);
+        let compiled = recompile(&decoded, &packages, &limits).unwrap();
         let site = locate(
             &compiled,
             crate::execute::function_target(&decoded, crate::ReplayEntry::Replay).unwrap(),
@@ -348,7 +369,7 @@ fn settle(
 ) -> VerifiedShadowReport {
     let claim = unit.claim(function, EqualityOperator::Equal, bounds);
     let wire = unit.wire(function, &claim, domains);
-    settle_verified_shadow(wire, claim, evidence, ReplayLimits::default())
+    settle_verified_shadow_with_input(wire, claim, evidence, ReplayLimits::default())
 }
 
 fn declared(node: NodeKey, path: &[u32], finite: FiniteBound) -> DeclaredDomain {
@@ -375,7 +396,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
             if let Some(native) = native.clone() {
                 evidence.native = native;
             }
-            let report = replay_composite_parity(
+            let report = replay_composite_parity_with_input(
                 unit.wire("f", &claim(), vec![]),
                 claim(),
                 evidence,
@@ -398,7 +419,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
         if let Some(native) = native.clone() {
             evidence.native = native;
         }
-        let report = replay_composite_parity(
+        let report = replay_composite_parity_with_input(
             unit.wire("f", &claim(), vec![]),
             claim(),
             evidence,
@@ -428,7 +449,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
     let g = |shadow: EqualityOutcome| {
         let claim = unit.claim("g", EqualityOperator::NotEqual, vec![]);
         let wire = unit.wire("g", &claim, vec![]);
-        replay_composite_parity(
+        replay_composite_parity_with_input(
             wire,
             claim,
             falsified(unit.q(2, &[]), unit.q(1, &[]), shadow),
@@ -455,7 +476,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
     let agreeing = outcome(false, 4);
     let run = |claim: CompositeParityClaim, evidence: FalsifiedParity| {
         let wire = unit.wire("f", &claim, vec![]);
-        replay_composite_parity(wire, claim, evidence, ReplayLimits::default())
+        replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default())
     };
     let two = || (unit.q(1, &[2]), unit.q(1, &[3]));
     let native_stop = |cause: &str| {
@@ -506,7 +527,8 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         let claim = claim();
         let mut wire = unit.wire("f", &claim, vec![]);
         wire.accounting_limits = tight();
-        let report = replay_composite_parity(wire, claim, evidence, ReplayLimits::default());
+        let report =
+            replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default());
         assert!(matches!(
             report.result(),
             CompositeParityResult::GeneratedFault { .. }
@@ -518,7 +540,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
     // left operand at `E` with `x: 12`, with F-3 before F-4 to F-7.
     let g_claim = unit.claim("g", EqualityOperator::NotEqual, vec![]);
     let wire = unit.wire("g", &g_claim, vec![]);
-    let report = replay_composite_parity(
+    let report = replay_composite_parity_with_input(
         wire,
         g_claim,
         falsified(unit.q(2, &[]), unit.q(2, &[]), outcome(true, 3)),
@@ -538,7 +560,8 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         let claim = claim();
         let mut wire = unit.wire("f", &claim, vec![]);
         wire.accounting_limits = tight();
-        let report = replay_composite_parity(wire, claim, evidence, ReplayLimits::default());
+        let report =
+            replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default());
         let CompositeParityResult::Incomplete {
             stage: IncompleteStage::Admission(_),
         } = report.result()
@@ -594,7 +617,7 @@ fn tc_907_a_numeric_root_operand_is_admitted_by_its_domain_and_by_b() {
     let unit = unit();
     let claim = || unit.claim("n", EqualityOperator::Equal, vec![]);
     let run = |wire: ReplayRequestWire, left: i64, right: i64| {
-        replay_composite_parity(
+        replay_composite_parity_with_input(
             wire,
             claim(),
             falsified(int(left), int(right), outcome(false, 1)),
@@ -684,7 +707,7 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
     for (what, wire, claim, expected) in cases {
         let obligation = wire.obligation_identity.clone();
         let operands = [unit.q(1, &[2]), unit.q(1, &[3])];
-        let report = replay_composite_parity(
+        let report = replay_composite_parity_with_input(
             wire.clone(),
             claim.clone(),
             FalsifiedParity {
@@ -701,7 +724,7 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
         assert!(expected(refusal), "{what}: {refusal:?}");
         assert_eq!(report.obligation(), obligation, "{what}");
         assert_eq!(report.claim().obligation, obligation, "{what}");
-        let verified = settle_verified_shadow(
+        let verified = settle_verified_shadow_with_input(
             wire,
             claim,
             self::verified(0, Refinement::Exhausted),
@@ -760,7 +783,7 @@ fn tc_907_a_covering_harness_proves() {
         .to_vec(),
     );
     let wire = unit.wire("g", &claim, vec![]);
-    proved(&settle_verified_shadow(
+    proved(&settle_verified_shadow_with_input(
         wire,
         claim,
         exhausted,
@@ -987,7 +1010,7 @@ fn text_leaf_is_tested(
     }
     wire.obligation_identity =
         parity_obligation(&parity_preimage(&unit.compiled, &site, &claim).unwrap()).unwrap();
-    let report = settle_verified_shadow(wire, claim, exhausted, ReplayLimits::default());
+    let report = settle_verified_shadow_with_input(wire, claim, exhausted, ReplayLimits::default());
     assert_eq!(report.claim().harness_bounds, bounds);
     assert_eq!(
         report.claim().evidence,
@@ -1164,7 +1187,7 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
     let disagreed = |claim: CompositeParityClaim, mut evidence: FalsifiedParity| {
         evidence.refinement = Refinement::Disagreed;
         let wire = unit.wire("f", &claim, vec![]);
-        replay_composite_parity(wire, claim, evidence, ReplayLimits::default())
+        replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default())
     };
     let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
     let tight = ScalarLimits {
@@ -1279,7 +1302,8 @@ fn prepared(
         ReplayLimits::default(),
     )
     .unwrap();
-    let compiled = recompile(&request, &limits).unwrap();
+    let packages = crate::package_input_for_request(&request);
+    let compiled = recompile(&request, &packages, &limits).unwrap();
     let site = locate(
         &compiled,
         crate::execute::function_target(&request, crate::ReplayEntry::Replay).unwrap(),
@@ -1305,7 +1329,7 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
         matches!(refusal, ReplayRefusal::ScalarIdentity(cause)
             if matches!(&**cause, crate::ScalarIdentityMismatch::Obligation { claimed, .. } if *claimed == tampered))
     };
-    let report = replay_composite_parity(
+    let report = replay_composite_parity_with_input(
         wire.clone(),
         claim.clone(),
         falsified(unit.q(1, &[2]), unit.q(1, &[3]), outcome(false, 4)),
@@ -1316,7 +1340,7 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
     };
     assert!(is_mismatch(refusal), "{refusal:?}");
     assert_eq!(report.obligation(), tampered);
-    let verified = settle_verified_shadow(
+    let verified = settle_verified_shadow_with_input(
         wire,
         claim,
         verified(4, Refinement::Exhausted),
@@ -1412,7 +1436,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
         second_wire.obligation_identity
     );
     for (wire, claim) in [(first_wire.clone(), at(0)), (second_wire.clone(), at(1))] {
-        let report = replay_composite_parity(
+        let report = replay_composite_parity_with_input(
             wire.clone(),
             claim.clone(),
             evidence(),
@@ -1423,7 +1447,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
             "{:?}",
             report.result()
         );
-        let verified = settle_verified_shadow(
+        let verified = settle_verified_shadow_with_input(
             wire,
             claim,
             verified(4, Refinement::Exhausted),
@@ -1436,7 +1460,8 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
         );
     }
     // Occurrence 1's claim under occurrence 0's identity.
-    let report = replay_composite_parity(first_wire, at(1), evidence(), ReplayLimits::default());
+    let report =
+        replay_composite_parity_with_input(first_wire, at(1), evidence(), ReplayLimits::default());
     let CompositeParityResult::Refused(refusal) = report.result() else {
         panic!("expected a refusal, got {:?}", report.result());
     };
@@ -1449,7 +1474,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
     let mut elsewhere = at(1);
     elsewhere.occurrence = unit.occurrence_n("f", 0);
     for claim in [absent, elsewhere] {
-        let report = replay_composite_parity(
+        let report = replay_composite_parity_with_input(
             second_wire.clone(),
             claim,
             evidence(),
@@ -1526,7 +1551,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
         let mut wire = unit.wire("f", &claim, vec![]);
         edit(&mut wire, &mut claim, &mut evidence);
         let obligation = wire.obligation_identity.clone();
-        let report = replay_composite_parity(
+        let report = replay_composite_parity_with_input(
             wire,
             claim.clone(),
             evidence.clone(),
@@ -1567,7 +1592,12 @@ fn tc_907_every_outcome_carries_the_full_claim() {
         }
         let obligation = wire.obligation_identity.clone();
         let evidence = verified(success_checks, refinement);
-        let report = settle_verified_shadow(wire, claim.clone(), evidence, ReplayLimits::default());
+        let report = settle_verified_shadow_with_input(
+            wire,
+            claim.clone(),
+            evidence,
+            ReplayLimits::default(),
+        );
         let full = |evidence: VerifiedShadow| {
             CompositeIdentity::new(
                 obligation.clone(),
@@ -1604,7 +1634,7 @@ fn tc_907_a_raised_replay_input_bound_admits_what_the_default_refuses() {
     let evidence = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), outcome(false, 4));
     let refused = |refusal: &ReplayRefusal| matches!(refusal, ReplayRefusal::LimitAboveReader(_));
 
-    let report = replay_composite_parity(
+    let report = replay_composite_parity_with_input(
         wire.clone(),
         claim.clone(),
         evidence(),
@@ -1612,18 +1642,23 @@ fn tc_907_a_raised_replay_input_bound_admits_what_the_default_refuses() {
     );
     assert!(matches!(report.result(),
         CompositeParityResult::Refused(refusal) if refused(refusal)));
-    let report = replay_composite_parity(wire.clone(), claim.clone(), evidence(), raised);
+    let report =
+        replay_composite_parity_with_input(wire.clone(), claim.clone(), evidence(), raised);
     assert!(matches!(
         report.result(),
         CompositeParityResult::Agrees { .. }
     ));
 
     let proved = verified(4, Refinement::Exhausted);
-    let report =
-        settle_verified_shadow(wire.clone(), claim.clone(), proved, ReplayLimits::default());
+    let report = settle_verified_shadow_with_input(
+        wire.clone(),
+        claim.clone(),
+        proved,
+        ReplayLimits::default(),
+    );
     assert!(matches!(report.result(),
         VerifiedShadowResult::Refused(refusal) if refused(refusal)));
-    let report = settle_verified_shadow(wire, claim, proved, raised);
+    let report = settle_verified_shadow_with_input(wire, claim, proved, raised);
     assert!(matches!(
         report.result(),
         VerifiedShadowResult::Proved { .. }
@@ -1680,7 +1715,7 @@ fn tc_907_the_composite_entry_refuses_a_non_function_target() {
         wire.invocation = None;
         wire.source_invocation = None;
         let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
-        let report = replay_composite_parity(
+        let report = replay_composite_parity_with_input(
             wire,
             claim,
             falsified(left, right, outcome(false, 4)),

@@ -421,13 +421,13 @@ fn budget_exhausted_refusal(
 /// # Errors
 /// Refuses conflicting documents or library identities through IR's insertion API.
 pub fn checked_package_evidence(
-    documents: &fsl_semantics::model::intake::PackageInput,
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
 ) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
     checked_package_evidence_with_documents(
         |visit| {
-            for (identity, document) in documents {
-                if !visit(identity, document.as_slice()) {
+            for (identity, document) in documents.iter() {
+                if !visit(identity, &document.to_json_bytes()) {
                     break;
                 }
             }

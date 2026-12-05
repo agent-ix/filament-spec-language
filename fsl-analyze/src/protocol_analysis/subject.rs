@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use fsl_package::EmitLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 
 /// The package a protocol subject is over: the checked package, FR-056's
@@ -22,7 +22,7 @@ pub struct SubjectPackage<'a> {
     /// What the subject's model check reads of the package (FR-531, FR-940).
     pub input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     /// The domain package documents by the identity each declares.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The snapshot documents the initial states name.
     pub snapshots: &'a DocumentProvision,
 }

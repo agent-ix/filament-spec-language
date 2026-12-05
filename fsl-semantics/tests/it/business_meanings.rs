@@ -8,7 +8,7 @@ use filament_checked::key::DeclarationKey;
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
-use fsl_semantics::model::intake::{admit, meaning, package_input, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
 use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -117,7 +117,7 @@ fn document(package: &str, version: &str, constructs: Vec<Value>, types: Vec<Val
 
 fn read_authored(document: &Value) -> DomainPackage {
     let bytes = serde_json::to_vec(document).expect("authored document serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: document["package"]["identity"]
             .as_str()
@@ -972,7 +972,7 @@ fn record_specialization_cycle_refuses_before_effective_view() {
 
 fn authored_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRefusal> {
     let bytes = serde_json::to_vec(document).expect("authored restriction fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: document["package"]["identity"]
             .as_str()

@@ -7,7 +7,7 @@ use super::*;
 
 const REFERENCE: &str = "Config::ConfigVersion::attemptUpdate";
 
-fn compile(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) -> ComposedUnit {
+fn compile(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> ComposedUnit {
     compose(
         source(),
         "frame-occurrence-region.native",

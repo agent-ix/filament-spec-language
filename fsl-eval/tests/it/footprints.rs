@@ -22,7 +22,7 @@ use fsl_semantics::check::footprint::{
 use fsl_semantics::check::{FormulaNode, FormulaNodeId, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
@@ -202,7 +202,7 @@ fn document(types: Vec<Json>, populations: &[(&str, &str)]) -> Vec<u8> {
 
 struct Subject {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     header: Json,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
 }
@@ -210,7 +210,7 @@ struct Subject {
 /// The fixture `document` checked with `clauses` as its unit.
 fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
          profile t0 = \"filament.temporal.infinite-trace/v1\";\n\

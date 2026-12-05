@@ -8,11 +8,11 @@ use filament_exact::{
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_cst::Limits as SourceLimits;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_model_intake::package_input;
 use fsl_package::EmitLimits;
 use fsl_replay::spine::{self, admit_parsed_unit_list, check_units, select_units, ParseRequest};
 use fsl_replay::{DependencyInput, SourceIdentity, SuppliedLibrary};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation,
@@ -129,7 +129,8 @@ fn linked(body_b: &str) -> Result<Vec<spine::CheckedUnit>, String> {
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .map_err(|error| format!("admit: {error:?}"))?;
     let document = model_document();
-    let packages = package_input([document.as_slice()]).expect("model package input");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("model package input");
     let models = select_units(
         &admitted,
         &packages,
@@ -169,7 +170,8 @@ fn linked_clauses(reverse: bool) -> Vec<spine::CheckedUnit> {
     let units = if reverse { vec![b, a] } else { vec![a, b] };
     let admitted = admit_parsed_unit_list(units, &dependencies).expect("units admitted");
     let document = model_document();
-    let packages = package_input([document.as_slice()]).expect("model package input");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("model package input");
     let models = select_units(
         &admitted,
         &packages,
@@ -235,7 +237,7 @@ fn d10(swapped: bool, split_pb1: bool, reverse: bool) -> Vec<spine::CheckedUnit>
     let units = if reverse { vec![b, a] } else { vec![a, b] };
     let admitted = admit_parsed_unit_list(units, &dependencies).expect("D10 units admitted");
     let document = model_document();
-    let packages = package_input([document.as_slice()]).expect("D10 model input");
+    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("D10 model input");
     let models = select_units(
         &admitted,
         &packages,
@@ -292,7 +294,8 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
     let admitted =
         admit_parsed_unit_list(vec![parsed], &dependencies).expect("single D10 unit admitted");
     let document = model_document();
-    let packages = package_input([document.as_slice()]).expect("single D10 model input");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("single D10 model input");
     let models = select_units(
         &admitted,
         &packages,
@@ -592,8 +595,9 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
         .replace(PACKAGE, OTHER_PACKAGE)
         .replace("ConfigVersion", "ConfigV2")
         .into_bytes();
-    let packages = package_input([first_document.as_slice(), second_document.as_slice()])
-        .expect("both model packages admit");
+    let packages =
+        fsl_model_intake::package_input([first_document.as_slice(), second_document.as_slice()])
+            .expect("both model packages admit");
     let source_a = SourceIdentity::new("test", "alias-a");
     let source_b = SourceIdentity::new("test", "alias-b");
     let a = parse_unit_for_package(
@@ -747,7 +751,8 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
     );
     let admitted = admit_parsed_unit_list(vec![b, a.clone()], &dependencies)
         .expect("source units admit in either request order");
-    let packages = package_input(std::iter::empty::<&[u8]>()).expect("empty model input");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model input");
     let models = select_units(
         &admitted,
         &packages,

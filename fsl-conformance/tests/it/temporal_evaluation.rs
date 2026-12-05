@@ -14,7 +14,7 @@ use fsl_replay::spine::{
     TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{meaning, package_input, PackageInput};
+use fsl_semantics::model::intake::{meaning, ModelPackageInput};
 use fsl_semantics::model::observation::{
     document_reference, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -148,7 +148,7 @@ fn snapshot(label: &str, value: &str) -> (DocumentRef, Vec<u8>) {
 }
 
 struct Inputs {
-    packages: PackageInput,
+    packages: ModelPackageInput,
     snapshots: DocumentProvision,
     trace: TraceInput,
     over: OverObject,
@@ -157,7 +157,8 @@ struct Inputs {
 /// The `Counter` package, one snapshot per value and the trace over them.
 fn inputs(values: &[(&str, &str)]) -> Inputs {
     let package = model();
-    let packages = package_input([package.as_slice()]).expect("the Counter package is valid");
+    let packages = fsl_model_intake::package_input([package.as_slice()])
+        .expect("the Counter package is valid");
     let documents: Vec<(DocumentRef, Vec<u8>)> = values
         .iter()
         .map(|(label, value)| snapshot(label, value))

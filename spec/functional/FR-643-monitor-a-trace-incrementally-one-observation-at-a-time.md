@@ -87,7 +87,7 @@ pub struct MonitorOpen<'a> {
     pub binding: Option<TraceBinding>,
     pub cover: Option<TimestampedCover>,
     pub ledger: Option<ProgressLedger>,
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     pub sources: &'a [Source],
     pub temporal_selections: &'a [TemporalClockSelection],
 }

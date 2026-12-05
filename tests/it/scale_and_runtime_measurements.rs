@@ -6,7 +6,7 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
-use fsl_semantics::model::intake::{admit_unit, meaning, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use ix_trace_rs::trace;
 use serde_json::Value;
 use std::process::Command;
@@ -66,7 +66,15 @@ fn unit_intake_projection_work_scales_with_declarations_and_fields() {
     let mut charged = Vec::new();
     for count in [1_000, 4_000, 16_000] {
         let bytes = scale_document(package, count);
-        let packages = PackageInput::from([(package.to_owned(), bytes)]);
+        let value = serde_json::from_slice(&bytes).expect("generated package is JSON");
+        let mut packages = ModelPackageInput::new();
+        packages
+            .insert(
+                package.to_owned(),
+                fsl_semantics::model::intake::ModelPackageDocument::from_value(value),
+                bytes.len() as u64,
+            )
+            .expect("one package document is supplied per identity");
         let selected = admit_unit(
             std::slice::from_ref(&selection),
             &packages,

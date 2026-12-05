@@ -428,6 +428,7 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
+    #[implements("FR-1000-AC-5")]
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
@@ -459,6 +460,7 @@ impl<'a> ModelSystem<'a> {
                 .with_literals(
                     self.evaluator()
                         .temporal_reference_literals(&clause.evaluator_view(), key),
+                    BTreeSet::new(),
                     &self.model,
                     self.types,
                     &self.populations,

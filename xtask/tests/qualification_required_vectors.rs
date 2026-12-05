@@ -137,8 +137,18 @@ fn row<'a>(report: &'a Value, id: &str) -> &'a Value {
 
 #[test]
 #[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
-fn published_tool_010_reports_its_missing_refusal_vector() {
+fn published_tool_010_has_no_missing_refusal_gap() {
     let (fspec, corpus) = published_corpus();
+    let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
+    let capability = row(&report, "V1-TOOL-010");
+    assert!(capability.get("gaps").is_none(), "{report}");
+}
+
+#[test]
+#[trace("FR-350-AC-48", "FSpec-FR-311-AC-5", "FSpec-FR-336-AC-18")]
+fn a_missing_published_refusal_vector_reports_its_gap() {
+    let (fspec, corpus) = published_corpus();
+    remove_vector(corpus.path(), "V1-TOOL-010-refusal-generate-empty-items");
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
     let capability = row(&report, "V1-TOOL-010");
     assert_eq!(capability["gaps"], serde_json::json!([

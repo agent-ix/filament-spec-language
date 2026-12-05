@@ -130,7 +130,7 @@ mod tests {
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, ItemForm};
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{self, DependencyInput, ParseRequest};
-    use fsl_semantics::model::intake::PackageInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
     use fsl_semantics::model::observation::DocumentProvision;
     use ix_trace_rs::trace;
     use serde_json::{json, Map, Value};
@@ -260,7 +260,7 @@ mod tests {
         )
         .unwrap()
         .into_value();
-        let packages = PackageInput::default();
+        let packages = ModelPackageInput::default();
         let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
             .unwrap()
             .into_value();

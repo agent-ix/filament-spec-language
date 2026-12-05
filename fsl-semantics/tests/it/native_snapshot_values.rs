@@ -19,7 +19,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations,
     admit_value_invariant_selection, population_universe_for, AdmissionFailure,
@@ -90,7 +90,7 @@ fn identity_json(reference: &DocumentRef) -> Value {
 struct Replay {
     declarations: PackageDeclarations,
     graph: CheckedGraph,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     model: Value,
     /// The field values of `Item.i1` in the base snapshot.
     base: Vec<(String, Value)>,
@@ -159,7 +159,7 @@ fn replay_of(document: Value, base: Vec<(String, Value)>) -> Replay {
 fn replay_with(document: Value, base: Vec<(String, Value)>, declarations: &str) -> Replay {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

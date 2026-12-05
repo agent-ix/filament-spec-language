@@ -20,7 +20,7 @@ fn admit(body: &str) -> Result<(), AdmittedRefusal> {
             path: "unit.native",
             bytes: format!("{HEADER}{UNITS}{body}").as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

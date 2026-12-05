@@ -566,7 +566,7 @@ impl SubjectSelection {
     #[ix_trace_rs::string_edge]
     pub fn binding<'a>(
         &self,
-        packages: &'a fsl_semantics::model::intake::PackageInput,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         documents: &'a DocumentProvision,
     ) -> SubjectBinding<'a> {
         self.binding_with_source_packages(packages, documents, &[])
@@ -584,7 +584,7 @@ impl SubjectSelection {
     #[ix_trace_rs::string_edge]
     pub fn binding_with_source_packages<'a>(
         &self,
-        packages: &'a fsl_semantics::model::intake::PackageInput,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         documents: &'a DocumentProvision,
         source_packages: &[fsl_semantics::model::domain_package::DomainPackage],
     ) -> Result<SubjectBinding<'a>, AmbiguousSourcePopulation> {

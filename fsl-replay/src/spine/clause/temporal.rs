@@ -1086,7 +1086,7 @@ pub(crate) fn resolve_over(
 /// selections a package route reads as well as a source route does.
 pub(crate) fn resolve_over_in(
     selections: fsl_semantics::model::observation::ModelSelections<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     type_identity: &filament_exact::EffectiveId,
     over: &OverObject,
@@ -1386,7 +1386,7 @@ pub struct PackageTemporalRequest<'a> {
     /// The checked package the clause is declared in.
     pub package: &'a fsl_package::CheckedPackage,
     /// FR-056's package input, read by admission.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The limits admission re-normalizes the domain packages under.
     pub model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// The snapshot documents the trace's positions name.

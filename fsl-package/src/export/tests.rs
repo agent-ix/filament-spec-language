@@ -38,7 +38,7 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 fn package(clauses: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

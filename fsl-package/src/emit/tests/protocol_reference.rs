@@ -50,7 +50,7 @@ fn selecting(declarations: &str) -> String {
 
 /// The refusals the spine-model unit `text` checks to.
 fn refusals(text: &str) -> Vec<SemanticCheckRefusal> {
-    let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
     assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -771,9 +771,7 @@ fn a_role_on_a_model_has_one_outcome() {
         "model M = \"acme/orders\";",
         "model M = \"acme/orders\";\nmodel N = \"acme/other-orders\";",
     );
-    let models =
-        fsl_semantics::model::intake::package_input([model_m.as_slice(), model_n.as_slice()])
-            .unwrap();
+    let models = fsl_model_intake::package_input([model_m.as_slice(), model_n.as_slice()]).unwrap();
     let graph = assemble_with_models(text.as_bytes(), &models)
         .expect("the unit assembles")
         .check(
@@ -1076,7 +1074,7 @@ fn a_reference_with_a_missing_protocol_profile_alias_refuses_missing_profile() {
 #[test]
 fn a_reference_bound_to_a_key_no_node_carries_refuses_missing_name() {
     let text = selecting(&format!("{REFERS_TO_FILL}{}", protocol("Fill")));
-    let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let mut graph = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -1146,7 +1144,7 @@ fn a_whole_model_role_round_trips() {
     );
 
     let refused_flow = flow("role w each M from cells max 2 lifetime workflow;");
-    let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let assembled = assemble_with_models(refused_flow.as_bytes(), &packages)
         .expect("the replicated role unit assembles");
     let regions = assembled.regions();

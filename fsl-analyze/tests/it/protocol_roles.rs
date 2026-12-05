@@ -301,7 +301,7 @@ impl World {
                 let (node, occurrence) = protocol_anchor(&self.checked, "R");
                 let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.body)
                     .into_bytes();
-                replay_protocol_trace(
+                crate::model_intake_support::replay_protocol_trace(
                     request(
                         &self.checked,
                         &[],
@@ -349,7 +349,7 @@ impl World {
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
-        replay_protocol_trace(
+        crate::model_intake_support::replay_protocol_trace(
             request(
                 &self.checked,
                 &[],

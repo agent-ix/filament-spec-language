@@ -24,7 +24,7 @@ fn source_limits() -> fsl_cst::Limits {
 
 fn parse_and_select(
     source_text: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
 ) -> (spine::ParsedUnitSource, spine::AdmittedModels) {
     let identity = SourceIdentity::new("agent-ix", "test:qsl-3570-check-matrix");
@@ -101,8 +101,8 @@ fn assert_s3_boundary(parsed: &spine::ParsedUnitSource, models: &spine::Admitted
     assert_eq!(limit.actual(), u128::from(count));
 }
 
-fn empty_packages() -> fsl_semantics::model::intake::PackageInput {
-    fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+fn empty_packages() -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty package closure admits")
 }
 
@@ -217,11 +217,9 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
 
     let model_source = enum_model();
     let labeled_source = labeled_model_source(&model_source);
-    let packages = fsl_semantics::model::intake::package_input_from_sources([(
-        "test/qsl-3570-enums",
-        &labeled_source,
-    )])
-    .expect("the enum model source compiles");
+    let packages =
+        fsl_model_intake::package_input_from_sources([("test/qsl-3570-enums", &labeled_source)])
+            .expect("the enum model source compiles");
     let source = model_select_source("test/qsl-3570-enums");
     let model_limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
         .with_declaration_records(1_000);
@@ -297,7 +295,7 @@ fn check_lower_keeps_inheritance_and_redefinition_limits_independent() {
     for redefines in [false, true] {
         let model_source = link_model(redefines);
         let labeled_source = labeled_model_source(&model_source);
-        let packages = fsl_semantics::model::intake::package_input_from_sources([(
+        let packages = fsl_model_intake::package_input_from_sources([(
             "test/qsl-3570-links",
             &labeled_source,
         )])
@@ -370,7 +368,7 @@ fn check_lower_keeps_hundred_thousand_sequence_intake_and_s3_limits_independent(
         "lower": 0, "upper": COUNT, "ordered": true, "unique": false
     });
     let model_bytes = serde_json::to_vec(&model).expect("semantic model serializes");
-    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
         .expect("the semantic model package reads");
     let identity = SourceIdentity::new("agent-ix", "test:qsl-3570-check-matrix");
     let parsed = spine::parse(

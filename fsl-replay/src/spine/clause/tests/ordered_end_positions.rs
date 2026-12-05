@@ -176,8 +176,7 @@ fn run_order(positions: [Option<serde_json::Value>; 3]) -> ClauseDisposition {
             }),
         },
     };
-    let packages =
-        fsl_semantics::model::intake::package_input([domain_document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain_document().as_slice()]).unwrap();
     let mut request = config_version_request_for(
         UNIT.to_owned(),
         packages,

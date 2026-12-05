@@ -3,7 +3,7 @@
 
 pub(crate) fn request<'a>(
     package: &'a fsl_package::CheckedPackage,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
 ) -> crate::simulation::model::ModelSimulationRequest<'a> {
     use crate::simulation::model::{

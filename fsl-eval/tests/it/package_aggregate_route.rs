@@ -14,7 +14,7 @@ use fsl_package::{
 };
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::{package_input, SelectedModels};
+use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -89,7 +89,8 @@ fn with_routes<R>(
             operation.emit_with_temporal_selections(&selection, fsl_package::EmitLimits::fixture())
         })
         .expect("the checked package emits");
-    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &emission,

@@ -13,7 +13,7 @@ use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput, UnitIntakeCause};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, ObservationLimits,
 };
@@ -41,7 +41,7 @@ fn unit_text(package: &str, alias: &str, body: &str) -> String {
 struct Checked {
     declarations: PackageDeclarations,
     graph: CheckedGraph,
-    packages: PackageInput,
+    packages: ModelPackageInput,
 }
 
 /// Admits, assembles and checks `document` under the unit `unit`.
@@ -50,7 +50,7 @@ fn check(document: &[u8], unit: &str) -> Checked {
 }
 
 fn check_result(document: &[u8], unit: &str) -> Result<Checked, Vec<SemanticCheckRefusal>> {
-    let packages = package_input([document]).expect("byte admission");
+    let packages = crate::package_input([document]).expect("byte admission");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "decimal-value-types"),
@@ -163,7 +163,7 @@ struct Refused {
 /// The refusals intake raises for `document`; panics when it admits.
 fn intake_refusals(document: &Value) -> Vec<Refused> {
     let bytes = serde_json::to_vec(document).expect("fixture encoding");
-    let packages = package_input([bytes.as_slice()]).expect("byte admission");
+    let packages = crate::package_input([bytes.as_slice()]).expect("byte admission");
     let unit = unit_text(PACKAGE, "Config", "");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -358,7 +358,7 @@ fn target_bound_cash_without_policy_is_operator_ineligible() {
         .push(cash_field);
 
     let bytes = serde_json::to_vec(&document).expect("Cash fixture encoding");
-    let packages = package_input([bytes.as_slice()]).expect("Cash package bytes");
+    let packages = crate::package_input([bytes.as_slice()]).expect("Cash package bytes");
     let body =
         "invariant CashEquality using v on Config::Meter at current { self.cash = self.cash }\n";
     let unit = unit_text(PACKAGE, "Config", body);

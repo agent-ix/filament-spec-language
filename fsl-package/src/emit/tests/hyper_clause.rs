@@ -71,7 +71,7 @@ fn compile(unit: &str) -> Compiled {
 }
 
 fn compile_as(unit: &str, source_identity: &str) -> Compiled {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let (graph, owner) = check_prepared(
         assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
             .expect("the unit assembles"),
@@ -93,7 +93,7 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
 }
 
 fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     let (graph, owner) = check_prepared(
         assemble_with_models_as(unit.as_bytes(), &packages, source_identity)
             .expect("the unit assembles"),
@@ -210,8 +210,7 @@ fn emit_finite_with_clock<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
     clock: filament_contract_model::ClockConfiguration,
 ) -> Emission {
-    let packages =
-        fsl_semantics::model::intake::package_input(documents).expect("selected model packages");
+    let packages = fsl_model_intake::package_input(documents).expect("selected model packages");
     let (graph, owner) = check_prepared(
         assemble_with_models(source.as_bytes(), &packages).expect("the finite unit assembles"),
         CheckMode::Linked,
@@ -282,7 +281,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
 
 /// The refusals of `unit`'s check.
 fn refusals(unit: &str) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
-    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let packages = fsl_model_intake::package_input([document()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -875,8 +874,8 @@ fn world_unit(profile: &str, aliases: &[&str], declarations: &str) -> (String, V
     (text, documents)
 }
 
-fn packages_of(documents: &[Vec<u8>]) -> fsl_semantics::model::intake::PackageInput {
-    fsl_semantics::model::intake::package_input(documents.iter().map(Vec::as_slice)).unwrap()
+fn packages_of(documents: &[Vec<u8>]) -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap()
 }
 
 /// A built world: the checked clauses, the emission, the wire and the

@@ -864,6 +864,7 @@ dependencies = [
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-semantics",
@@ -1070,6 +1071,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-inspect",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-route",
@@ -1093,7 +1095,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=52874ae8efac81251cb11e2374031c6ee65953ac#52874ae8efac81251cb11e2374031c6ee65953ac"
+source = "git+https://github.com/agent-ix/filament-specification?rev=ce9393d2dd2052b00738fc500cfa6f80a669adbb#ce9393d2dd2052b00738fc500cfa6f80a669adbb"
 dependencies = [
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde_json",
@@ -1201,6 +1203,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-hybrid-reference",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-proptest-policy",
  "fsl-replay",
@@ -1238,6 +1241,7 @@ dependencies = [
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-proptest-policy",
  "fsl-replay",
@@ -1286,6 +1290,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-hybrid-reference",
  "fsl-inspect",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-route",
@@ -1326,6 +1331,7 @@ dependencies = [
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-route",
@@ -1381,6 +1387,7 @@ dependencies = [
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-proptest-policy",
  "fsl-semantics",
@@ -1507,6 +1514,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsl-model-intake"
+version = "0.1.0"
+dependencies = [
+ "agent-ix-extraction-frontend",
+ "agent-ix-semantic-ir",
+ "filament-canonical",
+ "filament-checked",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-cst",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-package"
 version = "0.3.0"
 dependencies = [
@@ -1520,6 +1546,7 @@ dependencies = [
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "jsonschema 0.17.1",
@@ -1545,6 +1572,7 @@ dependencies = [
  "fsl-cst",
  "fsl-eval",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-route",
@@ -1582,6 +1610,7 @@ dependencies = [
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-route",
  "fsl-semantics",
@@ -1619,8 +1648,6 @@ dependencies = [
 name = "fsl-semantics"
 version = "0.1.0"
 dependencies = [
- "agent-ix-extraction-frontend",
- "agent-ix-semantic-ir",
  "allocation-counter",
  "filament-canonical",
  "filament-checked",
@@ -1673,14 +1700,6 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "thiserror",
-]
-
-[[package]]
-name = "fsl-walk-grow"
-version = "0.1.0"
-dependencies = [
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
- "stacker",
 ]
 
 [[package]]
@@ -3953,6 +3972,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-inspect",
  "fsl-jit",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-route",

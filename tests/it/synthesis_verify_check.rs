@@ -22,7 +22,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// S1/S2 refusal that stopped it earlier, rendered by `Debug`.
 fn check(declarations: &str) -> Result<Vec<SemanticCheckRefusal>, String> {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),

@@ -31,6 +31,7 @@ mod litmus;
 mod liveness;
 mod liveness_support;
 mod long_run_support;
+mod model_intake_support;
 mod model_settle;
 mod model_settle_support;
 mod native_correlation;

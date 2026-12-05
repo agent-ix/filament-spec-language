@@ -117,8 +117,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         std::fs::read(ws.path("model.json")).expect("model"),
         std::fs::read(ws.path("other.json")).expect("other model"),
     ];
-    let packages = fsl_semantics::model::intake::package_input(models.iter().map(Vec::as_slice))
-        .expect("models admit");
+    let packages =
+        fsl_model_intake::package_input(models.iter().map(Vec::as_slice)).expect("models admit");
     let snapshot = std::fs::read(ws.path("snapshot-0.json")).expect("initial snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)

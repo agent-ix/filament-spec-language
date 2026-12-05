@@ -27,7 +27,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{NotSimulated, BOUND_POSITIONS};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -303,7 +303,7 @@ fn try_world_of_mode(
     objects: Json,
     mode: CheckMode,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -2334,7 +2334,10 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
     );
     assert!(!timed.deadlocked(&locked).expect("decided"));
     // The invariant bound is closed, so the lock is attained.
-    assert_eq!(timed.time_lock_attained(&locked).expect("decided"), Some(true));
+    assert_eq!(
+        timed.time_lock_attained(&locked).expect("decided"),
+        Some(true)
+    );
 
     let plain = world(&rpc_unit(3, ""));
     let plain_system = system(&plain);

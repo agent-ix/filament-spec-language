@@ -22,7 +22,7 @@ use fsl_semantics::check::{
     SemanticCheckRefusal, StepClass, StepTarget,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -512,11 +512,11 @@ fn unit_text(
     profiles: &str,
     models: &[(&str, &str, &[u8])],
     body: &str,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let mut packages = PackageInput::new();
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let mut packages = ModelPackageInput::new();
     let mut selections = String::new();
     for (alias, identity, bytes) in models {
-        let single = package_input([*bytes]).unwrap();
+        let single = crate::package_input([*bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
         packages
             .append(single)
