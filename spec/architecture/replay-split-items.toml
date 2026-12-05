@@ -1477,3 +1477,63 @@ note = "behaviour module goes up by the rank rows (settle; spine protocol module
 item = "spine::RequestClocks"
 class = "remap-up"
 note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::is_effective_form"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "certificate::scc::ordered_components"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate; function or constant, body not checked"
+
+[[item]]
+item = "certificate::task_product::TaskProductKeyRefusal"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::TaskReplayResourceRefusal"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "model_check::hyper_replay::matcher::has_existential_match"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; function or constant, body not checked"
+
+[[item]]
+item = "model_check::hyper_replay::matcher::has_universal_match"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; function or constant, body not checked"
+
+[[item]]
+item = "model_check::hyper_replay::subject::hyper_clause"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; function or constant, body not checked"
+
+[[item]]
+item = "model_check::hyper_replay::subject::relation_descriptor"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; function or constant, body not checked"
+
+[[item]]
+item = "model_check::replay::identity::emit_owned_for_analysis"
+class = "move-down"
+held_by = []
+note = "certificate -> engine; function or constant, body not checked"
+
+[[item]]
+item = "refinement::ProtocolClassKey"
+class = "move-down"
+held_by = []
+note = "certificate -> engine"

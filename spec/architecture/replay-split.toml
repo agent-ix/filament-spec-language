@@ -19,10 +19,10 @@
 version = 1
 
 [ratchet]
-upward = 89
+upward = 93
 sideways = 0
-scc_modules = 36
-items_upward = 200
+scc_modules = 34
+items_upward = 209
 items_sideways = 0
 
 [[crates]]
@@ -68,7 +68,7 @@ name = "certificate"
 rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
-    "probability_certificate_wire",
+    "probability_certificate_wire", "smt",
 ]
 
 [[crates]]
