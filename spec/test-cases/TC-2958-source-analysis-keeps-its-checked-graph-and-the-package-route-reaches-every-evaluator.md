@@ -181,6 +181,10 @@ named `operation_contract_package_route_matches_source` case for step 7.
 - Step 14: all four targets and their protocol identities, kind, granularity
   and first-occurrence order match the source clause; source and package item
   documents and exits are equal, including package analysis after source
-  removal. A branch `parallel` reference replaced by an absent node, with its
+  removal. Root, attempt and branch claims prove after exploring the protocol.
+  The timed compensation request retains EN-6's source `unsupported` /
+  `not-yet-implemented` outcome, exit 21, on both native routes; its runtime
+  compensation target classes are compared directly between source and package
+  subjects. A branch `parallel` reference replaced by an absent node, with its
   original dependencies retained, is refused with `invalid_package` at the
   fairness node's `dependencies`, exit 20, before any item runs.
