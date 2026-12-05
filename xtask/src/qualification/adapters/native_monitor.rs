@@ -407,6 +407,7 @@ temporal FalseBounded using t over (s: Sample) clock "steps" on origin {
         let request = json!({"format":"native-monitor/1","request":{
             "program":{"source":{"file":"source.native","authority":"test","identity":"trace","document":"Trace","formal_revision":1}},
             "models":[],"clauses":[{"name":"TrueAtEnd"},{"name":"FalseBounded"}],
+            "clocks":{"steps":{"kind":"event_position","sequence_authority":"steps"}},
             "trace":{"kind":"finite"},"records":records_path
         }});
         (
@@ -636,8 +637,11 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
             .iter()
             .find(|event| event["record"] == 1 && event["category"] == "refusal")
             .expect("the invalid second snapshot is a record-local refusal");
-        assert_eq!(refusal["position"], 1, "{document}");
-        assert!(refusal["disposition"]["member"].is_string(), "{document}");
+        assert_eq!(refusal["record"], 1, "{document}");
+        assert_eq!(
+            refusal["disposition"]["diagnostics"][0]["details"]["field"], "value",
+            "{document}"
+        );
         assert_eq!(document["format"], "filament.monitor-run/1", "{document}");
         assert_eq!(
             host.0.get(),
