@@ -731,6 +731,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
             if format == "native-replay/1" && name == "invocation" {
                 // Required only of a function-target replay, so the request
                 // reader (FR-071-AC-33) names it, not the shape check.
+                assert_eq!(value["stage"], "request", "{value}");
                 assert_eq!(value["code"], "invalid_runtime_input", "{value}");
                 assert_eq!(value["cause"], "missing-member", "{value}");
                 assert!(
@@ -780,6 +781,20 @@ fn one_of_group(
 #[test]
 #[trace("TC-3170", "FR-1047-AC-8")]
 fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
+    for format in ["native-prove/1", "native-generate/1"] {
+        let text = command::request_example(format, None).unwrap();
+        assert_eq!(text, command::request_example(format, None).unwrap());
+        let document: Value = serde_json::from_str(&text).unwrap();
+        let mut members: Vec<&str> = document
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        members.sort_unstable();
+        assert_eq!(members, ["format", "request"], "{text}");
+        assert_eq!(document["format"], format);
+    }
     let unknown = command::request_example("native-export/1", None).unwrap_err();
     assert_eq!(
         unknown,
