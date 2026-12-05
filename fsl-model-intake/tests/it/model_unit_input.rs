@@ -138,7 +138,15 @@ fn checked_domain_package(identity: &str, packages: &ModelPackageInput) -> Domai
 #[trace("FR-710-AC-5", "TC-1943")]
 #[test]
 fn a_model_unit_for_another_identity_is_refused_wrong_model_selection() {
-    let packages = neutral_package_input("example/other", SHOP.as_bytes());
+    let source = fsl_cst::diagnostic::read_source(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:shop-model"),
+        "shop.fsl",
+        SHOP.as_bytes(),
+        fsl_cst::Limits::default().source_bytes,
+    )
+    .expect("the model source metadata is admitted");
+    let packages = package_input_from_sources([("example/other", &source)])
+        .expect("the model is compiled under the caller's selected identity");
     let refusal =
         selected_unit_declarations("example/other", &packages).expect_err("the identities differ");
     assert!(refusal.contains("WrongModelSelection"), "{refusal}");

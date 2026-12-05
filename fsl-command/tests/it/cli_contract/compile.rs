@@ -681,7 +681,7 @@ fn an_absent_and_a_transitive_only_library_refuse_naming_the_library() {
         &[("test/units", BIG)],
         UNIT_OF_UNITS,
         imported("test/absent", "big"),
-    &fsl_model_intake::package_input().expect("fixture model packages admit"));
+    );
     absent.expect("package", "refusal", 20);
     assert_eq!(
         absent.document["diagnostics"],
@@ -693,7 +693,7 @@ fn an_absent_and_a_transitive_only_library_refuse_naming_the_library() {
         &[("test/units", BIG), ("test/wrap", WRAP)],
         UNIT_OF_WRAP,
         imported("test/units", "big"),
-    &fsl_model_intake::package_input().expect("fixture model packages admit"));
+    );
     transitive.expect("package", "refusal", 20);
     assert_eq!(
         transitive.document["diagnostics"],
@@ -712,7 +712,7 @@ fn an_undeclared_imported_function_refuses_missing_declaration() {
         &[("test/units", &format!("{BIG}{SMALL}"))],
         UNIT_OF_UNITS,
         imported("test/units", "nope"),
-    &fsl_model_intake::package_input().expect("fixture model packages admit"));
+    );
     outcome.expect("package", "refusal", 20);
     assert_eq!(outcome.document["last_stage"], "I1", "{}", outcome.document);
     assert_eq!(
@@ -739,7 +739,7 @@ fn a_package_dependent_imported_function_refuses_ill_typed() {
         &[("test/units", &format!("{BIG}{PICK}"))],
         UNIT_OF_UNITS,
         imported("test/units", "pick"),
-    &fsl_model_intake::package_input().expect("fixture model packages admit"));
+    );
     outcome.expect("package", "refusal", 20);
     assert_eq!(outcome.document["last_stage"], "I1", "{}", outcome.document);
     assert_eq!(
