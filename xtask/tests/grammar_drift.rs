@@ -898,7 +898,7 @@ fn map_value_is_matched_by_collection_value_and_alternative_mappings_are_checked
     ];
     let found = disagreements(&standard, &parser, &correspondence, &duplicate, &[], &[]);
     assert!(found.iter().any(|finding| {
-        finding == "duplicate alternative correspondence entry `collection-value` -> `MapValue`"
+        finding == "duplicate correspondence entry `collection-value` -> `MapValue`"
     }));
 }
 
