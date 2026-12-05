@@ -47,10 +47,15 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
         .iter()
         .find(|package| package["name"] == "filament-eval")
         .expect("the pinned provider package is in the resolved graph");
+    let provider_manifest = PathBuf::from(
+        package["manifest_path"]
+            .as_str()
+            .expect("the provider package has a manifest path"),
+    );
     assert!(
         package["source"]
             .as_str()
-            .is_some_and(|source| source.ends_with("#467bb04b4e3d372bb7f37c784983eaaad78fa32e")),
+            .is_some_and(|source| source.ends_with("#a9c5532d3c41fd179c9ff0907cdfc6f0c37c0ed0")),
         "the provider resolves to the revision this FSL branch consumes"
     );
 
@@ -64,11 +69,14 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
     ]
     .into_iter()
     .collect();
-    let normal: BTreeSet<&str> = package["dependencies"]
+    let normal_dependencies = package["dependencies"]
         .as_array()
         .expect("provider dependencies are listed")
         .iter()
         .filter(|dependency| dependency["kind"].is_null())
+        .collect::<Vec<_>>();
+    let normal: BTreeSet<&str> = normal_dependencies
+        .iter()
         .map(|dependency| dependency["name"].as_str().expect("dependency has a name"))
         .collect();
     assert!(!normal.is_empty());
@@ -76,10 +84,30 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
         normal.is_subset(&allowed),
         "unexpected normal dependencies: {normal:?}"
     );
+    for dependency in normal_dependencies {
+        assert!(
+            !dependency["uses_default_features"]
+                .as_bool()
+                .expect("dependency metadata reports default-feature use"),
+            "normal dependency {} must disable default features",
+            dependency["name"]
+        );
+    }
+    let features = package["features"]
+        .as_object()
+        .expect("provider feature declarations are listed");
+    assert!(
+        features.is_empty()
+            || (features.keys().all(|feature| feature == "default")
+                && features
+                    .get("default")
+                    .is_some_and(|values| values.as_array().is_some_and(Vec::is_empty))),
+        "the provider must declare no evaluator-changing feature: {features:?}"
+    );
 
     let tree = output_text(
         cargo_output(
-            &manifest,
+            &provider_manifest,
             &[
                 "tree",
                 "--locked",
