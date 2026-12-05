@@ -111,8 +111,8 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity}
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
-    translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId,
-    SubjectKind,
+    translate, translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton,
+    StateId, SubjectKind,
 };
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
@@ -736,6 +736,11 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         name: &str,
     ) -> Result<ConstraintValue, ExpansionStop>;
 
+    /// Whether the clause is translated with counted-step status: a protocol
+    /// subject marks the steps that do not count, and a model subject counts
+    /// every step, so its state keys carry no finite acceptance entry.
+    const COUNTED_STEPS: bool = false;
+
     /// Whether an edge advances counted interval distance. Model steps all
     /// count; protocol subjects may exclude scheduler and memory transitions.
     #[implements("FR-126-AC-35")]
@@ -1018,6 +1023,8 @@ where
     M::Component: Send + Sync,
 {
     type Reconstruction = Self::State;
+
+    const COUNTED_STEPS: bool = true;
 
     #[implements("FR-126-AC-35")]
     fn counts_step(&self, transition: &ProtocolTransition) -> bool {
@@ -2765,12 +2772,8 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 ProductTransition::Model(step) => LiveSubject::counts_step(self.system, step),
                 ProductTransition::TerminalStutter | ProductTransition::StutterClosure => true,
             };
-            let (model_key, reading) = self.reading_at_with_key(
-                &model,
-                false,
-                counted,
-                known_key.as_ref(),
-            )?;
+            let (model_key, reading) =
+                self.reading_at_with_key(&model, false, counted, known_key.as_ref())?;
             if matches!(transition, ProductTransition::Model(_)) {
                 observed_keys.push(model_key.clone());
             }
@@ -3944,9 +3947,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause.evaluator_view();
-        let mut automaton =
+        let mut automaton = if S::COUNTED_STEPS {
             translate_counted(&evaluator_clause, self.request.limits.max_automaton_states)
-                .map_err(LivenessRefusal::from)?;
+        } else {
+            translate(&evaluator_clause, self.request.limits.max_automaton_states)
+        }
+        .map_err(LivenessRefusal::from)?;
         if automaton.kind() != AutomatonKind::Liveness {
             return Err(fault(
                 "a-liveness-clause-translates-to-a-liveness-automaton",
