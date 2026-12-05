@@ -1428,7 +1428,7 @@ fn work<'a>(
                                         item.request_index,
                                         package,
                                         protocol.name.clone(),
-                                        item.protocol.as_ref().map_or_else(Vec::new, |binding| {
+                                        _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
                                             binding.capacities.clone()
                                         }),
                                         None,
