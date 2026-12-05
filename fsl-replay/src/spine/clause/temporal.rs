@@ -1116,10 +1116,11 @@ pub(crate) fn complete_population_over_failure(
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
         Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
-            let ClauseDisposition::Admit(failure) = OverMiss::Missing.disposition(over) else {
+            let disposition = OverMiss::Missing.disposition(over);
+            let ClauseDisposition::Admit(failure) = &disposition else {
                 unreachable!("a missing over object has an admission disposition")
             };
-            Some(failure)
+            Some(failure.clone())
         }
         Err(OverMiss::Missing) => None,
     }

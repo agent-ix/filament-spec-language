@@ -812,7 +812,7 @@ fn a_complete_empty_snapshot_wins_over_a_later_bad_snapshot_in_the_whole_trace()
     );
 
     let report = crate::spine::run_clause(request).expect("the whole trace reports");
-    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = report.disposition else {
+    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
         panic!(
             "the complete empty population is the first refusal: {:?}",
             report.disposition
@@ -843,7 +843,7 @@ fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
     );
 
     let report = crate::spine::run_clause(request).expect("the whole trace reports");
-    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = report.disposition else {
+    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
         panic!(
             "the later snapshot is the first refusal: {:?}",
             report.disposition

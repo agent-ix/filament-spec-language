@@ -119,10 +119,17 @@ fn first_position() -> (Value, Value) {
     (event, clause)
 }
 
-fn refusal_event(position: u64, record: u64, code: &str, cause: &str, message: &str) -> Value {
+fn refusal_event(
+    position: u64,
+    record: u64,
+    code: &str,
+    cause: &str,
+    details: Value,
+    message: &str,
+) -> Value {
     json!({"basis":"unavailable","category":"refusal","clause":null,
         "disposition":{"artifacts":[],"category":"refusal",
-            "diagnostics":[{"cause":cause,"code":code,"details":null,"locus":null,"message":message}],
+            "diagnostics":[{"cause":cause,"code":code,"details":details,"locus":null,"message":message}],
             "format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null},
         "format":"filament.monitor-event/1","position":position,"record":record,"settled":false})
 }
@@ -136,7 +143,7 @@ fn refusal_event(position: u64, record: u64, code: &str, cause: &str, message: &
 fn a_valid_second_snapshot_failing_admission_refuses_at_its_position_and_record() {
     let (first_event, clause) = first_position();
     let expected = json!({
-        "events":[first_event, refusal_event(1, 1, "wrong_snapshot", "wrong-observation",
+        "events":[first_event, refusal_event(1, 1, "wrong_snapshot", "wrong-observation", Value::Null,
             "trace position 1: admission refused: wrong_snapshot/wrong-observation")],
         "format":"filament.monitor-run/1",
         "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
@@ -167,7 +174,8 @@ fn a_complete_empty_second_population_refuses_the_bound_object_at_its_position()
     let (first_event, clause) = first_position();
     let expected = json!({
         "events":[first_event, refusal_event(1, 1, "invalid_runtime_input", "wrong-role-mapping",
-            "trace position 1: admission refused: invalid_runtime_input/wrong-role-mapping")],
+            json!({"object":"c1","population":"ix://test/counter/counters"}),
+            "trace position 1: admission refused: invalid_runtime_input/wrong-role-mapping (object=c1, population=ix://test/counter/counters)")],
         "format":"filament.monitor-run/1",
         "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
             "records":2,"refused":1}});
