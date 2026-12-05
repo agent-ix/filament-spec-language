@@ -3487,7 +3487,7 @@ impl Watch<'_> {
             // The window residual ages with the clocks it is placed with, which
             // a bare phase does not hold: [`next_window_delay`] and
             // [`window_state_after_delay`] move it.
-            Self::Residual { .. } => Err(ProbabilityDocumentError::Unsupported),
+            Self::Residual { .. } => Err(ProbabilityDocumentError::Malformed),
             Self::Steps(_) => {
                 let phase = match previous {
                     Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),

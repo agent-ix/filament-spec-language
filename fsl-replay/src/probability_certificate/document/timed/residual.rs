@@ -24,6 +24,7 @@ use fsl_foundation::walk::{
     debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
 };
 use ix_trace_rs::implements;
+use num_bigint::BigInt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -1413,12 +1414,12 @@ pub(super) fn lift(
         .chain(owed.dues().iter().map(|due| due.rank))
         .max()
         .unwrap_or(0);
-    let parts = u64::from(classes).checked_add(1)?;
+    let parts = BigInt::from(classes) + 1;
     let value = |whole: u64, rank: u32| -> Option<Rational> {
-        let numerator = whole.checked_mul(parts)?.checked_add(u64::from(rank))?;
+        let numerator = BigInt::from(whole) * &parts + BigInt::from(rank);
         Rational::new(
             Integer::from(numerator),
-            Integer::from(parts.checked_mul(base)?),
+            Integer::from(&parts * BigInt::from(base)),
         )
         .ok()
     };
