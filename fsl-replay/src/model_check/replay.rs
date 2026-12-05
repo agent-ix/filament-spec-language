@@ -48,7 +48,7 @@ use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
+    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ProtocolDefinition,
     ReferenceBudget, TerminalClass,
 };
@@ -3013,46 +3013,91 @@ fn refuse_model_alphabet_for_a_task_item(task_item: bool) -> Result<(), ReplayRe
     Ok(())
 }
 
-/// FSpec FR-785-AC-5: a protocol counterexample's subject binds every capacity
-/// its protocol names and satisfies every `requires` bound, whether the
-/// protocol was read from source or from package bytes.
+/// A refusal of the one capacity-admission rule, before either route's
+/// system is built.
+#[derive(Debug)]
+pub(crate) enum CapacityAdmissionRefusal {
+    /// The bindings or the protocol did not admit.
+    Protocol(ProtocolRefusal),
+    /// A root or a `requires` bound did not admit.
+    NotSimulated(NotSimulated),
+}
+
+/// FSpec FR-785-AC-5: a protocol subject binds every capacity its protocol
+/// names and satisfies every `requires` bound, whether the protocol was read
+/// from source or from package bytes. The one checker-side function of that
+/// rule: the replay route and the closure route both call it. It returns
+/// whether the protocol activates `on each`, which binds a run by
+/// `max_live_instances`.
 #[implements("FR-217-AC-10")]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+pub(crate) fn admit_capacity_rule(
+    model: &ModelSystem<'_>,
+    input: &ModelCheckInput<'_>,
+    protocol: &str,
+    bindings: &[CapacityBinding],
+    memory: &ResolvedMemory,
+) -> Result<bool, CapacityAdmissionRefusal> {
+    use CapacityAdmissionRefusal::{NotSimulated as Bound, Protocol};
+    let capacities = Capacities::admit_input(input, protocol, bindings).map_err(Protocol)?;
+    // A subject without a capacity its clause names lacks `capacities`.
+    if let Some(unbound) = capacities.unbound().first() {
+        return Err(Protocol(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
+            name: unbound.name.clone(),
+        })));
+    }
+    let definition = input
+        .protocol_definition(protocol)
+        .ok_or_else(|| {
+            Protocol(ProtocolRefusal::UnknownProtocol {
+                protocol: protocol.to_owned(),
+            })
+        })?;
+    // A source protocol's activation is read from its checked form; a
+    // package protocol's from its admitted trigger.
+    let on_each = match &definition {
+        ProtocolDefinition::Source(source) => {
+            crate::certificate::closure::on_each_activation(&source.obligations.activation)
+        }
+        ProtocolDefinition::Package(_) => input.protocol_activates_on_each(&definition),
+    };
+    match definition {
+        ProtocolDefinition::Source(source) => {
+            check_protocol_bounds(model, source, &capacities, input.evaluator, BOUND_POSITIONS)
+                .map_err(Bound)?;
+        }
+        ProtocolDefinition::Package(form) => {
+            let program = PackageProtocolProgram::with_memory(input, *form, memory.clone())
+                .map_err(|refusal| Protocol(refusal.into_protocol()))?;
+            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
+                .map_err(Bound)?;
+        }
+    }
+    Ok(on_each)
+}
+
+/// FSpec FR-785-AC-5 over a replayed protocol counterexample's subject.
 fn admit_protocol_capacities(
     model: &ModelSystem<'_>,
     simulation: &ModelSimulationRequest<'_>,
     subject: &ProtocolTraceSubject,
 ) -> Result<(), ReplayRefusal> {
-    let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
-    let not_simulated = |refusal| refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)));
-    let input = &simulation.input;
-    let capacities =
-        Capacities::admit_input(input, &subject.protocol, &subject.capacities).map_err(built)?;
-    // A subject without a capacity its clause names lacks `capacities`.
-    if let Some(unbound) = capacities.unbound().first() {
-        return Err(built(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
-            name: unbound.name.clone(),
-        })));
-    }
-    match input.protocol_definition(&subject.protocol) {
-        Some(ProtocolDefinition::Source(protocol)) => check_protocol_bounds(
-            model,
-            protocol,
-            &capacities,
-            input.evaluator,
-            BOUND_POSITIONS,
-        )
-        .map_err(not_simulated),
-        Some(ProtocolDefinition::Package(form)) => {
-            let program = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-                .map_err(|refusal| built(refusal.into_protocol()))?;
-            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
-                .map_err(not_simulated)
+    admit_capacity_rule(
+        model,
+        &simulation.input,
+        &subject.protocol,
+        &subject.capacities,
+        &subject.memory,
+    )
+    .map(|_| ())
+    .map_err(|refusal| match refusal {
+        CapacityAdmissionRefusal::Protocol(refusal) => {
+            refused(ModelTraceRefusal::Protocol(refusal))
         }
-        None => Err(built(ProtocolRefusal::UnknownProtocol {
-            protocol: subject.protocol.clone(),
-        })),
-    }
+        CapacityAdmissionRefusal::NotSimulated(refusal) => {
+            refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+        }
+    })
 }
 
 fn resolve_item<'p, T: SubjectTransition>(

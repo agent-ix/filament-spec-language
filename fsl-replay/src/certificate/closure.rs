@@ -68,6 +68,7 @@
 //! kernels poll `cancel`. Remaining work: QSL-878 gives that search its own
 //! typed auxiliary-exhaustion limit (FR-338-AC-6).
 
+use crate::model_check::replay::{admit_capacity_rule, CapacityAdmissionRefusal};
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -89,13 +90,13 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    check_protocol_bounds, live_instance_bound, Capacities, MemoryModel, ProtocolFairnessError,
+    live_instance_bound, MemoryModel, ProtocolFairnessError,
     ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, Sc, StepReads,
     SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
-    SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
+    SubjectSystem, SubjectTransition, TransitionSystem,
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -535,38 +536,29 @@ fn check_protocol(
         &subject.model.proof_bounds,
     )?;
     let input = &subject.model.simulation.input;
-    let definition = input
-        .protocol_definition(&request.subject.protocol)
-        .ok_or_else(|| {
-            ClosureRefusal::Protocol(ProtocolRefusal::UnknownProtocol {
-                protocol: request.subject.protocol.clone(),
-            })
-        })?;
-    let source = match definition {
-        ProtocolDefinition::Source(protocol) => Some(protocol),
-        ProtocolDefinition::Package(_) => None,
-    };
-    if let Some(protocol) = source {
-        let capacities = Capacities::admit(protocol, &request.subject.capacities)
-            .map_err(|refusal| ClosureRefusal::Protocol(ProtocolRefusal::Capacity(refusal)))?;
-        check_protocol_bounds(
-            &model,
-            protocol,
-            &capacities,
-            input.evaluator,
-            BOUND_POSITIONS,
-        )
-        .map_err(ClosureRefusal::from_not_simulated)?;
-    }
+    // One rule, both routes (FR-1051-AC-20/21): the capacity bindings and the
+    // `requires` bounds admit as the replay route admits them, and the
+    // protocol's activation says whether the run is bound by instances.
+    let on_each = admit_capacity_rule(
+        &model,
+        input,
+        &request.subject.protocol,
+        &request.subject.capacities,
+        &request.subject.memory,
+    )
+    .map_err(|refusal| match refusal {
+        CapacityAdmissionRefusal::Protocol(refusal) => ClosureRefusal::Protocol(refusal),
+        CapacityAdmissionRefusal::NotSimulated(refusal) => {
+            ClosureRefusal::from_not_simulated(refusal)
+        }
+    })?;
     let step_reads = own_item_clause(&request.subject.model.package, &request.item.as_ref())?
         .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance = source
-        .is_some_and(|protocol| on_each_activation(&protocol.obligations.activation))
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     match SubjectMemory::of(
         &subject.memory,
         request.max_store_buffer,
@@ -687,7 +679,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// Whether a protocol's checked activation is `on each`, which binds a run by
 /// `max_live_instances` (ADR-027 AE-4). The checker reads the checked activation
 /// itself rather than naming the evaluator's shared answer.
-fn on_each_activation(activation: &CheckedActivation) -> bool {
+pub(crate) fn on_each_activation(activation: &CheckedActivation) -> bool {
     match activation {
         CheckedActivation::OnEach { .. } => true,
         CheckedActivation::Origin => false,
