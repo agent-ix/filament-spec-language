@@ -205,6 +205,7 @@ impl BuchiStates {
     /// The Büchi state `body` encodes. `#[string_edge]`: reads an imported
     /// key's state tag and phase by their wire spelling.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-338-AC-5", "FR-338-AC-23")]
     fn state(&self, body: NodeRef<'_>) -> Result<BuchiState, KeyRefusal> {
         let Node::Array(mut items) = body.node() else {
             return Err(KeyRefusal::Members);
