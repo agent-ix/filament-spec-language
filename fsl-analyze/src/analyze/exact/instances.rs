@@ -145,9 +145,11 @@ pub(super) fn run(
         ) {
             Ok(document) => document,
             Err(WindowDocumentFailure::Product(refusal)) => {
+                eprintln!("on-each window product refusal: {refusal:#?}");
                 return build_refusal(refusal, subject);
             }
             Err(WindowDocumentFailure::Document(error)) => {
+                eprintln!("on-each window document refusal: {error:#?}");
                 return window_failure(error);
             }
         };
