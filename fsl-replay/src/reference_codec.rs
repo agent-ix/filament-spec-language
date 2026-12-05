@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
+pub(crate) mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
 };
