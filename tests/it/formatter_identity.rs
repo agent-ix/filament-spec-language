@@ -98,6 +98,17 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
             serde_json::json!([]),
         )
     };
+    parameter["decimal"] = serde_json::json!({"precision": 5, "scale": 2});
+    fsl_model_intake::parse_document(
+        &document(parameter.clone()),
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the producer fixture admits with its authored policy before mutation");
+    parameter
+        .as_object_mut()
+        .expect("the parameter is an object")
+        .remove("decimal")
+        .expect("remove only the admitted Decimal policy");
     let refused = fsl_model_intake::parse_document(
         &document(parameter.clone()),
         fsl_foundation::IntakeLimits::default(),
@@ -107,17 +118,24 @@ fn the_outer_adapter_requires_a_decimal_parameter_policy() {
     assert!(
         matches!(
             &refused.cause,
-            fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
-                if node == parameter["identity"].as_str().expect("parameter identity")
+            fsl_semantics::model::refusal::ModelRefusalCause::MalformedDeclaration
         ),
         "{refused:?}"
     );
-    parameter["decimal"] = serde_json::json!({"precision": 5, "scale": 2});
-    fsl_model_intake::parse_document(
-        &document(parameter),
-        fsl_foundation::IntakeLimits::default(),
-    )
-    .expect("the same producer parameter admits with its authored policy");
+    assert!(
+        refused.detail.contains("DECIMAL_POLICY_MISSING"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.detail.contains("/ir/types/1/operations/0/params/0"),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .detail
+            .contains(parameter["identity"].as_str().expect("parameter identity")),
+        "{refused:?}"
+    );
 }
 
 mod protocol_attempt_fixture {

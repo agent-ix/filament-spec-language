@@ -4993,48 +4993,56 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Native result-domain capability is checked before a search budget can
-/// produce an incomplete or infeasible verdict for a non-enumerable family.
-#[test]
-#[trace("FSpec-FR-806-AC-9")]
-fn unsupported_native_result_domains_refuse_before_plan_search() {
-    // This is an authored SemanticIR source fixture, built from the real
-    // spine document. Native model-unit aliases currently cannot declare
-    // Rational/Decimal policies, so no compiler output is patched here.
-    for family in ["Float", "Rational", "Decimal"] {
-        let directory = tempfile::tempdir().unwrap();
-        crate::support::plan_model::write(directory.path());
-        let mut model: Value = serde_json::from_slice(include_bytes!(
-            "../../examples/config-version/model.semantic-ir.json"
-        ))
-        .unwrap();
-        let result_ref = if family == "Float" {
-            "ix://filament/native/Float32".to_owned()
-        } else {
-            let identity = "ix://example/config-version/Reply";
-            let origin = json!({"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}});
-            let constraints = if family == "Rational" {
-                [("minNumerator",0), ("maxNumerator",1), ("minDenominator",1), ("maxDenominator",2)].into_iter().map(|(keyword, value)| json!({
+fn numeric_result_model(family: &str) -> Value {
+    let mut model: Value = serde_json::from_slice(include_bytes!(
+        "../../examples/config-version/model.semantic-ir.json"
+    ))
+    .unwrap();
+    let result_ref = if family == "Float" {
+        "ix://filament/native/Float32".to_owned()
+    } else {
+        let identity = "ix://example/config-version/Reply";
+        let origin = json!({"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}});
+        let constraints = if family == "Rational" {
+            [("minNumerator",0), ("maxNumerator",1), ("minDenominator",1), ("maxDenominator",2)].into_iter().map(|(keyword, value)| json!({
                     "identity":format!("{identity}/constraints/{keyword}"), "keyword":keyword,
                     "operands":{"value":value}, "appliesTo":identity, "diagnosticCode":format!("bound.{keyword}"), "origin":origin.clone()
                 })).collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            let mut declaration = json!({"identity":identity,"displayName":"Reply", "kind":{"module":"example/config-version","name":"value_type"}, "roles":[], "origin":origin, "extensions":[], "unknownPolicy":"reject", "scalar":family.to_ascii_lowercase(), "constraints":constraints});
-            if family == "Decimal" {
-                declaration["decimal"] = json!({"precision":2,"scale":1});
-            }
-            model["types"].as_array_mut().unwrap().push(declaration);
-            identity.to_owned()
+        } else {
+            Vec::new()
         };
-        let owner = model["types"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
-            .unwrap();
-        owner["operations"][0]["returns"]["typeRef"] = json!(result_ref);
+        let mut declaration = json!({"identity":identity,"displayName":"Reply", "kind":{"module":"example/config-version","name":"value_type"}, "roles":[], "origin":origin, "extensions":[], "unknownPolicy":"reject", "scalar":family.to_ascii_lowercase(), "constraints":constraints});
+        if family == "Decimal" {
+            declaration["decimal"] = json!({"precision":2,"scale":1});
+        }
+        model["types"].as_array_mut().unwrap().push(declaration);
+        identity.to_owned()
+    };
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!(result_ref);
+    model
+}
+
+const NUMERIC_RESULT_PLAN: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+model Config = "example/config-version";
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
+"#;
+
+/// Native result-domain capability is checked before a search budget can
+/// produce an incomplete or infeasible verdict for a non-enumerable family.
+#[test]
+fn unsupported_native_result_domains_refuse_before_plan_search() {
+    for family in ["Float", "Decimal"] {
+        let directory = tempfile::tempdir().unwrap();
+        crate::support::plan_model::write(directory.path());
+        let model = numeric_result_model(family);
         std::fs::write(
             directory
                 .path()
@@ -5042,15 +5050,9 @@ fn unsupported_native_result_domains_refuse_before_plan_search() {
             serde_json::to_vec(&model).unwrap(),
         )
         .unwrap();
-        let unit = r#"language "ix:native" edition "1-draft";
-profile v = "filament.temporal.infinite-trace/v1";
-model Config = "example/config-version";
-type Lengths = Int[1,1];
-synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
-"#;
         let (exit, value) = plan_in(
             directory.path(),
-            unit,
+            NUMERIC_RESULT_PLAN,
             "numeric-result-model.semantic-ir.json",
             "planning-initial.json",
             json!({"limits":{"max_work":1}}),
@@ -5064,6 +5066,54 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(value["details"]["path"], "unit.native", "{value}");
         assert!(value.get("synthesis").is_none(), "{value}");
     }
+}
+
+#[trace("FR-056-AC-2", "FR-260-AC-6")]
+#[test]
+fn a_rational_result_outside_the_producer_vocabulary_refuses_before_planning() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let bytes = serde_json::to_vec(&numeric_result_model("Rational")).unwrap();
+    let refused = fsl_model_intake::parse_document(&bytes, fsl_foundation::IntakeLimits::default())
+        .expect_err("the pinned producer vocabulary excludes the authored Rational declaration");
+    assert_eq!(refused.code.as_str(), "invalid_model_binding");
+    assert!(
+        matches!(
+            &refused.cause,
+            fsl_semantics::model::refusal::ModelRefusalCause::MalformedDeclaration
+        ),
+        "{refused:?}"
+    );
+    assert!(refused.detail.contains("/ir/types/2/scalar"), "{refused:?}");
+    assert!(
+        refused.detail.contains("ix://example/config-version/Reply"),
+        "{refused:?}"
+    );
+    std::fs::write(
+        directory
+            .path()
+            .join("numeric-result-model.semantic-ir.json"),
+        bytes,
+    )
+    .unwrap();
+    let (exit, value) = plan_in(
+        directory.path(),
+        NUMERIC_RESULT_PLAN,
+        "numeric-result-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"limits":{"max_work":1}}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid-request", "{value}");
+    assert_eq!(value["stage"], "request", "{value}");
+    assert!(
+        value["message"]
+            .as_str()
+            .expect("host diagnostic")
+            .contains("/ir/types/2/scalar"),
+        "{value}"
+    );
+    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// An equality conjunct proves a complete finite result set; the full
@@ -5566,6 +5616,9 @@ fn a_decimal_charge_past_the_field_type_has_no_successor_and_no_finding() {
     assert_eq!(exit, 10, "{value}");
     assert_eq!(outcome["status"], "infeasible", "{value}");
     assert_eq!(outcome["certification"], "certified", "{value}");
-    assert!(outcome["cause"].is_null() && outcome["plan"].is_null(), "{value}");
+    assert!(
+        outcome["cause"].is_null() && outcome["plan"].is_null(),
+        "{value}"
+    );
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
 }
