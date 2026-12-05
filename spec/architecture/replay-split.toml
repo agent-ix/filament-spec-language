@@ -46,8 +46,9 @@ paths = [
 name = "spine"
 rank = 1
 paths = [
-    "admitted", "application", "execute::scalar_site::walk", "scalar::operator", "backends", "build_inventory", "call_replay_context",
-    "call_requirements", "call_site", "compile", "object_environment", "replay_model_input", "request",
+    "admitted", "application", "backends", "build_inventory", "call_replay_context",
+    "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
+    "object_environment", "replay_model_input", "request", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api", "written_operation",
 ]
 

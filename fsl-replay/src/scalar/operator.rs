@@ -2,7 +2,7 @@
 //! The catalog operator of a scalar operation. Planned for the spine crate
 //! (QSL-4182); `scalar` re-exports it.
 
-/// The catalog operator of a [`ScalarOperation`].
+/// The catalog operator of a [`ScalarOperation`](super::ScalarOperation).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScalarOperator {
     /// `filament.op.integer.add`.
