@@ -48,6 +48,7 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: fsl_cst::Limits) -> Result<Ex
     })
 }
 
+#[implements("FR-350-AC-68")]
 fn recovery_loci_valid(
     source: &fsl_foundation::Source,
     identity: &SourceIdentity,
