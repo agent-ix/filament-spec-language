@@ -1049,7 +1049,7 @@ impl<'a> MonitorSession<'a> {
 
     /// [`Self::advance`]'s pass over the slots, recording each slot's prior
     /// members in `priors` before it changes the slot.
-    #[implements("FR-643-AC-10", "FR-643-AC-11")]
+    #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35")]
     fn advance_slots<F>(
         &mut self,
         (seen, assertion, retain_ledger): (u64, Option<ProgressAssertion>, bool),
@@ -1155,6 +1155,19 @@ impl<'a> MonitorSession<'a> {
             if retain_ledger {
                 if let Some(updated) = &advanced.report.ledger {
                     *ledger = Some(updated.clone());
+                }
+            }
+            // FR-350-AC-35: a listed snapshot the clause refuses to admit is
+            // the trace position's own admission failure, as the whole-trace
+            // run reports it, not a clause-level refusal.
+            if let (Some(_), ClauseDisposition::Admit(failure)) =
+                (position, &advanced.report.disposition)
+            {
+                if !matches!(failure, AdmissionFailure::Fault(_)) {
+                    return Err(StageFailure::Refused(MonitorRefusal::Admission {
+                        position: usize::try_from(last).unwrap_or(usize::MAX),
+                        failure: Box::new(failure.clone()),
+                    }));
                 }
             }
             slot.record = record_of(

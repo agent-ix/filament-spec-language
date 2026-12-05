@@ -1109,7 +1109,12 @@ fn stream(
             }
             Err(StageFailure::Refused(refusal)) => {
                 refused += 1;
-                emit(session_refusal_event(index, position, &refusal)?);
+                // FR-350-AC-35: an admission refusal sits at the position it names.
+                let at = match &refusal {
+                    MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
+                    _ => position,
+                };
+                emit(session_refusal_event(index, at, &refusal)?);
             }
             // FR-853: a step the cancellation interrupts is atomic: the
             // session is unchanged, and the record is not counted as read.
