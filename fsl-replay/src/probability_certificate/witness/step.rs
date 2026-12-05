@@ -36,12 +36,15 @@ pub(super) enum ActionRefusal {
     UnsupportedDraw,
     /// Measure replay has independently checked the pending post-state policy.
     CheckedResidual,
+    /// Timed replay has independently matched an operation against its tied
+    /// due-episode member, whose schedule differs from the episode representative.
+    TimedDueEpisode,
 }
 impl ActionRefusal {
     fn error(self) -> ExactProbabilityGraphError {
         match self {
             Self::ExpansionRefused => ExactProbabilityGraphError::ExpansionRefused,
-            Self::UnsupportedDraw | Self::CheckedResidual => {
+            Self::UnsupportedDraw | Self::CheckedResidual | Self::TimedDueEpisode => {
                 ExactProbabilityGraphError::UnsupportedDraw
             }
         }
@@ -162,7 +165,10 @@ pub(super) fn replay<T>(
     else {
         return Err(ProbabilityWitnessError::Refused);
     };
-    if step.elapsed != rational(0) || crate::Schedule::of(system, action).as_ref() != Ok(schedule) {
+    if step.elapsed != rational(0)
+        || (!matches!(action_refusal, ActionRefusal::TimedDueEpisode)
+            && crate::Schedule::of(system, action).as_ref() != Ok(schedule))
+    {
         return Err(ProbabilityWitnessError::Refused);
     }
     // A selected post-state key is enough to replay this step even when its
