@@ -232,7 +232,7 @@ fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
         (Setting::S1InputBytes, "s1.input_bytes", 900_001, 1_048_576),
         (Setting::S1Tokens, "s1.tokens", 90_002, 100_000),
         (Setting::S1Nodes, "s1.nodes", 45_003, 50_000),
-        (Setting::S1WorkUnits, "s1.work_units", 28_000_004, 300),
+        (Setting::S1WorkUnits, "s1.work_units", 28_000_004, 288),
         (Setting::S1Diagnostics, "s1.diagnostics", 90_005, 100),
         (Setting::S3Nodes, "s3.nodes", 90_006, 100_000),
         (

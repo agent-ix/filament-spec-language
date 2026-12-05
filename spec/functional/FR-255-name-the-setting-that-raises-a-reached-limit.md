@@ -105,7 +105,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `s1.input_bytes` | S1 | input bytes | `fsl_cst::Limits` source bytes | 1048576 bytes |
 | `s1.tokens` | S1 | token count | `fsl_cst::Limits` tokens | 100000 tokens |
 | `s1.nodes` | S1 | node count | `fsl_cst::Limits` nodes | 50000 nodes |
-| `s1.work_units` | S1 | work budget | `fsl_cst::Limits` parser work | 300 units per significant token, plus 300 |
+| `s1.work_units` | S1 | work budget | `fsl_cst::Limits` parser work | 288 units per significant token, plus 288 |
 | `s1.diagnostics` | S1 | diagnostic count | `fsl_cst::Limits` reported syntax diagnostics (FR-762; reaching it cuts the report and keeps the refusal) | 100 diagnostics |
 | `s3.nodes` | S3 | node count | `CheckingLimits` nodes | 100000 units |
 | `s3.input_bytes` | S3 | input bytes | `CheckingLimits` declaration preimage bytes | 16777216 bytes |
