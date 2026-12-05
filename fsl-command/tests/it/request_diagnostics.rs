@@ -718,6 +718,20 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
             reduced["request"].as_object_mut().unwrap().remove(name);
             let (value, exit) = refusal(entry, &reduced);
             assert_eq!(exit, 20, "{format} without {name}: {value}");
+            if format == "native-replay/1" && name == "invocation" {
+                // Required only of a function-target replay, so the request
+                // reader (FR-071-AC-33) names it, not the shape check.
+                assert_eq!(value["code"], "invalid_runtime_input", "{value}");
+                assert_eq!(value["cause"], "missing-member", "{value}");
+                assert!(
+                    value["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("/replay/invocation"),
+                    "{value}"
+                );
+                continue;
+            }
             assert_eq!(value["code"], "invalid-request", "{value}");
             let pointer = format!("/request/{name}");
             let expected = match one_of_group(format, selection, name) {

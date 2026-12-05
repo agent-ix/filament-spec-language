@@ -194,6 +194,9 @@ enum Entry {
     OneOf(&'static [Field]),
     /// A member in scope when present, listed by no absence.
     Optional(Field),
+    /// A member the example carries and the reader requires only of some
+    /// requests (a function-target replay's `invocation`): no absence lists it.
+    Conditional(Field),
 }
 
 const fn required(name: &'static str, shape: Shape) -> Entry {
@@ -443,7 +446,7 @@ const REPLAY: &[Entry] = &[
         ),
     ),
     // A function target replayed from an input names the invocation it replays.
-    required("invocation", Shape::Leaf(REPLAY_INVOCATION)),
+    Entry::Conditional(field("invocation", Shape::Leaf(REPLAY_INVOCATION))),
 ];
 
 fn export_shape(selection: ExportSelection) -> &'static [Entry] {
@@ -537,7 +540,7 @@ fn collect(
                 None => out.push(Missing::Member(format!("{base}/{}", token(field.name)))),
                 Some(raw) => descend(field, raw, base, out),
             },
-            Entry::Optional(field) => {
+            Entry::Optional(field) | Entry::Conditional(field) => {
                 if let Some(raw) = members.get(field.name) {
                     descend(field, raw, base, out);
                 }
@@ -977,7 +980,7 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
     let fields: Vec<&Field> = entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Required(field) => Some(field),
+            Entry::Required(field) | Entry::Conditional(field) => Some(field),
             Entry::OneOf(fields) => fields.first(),
             Entry::Optional(_) => None,
         })
