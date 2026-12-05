@@ -1214,8 +1214,8 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 /// How `command::monitor` settles a request's provider-routed `items`
 /// (FR-644 "Provider-routed items", FR-635 "One rule for every
 /// provider-routing entry"): the caller's negotiator, the started process
-/// providers and the run's provider limits. An empty `providers` is the
-/// entry with no plugin configured.
+/// providers and the run's provider options. An empty `providers` supplies
+/// no additional engines to the selected starting registry.
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
     /// `run_with_providers` take (FR-961).
@@ -1223,7 +1223,7 @@ pub struct MonitorProviders<'a> {
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.
     pub providers: Vec<Engine>,
-    /// The run's FSpec FR-462 provider limits (FR-964).
+    /// The run's starting registry and FSpec FR-462 provider limits (FR-964).
     pub options: &'a ProviderOptions,
 }
 
@@ -1256,8 +1256,9 @@ impl<'a> MonitorPreparation<'a> {
 /// nothing to the process streams.
 ///
 /// FR-635 "One rule for every provider-routing entry": the registry is
-/// built from `Engines::fsl()` and `routing`'s providers, under its
-/// provider limits, before the request is read. The request's `items`, and
+/// built from `routing.options.engine_set` (FR-964) and `routing`'s providers,
+/// under its provider limits, before the request is read. The default engine
+/// set starts with `Engines::fsl()`. The request's `items`, and
 /// never its monitored `clauses`, settle over that registry as
 /// `analyze_with_providers` settles them, negotiated by `routing`'s
 /// negotiator under `cancel`, after the program compiles and before the
