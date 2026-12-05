@@ -333,7 +333,7 @@ fn div_08_exact_bound_succeeds_and_each_named_denial_is_atomic() {
             ]
         );
         let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-        assert_eq!(consumed, [3, 0, 0, 0, 0, 0, 0, 2, 4, 1]);
+        assert_eq!(consumed, [3, 0, 0, 0, 0, 0, 0, 2, 4, 1, 0]);
 
         assert_eq!(
             div_08(

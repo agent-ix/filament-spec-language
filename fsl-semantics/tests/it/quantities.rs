@@ -1343,7 +1343,7 @@ fn u10_exact_bound_accounting_and_named_denials() {
     assert_eq!(admitted_points(&meter).as_slice(), charges);
     let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
     // `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event.
-    assert_eq!(consumed, [8, 0, 0, 0, 0, 0, 1, 1, 6, 1]);
+    assert_eq!(consumed, [8, 0, 0, 0, 0, 0, 1, 1, 6, 1, 0]);
 
     assert_eq!(
         run(&mut Meter::new(ScalarLimits {

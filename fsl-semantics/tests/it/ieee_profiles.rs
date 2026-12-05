@@ -640,7 +640,7 @@ fn f19_irrational_square_root_charges_the_fixed_width_allowance() {
     );
     assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
     let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    assert_eq!(consumed, [32, 0, 0, 0, 0, 0, 0, 1, 4, 1]);
+    assert_eq!(consumed, [32, 0, 0, 0, 0, 0, 0, 1, 4, 1, 0]);
     for (index, point) in FINITE_CHARGES.into_iter().enumerate() {
         let mut denied = Meter::new(F19).with_injected_denial(InjectedDenial {
             point,
@@ -666,7 +666,7 @@ fn f10_binary64_limit_tuple_succeeds_and_its_final_charge_denial_is_incomplete()
     );
     assert_eq!(admitted_points(&meter).as_slice(), FINITE_CHARGES);
     let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    assert_eq!(consumed, [64, 0, 0, 0, 0, 0, 0, 2, 4, 1]);
+    assert_eq!(consumed, [64, 0, 0, 0, 0, 0, 0, 2, 4, 1, 0]);
 
     let mut denied = Meter::new(F10).with_injected_denial(InjectedDenial {
         point: ChargePoint::IeeeResultRetain,
