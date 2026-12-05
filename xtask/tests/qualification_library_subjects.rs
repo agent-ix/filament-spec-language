@@ -348,7 +348,6 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_passing_subj
             "/expected/value/category",
         ),
         (
-        (
             "V1-BACK-025",
             "V1-BACK-025-positive",
             "/expected/value/kind",
