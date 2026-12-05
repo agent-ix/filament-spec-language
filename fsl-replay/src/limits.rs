@@ -28,7 +28,7 @@ use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::model_check::limits::{ExactProbLimits, ModelCheckLimits};
 use crate::spine::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
-use crate::statistical::TimedSampling;
+use crate::statistical::claim::TimedSampling;
 use crate::SmtEncodingLimits;
 use statistical_limits::StatisticalLimits;
 
