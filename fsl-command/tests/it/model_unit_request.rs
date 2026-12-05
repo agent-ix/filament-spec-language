@@ -236,7 +236,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
         )
         .unwrap();
         let parsed = fsl_forms::cst::ParserContext::new()
-            .parse_source(model_source, fsl_cst::Limits::default())
+            .parse_source(model_source, cst::Limits::default())
             .unwrap();
         let document = fsl_model_intake::compile_model_unit(
             &parsed,
@@ -844,7 +844,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     )
     .expect("the model source metadata is admitted");
     let parsed = fsl_forms::cst::ParserContext::new()
-        .parse_source(model_source, fsl_cst::Limits::default())
+        .parse_source(model_source, cst::Limits::default())
         .expect("the actual labelled model source parses");
     let document = fsl_model_intake::compile_model_unit(
         &parsed,
