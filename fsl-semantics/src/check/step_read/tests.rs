@@ -256,7 +256,7 @@ fn with_captures(name: &str, body: &str) -> String {
     )
 }
 
-/// FSpec FR-828-AC-6 and FSL FR-894-AC-6: an identity is compared with an
+/// FSpec FR-828 "Comparisons" (TC-2068): an identity is compared with an
 /// identity of the same kind, `Option` kept, and with `none`.
 #[trace("FSpec-TC-2068")]
 #[test]
@@ -292,4 +292,111 @@ fn identities_of_different_kinds_or_a_non_identity_refuse() {
             "{body}: {found:?}"
         );
     }
+}
+
+/// FSpec FR-828 "Comparisons" (TC-2068): an identity is never comparable with
+/// `Bytes`, though its evaluator value is bytes. Without the same-kind guard
+/// `read = n` with `n: Option<Bytes>` would type as `Option<Bytes>` against
+/// `Option<Bytes>` and be admitted.
+#[trace("FSpec-TC-2068")]
+#[test]
+fn an_identity_is_not_comparable_with_bytes() {
+    for read in [
+        "filament::protocol::message(P::Snd)",
+        "filament::protocol::delivery(P::Rcv)",
+    ] {
+        for body in [format!("{read} = n"), format!("n = {read}"), format!("{read} != n")] {
+            let text = with_captures("Bad", &body).replace(
+                "always holds",
+                "capture n: Option<Bytes> = none;\n always holds",
+            );
+            let found = refusals(&text);
+            assert!(
+                found.iter().any(|(code, _)| code == "ill_typed"),
+                "{body}: {found:?}"
+            );
+        }
+    }
+}
+
+/// The causes of every refusal of checking `declarations`.
+fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    )
+    .ok()
+    .expect("assembles");
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|refusal| *refusal.cause)
+        .collect()
+}
+
+/// FSpec FR-828-AC-2: the refusal of a read that names a node of a kind the
+/// read does not admit carries that node's kind.
+#[trace("FSpec-FR-828-AC-2")]
+#[test]
+fn a_read_of_the_wrong_node_kind_names_the_kind() {
+    let unit = format!(
+        "{}{}",
+        protocol("P", ""),
+        temporal(
+            "Bad",
+            "always holds(present(filament::protocol::delivery(P::Snd)))"
+        )
+    );
+    let kinds: Vec<_> = causes(&unit)
+        .into_iter()
+        .filter_map(|cause| match cause {
+            crate::check::CheckCause::StepReadTargetKind { node_kind } => Some(node_kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, vec!["send"]);
+}
+
+/// FSpec FR-828-AC-2: a read in a state clause, in a protocol `check` block
+/// and by a protocol name this unit does not declare is refused.
+#[trace("FSpec-FR-828-AC-2")]
+#[test]
+fn reads_outside_a_temporal_clause_or_of_an_undeclared_protocol_refuse() {
+    let state = format!(
+        "{}invariant Inv using v on M::Node at current {{ present(filament::protocol::message(P::Snd)) }}\n",
+        protocol("P", "")
+    );
+    refused_with(&state, "ill_typed", "operator-ineligible");
+    let block = protocol("P", "").replace(
+        "send Snd via",
+        "check Stop using v { present(filament::protocol::message(P::Snd)) };\nsend Snd via",
+    );
+    refused_with(&block, "ill_typed", "operator-ineligible");
+    // `Imported` is a protocol of another unit: this unit declares no node
+    // of it, so the read names nothing.
+    let imported = temporal(
+        "Imp",
+        "always holds(present(filament::protocol::message(Imported::Snd)))",
+    );
+    refused_with(&imported, "missing_declaration", "missing-name");
 }

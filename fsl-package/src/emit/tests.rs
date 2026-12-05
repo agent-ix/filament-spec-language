@@ -172,6 +172,7 @@ mod source_union_rows;
 mod stack_safe_walks;
 mod state_graph_claim;
 mod state_transition;
+mod step_identity_equality;
 mod step_relation;
 mod temporal_aggregate;
 mod temporal_clause;

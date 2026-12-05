@@ -3339,6 +3339,13 @@ pub enum CheckCause {
     },
     /// `refused { code: ill_typed }` with its FR-272 cause.
     IllTyped(IllTypedCause),
+    /// FSpec FR-828: a step identity read names a node of a kind the read
+    /// does not admit (`ill_typed`/`operator-ineligible`); `node_kind` is the
+    /// kind of the node it names.
+    StepReadTargetKind {
+        /// The label of the named node's kind.
+        node_kind: &'static str,
+    },
     /// FR-144: a map literal repeats a key whose value is known while typing.
     DuplicateMapKey,
     /// FR-986: `null` outside a record field value is never a value.
@@ -4481,6 +4488,7 @@ impl CheckCause {
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
             Self::TypeCheckAllocation(_) | Self::TypeCheckCapacity(_) => Code::ResourceExhausted,
             Self::IllTyped(_)
+            | Self::StepReadTargetKind { .. }
             | Self::DuplicateMapKey
             | Self::NullExpression
             | Self::UndeclaredVariantCase { .. }
@@ -4589,6 +4597,7 @@ impl CheckCause {
             Self::TypeCheckAllocation(_) => Some("allocation-failed"),
             Self::TypeCheckCapacity(_) => Some("reservation-size-overflow"),
             Self::IllTyped(cause) => cause.tag(),
+            Self::StepReadTargetKind { .. } => Some("operator-ineligible"),
             Self::DuplicateMapKey => Some("duplicate-member"),
             Self::NullExpression => Some("type-mismatch"),
             Self::UndeclaredVariantCase { .. } => Some("type-mismatch"),
