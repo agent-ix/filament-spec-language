@@ -958,8 +958,6 @@ fn present_nonempty<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct OutcomeAccounting {
     core: Result<Option<ItemAccounting>, AccountingError>,
-    method: Option<&'static str>,
-    unbounded_horizon: bool,
 }
 
 impl Serialize for OutcomeAccounting {
@@ -972,16 +970,7 @@ impl Serialize for OutcomeAccounting {
                 "an empty accounting value must be omitted",
             ));
         };
-        let mut value = serde_json::to_value(core).map_err(serde::ser::Error::custom)?;
-        let object = value.as_object_mut().ok_or_else(|| {
-            serde::ser::Error::custom("accounting serializes as an object")
-        })?;
-        if let Some(method) = self.method {
-            object.insert("method".to_owned(), serde_json::Value::String(method.to_owned()));
-        }
-        if self.unbounded_horizon {
-            object.insert("max_depth".to_owned(), serde_json::Value::Null);
-        }
+        let value = serde_json::to_value(core).map_err(serde::ser::Error::custom)?;
         value.serialize(serializer)
     }
 }
@@ -998,24 +987,16 @@ impl OutcomeAccounting {
     ) -> Self {
         Self {
             core: ItemAccounting::new(request_index, settled_by).map(Some),
-            method: None,
-            unbounded_horizon: false,
         }
     }
 
     pub(super) fn empty() -> Self {
-        Self {
-            core: Ok(None),
-            method: None,
-            unbounded_horizon: false,
-        }
+        Self { core: Ok(None) }
     }
 
     pub(super) fn from_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
-            method: None,
-            unbounded_horizon: false,
         }
     }
 
@@ -1029,11 +1010,7 @@ impl OutcomeAccounting {
             }
             Ok(Some(core))
         })();
-        Self {
-            core,
-            method: Some(record.method),
-            unbounded_horizon: record.max_depth.is_none(),
-        }
+        Self { core }
     }
 }
 

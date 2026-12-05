@@ -5118,6 +5118,51 @@ mod tests {
     use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
 
+    #[trace("FR-621-AC-38", "FR-286-AC-3")]
+    #[test]
+    fn state_graph_outcome_accounting_strict_reads_with_optional_horizon() {
+        let record = |max_depth| crate::StateGraphRecord {
+            value: TerminalValue::Refuted,
+            state_constraint: false,
+            label: crate::model_check::settle::ResultLabel::Refuted,
+            basis: crate::SettlementBasis::DecisiveCounterexample,
+            execution: crate::model_check::settle::Execution::Completed,
+            truth: crate::model_check::settle::Truth::Violated,
+            method: crate::EXPLICIT_STATE,
+            max_depth,
+            limits: [
+                (crate::ModelCheckLimit::MaxStates, 0),
+                (crate::ModelCheckLimit::MaxTransitions, 0),
+                (crate::ModelCheckLimit::MaxAutomatonStates, 0),
+            ],
+            limit_reached: None,
+            seed: 0,
+            witness_samples: 0,
+            walks_stopped: 0,
+            end: None,
+            undefined: None,
+        };
+        let document = OutcomeDocument::settled(
+            Operation::Analyze,
+            None,
+            [Some(5), None]
+                .into_iter()
+                .enumerate()
+                .map(|(index, max_depth)| {
+                    OutcomeItem::from_state_graph(RequestIndex::new(index), &record(max_depth))
+                })
+                .collect(),
+        );
+
+        let bytes = document.to_bytes().expect("state-graph outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
+        assert_eq!(wire["items"][0]["accounting"]["method"], "exploration");
+        assert_eq!(wire["items"][0]["accounting"]["max_depth"], 5);
+        assert_eq!(wire["items"][1]["accounting"]["method"], "exploration");
+        assert!(wire["items"][1]["accounting"].get("max_depth").is_none());
+        read_outcome_document(&bytes).expect("the writer's state-graph outcomes strict-read");
+    }
+
     /// FR-621-AC-38: an item that names a dependency package resolves its
     /// accounting references in that dependency's graph, not the request's own.
     #[test]
