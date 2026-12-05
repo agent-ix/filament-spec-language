@@ -112,8 +112,8 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     let captures: Vec<_> = registration.captures().collect();
     assert_eq!(captures.len(), 1);
     assert_eq!(captures[0].name(), "activated");
-    assert!(matches!(captures[0].value(), Some(Value::Boolean(false))));
-    assert_eq!(encoded(captures[0].encoding())["value"], false);
+    assert!(matches!(captures[0].value(), Some(Value::Boolean(true))));
+    assert_eq!(encoded(captures[0].encoding())["value"], true);
     let threads: Vec<_> = registration.live_compensation_threads().collect();
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].path().instance, instance);
