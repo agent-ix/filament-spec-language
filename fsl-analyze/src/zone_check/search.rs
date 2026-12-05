@@ -1231,14 +1231,12 @@ fn judge_plan<'r, S>(
                     Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
                         .with_cancel(cancel.clone()),
                 )
-                        .map_err(|error| match error {
-                            AutomatonError::ProfileNotTranslated { .. }
-                            | AutomatonError::RepeatedPunctualInterval
-                            | AutomatonError::ClockLimit { .. } => {
-                                ZoneCheckRefusal::UnsupportedForm
-                            }
-                            other => ZoneCheckRefusal::Automaton(other),
-                        })?;
+                .map_err(|error| match error {
+                    AutomatonError::ProfileNotTranslated { .. }
+                    | AutomatonError::RepeatedPunctualInterval
+                    | AutomatonError::ClockLimit { .. } => ZoneCheckRefusal::UnsupportedForm,
+                    other => ZoneCheckRefusal::Automaton(other),
+                })?;
                 live = Some(automaton);
                 Judged::Liveness(Claim {
                     clause,
