@@ -1252,14 +1252,10 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
     });
 }
 
-/// The package route refuses an authored protocol target as
-/// `UnknownProtocolTarget`, from the producer,
-/// where the source route resolves the same target (QSL-4214 records the
-/// package-target gap).
+/// Authored protocol targets resolve to the same fairness set on both routes.
 #[test]
 #[trace("FR-212-AC-3")]
-fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
-    use fsl_eval::simulation::protocol::ProtocolFairnessError;
+fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
     let (body, target) =
         crate::scheduler_fairness::chatter_without_clause_and_its_authored_target();
     let case = crate::protocol_system::Case::new(&body, &[0]);
@@ -1283,16 +1279,10 @@ fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
             Sc,
         )
         .expect("package protocol");
-        let producer = package_system
+        let from_package = package_system
             .fairness_set_with_targets(&[], std::slice::from_ref(&target))
-            .expect_err("the package route refuses the target");
-        assert!(
-            matches!(
-                producer,
-                ProtocolFairnessError::UnknownProtocolTarget { .. }
-            ),
-            "{producer:?}"
-        );
+            .expect("the package route resolves the target");
+        assert_eq!(from_package, from_source);
     });
 }
 

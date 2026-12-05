@@ -613,6 +613,7 @@ pub(crate) fn admit_capacity_rule(
 }
 
 #[implements("FR-338-AC-31", "FR-339-AC-7")]
+#[implements("FSpec-FR-828-AC-8")]
 fn check_protocol(
     request: &ProtocolCertificateRequest<'_>,
     proof: Proof<'_>,
@@ -649,7 +650,7 @@ fn check_protocol(
     let step_reads = own_clause
         .as_ref()
         .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
-    if package_route && on_each && !matches!(step_reads, StepReads::Unread) {
+    if package_route && on_each && step_reads.reads_any() {
         if let Some(clause) = &own_clause {
             return Err(ClosureRefusal::StepReadInstanceScope {
                 clause: clause.clause().name().to_owned(),
@@ -852,6 +853,7 @@ fn check_protocol_system<M: MemoryModel>(
 /// Refuse unkeyable or liveness captures before exploration. Scoped step
 /// identities are admitted on the capture-lane route only; other routes
 /// retain their explicit instance-scope refusal.
+#[implements("FSpec-FR-828-AC-8")]
 fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<(), ClosureRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
@@ -875,7 +877,7 @@ fn refuse_unscoped_reads(item: &ModelCheckItem<'_>, bounds: Bounds) -> Result<()
         });
     }
     if bounds.instance.is_some()
-        && !matches!(letters.step_reads(), StepReads::Unread)
+        && letters.step_reads().reads_any()
         && letters.captured_reads().is_empty()
     {
         return Err(ClosureRefusal::StepReadInstanceScope {
@@ -1287,11 +1289,12 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     /// Whether the item is a clause that reads a step identity, whose letter
     /// then depends on the edge into a state and not on the state alone.
+    #[implements("FR-205-AC-17")]
     fn reads_steps(&self) -> bool {
         matches!(
             self.item,
             ModelCheckItem::Clause { letters, .. }
-                if !matches!(letters.step_reads(), StepReads::Unread)
+                if letters.step_reads().reads_any()
         )
     }
 

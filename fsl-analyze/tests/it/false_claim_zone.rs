@@ -172,35 +172,27 @@ fn r24_a_divergence_part_forged_for_a_time_locked_state_is_rejected_witness_fail
     );
 }
 
-/// R-31, task product: two fixed-priority periodic tasks `p` and `q`, each
-/// with period and deadline 3 ms and execution time 2 ms.
-///
-/// Hand derivation: both are released at 0 and need 4 ms of the processor
-/// before their deadline at 3 ms, so whichever runs second finishes at 4 ms
-/// and misses: the schedulability claim is false. The closure the product
-/// builds from its own quotient is self-consistent (every node covers its
-/// successors); a reachable missed deadline is a bad state of the claim, and
-/// the check rejects the certificate `BadState`.
+/// R-31, task product: a job needs 2 ms but its deadline is 1 ms.
+/// The authored certificate includes the reachable release, dispatch and
+/// deadline-miss prefix. The checker rejects its missed state as `BadState`;
+/// the producer stops at the miss instead of emitting a proof.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_state() {
-    use crate::task_product_certificate::{build, over_utilised, rejected, verdict};
+    use crate::task_product_certificate::{
+        correctness_limits, forged_deadline_miss_certificate, rejected, verdict, world_for,
+    };
     use crate::task_product_producer::budget;
     use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop};
     use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
-    use fsl_replay::CertificateCheckLimits;
-    let world = over_utilised();
-    let built = build(&world, "OFp");
-    assert!(
-        built.quotient.vertices.iter().any(|vertex| vertex.missed),
-        "the product reaches a missed deadline"
+    let world = world_for(
+        "O",
+        &["q"],
+        "taskset O { task q sporadic 2 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }\n\
+         schedulable OFp on O under fixed_priority;\n",
     );
-    let (rule, _) = rejected(verdict(
-        &world,
-        "OFp",
-        &built.certificate,
-        CertificateCheckLimits::default(),
-    ));
+    let certificate = forged_deadline_miss_certificate(&world, "OFp");
+    let (rule, _) = rejected(verdict(&world, "OFp", &certificate, correctness_limits()));
     assert_eq!(rule, CertificateRule::BadState);
     // Analysis does not settle it proved: the symbolic pass stops at the miss
     // and no certificate is built.

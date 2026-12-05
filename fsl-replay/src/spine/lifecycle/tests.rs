@@ -23,7 +23,7 @@ use fsl_foundation::diagnostic::{
     LimitExceeded, LimitKind as FoundationKind, StageFailure, Staged,
 };
 use fsl_foundation::{Code, Setting, SourceIdentity};
-use fsl_package::{emit_checked, read_import_view, AdmittedPackages};
+use fsl_package::{read_import_view, AdmittedPackages};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -2289,13 +2289,14 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
 #[test]
 fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
     use crate::spine::ProtocolResult;
-    use fsl_package::{emit_checked_with_protocol_results, ProtocolEmissionResult};
+    use fsl_package::{emit_checked_with_protocol_results_for_fixture, ProtocolEmissionResult};
 
     let source = |protocols: &str| format!("{HEADER}model M = \"acme/orders\";\n{protocols}");
     let standalone_nodes = |name: &str| {
         let checked = checked_protocol_source(source(&protocol_source(name, true)).as_bytes());
-        let emission = emit_checked_with_protocol_results(&checked.package, EmitLimits::fixture())
-            .expect("a standalone protocol emits");
+        let emission =
+            emit_checked_with_protocol_results_for_fixture(&checked.package, EmitLimits::fixture())
+                .expect("a standalone protocol emits");
         let [ProtocolEmissionResult::Emitted { nodes, .. }] = emission.results() else {
             panic!("one standalone protocol emits: {:?}", emission.results());
         };
@@ -3692,7 +3693,8 @@ fn read_back(
     identity: &str,
 ) {
     let emission =
-        emit_checked(chain.checked.package(), EmitLimits::fixture()).expect("the package emits");
+        fsl_package::emit_checked_for_fixture(chain.checked.package(), EmitLimits::fixture())
+            .expect("the package emits");
     assert_eq!(emission.package(), chain.emitted.package());
     read_import_view(
         chain.checked.package(),

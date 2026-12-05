@@ -84,7 +84,11 @@ pub(crate) fn replay(
     world: &World,
     payload: &TemporalCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    replay_on(world, payload, false, &Limits::default())
+    let derived = matches!(
+        payload.kind,
+        CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
+    );
+    replay_on(world, payload, derived, &Limits::default())
 }
 
 pub(crate) fn reproduced(settlement: &ModelTraceSettlement) -> bool {

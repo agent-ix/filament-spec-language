@@ -1089,7 +1089,7 @@ fn a_constraint_reports_real_violations_and_never_proves_past_its_boundary() {
 #[trace("TC-539")]
 #[test]
 fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
-    let world = count(&[infinite("always holds(x.v <= 3)")]);
+    let world = count(&[infinite("always holds(odd_value(x.v))")]);
     let undefined_at_two = || vec![atom(|v| (v != 2).then_some(true))];
     let outcome = run(&world, Some(0), undefined_at_two(), constraint("Odd"));
     let payload = violation(&outcome).clone();

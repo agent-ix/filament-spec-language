@@ -818,7 +818,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     );
     let domain = fsl_model_intake::package_input([world.document.as_slice()])
         .expect("the timed domain admits");
-    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+    let emission = fsl_package::emit_checked_for_fixture(&world.package, EmitLimits::fixture())
         .expect("the real timed program emits");
     let limits = V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)

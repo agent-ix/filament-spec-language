@@ -1100,7 +1100,17 @@ static UNDEFINED_AT_ONE: UndefinedAtOne = UndefinedAtOne;
 #[test]
 fn a_protocol_clauses_undefined_evaluation_replays() {
     use fsl_replay::{DisagreementCause, ModelTraceSettlement, ModelTraceValue, UndefinedLocus};
-    let unit = Unit::new(&spin_run(), SETTLES, &UNDEFINED_AT_ONE);
+    let claim = SETTLES.replace("k.r1 = 1", "undefined_at_one(k.r1)");
+    let body = contracts()
+        + "function undefined_at_one using v(n: Integer): Boolean pure { 1 mod (1 - n) = 1 }\n"
+        + &protocol("SB", &spin_run())
+        + &claim;
+    let unit = Unit {
+        checked: crate::litmus::package_kernel(&body),
+        documents: Documents::new(),
+        body,
+        letters: &UNDEFINED_AT_ONE,
+    };
     let outcome = unit.check(&[], None).expect("the subject checks");
     let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
         panic!("expected a violation, got {outcome:?}");

@@ -20,9 +20,11 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
         crate::spine::SpineLimits::default(),
     )
     .expect("the actual source checks");
-    let emission =
-        fsl_package::emit_checked(&compiled.package, fsl_package::EmitLimits::new(16_777_216))
-            .unwrap();
+    let emission = fsl_package::emit_checked_for_fixture(
+        &compiled.package,
+        fsl_package::EmitLimits::new(16_777_216),
+    )
+    .unwrap();
     let wire: Json = serde_json::from_slice(emission.package().bytes()).unwrap();
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {

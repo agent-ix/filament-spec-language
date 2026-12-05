@@ -415,10 +415,9 @@ fn reproduced(settlement: &ModelTraceSettlement) -> bool {
     )
 }
 
-/// AC-3's claim, `eventually` every toggle fired, as the AC writes it: over
-/// the bound watcher, with the run's letter, "every toggle has fired",
-/// supplied by the test.
-const EVENTUALLY_FIRED: &str = "eventually holds(w = w)";
+/// AC-3's claim over the bound watcher, matching the independent all-flags oracle.
+const EVENTUALLY_FIRED: &str = "eventually holds(forall(t in M::toggles: t.fired))";
+const ALL_HOLDERS: &str = "eventually holds(forall(h in M::holders: h.tok))";
 
 const WEAK: &str = "fair weak each M::Toggle::flip; fair weak each M::Toggle::fire;";
 const STRONG: &str = "fair weak each M::Toggle::flip; fair strong each M::Toggle::fire;";
@@ -755,7 +754,7 @@ fn a_liveness_run_limit_preserves_a_reduced_refutation() {
 #[test]
 fn strong_each_under_a_trivial_stabiliser_is_decided_on_the_quotient() {
     let toggle = Subject::Toggle;
-    let strong = Flags::over(toggle, "x: M::Toggle", STRONG, "eventually holds(x = x)");
+    let strong = Flags::over(toggle, "x: M::Toggle", STRONG, EVENTUALLY_FIRED);
     let outcome = strong.run(flagged(toggle));
     let Ok(ModelCheckOutcome::HoldsReduced { reductions, .. }) = &outcome else {
         panic!("expected a reduced proof, got {outcome:?}");
@@ -769,7 +768,7 @@ fn strong_each_under_a_trivial_stabiliser_is_decided_on_the_quotient() {
     assert_eq!(*orbit, keys(&FLAGS));
     assert!(stabiliser.is_empty(), "the stabiliser of a is trivial");
     // Under weak `each` fire the flip-only loop is a fair refutation.
-    let weak = Flags::over(toggle, "x: M::Toggle", WEAK, "eventually holds(x = x)");
+    let weak = Flags::over(toggle, "x: M::Toggle", WEAK, EVENTUALLY_FIRED);
     violation(&weak.run(flagged(toggle)));
 }
 
@@ -808,7 +807,7 @@ fn a_whole_loop_under_symmetry_concretises_in_one_pass() {
 #[test]
 fn a_loop_that_needs_two_passes_closes_at_the_concrete_entry() {
     let token = Subject::Token;
-    let world = Flags::new(token, "", EVENTUALLY_FIRED);
+    let world = Flags::new(token, "", ALL_HOLDERS);
     let outcome = world.run(flagged(token));
     let counterexample = violation(&outcome);
     let Ok(ModelCheckOutcome::Violated { stats, .. }) = &outcome else {
@@ -892,7 +891,7 @@ fn concretisation_charges_exact_transition_and_work_budgets() {
         moved(&counter_world.positions(counterexample)),
         ["b", "b", "b"]
     );
-    let world = Flags::new(Subject::Token, "", EVENTUALLY_FIRED);
+    let world = Flags::new(Subject::Token, "", ALL_HOLDERS);
     let unrestricted = world.run(flagged(Subject::Token));
     let counterexample_len = violation(&unrestricted).len();
     let unrestricted = unrestricted.expect("the reduced run checks");
@@ -1194,7 +1193,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
 
     // AC-2.
     let token = Subject::Token;
-    let tokens = Flags::new(token, "", EVENTUALLY_FIRED);
+    let tokens = Flags::new(token, "", ALL_HOLDERS);
     let outcome = tokens.run(flagged(token));
     let counterexample = violation(&outcome);
     carries_only_concrete_members(counterexample);
