@@ -1244,6 +1244,17 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
                 && node["owner"]["identity"] == "test/counter"),
         "the authentication emission must retain the selected counter model root"
     );
+    assert!(
+        matches!(
+            filament_contract_model::CheckedPackageV2::read(
+                emission.package().bytes(),
+                filament_contract_model::CheckedPackageReadLimits::bounded(),
+                emission.evidence(),
+            ),
+            filament_contract_model::CheckedPackageV2ReadResult::Refused(_)
+        ),
+        "the emitted model root must refuse direct strict admission without its domain document"
+    );
     let refs = world.refs("p", &[0, 2, 0]);
     let trace = window(refs, &[0, 2, 5], 5, binding("model-steps"));
     let selections = world.window.selections.clone();
