@@ -17,7 +17,7 @@ const READ_HELPER: &str = "function read using v(x: Config::ConfigVersion): Inte
 fn fixture(
     body: &str,
     helpers: &str,
-) -> (ComposedUnit, fsl_semantics::model::intake::PackageInput) {
+) -> (ComposedUnit, fsl_semantics::model::intake::ModelPackageInput) {
     let packages =
         package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
             .expect("the real ConfigVersion domain admits");
