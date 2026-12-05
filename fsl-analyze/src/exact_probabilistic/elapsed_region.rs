@@ -1199,8 +1199,9 @@ impl SourceGraph {
                     accepting[state] = true;
                 }
             } else {
-                // A terminal component that leaves a fresh (boundary) position
-                // is a flow that only approaches an excluded limit.
+                // A terminal operation-free component that leaves a fresh
+                // (boundary) position is a flow that only approaches an excluded
+                // limit.
                 let mut terminal = true;
                 'successors: for &state in &component {
                     for &next in &adjacency[state] {
@@ -1211,7 +1212,12 @@ impl SourceGraph {
                         }
                     }
                 }
-                if terminal && component.iter().any(|&state| !fresh[state]) {
+                let operation_free = component.iter().all(|&state| {
+                    choices[state]
+                        .iter()
+                        .all(|choice| !matches!(choice.action, ProductAction::Identity(_)))
+                });
+                if terminal && operation_free && component.iter().any(|&state| !fresh[state]) {
                     for &state in &component {
                         traversal_work(admission, Some(1))?;
                         open_terminal[state] = true;

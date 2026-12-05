@@ -12,9 +12,6 @@ impl Source {
     /// invalidate a bounded source. The finite source supplies a uniform bound.
     /// Other clocks may be created, removed or carried. No abstract elapsed
     /// edge, numerical policy, fairness condition or predicate value is used.
-    /// Only a closed bound (`<=` or `=`) reaches an actual endpoint: a strict
-    /// bound is approached and never attained, so its flow is not a flow to a
-    /// lock and the classifier stays unproved.
     #[implements("FR-204-AC-44", "FR-921-AC-33")]
     #[implements("FR-204-AC-45")]
     pub(crate) fn mark_ready_persistent_locks(
@@ -56,7 +53,7 @@ impl Source {
                         bound.place() == place
                             && matches!(
                                 bound.op(),
-                                ClockOp::LessOrEqual | ClockOp::Equal
+                                ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
                             )
                     })
                 {
@@ -77,6 +74,17 @@ impl Source {
                 }
                 if let Some(finding) = expansion.refused {
                     return Err(Error::Timed(timed.refused_stop(finding)));
+                }
+                // With no operation to take, a strict bound is only approached:
+                // its flow ends at no attained endpoint (FR-204-AC-44).
+                if expansion.steps.is_empty()
+                    && !invariants.iter().any(|bound| {
+                        bound.place() == place
+                            && matches!(bound.op(), ClockOp::LessOrEqual | ClockOp::Equal)
+                    })
+                {
+                    bad[at] = true;
+                    continue;
                 }
                 for step in &expansion.steps {
                     admission
@@ -134,7 +142,7 @@ impl Source {
                 continue;
             }
             reserve_capacity(admission, &mut self.physical_locks, 1)?;
-eprintln!("LOCKPUSH persistent");            self.physical_locks.push(state);
+            self.physical_locks.push(state);
             admission
                 .work(
                     u64::try_from(self.product.decided.len())
