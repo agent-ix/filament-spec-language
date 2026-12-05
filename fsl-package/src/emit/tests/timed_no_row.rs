@@ -337,12 +337,8 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
         },
     );
     let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
-    let emission = emit_selected(
-        &package,
-        &[selection],
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the selected event-position clock emits");
+    let emission = emit_selected(&package, &[selection], crate::EmitLimits::fixture())
+        .expect("the selected event-position clock emits");
     let mut package = wire(&emission);
     assert_eq!(
         package["temporal_bindings"][0]["clock"]["sequence_authority"],

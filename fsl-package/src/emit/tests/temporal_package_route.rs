@@ -97,12 +97,8 @@ fn native_use_slot_corpus(
         ))
     }));
     let checked = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
-    let emission = emit_selected(
-        &checked,
-        &selections,
-        EmitLimits::fixture(),
-    )
-    .expect("native corpus emits a complete use channel");
+    let emission = emit_selected(&checked, &selections, EmitLimits::fixture())
+        .expect("native corpus emits a complete use channel");
     let wire = wire(&emission);
     let admitted = admit_bytes(emission.package().bytes(), &wire);
     let rows = admitted

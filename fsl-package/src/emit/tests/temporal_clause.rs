@@ -695,9 +695,8 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         .collect();
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
-    let ordinary_refusal =
-        emit_selected(&package, &[], crate::EmitLimits::fixture())
-            .expect_err("ordinary emission still requires every configured clock selection");
+    let ordinary_refusal = emit_selected(&package, &[], crate::EmitLimits::fixture())
+        .expect_err("ordinary emission still requires every configured clock selection");
     let partial =
         match emit_analysis(&package, &[], crate::EmitLimits::fixture()) {
             crate::AnalysisEmission::GraphOnly { graph, refusal } => {
@@ -856,12 +855,8 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
         ..event_selection.clone()
     };
     let wrong_profile_span = wrong_profile.declaration_span;
-    let refusal = emit_selected(
-        &package,
-        &[wrong_profile],
-        crate::EmitLimits::fixture(),
-    )
-    .expect_err("a clock configuration must match its checked profile");
+    let refusal = emit_selected(&package, &[wrong_profile], crate::EmitLimits::fixture())
+        .expect_err("a clock configuration must match its checked profile");
     assert!(matches!(
         &refusal,
         crate::emit::EmitRefusal::TemporalClockProfileMismatch { span, .. }
@@ -880,12 +875,8 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
     };
     let wrong_source_span = wrong_source.declaration_span;
     let wrong_source_ref = wrong_source.source.clone();
-    let refusal = emit_selected(
-        &package,
-        &[wrong_source],
-        crate::EmitLimits::fixture(),
-    )
-    .expect_err("a selection cannot name a different source document");
+    let refusal = emit_selected(&package, &[wrong_source], crate::EmitLimits::fixture())
+        .expect_err("a selection cannot name a different source document");
     assert!(matches!(
         &refusal,
         crate::emit::EmitRefusal::SurplusTemporalClockSelection { source_ref, span }
@@ -899,12 +890,8 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
         ..event_selection.clone()
     };
     let out_of_range_span = out_of_range.declaration_span;
-    let refusal = emit_selected(
-        &package,
-        &[out_of_range],
-        crate::EmitLimits::fixture(),
-    )
-    .expect_err("an out-of-range declaration locus is a bad node reference");
+    let refusal = emit_selected(&package, &[out_of_range], crate::EmitLimits::fixture())
+        .expect_err("an out-of-range declaration locus is a bad node reference");
     assert!(matches!(
         &refusal,
         crate::emit::EmitRefusal::SurplusTemporalClockSelection { span, .. }
@@ -1068,12 +1055,8 @@ fn temporal_clock_bindings_follow_node_reference_order() {
         .collect();
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
-    let emission = emit_selected(
-        &package,
-        &reversed,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("selection order is independent of emitted binding order");
+    let emission = emit_selected(&package, &reversed, crate::EmitLimits::fixture())
+        .expect("selection order is independent of emitted binding order");
     let wire = wire(&emission);
     let bytes = emission.package.bytes();
     let read = read_v2(bytes, library(), V2ReadLimits::fixture(), &evidence(&wire));

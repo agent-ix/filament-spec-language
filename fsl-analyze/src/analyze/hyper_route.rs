@@ -960,12 +960,8 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let emission = crate::provider::emit_selected(
-            self.package,
-            &selections,
-            self.limits.emit,
-        )
-        .map_err(|_| fault("package-emission"))?;
+        let emission = crate::provider::emit_selected(self.package, &selections, self.limits.emit)
+            .map_err(|_| fault("package-emission"))?;
         super::accounting::update(accounting, |core| {
             core.set_limit("input_bytes", self.limits.replay.input_bytes)
         });

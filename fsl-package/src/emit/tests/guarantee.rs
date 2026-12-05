@@ -102,8 +102,7 @@ fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failu
         .map_err(Failure::Assembly)?;
     check_prepared(assembled, CheckMode::Linked, CheckingLimits::default())
         .map(|(graph, owner)| {
-            CheckedPackage::link_prepared(graph, owner)
-                .expect("the original source owner links")
+            CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
         })
         .map_err(Failure::Check)
 }
