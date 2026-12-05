@@ -304,3 +304,39 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
     );
     assert!(context.absent(&Value::Reference(other)).is_err());
 }
+
+#[test]
+#[trace("FR-487-AC-9")]
+fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_one() {
+    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
+    let clause = clause(&unit);
+    let reference = reference(&unit, &clause);
+    let zero = environment(&unit, &reference, 0);
+    let one = environment(&unit, &reference, 1);
+    let condition = clause
+        .condition(atom(&clause))
+        .expect("the actual atom resolves");
+    let node = condition.body().root();
+    let reads = BTreeMap::new();
+
+    let two = [&zero, &one];
+    let (context, _) = Context::bind(Vec::new(), &two, &reads, None);
+    assert!(
+        matches!(context.objects(node), Err(Halt::Fault(_))),
+        "a node that names no component must not read component 0 of two"
+    );
+    let reference_fault = context.reference(
+        node,
+        World::Source(unit.package.graph()),
+        reference.object_type(),
+        b"v",
+    );
+    assert!(matches!(reference_fault, Err(Halt::Fault(_))));
+
+    let one_only = [&one];
+    let (context, _) = Context::bind(Vec::new(), &one_only, &reads, None);
+    match context.objects(node) {
+        Ok(read) => assert!(std::ptr::eq(read, &one)),
+        Err(_) => panic!("one environment is the only component to read"),
+    }
+}
