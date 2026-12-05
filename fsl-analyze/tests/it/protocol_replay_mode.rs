@@ -2205,6 +2205,9 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
                 .insert("basis".to_owned(), json!("observed"));
             if obligation["obligation"]["kind"] == "causal-edge" {
                 obligation["obligation"]["kind"] = json!("causal-order");
+            } else if obligation["obligation"]["kind"] == "join" {
+                // FR-990 publishes a join as a `control` obligation.
+                obligation["obligation"]["kind"] = json!("control");
             }
         }
         assert_eq!(obligations, prefix["obligations"]);
@@ -2217,6 +2220,8 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
             .insert("basis".to_owned(), json!("observed"));
         if obligation["obligation"]["kind"] == "causal-edge" {
             obligation["obligation"]["kind"] = json!("causal-order");
+        } else if obligation["obligation"]["kind"] == "join" {
+            obligation["obligation"]["kind"] = json!("control");
         }
     }
     assert_eq!(obligations, item["obligations"]);
