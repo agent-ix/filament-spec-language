@@ -57,9 +57,7 @@ fn plan_incomplete_stop(
             RuleStop::MeterIncomplete(incomplete)
         }
         Err(fsl_eval::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
-            RuleStop::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(requested),
-            )
+            RuleStop::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(requested))
         }
     }
 }
@@ -2180,6 +2178,7 @@ mod projection_tests {
     use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
+    #[derive(Debug)]
     struct FieldCause;
 
     impl IncompleteCoded for FieldCause {

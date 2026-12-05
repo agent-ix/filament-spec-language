@@ -1528,6 +1528,7 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::intake::ModelPackageInput;
 
+    #[derive(Debug)]
     struct FieldCause;
 
     impl IncompleteCoded for FieldCause {
