@@ -441,6 +441,7 @@ fn declaration_profile(form: &DeclarationForm) -> Option<&str> {
         F::Hybrid(form) => Some(&form.profile.alias),
         F::Synthesis(form) => Some(&form.profile.alias),
         F::VerificationPlan(form) => Some(&form.profile.alias),
+        F::Induction(_) => None,
         F::Extension(_)
         | F::Object(_)
         | F::Union(_)
