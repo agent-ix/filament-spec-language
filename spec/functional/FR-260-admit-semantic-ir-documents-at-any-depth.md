@@ -18,12 +18,17 @@ relationships:
 
 ## Description
 
-The `fsl-model-intake` adapter SHALL parse caller bytes with FCD, preserve its
-validation diagnostics at the adapter boundary, and convert a valid document
-to a neutral `serde_json::Value` document for `fsl-semantics`. FSL SHALL make
-its own admission and model-reading decisions from that neutral value,
-whatever its JSON nesting, bounded by the intake byte limit (ADR-030 D-4.6).
+
+The `fsl-model-intake` adapter SHALL parse and validate caller bytes with FCD
+and preserve FCD validation diagnostics at the adapter boundary.
+The `fsl-model-intake` adapter SHALL convert a valid document to a neutral
+`serde_json::Value` document for `fsl-semantics`.
+`fsl-semantics` SHALL make its own admission and model-reading decisions from
+that neutral value, whatever its JSON nesting, bounded by the intake byte limit
+(ADR-030 D-4.6).
 No FCD type or validation decision crosses into `fsl-semantics`.
+
+
 
 ## Behavior
 

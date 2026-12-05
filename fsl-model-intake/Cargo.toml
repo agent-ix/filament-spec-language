@@ -16,6 +16,7 @@ fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
 filament-exact = { workspace = true }
 filament-canonical = { workspace = true }
+filament-checked = { workspace = true }
 serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
 thiserror = "2.0.20"
 
