@@ -7,8 +7,7 @@
 # Classes:
 #   move-down  data whose field types (followed through `use` bindings and the
 #              same module) stay in the item's own crate or below: move the item
-#              into the lower crate. `moves with` in the note lists the field
-#              types of a higher crate than the referencing one that move along.
+#              into the lower crate.
 #              A function or constant is checked by name only; its body is
 #              part of the cut. The tool checks the fields of every type.
 #   remap-up   the referencing module (or its target) is a behaviour submodule
@@ -21,6 +20,7 @@
 #
 # `held_by` lists the open PRs whose files include a defining or referencing
 # file; the cut coordinates with them. `note` gives the boundary.
+
 
 
 [[item]]
@@ -102,6 +102,12 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
+item = "certificate::task_product::TaskProductReferenceError"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
 item = "certificate::task_product::TaskTransitionTemplate"
 class = "move-down"
 held_by = []
@@ -118,12 +124,6 @@ item = "certificate::task_product::wire::ACTIONS"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "certificate::task_product::wire::TaskProductReferenceError"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
 
 [[item]]
 item = "certificate::task_product::wire::TaskProductShapeRefusal"
@@ -170,6 +170,18 @@ note = "envelopes -> certificate"
 [[item]]
 item = "certificate::zone_certificate::ZoneCertificate"
 class = "invert"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificateReferenceError"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificateWireError"
+class = "move-down"
 held_by = []
 note = "envelopes -> certificate"
 
@@ -492,6 +504,12 @@ held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
+item = "probability_certificate::ModelKeyScope"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
 item = "probability_certificate::ProbabilisticCounterexample"
 class = "move-down"
 held_by = []
@@ -666,16 +684,16 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
 
 [[item]]
-item = "proof_result::plugin_read::read_plugin_hybrid_counterexample"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
-
-[[item]]
 item = "proof_result::plugin_read::read_plugin_hybrid_counterexample_over"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "certificate -> settle, envelopes -> settle; function or constant, body not checked"
+
+[[item]]
+item = "proof_result::plugin_read::read_plugin_hybrid_counterexample"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> settle; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_inconclusive_cause"
@@ -693,13 +711,13 @@ note = "certificate -> settle, envelopes -> settle; function or constant, body n
 item = "proof_result::plugin_replay::PluginReplayContext"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]
-note = "envelopes -> settle, spine -> settle"
+note = "envelopes -> settle"
 
 [[item]]
 item = "proof_result::plugin_replay::PluginReplayRefusal"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]
-note = "envelopes -> settle, spine -> settle"
+note = "envelopes -> settle"
 
 [[item]]
 item = "proof_result::plugin::FslOnlyCause"
@@ -711,7 +729,7 @@ note = "envelopes -> settle"
 item = "proof_result::plugin::PluginResultRefusal"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle, planner -> settle"
+note = "certificate -> settle, envelopes -> settle"
 
 [[item]]
 item = "proof_result::plugin::read_plugin_cause_kind"
@@ -723,7 +741,7 @@ note = "envelopes -> settle; function or constant, body not checked"
 item = "proof_result::plugin::ValueFault"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle, planner -> settle"
+note = "envelopes -> settle"
 
 [[item]]
 item = "protocol_analysis::InconclusiveCause"
@@ -774,6 +792,12 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
+item = "refinement::EvalFailure"
+class = "move-down"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
 item = "refinement::failure::CandidateStep"
 class = "move-down"
 held_by = []
@@ -786,16 +810,10 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "refinement::failure::ProtocolClassKey"
-class = "move-down"
-held_by = ["#5058"]
-note = "certificate -> engine"
-
-[[item]]
 item = "refinement::failure::RefinementFailure"
 class = "move-down"
 held_by = []
-note = "certificate -> engine, envelopes -> engine"
+note = "envelopes -> engine"
 
 [[item]]
 item = "refinement::failure::StepRejection"
@@ -804,25 +822,7 @@ held_by = []
 note = "certificate -> engine, envelopes -> engine"
 
 [[item]]
-item = "refinement::failure::StepVerdict"
-class = "invert"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
 item = "refinement::failure::Taken"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::failure::Undetermined"
-class = "move-down"
-held_by = []
-note = "certificate -> engine"
-
-[[item]]
-item = "refinement::map::EvalFailure"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
@@ -840,21 +840,27 @@ held_by = []
 note = "envelopes -> engine"
 
 [[item]]
-item = "refinement::map::StepArgument"
+item = "refinement::MappingRowRef"
 class = "move-down"
 held_by = []
 note = "envelopes -> engine"
 
 [[item]]
-item = "refinement::package::OpenArgumentRows"
+item = "refinement::OpenArgumentRows"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
 
 [[item]]
-item = "refinement::package::PackageRefinement"
+item = "refinement::PackageRefinement"
 class = "move-down"
 held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::ProtocolClassKey"
+class = "move-down"
+held_by = ["#5058"]
 note = "certificate -> engine"
 
 [[item]]
@@ -870,19 +876,25 @@ held_by = []
 note = "certificate -> engine; function or constant, body not checked"
 
 [[item]]
+item = "refinement::RefinementFailure"
+class = "move-down"
+held_by = []
+note = "certificate -> engine, envelopes -> engine"
+
+[[item]]
 item = "refinement::step::check_initial"
 class = "move-down"
 held_by = []
 note = "certificate -> engine; function or constant, body not checked"
 
 [[item]]
-item = "refinement::step::check_step"
+item = "refinement::step::check_step_for_model"
 class = "move-down"
 held_by = []
 note = "certificate -> engine; function or constant, body not checked"
 
 [[item]]
-item = "refinement::step::check_step_for_model"
+item = "refinement::step::check_step"
 class = "move-down"
 held_by = []
 note = "certificate -> engine; function or constant, body not checked"
@@ -896,6 +908,18 @@ note = "certificate -> engine"
 [[item]]
 item = "refinement::step::RefinementPosition"
 class = "move-down"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::StepArgument"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "refinement::StepVerdict"
+class = "invert"
 held_by = []
 note = "certificate -> engine"
 
@@ -918,7 +942,19 @@ held_by = []
 note = "certificate -> engine"
 
 [[item]]
-item = "refinement::subject::SubjectRefusal"
+item = "refinement::SubjectRefusal"
+class = "move-down"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::Taken"
+class = "move-down"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::Undetermined"
 class = "move-down"
 held_by = []
 note = "certificate -> engine"
@@ -945,7 +981,7 @@ note = "engine -> settle, envelopes -> settle, spine -> settle"
 item = "result::wire::DecisiveWire"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, spine -> settle"
+note = "envelopes -> settle"
 
 [[item]]
 item = "result::wire::decode_state_value"
@@ -975,7 +1011,7 @@ note = "envelopes -> settle"
 item = "result::wire::ProtocolWitnessWire"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "engine -> settle, envelopes -> settle"
+note = "envelopes -> settle"
 
 [[item]]
 item = "result::wire::RecordWire"
@@ -1002,18 +1038,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::call::CallOutcome"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::call::CallRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::call::default_accounting"
 class = "move-down"
 held_by = ["#4555"]
@@ -1032,7 +1056,13 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine; function or constant, body not checked"
 
 [[item]]
-item = "spine::call::RunRefusal"
+item = "spine::CallOutcome"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CallRefusal"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
@@ -1172,8 +1202,14 @@ note = "engine -> clause, spine -> clause"
 [[item]]
 item = "spine::clause::ClauseDisposition"
 class = "invert"
-held_by = ["#4555", "#4939"]
-note = "engine -> clause, envelopes -> clause, settle -> clause, spine -> clause"
+held_by = ["#4555"]
+note = "envelopes -> clause, spine -> clause"
+
+[[item]]
+item = "spine::clause::ClauseRefusal"
+class = "move-down"
+held_by = []
+note = "envelopes -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunBatchOutcome"
@@ -1578,12 +1614,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::run_clause"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::run_clause_batch"
 class = "move-down"
 held_by = ["#4555"]
@@ -1603,6 +1633,12 @@ note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::run_clause_with_temporal_selections"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::run_clause"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
@@ -1788,7 +1824,7 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::temporal::run_package_sampled"
+item = "spine::clause::temporal::run_package_sampled_authenticated_with_budget"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
@@ -1800,19 +1836,19 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::run_package_sampled_authenticated_with_budget"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::run_package_temporal"
+item = "spine::clause::temporal::run_package_sampled"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
 item = "spine::clause::temporal::run_package_temporal_bounded"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::temporal::run_package_temporal"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
@@ -1884,24 +1920,6 @@ held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
 
 [[item]]
-item = "spine::clause::temporal::trace_refusal::profile_reads"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::trace_refusal::REASONS"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::temporal::trace_refusal::TraceRefusal"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
 item = "spine::clause::temporal::TraceBinding"
 class = "move-down"
 held_by = ["#4555"]
@@ -1940,8 +1958,8 @@ note = "spine -> clause"
 [[item]]
 item = "spine::clause::TemporalUndefinedCause"
 class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "engine -> clause, envelopes -> clause, spine -> clause"
+held_by = ["#4555"]
+note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::TemporalValuation"
@@ -1952,11 +1970,29 @@ note = "envelopes -> clause, spine -> clause"
 [[item]]
 item = "spine::clause::TemporalVerdict"
 class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> clause, spine -> clause"
+held_by = ["#4555"]
+note = "spine -> clause"
 
 [[item]]
 item = "spine::clause::TemporalWindowRefusal"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::trace_refusal::profile_reads"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::trace_refusal::REASONS"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause; function or constant, body not checked"
+
+[[item]]
+item = "spine::clause::trace_refusal::TraceRefusal"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause"
@@ -2004,7 +2040,19 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
+item = "spine::ClauseDisposition"
+class = "invert"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
 item = "spine::CompileRefusal"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FenceCheckCause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
@@ -2055,6 +2103,12 @@ note = "envelopes -> spine"
 item = "spine::lifecycle::ParseReport"
 class = "move-down"
 held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ModelTransitionRead"
+class = "move-down"
+held_by = []
 note = "envelopes -> spine"
 
 [[item]]
@@ -2160,18 +2214,6 @@ held_by = []
 note = "envelopes -> spine"
 
 [[item]]
-item = "spine::native_result::temporal::model_read::StepTag"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
-item = "spine::native_result::temporal::ReasonWire"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
 item = "spine::protocol_proof::ProtocolProofCause"
 class = "move-down"
 held_by = ["#4555"]
@@ -2226,10 +2268,22 @@ held_by = ["#4555"]
 note = "spine -> engine"
 
 [[item]]
+item = "spine::ReasonWire"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
 item = "spine::refinement::classify_clause_run"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine; function or constant, body not checked"
+
+[[item]]
+item = "spine::RunRefusal"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
 
 [[item]]
 item = "spine::SpineLimits"
@@ -2242,6 +2296,30 @@ item = "spine::SpineStage"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
+
+[[item]]
+item = "spine::StepTag"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalUndefinedCause"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalVerdict"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "statistical::Decision"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "statistical::IdleTailUndecided"
@@ -2284,6 +2362,12 @@ item = "statistical::StatisticalVerdict"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::UndecidedCause"
+class = "move-down"
+held_by = ["#4555", "#4939"]
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "statistical::WitnessValue"

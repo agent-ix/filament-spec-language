@@ -154,6 +154,9 @@ struct Collector<'a> {
     module: &'a [String],
     /// Every module of the tree, so a bare `child::Item` path resolves.
     known: Option<&'a BTreeSet<Vec<String>>>,
+    /// Names a `use` binds to a path outside the crate or tree (`use std::fmt as up`):
+    /// they win over a child module of the same name.
+    shadowed: BTreeSet<String>,
     found: Vec<Reference>,
     /// Names a `use` binds to a crate path, so `alias::Item` resolves.
     aliases: BTreeMap<String, Vec<String>>,
@@ -218,6 +221,8 @@ impl<'ast> Visit<'ast> for AliasScan<'_, '_> {
         for binding in bindings {
             if let Some(path) = self.0.resolve(&binding.segments) {
                 self.0.aliases.insert(binding.name, path);
+            } else if !binding.is_self {
+                self.0.shadowed.insert(binding.name);
             }
         }
     }
@@ -233,6 +238,7 @@ impl<'a> Collector<'a> {
         Self {
             module,
             known: None,
+            shadowed: BTreeSet::new(),
             found: Vec::new(),
             aliases: BTreeMap::new(),
             uses: Vec::new(),
@@ -274,7 +280,7 @@ impl Collector<'_> {
         let first = segments.first()?;
         let mut child = self.module.to_vec();
         child.push(first.clone());
-        if segments.len() >= 2 && known.contains(&child) {
+        if segments.len() >= 2 && !self.shadowed.contains(first) && known.contains(&child) {
             child.extend(segments[1..].iter().cloned());
             return Some(child);
         }
@@ -482,12 +488,21 @@ fn reexports(sources: &[Source], known: &BTreeSet<Vec<String>>) -> Result<Reexpo
 
 /// Follow `pub use` chains: a path through a module that re-exports its
 /// first remaining segment names the item where it is defined.
-fn through_reexports(mut path: Vec<String>, reexports: &Reexports) -> Vec<String> {
+fn through_reexports(
+    mut path: Vec<String>,
+    reexports: &Reexports,
+    known: &BTreeSet<Vec<String>>,
+) -> Vec<String> {
     'again: for _ in 0..16 {
         for end in 0..path.len() {
             let key = (path[..end].to_vec(), path[end].clone());
             if let Some(target) = reexports.get(&key) {
                 if target.starts_with(&path[..=end]) {
+                    continue;
+                }
+                // A module in the middle of a path is renamed only by a re-export
+                // of a module, not by a function or constant of the same name.
+                if end + 1 < path.len() && !known.contains(target) {
                     continue;
                 }
                 let mut next = target.clone();
@@ -841,7 +856,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
             if excluded.contains(&reference.line) {
                 continue;
             }
-            let mut path = through_reexports(reference.path, &reexported);
+            let mut path = through_reexports(reference.path, &reexported, &known);
             if map.owner(&path).is_none() {
                 match path.first().and_then(|name| exports.get(name)) {
                     Some(exported) if path.len() == 1 => path = exported.clone(),
@@ -1351,6 +1366,44 @@ paths = ["top"]
         let found = counts(&dir);
         assert!(
             found.upward.iter().any(|pair| pair.contains("low.rs")),
+            "{:?}",
+            found.upward
+        );
+    }
+
+    #[test]
+    fn a_function_re_export_does_not_rename_a_module_in_the_middle_of_a_path() {
+        let dir = fixture(&[
+            ("side.rs", "pub fn up() {}\n"),
+            ("split.rs", "pub use crate::side::up;\n"),
+            ("split/up.rs", "pub struct Thing;\n"),
+            ("split/down.rs", "use crate::split::up::Thing;\n"),
+        ]);
+        let found = counts(&dir);
+        let from_down: Vec<&String> = found
+            .upward
+            .iter()
+            .filter(|pair| pair.contains("split/down.rs"))
+            .collect();
+        assert_eq!(from_down.len(), 1, "{:?}", found.upward);
+        assert!(
+            from_down[0].contains("split::up::Thing") && from_down[0].contains("(high)"),
+            "{from_down:?}"
+        );
+    }
+
+    #[test]
+    fn a_block_scoped_alias_of_an_outside_path_wins_over_a_child_module() {
+        let dir = fixture(&[
+            (
+                "split.rs",
+                "fn f() { use std::fmt as up; let _: Option<up::Error> = None; }\n",
+            ),
+            ("split/up.rs", "pub struct Error;\n"),
+        ]);
+        let found = counts(&dir);
+        assert!(
+            !found.upward.iter().any(|pair| pair.contains("split.rs")),
             "{:?}",
             found.upward
         );
