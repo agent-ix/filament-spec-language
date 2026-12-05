@@ -303,12 +303,15 @@ pub trait ModelLetters {
     /// [`AtomStop`], as for [`Self::atom`].
     fn atom_under(
         &self,
-        _atom: FormulaNodeId,
-        _instance: &ModelInstance,
-        _state: &ModelSimState,
-        _captures: &[Value],
-        _meter: &mut Meter,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        captures: &[Value],
+        meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
+        if captures.is_empty() {
+            return self.atom(atom, instance, state, meter);
+        }
         Err(AtomStop::Fault(InternalFault::new(
             "model-letters",
             "letters-of-a-captured-clause-read-atoms-under-their-captures",

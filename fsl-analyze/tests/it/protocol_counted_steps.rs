@@ -2994,10 +2994,12 @@ fn the_closure_checker_refuses_a_read_clause_it_has_no_position_for() {
 }
 
 /// FSpec FR-828-AC-8: a step read over an `activation on each` subject is
-/// refused with a typed error until instance-scoped obligations exist.
+/// read per obligation instance by the safety engine (QSL-4251), so the run
+/// is no longer refused as instance-scoped; the liveness refusal is
+/// `step_identity_reads::a_liveness_step_read_over_an_on_each_protocol_is_refused`.
 #[trace("TC-650", "FSpec-FR-828-AC-8")]
 #[test]
-fn a_step_read_over_an_on_each_subject_is_refused() {
+fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
     let unit = contracts("self.v = 0")
         + &protocol("Charge", "", CHARGE_RUN, "d")
             .replace("on origin {", "on each (x: M::Cell) when (true) {");
@@ -3029,13 +3031,7 @@ fn a_step_read_over_an_on_each_subject_is_refused() {
         ignore_memory_constraints: false,
     };
     let refused = fsl_analyze::model_check::check_protocol(request, &Cancel::new());
-    assert!(
-        matches!(
-            refused,
-            Err(fsl_analyze::model_check::ModelCheckRefusal::StepReadInstanceScope { .. })
-        ),
-        "{refused:?}"
-    );
+    assert!(refused.is_ok(), "{refused:?}");
 }
 
 /// FSpec FR-828-AC-3: a `send` step carries its message at the send node, and
