@@ -1067,11 +1067,6 @@ fn digital_state_key(
         // Concrete run matching derives only non-window phases.
         None,
     )?;
-    let key = match subject.activation_binding {
-        Some(instance) => super::window::activation_key(&key, instance)
-            .map_err(ProbabilityDocumentError::Graph)?,
-        None => key,
-    };
     if let Some(watch) = &subject.steps {
         return timed_steps_key(subject, reached, watch, key).map(Some);
     }
