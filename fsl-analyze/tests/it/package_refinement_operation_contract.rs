@@ -806,7 +806,7 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
 
 /// Hidden, history and `any` refinements select their declaration occurrence
 /// and settle the same typed not-proof-eligible refusal on both routes.
-#[trace("FR-940-AC-55", "FR-940-AC-57", "FSpec-FR-485-AC-14")]
+#[trace("FR-940-AC-55", "FR-940-AC-57", "FSpec-FR-485-AC-14", "FR-621-AC-37")]
 #[test]
 fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
     let base = refinement_fixture::cas_refines_counter();

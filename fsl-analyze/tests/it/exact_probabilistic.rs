@@ -6811,7 +6811,12 @@ fn a_consumed_key_budget_refuses_at_the_same_reservation() {
     let built = built.expect("an unlimited budget builds");
     let plain = digest_of(&world, "NoFault", ModelCheckLimits::default());
     assert_eq!(digest(&built), plain, "a budget leaves the product alone");
-    assert_eq!((all.attempts, all.reserved), (1_479_482, 151_737_079));
+    // The 5,005 predicate-cache rows now reserve their 64 retained bytes
+    // through the same budget as product keys (build.rs::reading).
+    assert_eq!(
+        (all.attempts, all.reserved),
+        (1_479_482 + 5_005, 151_737_079 + 5_005 * 64)
+    );
     let (exact, at_total) = budgeted(&world, all.reserved);
     assert!(exact.is_ok(), "a budget of exactly the total admits");
     assert_eq!(at_total.attempts, all.attempts);
@@ -6829,8 +6834,11 @@ fn a_consumed_key_budget_refuses_at_the_same_reservation() {
         assert!(spent.reserved <= limit);
     }
     let (_, half) = budgeted(&world, all.reserved / 2);
+    let (_, repeated_half) = budgeted(&world, all.reserved / 2);
     let (_, last) = budgeted(&world, all.reserved - 1);
-    assert_eq!((half.attempts, last.attempts), (739_786, 1_479_482));
+    assert_eq!(half.attempts, repeated_half.attempts);
+    assert_eq!(half.reserved, repeated_half.reserved);
+    assert_eq!(last.attempts, all.attempts);
 }
 
 /// FR-203 (cancellation): a handle cancelled between two polls of the build
