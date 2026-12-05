@@ -25,7 +25,7 @@ fn body(claim: &str) -> String {
            run sequence Main {{ parallel Both memory sc {{\
              branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
              branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (outB: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
-             branch wait sequence W {{ attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) {{ true }}; event DoneC by waiting as (doneC: Boolean) {{ true }}; }}\
+             branch wait sequence W {{ attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) {{ true }}; effect Paid of Main::Both::wait::W::C as (paid: Boolean) {{ true }}; event DoneC by waiting as (doneC: Boolean) {{ true }}; }}\
            }} join all [l, r, wait]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
@@ -297,5 +297,45 @@ fn nonpreserving_protocol_partial_order_is_refused_before_expansion() {
             item["exploration"].is_null(),
             "precheck expands no state: {item}"
         );
+    }
+}
+
+#[test]
+fn a_step_identity_read_refutes_under_partial_order_reduction() {
+    let (source, _) = both_routes(
+        "always holds(not present(filament::protocol::effect(Independent::Paid)))",
+        json!({"partial_order": true}),
+    );
+    assert_eq!(
+        source.item(0)["record"]["result"],
+        "refuted",
+        "{}",
+        source.document()
+    );
+}
+
+/// QSL-4285: every replay of a step-reading claim's counterexample reads the
+/// step identity at the step into each position, whichever reduction found the
+/// violation and whichever claim form reads it.
+#[trace("TC-3303", "FSpec-FR-828-AC-3")]
+#[test]
+fn step_identity_reads_replay_across_claim_forms_and_reductions() {
+    let read = "present(filament::protocol::effect(Independent::Paid))";
+    let forms = [
+        format!("always holds(not {read})"),
+        format!("always (holds(a.v = 0) or holds(not {read}))"),
+    ];
+    for form in &forms {
+        for reductions in [json!({}), json!({"partial_order": true})] {
+            let (source, _) = both_routes(form, reductions.clone());
+            let item = source.item(0);
+            assert_eq!(
+                item["record"]["result"],
+                "refuted",
+                "{form} under {reductions}: {}",
+                source.document()
+            );
+            assert_eq!(item["replay"]["reproduced"], true, "{form}: {item}");
+        }
     }
 }

@@ -188,6 +188,8 @@ pub fn behaviour_valuations(
                     positions: &positions,
                     prefix: &prefix,
                     loop_edge_counts: false,
+                    // A model subject has no protocol step to read.
+                    reads_steps: false,
                     undefined: None,
                 };
                 let trace = TemporalTrace::Finite {

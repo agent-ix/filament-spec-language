@@ -25,6 +25,9 @@ pub(super) struct ReplayedLetters<'a, S: SubjectSystem> {
     /// of the prefix, which returns to the loop entry, or the terminal
     /// stutter step, which counts.
     pub(super) loop_edge_counts: bool,
+    /// Whether the clause reads protocol step identities, so each reading
+    /// is taken at the step into its position.
+    pub(super) reads_steps: bool,
     /// The first undefined reading of a letter, by position and locus.
     pub(super) undefined: Option<(u64, UndefinedLocus)>,
 }
@@ -38,8 +41,19 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
         }
     }
 
-    /// The replayed state at the represented `position`.
+    /// The replayed state at the represented `position`, with the letters
+    /// set to read protocol step identities at the step into it (FSpec
+    /// FR-828 "Values at a position"): the initial position has none, and
+    /// every later position is read at its prefix step.
     fn state_at(&self, position: TemporalPosition) -> Result<&Position<S::State>, LetterStop> {
+        if self.reads_steps {
+            let index = usize::try_from(position.index()).ok();
+            let step = index
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| self.prefix.get(index));
+            self.letters
+                .at_step(self.system.step_position(step.map(|step| &step.transition)));
+        }
         usize::try_from(position.index())
             .ok()
             .and_then(|index| self.positions.get(index))
@@ -143,6 +157,7 @@ pub(super) fn replayed_letters<'a, S: SubjectSystem>(
                 .is_none_or(|step| system.counts_step(&step.transition)),
             Some(_) | None => true,
         },
+        reads_steps: letters.step_reads().reads_any(),
         undefined: None,
     })
 }
