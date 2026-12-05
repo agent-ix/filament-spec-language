@@ -764,6 +764,14 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
             vectors.push(refusal);
         }
     }
+    // Each covered capability authors the refusal vector it requires, which
+    // no subject selects (FSpec-FR-311-AC-5, FR-350-AC-48).
+    for capability in ["CAP-A", "CAP-B", "CAP-C"] {
+        let mut refusal = authored_refusal("runtime", "run");
+        refusal["id"] = json!(format!("{capability}-authored-refusal"));
+        refusal["capability_id"] = json!(capability);
+        vectors.push(refusal);
+    }
     fixture.value["vectors"] = json!(vectors);
     let first = fixture.execute(&[]);
     assert_eq!(first.outcome.code, 1, "{}", first.outcome.stdout);
