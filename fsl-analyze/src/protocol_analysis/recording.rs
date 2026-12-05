@@ -1984,6 +1984,7 @@ fn validate_identities(
                     "node": observation.node,
                     "role": observation.role,
                     "role_instance": observation.role_instance,
+                    "occurrence": observation.occurrence,
                 });
                 if registration_effects
                     .get(&key)

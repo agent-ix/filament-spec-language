@@ -910,9 +910,11 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
 #[trace("TC-2528", "FR-894-AC-4")]
 #[test]
 fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
+    let mut second_occurrence = paid_effect_at("effect-2", "operation-2", 1);
+    second_occurrence["keys"]["registration"] = json!("registration-2");
     let distinct = assess_paid(json!([
         paid_effect_at("effect-1", "operation-1", 0),
-        paid_effect_at("effect-2", "operation-2", 1)
+        second_occurrence
     ]));
     assert!(!distinct
         .facts
@@ -1177,20 +1179,8 @@ fn compensation_entries_publish_ordered_violations_and_retry_cause() {
 #[trace("FR-895-AC-47")]
 #[test]
 fn conflicting_registration_binding_is_refused_before_assessment() {
-    let first_effect = "effect Paid of Main::C as (pd: M::Cell) { true };";
-    let second_effect = "effect PaidOther of Main::C as (other: M::Cell) { true };";
-    let second_definition =
-        crate::protocol_compensation::refund("Main::PaidOther", "dec", 1, "false", "never", "true")
-            .replace("compensate Refund", "compensate RefundOther");
-    let body = crate::protocol_compensation::pay("true")
-        .replace(first_effect, &format!("{first_effect} {second_effect}"))
-        .replace(
-            "compensate Refund for Main::Paid",
-            &format!("{second_definition}\ncompensate Refund for Main::Paid"),
-        );
-    let package = crate::fill::package(&body);
+    let package = paid_protocol();
     let mut second = paid_effect_at("effect-2", "operation-2", 1);
-    second["node"] = json!("Pay::Main::PaidOther");
     second["keys"]["registration"] = json!("registration-1");
     let run = paid_recording(json!([
         paid_effect_at("effect-1", "operation-1", 0),
@@ -1198,7 +1188,7 @@ fn conflicting_registration_binding_is_refused_before_assessment() {
     ]));
 
     let refusal = assess_recording(&package, run.to_string().as_bytes())
-        .expect_err("a registration cannot bind two compensation effect nodes");
+        .expect_err("a registration cannot bind two forward effect occurrences");
     assert_eq!(refusal.cause(), "invalid-value");
     assert_eq!(refusal.position(), Some(1));
     assert!(refusal.to_string().contains("registration key"));
