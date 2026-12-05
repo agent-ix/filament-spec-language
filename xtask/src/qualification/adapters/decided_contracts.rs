@@ -2,6 +2,7 @@
 //! Corpus consumers for the evidence and lineage contracts decided in STD-778.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -263,6 +264,9 @@ fn lineage(request: Lineage) -> Value {
         if revision.id.trim().is_empty() || revision.run.trim().is_empty() {
             return decode_refusal(format!("{path}/id"));
         }
+        if revision.failure.trim().is_empty() {
+            return decode_refusal(format!("{path}/failure"));
+        }
         if index == 0 {
             if revision.parent.is_some() || revision.transformation.is_some() {
                 return refusal(
@@ -411,17 +415,6 @@ fn source_regions(emission: &fsl_package::Emission, node: &filament_exact::NodeK
     )
 }
 
-fn contains_json(container: &Value, sought: &Value) -> bool {
-    if container == sought {
-        return true;
-    }
-    match container {
-        Value::Array(items) => items.iter().any(|item| contains_json(item, sought)),
-        Value::Object(members) => members.values().any(|item| contains_json(item, sought)),
-        _ => false,
-    }
-}
-
 fn render_refusal(cause: fsl_inspect::RenderCause) -> Execution {
     let code = filament_semantic_value::catalog::CatalogCoded::catalog_code(&cause);
     let fields =
@@ -435,6 +428,160 @@ fn render_refusal(cause: fsl_inspect::RenderCause) -> Execution {
         bytes: None,
         partition: Partition::Result,
     }
+}
+
+#[implements("FSpec-FR-304-AC-5")]
+fn inspect_refusal(cause: fsl_inspect::InspectCause) -> Execution {
+    let code = filament_semantic_value::catalog::CatalogCoded::catalog_code(&cause);
+    let fields =
+        filament_semantic_value::catalog::CatalogCoded::catalog_fields(&cause).unwrap_or_default();
+    Execution {
+        actual: fsl_command::unique_json::Deep::new(json!({
+            "code":code.code(),
+            "cause":code.cause(),
+            "details":fields,
+        })),
+        bytes: None,
+        partition: Partition::Result,
+    }
+}
+
+#[implements("FSpec-FR-304-AC-6")]
+fn take_entries<T>(
+    entries: &mut Vec<T>,
+    kind: &'static str,
+    remaining: &mut usize,
+    omitted: &mut Vec<Value>,
+    identity: impl Fn(&T) -> String,
+) {
+    let keep = entries.len().min(*remaining);
+    omitted.extend(
+        entries
+            .iter()
+            .skip(keep)
+            .map(|entry| json!({"kind":kind,"name":identity(entry)})),
+    );
+    entries.truncate(keep);
+    *remaining -= keep;
+}
+
+#[implements("FSpec-FR-304-AC-6")]
+fn take_slice<'a, T>(
+    entries: &mut &'a [T],
+    kind: &'static str,
+    remaining: &mut usize,
+    omitted: &mut Vec<Value>,
+    identity: impl Fn(&T) -> String,
+) {
+    let keep = entries.len().min(*remaining);
+    omitted.extend(
+        entries
+            .iter()
+            .skip(keep)
+            .map(|entry| json!({"kind":kind,"name":identity(entry)})),
+    );
+    *entries = &entries[..keep];
+    *remaining -= keep;
+}
+
+#[implements("FSpec-FR-304-AC-6")]
+fn bound_package_view(view: &mut fsl_inspect::View<'_>, bound: u64) -> Vec<Value> {
+    let mut remaining = usize::try_from(bound).unwrap_or(usize::MAX);
+    let mut omitted = Vec::new();
+    let fsl_inspect::View::Package(package) = view else {
+        return omitted;
+    };
+    take_entries(
+        &mut package.dependencies,
+        "dependency",
+        &mut remaining,
+        &mut omitted,
+        |(identity, _)| identity.to_string(),
+    );
+    take_slice(
+        &mut package.model_selections,
+        "model-selection",
+        &mut remaining,
+        &mut omitted,
+        |model| model.identity.clone(),
+    );
+    take_entries(
+        &mut package.exports,
+        "node",
+        &mut remaining,
+        &mut omitted,
+        |node| node.key().to_string(),
+    );
+    take_entries(
+        &mut package.requirements,
+        "requirement",
+        &mut remaining,
+        &mut omitted,
+        |(key, _)| key.to_string(),
+    );
+    take_slice(
+        &mut package.capability_report,
+        "capability",
+        &mut remaining,
+        &mut omitted,
+        |capability| capability.feature.to_string(),
+    );
+    omitted
+}
+
+#[implements("FSpec-FR-304-AC-6")]
+fn bound_node_view(view: &mut fsl_inspect::View<'_>, bound: u64) -> Vec<Value> {
+    let mut remaining = usize::try_from(bound).unwrap_or(usize::MAX);
+    let mut omitted = Vec::new();
+    let fsl_inspect::View::Node(node) = view else {
+        return omitted;
+    };
+    let mut bounded_occurrences = Vec::with_capacity(node.occurrences.len());
+    for occurrence in std::mem::take(&mut node.occurrences) {
+        if remaining == 0 {
+            omitted.push(json!({"kind":"occurrence","name":occurrence.key.to_string()}));
+            omitted.extend(occurrence.regions.iter().map(|region| {
+                json!({
+                    "kind":"region",
+                    "occurrence":occurrence.key.to_string(),
+                    "source":region.source(),
+                    "start":region.start(),
+                    "end":region.end(),
+                })
+            }));
+            continue;
+        }
+        remaining -= 1;
+        let keep_regions = occurrence.regions.len().min(remaining);
+        omitted.extend(occurrence.regions.iter().skip(keep_regions).map(|region| {
+            json!({
+                "kind":"region",
+                "occurrence":occurrence.key.to_string(),
+                "source":region.source(),
+                "start":region.start(),
+                "end":region.end(),
+            })
+        }));
+        remaining -= keep_regions;
+        bounded_occurrences.push(fsl_inspect::OccurrenceView {
+            key: occurrence.key,
+            regions: &occurrence.regions[..keep_regions],
+        });
+    }
+    node.occurrences = bounded_occurrences;
+    take_entries(
+        &mut node.requirements,
+        "requirement",
+        &mut remaining,
+        &mut omitted,
+        |(key, _)| key.to_string(),
+    );
+    omitted
+}
+
+#[implements("FSpec-FR-304-AC-5")]
+fn view_subject_refusal(subject: Value) -> Execution {
+    view_refusal("unknown-view-subject", "/subject", subject)
 }
 
 /// Read a native source into the producer's checked package, then select and
@@ -472,13 +619,13 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     if request.traversal.is_some() || request.filter.is_some() || request.projection.is_some() {
         return Err(Failure::decode(
             &request_file.path,
-            "the package and node views currently admit only their default query selectors",
+            "only the default view selectors are supported",
         ));
     }
-    if request.renderer.profile.is_empty() {
+    if request.renderer.profile != "filament.inspect-view/v1" {
         return Err(Failure::decode(
-            &request_file.path,
-            "renderer profile must be nonempty",
+            "/renderer/profile",
+            "the renderer profile must match the fsl-inspect view format",
         ));
     }
     let form = match request.renderer.form.as_str() {
@@ -492,6 +639,24 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
             ));
         }
     };
+    if form == fsl_inspect::RenderForm::Dot
+        && matches!(
+            request.view.as_str(),
+            "package" | "node" | "outcome" | "counterexample"
+        )
+    {
+        let view_kind = match request.view.as_str() {
+            "package" => "package",
+            "node" => "node",
+            "outcome" => "outcome",
+            "counterexample" => "counterexample",
+            _ => unreachable!(),
+        };
+        return Ok(render_refusal(fsl_inspect::RenderCause::UnsupportedForm {
+            view: view_kind,
+            form: "dot",
+        }));
+    }
     let (source, source_bytes) = inputs.one(InputKind::Source)?;
     let identity =
         fsl_foundation::SourceIdentity::new("agent-ix", format!("qualification:{}", source.path));
@@ -523,79 +688,111 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let emitted = fsl_replay::spine::package(checked.value(), limits.package, &cancel)
         .map_err(|error| Failure::decode(&source.path, error.to_string()))?
         .into_value();
-    let package_value: Value = serde_json::from_slice(emitted.package().bytes())
-        .map_err(|error| Failure::decode(&source.path, error.to_string()))?;
-    if !contains_json(&package_value, &request.package) {
-        return Ok(view_refusal(
-            "unknown-view-subject",
-            "/subject",
-            request.subject,
-        ));
+    if request.package != json!("qualification") {
+        return Ok(view_subject_refusal(request.package));
     }
     let sources = fsl_inspect::RenderSources::from_sources(emitted.sources().iter().cloned())
-        .with_source_map(alloc::sync::Arc::new(
-            emitted.emission().source_map().clone(),
-        ));
-    let inspection = fsl_inspect::inspect_package(
-        checked.value().package(),
-        emitted.emission(),
-        fsl_inspect::InspectLimits::default(),
-        &cancel,
-    );
-    let mut view = match inspection {
-        Ok(view) => view.into_value(),
-        Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
-            if matches!(cause, fsl_inspect::InspectCause::UnknownNode { .. }) {
-                return Ok(view_refusal(
-                    "unknown-view-subject",
-                    "/subject",
-                    request.subject,
-                ));
-            }
-            return Err(Failure::decode("/subject", cause.to_string()));
-        }
-        Err(error) => return Err(Failure::decode("/subject", error.to_string())),
-    };
-    if request.view != "package" {
-        return Ok(view_refusal(
-            "unknown-view-subject",
-            "/subject",
-            request.subject,
-        ));
-    }
-    if request.subject != request.package {
-        return Ok(view_refusal(
-            "unknown-view-subject",
-            "/subject",
-            request.subject,
-        ));
-    }
-    let fsl_inspect::View::Package(package_view) = &mut view else {
-        return Err(Failure::decode(
-            "/view",
-            "package inspection returned another view kind",
-        ));
-    };
-    let limit = usize::try_from(request.bound).unwrap_or(usize::MAX);
-    let complete = package_view.exports.len() <= limit;
-    let omitted = package_view
-        .exports
-        .iter()
-        .skip(limit)
-        .map(|node| json!({"kind":"node","name":node.key().to_string()}))
-        .collect::<Vec<_>>();
+        .with_source_map(Arc::new(emitted.emission().source_map().clone()));
     let mut regions = serde_json::Map::new();
-    for node in package_view.exports.iter().take(limit) {
-        regions.insert(
-            node.key().to_string(),
-            source_regions(emitted.emission(), &node.key()),
-        );
-    }
-    package_view.exports.truncate(limit);
-    package_view.dependencies.clear();
-    package_view.model_selections = &[];
-    package_view.requirements.clear();
-    package_view.capability_report = &[];
+    let (mut view, omitted) = match request.view.as_str() {
+        "package" => {
+            if request.subject != request.package {
+                return Ok(view_subject_refusal(request.subject));
+            }
+            let inspected = fsl_inspect::inspect_package(
+                checked.value().package(),
+                emitted.emission(),
+                fsl_inspect::InspectLimits::default(),
+                &cancel,
+            );
+            let mut view = match inspected {
+                Ok(view) => view.into_value(),
+                Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
+                    return Ok(inspect_refusal(cause));
+                }
+                Err(error) => return Err(Failure::decode("/subject", error.to_string())),
+            };
+            let omitted = bound_package_view(&mut view, request.bound);
+            if let fsl_inspect::View::Package(package) = &view {
+                for node in &package.exports {
+                    regions.insert(
+                        node.key().to_string(),
+                        source_regions(emitted.emission(), &node.key()),
+                    );
+                }
+            }
+            (view, omitted)
+        }
+        other => {
+            let subject = request.subject.as_str().unwrap_or_default();
+            let node = checked
+                .value()
+                .package()
+                .graph()
+                .semantic_graph()
+                .nodes()
+                .find(|node| node.key().to_string() == subject);
+            let Some(node) = node else {
+                return Ok(view_subject_refusal(request.subject));
+            };
+            match other {
+                "node" => {
+                    let selector = fsl_inspect::NodeSelector::Node(node.key());
+                    let inspected = fsl_inspect::inspect_node(
+                        checked.value().package(),
+                        emitted.emission(),
+                        &selector,
+                        fsl_inspect::InspectLimits::default(),
+                        &cancel,
+                    );
+                    let mut view = match inspected {
+                        Ok(view) => view.into_value(),
+                        Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
+                            if matches!(cause, fsl_inspect::InspectCause::UnknownNode { .. }) {
+                                return Ok(view_subject_refusal(request.subject));
+                            }
+                            return Ok(inspect_refusal(cause));
+                        }
+                        Err(error) => return Err(Failure::decode("/subject", error.to_string())),
+                    };
+                    let omitted = bound_node_view(&mut view, request.bound);
+                    if let fsl_inspect::View::Node(node_view) = &view {
+                        regions.insert(
+                            node.key().to_string(),
+                            Value::Array(node_view.occurrences.iter().map(|occurrence| json!({
+                                "occurrence":occurrence.key.to_string(),
+                                "regions":occurrence.regions.iter().filter_map(|region| serde_json::to_value(region).ok()).collect::<Vec<_>>(),
+                            })).collect()),
+                        );
+                    }
+                    (view, omitted)
+                }
+                "state-graph" => {
+                    let inspected = fsl_inspect::inspect_state_graph::<(), (), (), ()>(
+                        None,
+                        fsl_inspect::InspectLimits::default(),
+                        &cancel,
+                    );
+                    return match inspected {
+                        Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
+                            Ok(inspect_refusal(cause))
+                        }
+                        Err(error) => Err(Failure::decode("/subject", error.to_string())),
+                        Ok(_) => unreachable!("no retained graph was supplied"),
+                    };
+                }
+                "outcome" | "counterexample" | "trace" => {
+                    return Ok(inspect_refusal(
+                        fsl_inspect::InspectCause::IncompatibleSelection {
+                            selector: other.to_owned(),
+                        },
+                    ));
+                }
+                _ => unreachable!("closed view kinds were validated"),
+            }
+        }
+    };
+    let complete = omitted.is_empty();
     let rendered = match fsl_inspect::render_view(
         &view,
         form,
@@ -639,6 +836,16 @@ mod tests {
         form: &str,
         bound: u64,
     ) -> Result<super::super::Execution, super::super::Failure> {
+        run_view_with_profile(view_kind, subject, form, bound, "filament.inspect-view/v1")
+    }
+
+    fn run_view_with_profile(
+        view_kind: &str,
+        subject: Value,
+        form: &str,
+        bound: u64,
+        profile: &str,
+    ) -> Result<super::super::Execution, super::super::Failure> {
         const SOURCE: &[u8] = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ntype Digit = Int[0, 9];\nfunction first using v(x: Digit): Digit pure { x }\nfunction second using v(x: Digit): Digit pure { x }\n";
         let input_file = super::super::InputFile {
             kind: super::super::InputKind::Input,
@@ -657,7 +864,7 @@ mod tests {
             "filter":null,
             "projection":null,
             "bound":bound,
-            "renderer":{"form":form,"profile":"filament.inspect-view/v1"},
+            "renderer":{"form":form,"profile":profile},
         }))
         .unwrap();
         let inputs = super::super::Inputs {
@@ -748,6 +955,20 @@ mod tests {
     }
 
     #[test]
+    #[trace("FSpec-FR-312-AC-4")]
+    fn lineage_refuses_an_empty_scoped_failure() {
+        for index in 0..2 {
+            let mut request: Value =
+                serde_json::to_value(lineage_request(false, false, false)).unwrap();
+            request["revisions"][index]["failure"] = json!("");
+            let result = lineage(serde_json::from_value(request).unwrap());
+            assert_eq!(result["code"], "qualification_input");
+            assert_eq!(result["cause"], "corpus-decode");
+            assert_eq!(result["member"], format!("/revisions/{index}/failure"));
+        }
+    }
+
+    #[test]
     #[trace("FSpec-FR-304-AC-4")]
     fn view_renders_the_selected_package_with_identity_regions() {
         let result = run_view("package", json!("qualification"), "json", 100).unwrap();
@@ -758,6 +979,67 @@ mod tests {
             .unwrap()
             .contains("first"));
         assert!(!result.actual["regions"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-304-AC-4")]
+    fn view_renders_a_valid_node_subject_through_the_typed_inspector() {
+        let package = run_view("package", json!("qualification"), "json", 100).unwrap();
+        let rendered: Value =
+            serde_json::from_str(package.actual["rendered"].as_str().unwrap()).unwrap();
+        let node_key = rendered["view"]["data"]["exports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["declaration"] == json!(["first"]))
+            .unwrap()["key"]
+            .clone();
+        let node = run_view("node", node_key.clone(), "json", 100).unwrap();
+        let rendered: Value =
+            serde_json::from_str(node.actual["rendered"].as_str().unwrap()).unwrap();
+        assert_eq!(rendered["view"]["kind"], "node");
+        assert_eq!(
+            rendered["view"]["data"]["node"]["declaration"],
+            json!(["first"])
+        );
+
+        let unsupported = run_view("node", node_key, "dot", 100).unwrap();
+        assert_eq!(unsupported.actual["code"], "invalid_render_context");
+        assert_eq!(unsupported.actual["cause"], "unsupported-render-form");
+        assert_eq!(unsupported.actual["details"]["view"], "node");
+        assert_eq!(unsupported.actual["details"]["form"], "dot");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5")]
+    fn view_keeps_known_view_kinds_separate_from_unknown_subjects() {
+        let package = run_view("package", json!("qualification"), "json", 100).unwrap();
+        let rendered: Value =
+            serde_json::from_str(package.actual["rendered"].as_str().unwrap()).unwrap();
+        let node_key = rendered["view"]["data"]["exports"][0]["key"].clone();
+
+        let outcome = run_view("outcome", node_key.clone(), "json", 100).unwrap();
+        assert_eq!(outcome.actual["code"], "inspection_refused");
+        assert_eq!(outcome.actual["cause"], "incompatible-selection");
+
+        let graph = run_view("state-graph", node_key, "dot", 100).unwrap();
+        assert_eq!(graph.actual["code"], "inspection_refused");
+        assert_eq!(graph.actual["cause"], "unavailable-retained-content");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-304-AC-4")]
+    fn view_rejects_a_renderer_profile_the_view_does_not_serialize_under() {
+        let failure = run_view_with_profile(
+            "package",
+            json!("qualification"),
+            "json",
+            100,
+            "filament.inspect-view/v9",
+        )
+        .unwrap_err();
+        assert_eq!(failure.pointer, "/renderer/profile");
+        assert_eq!(failure.cause, Some("corpus-decode"));
     }
 
     #[test]
@@ -778,9 +1060,61 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-304-AC-6")]
     fn view_returns_an_incomplete_frontier_when_the_bound_is_exhausted() {
+        let complete = run_view("package", json!("qualification"), "json", 100).unwrap();
+        let complete_view: Value =
+            serde_json::from_str(complete.actual["rendered"].as_str().unwrap()).unwrap();
+        let data = &complete_view["view"]["data"];
+        let mut all_facts = Vec::new();
+        all_facts.extend(
+            data["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|name| json!({"kind":"dependency","name":name})),
+        );
+        all_facts.extend(
+            data["model_selections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|name| json!({"kind":"model-selection","name":name})),
+        );
+        all_facts.extend(
+            data["exports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|node| json!({"kind":"node","name":node["key"]})),
+        );
+        all_facts.extend(
+            data["requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|requirement| {
+                    let occurrence = &requirement["occurrence"];
+                    json!({
+                        "kind":"requirement",
+                        "name":format!(
+                            "({}, {}, {})",
+                            occurrence["node"].as_str().unwrap(),
+                            occurrence["role"].as_str().unwrap(),
+                            occurrence["ordinal"].as_u64().unwrap(),
+                        ),
+                    })
+                }),
+        );
+        all_facts.extend(
+            data["capability_report"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| json!({"kind":"capability","name":entry["feature"]})),
+        );
+        let expected_omitted = all_facts.iter().skip(1).cloned().collect::<Vec<_>>();
         let result = run_view("package", json!("qualification"), "json", 1).unwrap();
         assert_eq!(result.actual["complete"], false);
-        assert_eq!(result.actual["omitted"].as_array().unwrap().len(), 1);
+        assert_eq!(result.actual["omitted"], json!(expected_omitted));
         assert!(matches!(
             result.partition,
             super::super::Partition::Incomplete
@@ -788,6 +1122,19 @@ mod tests {
         assert!(result.actual["rendered"]
             .as_str()
             .unwrap()
-            .contains("first"));
+            .contains("Digit"));
+        let bounded_view: Value =
+            serde_json::from_str(result.actual["rendered"].as_str().unwrap()).unwrap();
+        for member in [
+            "dependencies",
+            "model_selections",
+            "requirements",
+            "capability_report",
+        ] {
+            assert_eq!(
+                bounded_view["view"]["data"][member],
+                complete_view["view"]["data"][member]
+            );
+        }
     }
 }
