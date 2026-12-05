@@ -224,6 +224,7 @@ impl FslCheckedGraph {
     /// # Errors
     ///
     /// Each declaration's first refusal, in declaration order.
+    #[implements("FR-1064-AC-9")]
     pub(super) fn check_declared_inductions(
         &self,
     ) -> Result<Vec<CheckedInduction>, Vec<(usize, InductionRefusal)>> {
