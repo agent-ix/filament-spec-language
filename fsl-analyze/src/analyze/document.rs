@@ -6903,6 +6903,8 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
     };
+    record.remove("accounting");
+    record.remove("record");
     let index = record.remove("request_index").unwrap_or(Value::Null);
     let category = record.remove("category").unwrap_or(Value::Null);
     let counterexample = record.remove("counterexample");

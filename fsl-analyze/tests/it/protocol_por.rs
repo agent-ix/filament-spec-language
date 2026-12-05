@@ -124,17 +124,25 @@ fn both_routes(claim: &str, reductions: Value) -> (Run, Run) {
 }
 
 fn both_routes_over(run: &str, claim: &str, reductions: Value) -> (Run, Run) {
+    both_routes_with_declarations(&body_over(run, claim), reductions)
+}
+
+fn both_routes_with_declarations(body: &str, reductions: Value) -> (Run, Run) {
+    both_routes_on(body, "Independent", reductions)
+}
+
+fn both_routes_on(body: &str, protocol: &str, reductions: Value) -> (Run, Run) {
     let ws = Workspace::new("protocol-por");
     let (documents, package_document) = protocol_documents();
     let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
     let source_path = request_over(
         &ws,
-        &unit_text(&body_over(run, claim)),
+        &unit_text(body),
         &package_document,
         &snapshots,
         json!({
             "subject": {"protocol": {
-                "protocol": "Independent",
+                "protocol": protocol,
                 "over": {"reference": {"population": format!("ix://{PACKAGE}/a_cells"), "key": "a"}},
                 "roles": {"left": binding(), "right": binding(), "waiting": binding()},
             }},
@@ -352,4 +360,114 @@ fn a_terminal_stutter_reads_no_step_identity_in_replay() {
     let item = source.item(0);
     assert_eq!(item["record"]["result"], "refuted", "{}", source.document());
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
+}
+
+fn assert_identity_route_results(claims: &[(String, &str)]) {
+    for (claim, expected) in claims {
+        let (source, package) = both_routes(claim, json!({}));
+        let (source, package) = (source.item(0), package.item(0));
+        assert_eq!(source["record"]["result"], *expected, "{claim}: {source}");
+        for member in ["result", "cause"] {
+            assert_eq!(
+                package["record"][member], source["record"][member],
+                "{claim}: the package route settles as the source route ({member}): {package}"
+            );
+        }
+    }
+}
+
+/// Identity options compare with `none` and themselves at the step that
+/// carries them. Inequality is the complement of equality at each position.
+#[trace("FSpec-TC-2068", "FSpec-FR-828-AC-3")]
+#[test]
+fn identity_equality_settles_alike_on_the_package_route() {
+    let read = "filament::protocol::effect(Independent::Paid)";
+    assert_identity_route_results(&[
+        (format!("always holds({read} = none)"), "refuted"),
+        (format!("always holds({read} != none)"), "refuted"),
+        (format!("always holds({read} = {read})"), "proved"),
+        (
+            format!("always holds(({read} != none) = present({read}))"),
+            "proved",
+        ),
+    ]);
+}
+
+/// The admitted bare-identity operations retain their truth values after
+/// extracting the same present read on both routes.
+#[trace("FSpec-TC-2068", "FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
+#[test]
+fn bare_identity_equality_settles_alike_on_the_package_route() {
+    let read = "filament::protocol::effect(Independent::Paid)";
+    assert_identity_route_results(&[
+        (
+            format!(
+                "always holds(let r = {read} in if present(r) then value(r) = value(r) else true)"
+            ),
+            "proved",
+        ),
+        (
+            format!(
+                "always holds(let r = {read} in if present(r) then value(r) != value(r) else true)"
+            ),
+            "refuted",
+        ),
+    ]);
+}
+
+/// A second protocol's controls use that protocol's own index, even when
+/// the package carries an earlier protocol with the same local node names.
+#[trace("FSpec-TC-2068", "FSpec-FR-828-AC-3")]
+#[test]
+fn identity_equality_uses_the_selected_protocol_on_both_routes() {
+    let read = "filament::protocol::effect(Independent::Paid)";
+    let body = body_over(BOTH_RUN, &format!("always holds({read} = none)"));
+    let start = body.find("protocol Independent").expect("subject protocol");
+    let end = body.find("temporal StableA").expect("claim declaration");
+    let earlier = body[start..end].replace("Independent", "Earlier");
+    let body = format!("{}{earlier}{}", &body[..start], &body[start..]);
+    for protocol in ["Earlier", "Independent"] {
+        for (right, expected) in [("none", "refuted"), (read, "proved")] {
+            let body = body.replace(&format!("{read} = none"), &format!("{read} = {right}"));
+            let body = body.replace(
+                "effect(Independent::Paid)",
+                &format!("effect({protocol}::Paid)"),
+            );
+            let (source, package) = both_routes_on(&body, protocol, json!({}));
+            for route in [source, package] {
+                assert_eq!(
+                    route.item(0)["record"]["result"],
+                    expected,
+                    "{protocol}, {right}: {}",
+                    route.document()
+                );
+            }
+        }
+    }
+    // A shared constant protocol index must not make a different protocol's
+    // read observe this subject's steps. These assertions check the
+    // evaluation-time refusal.
+    let (source, package) = both_routes_on(&body, "Earlier", json!({}));
+    for route in [source, package] {
+        let document = route.document();
+        let record = &document["items"][0]["record"];
+        assert!(
+            !matches!(
+                record["result"].as_str(),
+                Some("proved" | "refuted" | "inconclusive")
+            ),
+            "a foreign protocol read cannot produce a truth verdict: {document}"
+        );
+        let code = record["cause"]["code"]
+            .as_str()
+            .or_else(|| record["diagnostic"]["code"].as_str())
+            .or_else(|| document["diagnostics"][0]["code"].as_str());
+        assert!(
+            matches!(
+                code,
+                Some("unknown_required_feature" | "invalid_runtime_input")
+            ),
+            "the read must have a typed refusal: {document}"
+        );
+    }
 }

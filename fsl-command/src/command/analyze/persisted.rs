@@ -518,7 +518,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .enumerate()
         {
             self.check_cancel()?;
-            let mut read: ReadItem = serde_json::from_value(item.clone())?;
+            let read: ReadItem = serde_json::from_value(item.clone())?;
             if expected["request_index"].as_u64() != Some(read.request_index)
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
                 || graph
@@ -545,41 +545,6 @@ impl<'a> AnalyzeReadContext<'a> {
             let kind = expected["kind"]
                 .as_str()
                 .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
-            if let Some(record) = read
-                .record
-                .as_object_mut()
-                .and_then(|record| record.remove("record"))
-            {
-                let record: fsl_replay::outcome::OutcomeItemRecord =
-                    serde_json::from_value(record)?;
-                if record.settled_by()
-                    != fsl_replay::outcome::accounting::AccountingSettlement::Result
-                {
-                    return Err(AnalyzeReadError::Context("/items/record/record"));
-                }
-            }
-            if let Some(accounting) = read
-                .record
-                .as_object_mut()
-                .and_then(|record| record.remove("accounting"))
-            {
-                use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-                let refusal = |message: String| fsl_replay::OutcomeReadError::Schema {
-                    pointer: format!("/items/{position}/record/accounting"),
-                    message,
-                };
-                let accounting = ItemAccounting::read_native(accounting)
-                    .map_err(|error| refusal(error.to_string()))?;
-                let index = usize::try_from(read.request_index)
-                    .map(fsl_foundation::RequestIndex::new)
-                    .map_err(|error| refusal(error.to_string()))?;
-                accounting
-                    .validate_identity(index, AccountingSettlement::Result)
-                    .map_err(|error| refusal(error.to_string()))?;
-                accounting
-                    .validate_references_in(&graph)
-                    .map_err(|error| refusal(error.to_string()))?;
-            }
             let entry = read_analyze_record(
                 &read.record,
                 read.request_index,

@@ -4467,11 +4467,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     /// position carries. A `send` step carries its message, a `receive` step
     /// its delivery and that delivery's message, and an `effect` event its
     /// effect occurrence, each at the step's own node; every other step, and
-    /// the initial position, carries none. The package route has no source
-    /// graph to index the protocol in, and a node or identity that does not
-    /// resolve has no encoding: each gives no position, so the read refuses
-    /// rather than reading `none`.
-    #[implements("FR-205-AC-17")]
+    /// the initial position, carries none. Each route resolves the protocol
+    /// in its own admitted representation. An unresolved node or an identity
+    /// without an encoding gives no position, so the read refuses rather
+    /// than reading `none`.
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
     fn step_position(
         &self,
         transition: Option<&ProtocolTransition>,
@@ -4549,21 +4549,25 @@ fn admit_initial_root<T: Clone>(
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The identities the step carries (see [`Self::step_position`]).
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
     pub(crate) fn step_position_reads(
         &self,
         transition: Option<&ProtocolTransition>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
         use filament_checked::node::StepIdentityField;
-        if self.package_program.is_some() {
-            return None;
-        }
-        let protocol = self
-            .model
-            .source_package()?
-            .graph()
-            .protocols()
-            .iter()
-            .position(|checked| checked.name == self.protocol_name)?;
+        let protocol = if self.package_program.is_some() {
+            fsl_package::protocol_view::protocol_index(
+                self.model.input().admitted_package()?,
+                &self.protocol_name,
+            )?
+        } else {
+            self.model
+                .source_package()?
+                .graph()
+                .protocols()
+                .iter()
+                .position(|checked| checked.name == self.protocol_name)?
+        };
         let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
         let Some(transition) = transition else {
             return Some(position);

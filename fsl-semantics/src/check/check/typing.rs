@@ -3898,6 +3898,7 @@ impl<'a> Typer<'a> {
     /// Type the index form's source and static selector constraints. Tuple
     /// projections require a literal in-range position; map and collection
     /// indexes are checked and lowered through their own forms.
+    #[implements("FSpec-FR-322-AC-482")]
     fn accept_index<'e, 'r>(
         &mut self,
         frame: IndexFrame<'e>,
@@ -3910,6 +3911,12 @@ impl<'a> Typer<'a> {
         let IndexFrame { index, location } = frame;
         match &source.value_type {
             ValueType::Composite(declaration) => {
+                if crate::check::step_read::identity_of_key(declaration).is_some() {
+                    return Err(SemanticCheckRefusal::ill_typed(
+                        &location,
+                        IllTypedCause::OperatorIneligible,
+                    ));
+                }
                 let positions =
                     self.scope
                         .types()

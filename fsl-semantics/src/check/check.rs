@@ -1593,6 +1593,27 @@ impl Scope {
             .find(|operation| operation.name() == name)
     }
 
+    /// This temporal scope with the canonical opaque identity declarations.
+    /// Their reserved types do not add authored name lookup entries.
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
+    pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
+        use filament_contract_model::StepIdentityKind;
+        let declarations = StepIdentityKind::ALL
+            .iter()
+            .copied()
+            .map(|kind| crate::check::step_read::identity_declaration(kind, package))
+            .collect::<Option<Vec<_>>>()?;
+        let mut scope = self.clone();
+        // Reserved intrinsic types have no authored name lookup entries.
+        scope.types = TypeEnvironment::new(
+            self.types.composites().cloned().chain(declarations),
+            self.types.object_types().cloned(),
+        )
+        .ok()?
+        .with_units(self.types.units().clone());
+        Some(scope)
+    }
+
     /// This scope with a plan synthesis's plan value declared (FSpec
     /// FR-800): its `composites` and the `operations` enum, whose cases a
     /// qualified name `Alias::Op::case` reads. `None` when the type
@@ -4337,8 +4358,8 @@ impl<'a> Typer<'a> {
                 // owner stopped at an ordinary refusal (for example, the
                 // synthetic Clock reference), so other invalid leaves
                 // remain detectable without another successful full walk.
-                // A step identity type (FSpec FR-828) is checker-local: it names
-                // no declaration to admit.
+                // Step identity types retain their opaque kind and need no
+                // ordinary member or profile-leaf admission here.
                 ValueType::Composite(key)
                     if crate::check::step_read::identity_of_key(key).is_some() => {}
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
@@ -4712,6 +4733,7 @@ impl<'a> Typer<'a> {
     /// is admitted or refused as such; the stored equality then compares the
     /// operands as they are typed, a converted operand being its own
     /// `ConvertScalar` node.
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-2")]
     fn equality(
         &mut self,
         operator: EqualityOperator,
@@ -4815,11 +4837,8 @@ impl<'a> Typer<'a> {
             }
         }
         // FSpec FR-828 "Identities and types": a step identity (bare or `Option`) is
-        // compared only with an identity of the same kind. The identity type is
-        // checker-local with no declaration, so the checked and stored operands
-        // are compared as `Bytes` (the evaluator's identity encoding, injective
-        // and length-framed), keeping the `Option`. The source types and
-        // operand facts stay the identity types.
+        // compared only with an identity of the same kind. Both routes retain
+        // the declared identity type in their checked equality operands.
         let identity_of = |operand: &TypedOperand| {
             let value_type = match &operand.node.value_type {
                 ValueType::Option(payload) => payload.as_ref(),
@@ -4832,14 +4851,7 @@ impl<'a> Typer<'a> {
             (Some(left_kind), Some(right_kind))
                 if left_kind == right_kind
                     && left.conversion_target.is_none()
-                    && right.conversion_target.is_none() =>
-            {
-                for operand in [&mut left, &mut right] {
-                    let bytes = EqualityOperand::typed(identity_as_bytes(&operand.node.value_type));
-                    operand.checked = bytes.clone();
-                    operand.stored = bytes;
-                }
-            }
+                    && right.conversion_target.is_none() => {}
             _ => return Err(mismatch(location)),
         }
         let conversion_location = if left.conversion_target.is_some() {
@@ -7791,16 +7803,5 @@ mod source_scope_tests {
         assert_eq!(scope.alias_declaration("M::Total"), Some(model_alias));
         assert_eq!(scope.alias_declaration("M::Count"), None, "a model scalar");
         assert_eq!(scope.alias_declaration("Absent"), None);
-    }
-}
-
-/// `value_type` with its step identity leaf replaced by `Bytes`, the `Option`
-/// kept (FSpec FR-828 "Identities and types").
-fn identity_as_bytes(value_type: &ValueType) -> ValueType {
-    match value_type {
-        ValueType::Option(payload) => {
-            ValueType::Option(std::sync::Arc::new(identity_as_bytes(payload)))
-        }
-        _ => ValueType::Bytes,
     }
 }

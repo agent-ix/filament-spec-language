@@ -3461,7 +3461,7 @@ mod diagnostic_grant_intake_tests {
                 "integer_bits": count, "decimal_digits": count, "scale_expansion": count,
                 "text_input_bytes": count, "text_scalars": count, "normalized_scalars": count,
                 "unit_edges": count, "value_occurrences": count, "work_units": count,
-                "result_units": count
+                "result_units": count, "projection_bytes": count
             },
             "expansion_limits": {"max_candidates": count}
         })

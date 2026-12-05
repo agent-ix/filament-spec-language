@@ -235,15 +235,8 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
             fsl_cst::Limits::default().source_bytes,
         )
         .unwrap();
-        let parsed = fsl_forms::cst::ParserContext::new()
-            .parse_source(model_source, cst::Limits::default())
-            .unwrap();
-        let document = fsl_model_intake::compile_model_unit(
-            &parsed,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        )
-        .unwrap();
-        let packages = fsl_model_intake::package_input([document.bytes()]).unwrap();
+        let packages =
+            fsl_model_intake::package_input_from_sources([("test/plant", &model_source)]).unwrap();
         let wire = packages
             .get("test/plant")
             .expect("the model unit was admitted")
@@ -315,7 +308,11 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
                 .count(),
             2
         );
-        std::fs::write(directory.path().join("plant.json"), document.bytes()).unwrap();
+        std::fs::write(
+            directory.path().join("plant.json"),
+            package_document_bytes(&packages, "test/plant"),
+        )
+        .unwrap();
         let path = compile_request(
             directory.path(),
             &[],
@@ -843,17 +840,12 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the model source metadata is admitted");
-    let parsed = fsl_forms::cst::ParserContext::new()
-        .parse_source(model_source, cst::Limits::default())
-        .expect("the actual labelled model source parses");
-    let document = fsl_model_intake::compile_model_unit(
-        &parsed,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-    )
-    .expect("the source compiles to its actual Semantic IR document");
+    let packages = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
+        .expect("the source compiles to its Semantic IR document");
+    let document = package_document_bytes(&packages, "example/shop");
     std::fs::write(
         directory.path().join("shop.semantic-ir.json"),
-        document.bytes(),
+        document.as_slice(),
     )
     .unwrap();
     let document_entry =

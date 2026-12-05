@@ -366,6 +366,7 @@ impl BarePackage<'_> {
     #[implements("FR-940-AC-30")]
     #[implements("FR-940-AC-29")]
     #[implements("FR-1044-AC-16")]
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
     fn world_of(
         &self,
         source_objects: bool,
@@ -593,6 +594,15 @@ impl BarePackage<'_> {
             .into_iter()
             .map(|declaration| (declaration.key(), declaration))
             .collect();
+        for node in &package.resolved_graph().nodes {
+            let filament_contract_model::CheckedTerm::StepIdentityType { kind } = node.body else {
+                continue;
+            };
+            let declaration =
+                fsl_semantics::source::step_identity_declaration(kind, &node.node_id.package)
+                    .ok_or_else(|| fault("canonical-step-identity-declaration-is-available"))?;
+            composites.insert(declaration.key(), declaration);
+        }
         let mut objects: BTreeMap<_, _> = objects
             .into_iter()
             .map(|declaration| (declaration.key(), declaration))

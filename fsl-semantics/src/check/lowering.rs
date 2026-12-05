@@ -2070,8 +2070,7 @@ impl<'w> LeafWalk<'w> {
                 segment: Some(WalkSegment::Inner),
                 value_type: map.values(),
             }),
-            // A step identity type (FSpec FR-828) is checker-local with no
-            // declaration and holds no text or float leaf.
+            // An opaque step identity holds no selectable text or float leaf.
             ValueType::Composite(declaration)
                 if crate::check::step_read::identity_of_key(declaration).is_some() => {}
             ValueType::Composite(declaration) => {
@@ -3218,6 +3217,7 @@ impl<'a> Lowering<'a> {
     /// Start `value_type`'s node: a type with no type inside it
     /// is built now; an `option`, a collection or a composite not yet built
     /// pushes its frame and descends into its first inner type.
+    #[implements("FSpec-FR-322-AC-480")]
     fn descend<'v>(
         &mut self,
         value_type: &'v ValueType,
@@ -3227,8 +3227,8 @@ impl<'a> Lowering<'a> {
     where
         'a: 'v,
     {
-        // A step identity type (FSpec FR-322) is a node of its own, with no
-        // declaration.
+        // A step identity type has its own protocol node; its opaque
+        // runtime shape is not an authored tuple declaration.
         if let ValueType::Composite(declaration) = value_type {
             if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
                 return self
@@ -8279,6 +8279,7 @@ impl<'a> Lowering<'a> {
 
     /// The equality operation for operands of `compared` type (FR-093
     /// `Equality` row).
+    #[implements("FSpec-FR-322-AC-481")]
     fn equality(
         &mut self,
         compared: &ValueType,
@@ -8317,6 +8318,16 @@ impl<'a> Lowering<'a> {
             ValueType::Timestamp => "timestamp",
             ValueType::Bytes => "bytes",
             ValueType::JsonObject => "json_object",
+            // FSpec FR-322 "Equality": a bare step identity (the checker-local
+            // identity type) compares by `step_identity.eq`/`.ne`, with no law,
+            // mode or leaves. An `Option` of an identity stays `structural`.
+            ValueType::Composite(key)
+                if crate::check::step_read::identity_of_key(key).is_some() =>
+            {
+                return Ok(Operation::plain(&format!(
+                    "filament.op.step_identity.{suffix}"
+                )));
+            }
             ValueType::Option(_)
             | ValueType::Composite(_)
             | ValueType::Collection(_)

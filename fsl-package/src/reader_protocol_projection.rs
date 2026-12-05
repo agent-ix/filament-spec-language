@@ -1185,7 +1185,7 @@ fn project_index(
 
 /// Whether `identity` names one of the equality operations whose decision
 /// the equality rows carry.
-#[implements("FR-940-AC-70")]
+#[implements("FR-940-AC-70", "FSpec-FR-322-AC-481")]
 fn is_equality_identity(identity: &str) -> bool {
     matches!(
         identity,
@@ -1213,6 +1213,8 @@ fn is_equality_identity(identity: &str) -> bool {
             | "filament.op.quantity.ne"
             | "filament.op.reference.eq"
             | "filament.op.reference.ne"
+            | "filament.op.step_identity.eq"
+            | "filament.op.step_identity.ne"
             | "filament.op.clock_reference.eq"
             | "filament.op.clock_reference.ne"
             | "filament.op.structural.eq"
@@ -2740,7 +2742,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
-    #[implements("FR-940-AC-30", "FR-940-AC-29")]
+    #[implements("FR-940-AC-30", "FR-940-AC-29", "FSpec-FR-828-AC-3")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -2905,6 +2907,34 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             CheckedTerm::Aggregate { members, .. } => {
                 let (kind, children) = self.record_value(id, members, context, locals)?;
                 (kind, children, None)
+            }
+            // FSpec FR-828 "Values at a position": a read of the step identity
+            // at a control. A target that is no control of any protocol has no
+            // step to read and stays unsupported.
+            CheckedTerm::StepRead { field, target } => {
+                use filament_checked::node::StepIdentityField as Checked;
+                let Some((protocol, control)) =
+                    crate::protocol_view::step_read_site(self.index.admitted, target)
+                else {
+                    return Err(unsupported_operation(
+                        id,
+                        "step read of a non-control".to_owned(),
+                    ));
+                };
+                let field = match field {
+                    filament_contract_model::StepIdentityField::Message => Checked::Message,
+                    filament_contract_model::StepIdentityField::Delivery => Checked::Delivery,
+                    filament_contract_model::StepIdentityField::Effect => Checked::Effect,
+                };
+                (
+                    NodeKind::StepRead {
+                        field,
+                        protocol,
+                        node: filament_checked::construct::protocol_node_id(control.0),
+                    },
+                    Vec::new(),
+                    None,
+                )
             }
             CheckedTerm::Reference { target } => {
                 if let Some(slot) = locals.get(target).copied() {
@@ -4684,7 +4714,7 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
-#[implements("FR-940-AC-30")]
+#[implements("FR-940-AC-30", "FSpec-FR-828-AC-1")]
 #[ix_trace_rs::string_edge]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
@@ -4704,6 +4734,10 @@ pub(crate) fn node_value_type(
     if error.code == Code::UnsupportedExactType {
         if let Some(clock) = clock_reference_carrier_type(index, id)? {
             return Ok(clock);
+        }
+        let declaration = &index.node(id).ok_or(TypeError::Unsupported)?.semantic_type;
+        if let Some(identity) = step_identity_carrier_type(index, declaration)? {
+            return Ok(identity);
         }
     }
     if matches!(
@@ -4767,17 +4801,10 @@ pub(crate) fn node_value_type(
             if has_form(declaration, WireTag::CompositeType, WireForm::Reference) {
                 return reference_node_type(index, &declaration.node_id);
             }
-            // An optional lookup result retains its reference's selected object identity.
+            // Keep an option's wrappers and its already represented leaf,
+            // including the selected object identity of an optional lookup.
             if has_form(declaration, WireTag::CompositeType, WireForm::Option) {
-                if let CheckedTerm::Aggregate { members, .. } = &declaration.body {
-                    if let [CheckedTerm::Reference { target }] = members.as_slice() {
-                        if index.node(target).is_some_and(|node| {
-                            has_form(node, WireTag::CompositeType, WireForm::Reference)
-                        }) {
-                            return reference_node_type(index, target).map(ValueType::option);
-                        }
-                    }
-                }
+                return declared_value_type(index, &declaration.node_id);
             }
         }
     }
@@ -5070,6 +5097,24 @@ fn clock_reference_carrier_type(
         fsl_semantics::model::clock_reference::reference_type(),
         layers,
     )))
+}
+
+/// The admitted identity declaration supplies the runtime composite key;
+/// its option wrappers retain the identity instead of erasing it to Bytes.
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
+fn step_identity_carrier_type(
+    index: &TypeReader<'_>,
+    declaration: &CheckedNodeId,
+) -> Result<Option<ValueType>, TypeError> {
+    let Some((layers, leaf)) = type_layers(index, declaration)? else {
+        return Ok(None);
+    };
+    let CheckedTerm::StepIdentityType { kind } = leaf.body else {
+        return Ok(None);
+    };
+    let identity = fsl_semantics::source::step_identity_value_type(kind, &leaf.node_id.package)
+        .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
+    Ok(Some(wrap_layers(identity, layers)))
 }
 
 /// The type the type node `id` declares, as a source-object row's data entry
@@ -5682,7 +5727,7 @@ pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &Che
     Some((parameters?, body?))
 }
 
-#[implements("FR-940-AC-70")]
+#[implements("FR-940-AC-70", "FSpec-FR-828-AC-3")]
 fn literal_value(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
@@ -5690,6 +5735,12 @@ fn literal_value(
 ) -> Option<Value> {
     use filament_contract_model::CheckedLiteralValue as Literal;
     Some(match value {
+        Literal::None => {
+            let ValueType::Option(ref payload) = project_literal_type(type_id, index)? else {
+                return None;
+            };
+            filament_exact::OptionValue::none((**payload).clone())
+        }
         Literal::Boolean(value) => Value::Boolean(value),
         Literal::Integer(value) => Value::Integer(value.to_string().parse().ok()?),
         Literal::Rational {
@@ -5809,10 +5860,14 @@ fn bounded_rational_literal_type(
     rational_range_type(range).ok()
 }
 
+#[implements("FSpec-FR-828-AC-1")]
 fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Option<ValueType> {
     match index.projections.get(type_id)?.as_ref() {
         Ok(projection) => Some(projection.value_type().clone()),
         Err(error) => {
+            if let Ok(value_type) = declared_value_type(&index.types(), type_id) {
+                return Some(value_type);
+            }
             if let Some(value_type) = bounded_rational_literal_type(error, type_id, index) {
                 return Some(value_type);
             }

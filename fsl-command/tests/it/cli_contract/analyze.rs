@@ -1385,25 +1385,29 @@ mod persisted_analyze {
                         .encode(&compute.execute().expect("real original result"), LIMITS)
                         .expect("original content is persistable");
                     reader.read(&bytes, LIMITS).expect("same actual owner reads valid accounting");
-                    for member in ["request_index", "surprise"] {
-                        let mut changed: Value = serde_json::from_slice(&bytes).unwrap();
-                        changed["outcome"]["items"][0]["record"]["accounting"][member] = json!(42);
+                    let original: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert!(original["outcome"]["items"][0]["record"].get("accounting").is_none());
+                    assert!(original["outcome"]["items"][0]["record"].get("record").is_none());
+                    for (member, value) in [
+                        ("request_index", json!(42)), ("surprise", json!(true)),
+                        ("settled_by", json!("disposition")),
+                        ("constraint", json!({"ordinal":0,"package":"contracts/queue","path":[{"node":9007199254740991_u64}]})),
+                    ] {
+                        let mut changed = original.clone();
+                        changed["outcome"]["items"][0]["accounting"][member] = value;
                         assert!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS).is_err(),
-                            "invalid nested accounting {member} is refused before provider execution");
+                            "invalid canonical accounting {member} is refused before provider execution");
                     }
                     for (member, value) in [
-                        ("constraint", json!({"ordinal":0,"package":"contracts/queue","path":[{"node":9007199254740991_u64}]})),
-                        ("record", json!({"settled_by":"disposition"})),
-                        ("record", json!({"settled_by":"result","surprise":true})),
+                        ("surprise", json!(true)),
+                        ("accounting", original["outcome"]["items"][0]["accounting"].clone()),
+                        ("record", json!({"settled_by":"result"})),
                     ] {
-                        let mut changed: Value = serde_json::from_slice(&bytes).unwrap();
-                        if member == "constraint" {
-                            changed["outcome"]["items"][0]["record"]["accounting"][member] = value;
-                        } else {
-                            changed["outcome"]["items"][0]["record"][member] = value;
-                        }
-                        assert!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS).is_err(),
-                            "out-of-range accounting operand or invalid shared settlement envelope is refused");
+                        let mut changed = original.clone();
+                        changed["outcome"]["items"][0]["record"][member] = value;
+                        assert!(matches!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS),
+                            Err(command::AnalyzeReadError::Record(refusal)) if refusal.pointer == format!("/{member}")),
+                            "the canonical terminal reader rejects an extra {member} without normalization");
                     }
                     bytes
                 },

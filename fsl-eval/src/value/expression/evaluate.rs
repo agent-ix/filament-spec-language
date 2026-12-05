@@ -4352,6 +4352,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Ordering and equality, `not`, and field, attribute, history and
     /// presence reads.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
     fn apply_comparison_and_read(
         &mut self,
         node: N,
@@ -4389,12 +4390,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     {
                         (l == r) == (*operator == EqualityOperator::Equal)
                     }
-                    // FSpec FR-828 "Identities and types": a step identity compares as
-                    // its `Bytes` encoding, the type the checker gave it.
                     _ => outcome_into_stop(checked.evaluate(
                         self.world.types(),
-                        &fsl_semantics::source::identity_equality_operand(&left),
-                        &fsl_semantics::source::identity_equality_operand(&right),
+                        &left,
+                        &right,
                         self.meter,
                     ))?,
                 };
