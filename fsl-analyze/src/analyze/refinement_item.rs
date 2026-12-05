@@ -220,7 +220,7 @@ fn run(
                         "the-refinement-subjects-reopen",
                     ))
                 };
-                let visit =
+                let mut visit =
                     |systems: crate::model_check::refinement_kernel::RefinementSystems<'_>| {
                         steps = Some(counterexample_steps(refinement, &systems, mapped)?);
                         output = super::reference_output::refinement(
@@ -357,7 +357,7 @@ impl<'a> PackageRefinementSubject<'a> {
                 (owner, &key.node)
             }
         };
-        let protocol = fsl_package::protocol_execution_view(owner.package(), node)
+        let protocol = fsl_package::protocol_view::protocol_execution_view(owner.package(), node)
             .map_err(|_| "temporal.abstract_subject.protocol")?;
         if protocol.name != selection.protocol
             || protocol.roles.len() != selection.roles.len()

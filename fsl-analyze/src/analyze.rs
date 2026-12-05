@@ -1610,7 +1610,7 @@ impl std::fmt::Debug for DocumentGraphs {
 }
 
 /// What an item's engine reported beside its terminal record (FR-621).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ItemDetail {
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RefinementTraceSettlement>,
