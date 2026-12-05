@@ -11,6 +11,39 @@ fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumen
     )
 }
 
+/// The check with its own work scope: the result and the work it consumed.
+fn check_measured(
+    world: &World,
+    claim: &str,
+    document: &Value,
+    limits: fsl_replay::ProbabilityDocumentLimits,
+) -> (
+    Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
+    u64,
+) {
+    let claims = world.package.graph().probabilistic_model().claims();
+    let identity = claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(claim)
+            .expect("original claim"),
+    )
+    .expect("original identity");
+    let scope = filament_exact::WorkScope::new(limits.accounting);
+    let result = world.checker().check_document_as_with_work_scope(
+        claims,
+        &identity,
+        &serde_json::to_vec(document).expect("certificate JSON"),
+        fsl_replay::CertificateRole::Claim,
+        limits,
+        &Cancel::new(),
+        &scope,
+    );
+    (result, scope.consumed_work())
+}
+
 fn check_with_limits(
     world: &World,
     claim: &str,
@@ -302,13 +335,26 @@ fn scaled_delay_window_retains_original_unit_sums_and_idle_tail() {
     assert_eq!(proved_value(&record), ratio(3, 5));
     let proof = document(&record);
     assert_accepted(&world, "Claim", &proof);
-    let mut bounded_check = original_limits(&world, "Claim");
-    bounded_check.accounting.work_units = fsl_replay::AccountingLimits::default().0.work_units;
-    let bounded = check_with_limits(&world, "Claim", &proof, bounded_check);
+    // FR-921-AC-38: exhausting the work limit stops the reconstruction before
+    // acceptance. Measure the work W the accepted check consumes: limit W
+    // accepts and limit W - 1 stops on WorkUnits. (The streamed certificate
+    // writer of #5026 charges less than the old buffered one, so the default
+    // 1,000,000 limit no longer exhausts on this certificate.)
+    let (accepted, work) =
+        check_measured(&world, "Claim", &proof, original_limits(&world, "Claim"));
+    assert!(accepted.is_ok(), "{accepted:?}");
+    assert!(work > 0, "the check consumes work");
+    let mut exact = original_limits(&world, "Claim");
+    exact.accounting.work_units = work;
+    let (at_limit, _) = check_measured(&world, "Claim", &proof, exact);
+    assert!(at_limit.is_ok(), "limit W accepts: {at_limit:?}");
+    let mut short = original_limits(&world, "Claim");
+    short.accounting.work_units = work - 1;
+    let (bounded, _) = check_measured(&world, "Claim", &proof, short);
     assert!(
         matches!(bounded, Err(ProbabilityDocumentError::Accounting(ref cause))
-        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == 1_000_000),
-        "the SAME valid certificate retains its actual 1m-work stop: {bounded:?}"
+        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == work - 1),
+        "limit W - 1 retains the actual work stop: {bounded:?}"
     );
     let keys = document_keys(&proof);
     let complete: Vec<_> = keys.iter().filter(|key| key[5][2] == "complete").collect();

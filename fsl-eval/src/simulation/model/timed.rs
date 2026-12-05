@@ -3628,32 +3628,31 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .ok_or_else(|| {
                 filament_canonical::Error::Serialize("source clock declaration".into())
             })?;
+        // Members in canonical order: the writer admits no other order.
         writer.begin_object()?;
-        writer.name("type")?;
-        writer.string("clock_place")?;
-        writer.name("object")?;
-        super::encode::encode_reference(&place.object, writer)?;
         writer.name("field")?;
         super::encode::encode_declaration(field.field(), writer)?;
+        writer.name("object")?;
+        super::encode::encode_reference(&place.object, writer)?;
         writer.name("path")?;
         writer.begin_array()?;
         let mut slots = place.slots.iter();
         for step in field.path() {
             writer.begin_object()?;
-            writer.name("type")?;
             match step {
                 PlaceStep::Field(name) => {
-                    writer.string("field")?;
                     writer.name("name")?;
                     writer.string(name.as_str())?;
+                    writer.name("type")?;
+                    writer.string("field")?;
                 }
                 PlaceStep::Union(case) => {
-                    writer.string("union")?;
                     writer.name("case")?;
                     writer.string(case.as_str())?;
+                    writer.name("type")?;
+                    writer.string("union")?;
                 }
                 PlaceStep::Slot(_) => {
-                    writer.string("slot")?;
                     writer.name("index")?;
                     if let Some(slot) = slots.next() {
                         // A usize has at most 20 decimal digits on supported
@@ -3677,11 +3676,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     } else {
                         writer.string("")?;
                     }
+                    writer.name("type")?;
+                    writer.string("slot")?;
                 }
             }
             writer.end_object()?;
         }
         writer.end_array()?;
+        writer.name("type")?;
+        writer.string("clock_place")?;
         writer.end_object()
     }
 
