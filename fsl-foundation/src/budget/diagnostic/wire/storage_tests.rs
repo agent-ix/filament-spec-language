@@ -169,13 +169,25 @@ fn native_identity_copy_keeps_original_record_and_byte_capacity_sentinel() {
             requested: usize::MAX,
         },
     ] {
-        let (cause, field, amount, allocation) = match &original {
+        let (cause, field, amount, allocation, original) = match original {
             filament_exact::IdentityCopyError::Policy(never) => match never {},
             filament_exact::IdentityCopyError::Allocation { requested } => {
-                ("allocation-failed", "requested", *requested, true)
+                (
+                    "allocation-failed",
+                    "requested",
+                    requested,
+                    true,
+                    filament_exact::IdentityCopyError::Allocation { requested },
+                )
             }
             filament_exact::IdentityCopyError::Capacity { requested } => {
-                ("reservation-size-overflow", "upstream", *requested, false)
+                (
+                    "reservation-size-overflow",
+                    "upstream",
+                    requested,
+                    false,
+                    filament_exact::IdentityCopyError::Capacity { requested },
+                )
             }
         };
         let stop = DiagnosticStop::IdentityCopy(original);
