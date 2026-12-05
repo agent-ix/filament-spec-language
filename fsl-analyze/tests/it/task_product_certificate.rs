@@ -1378,7 +1378,7 @@ pub(crate) fn over_utilised() -> World {
 /// A reachable deadline miss is `bad-state` when its node is not locked
 /// (the `here.missed` rule), and `certificate-unchecked` when the node is
 /// locked on a real miss node.
-fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certificate {
+pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certificate {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");

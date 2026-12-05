@@ -250,8 +250,9 @@ fn from_source(
 
 /// The bytes of `identities.json` and `equality.json` for the world's package.
 pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits");
+    let emission =
+        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
+            .expect("the package emits");
     let simulation = world.request();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -386,10 +387,7 @@ fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reac
             Ok(other) => panic!("a model-graph result, got {other:?}"),
             Err(_) => None,
         };
-    assert_eq!(
-        settlement("Back"),
-        Some(GraphReplaySettlement::Reproduced)
-    );
+    assert_eq!(settlement("Back"), Some(GraphReplaySettlement::Reproduced));
     let forged = settlement("Reached");
     assert_ne!(
         forged,
@@ -431,11 +429,12 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
     use fsl_foundation::Setting;
 
     let world = guarded("self.x >= 1 ms");
-    let size = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the package emits")
-        .package()
-        .bytes()
-        .len();
+    let size =
+        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
+            .expect("the package emits")
+            .package()
+            .bytes()
+            .len();
     let run = |bound: usize| {
         let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
         wire.stage_limits

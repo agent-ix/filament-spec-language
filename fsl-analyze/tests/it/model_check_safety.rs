@@ -2019,7 +2019,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     let replay = |payload: TemporalCounterexample| {
         replay_model_trace_with_temporal_selections(
             request(
-                &source.package,
+                &built.package,
                 &selections,
                 source.domain.document.as_slice(),
                 source.snapshot_bytes(),

@@ -1218,6 +1218,7 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
     let mut different_ids_for_same_key = BTreeMap::new();
     for body in [
         "always eventually (holds(p) and once[1,1] holds(q))",
+        "always (holds(p) implies eventually always[0,2] holds(q))",
         "eventually (always[0,2] eventually[0,1] holds(p))",
         "eventually (holds(p) and eventually holds(q))",
         "eventually holds(p) and eventually holds(q)",
