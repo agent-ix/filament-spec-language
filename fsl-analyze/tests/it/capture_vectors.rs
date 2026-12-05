@@ -118,23 +118,33 @@ fn holds(outcome: &ModelCheckOutcome<ProtocolTransition>) -> bool {
 /// occurrence again and the run holds. The clause reads its capture, which
 /// the engine used to refuse (`CaptureRead`, QSL-1092).
 #[trace("TC-2528", "FR-894-AC-1")]
-#[test]
 fn a_paid_occurrence_is_established_at_most_once_over_charge() {
-    let outcome = check(
-        "Charge",
-        CHANNEL,
-        &charge(),
-        &paid_once("Charge"),
-        None,
-        None,
-    )
-    .expect("a step identity capture is keyable");
+    let case = Case::new(
+        &(contracts("self.v = 0")
+            + &protocol("Charge", CHANNEL, &charge(), "d")
+            + &paid_once("Charge")),
+    );
+    let outcome =
+        run_case(&case, "Charge", None, None).expect("a step identity capture is keyable");
+    assert!(holds(&outcome), "{outcome:?}");
     // The certificate is withheld for a capture-reading clause (commit 3 lifts
-    // that), which must not downgrade the verdict: an uncertified exhaustive
-    // proof settles `proved` (`HoldsReduced` with no reduction).
+    // that), which must not downgrade the verdict: the settlement stays
+    // `proved` (FSL FR-894-AC-1 claims `proved`), not `failed` or `inconclusive`.
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone())
+        .expect("the subject admits");
+    let letters = model
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the clause has letters");
+    let value = case.record("Charge", &letters, &outcome).value;
     assert!(
-        matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. } if reductions.is_empty()),
-        "{outcome:?}"
+        matches!(
+            &value,
+            fsl_replay::TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::Exhaustive,
+                ..
+            }
+        ),
+        "{value:?}"
     );
 }
 
