@@ -1901,7 +1901,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     const ANALYZE_UNIT: &str = "fsl-analyze/src/lib.rs";
     const ANALYZE_DOC: &str = "fsl-analyze/src/lib.rs (doctests)";
     const PROBE: &str = "fsl-bench/src/bin/fsl-bench-probe.rs";
-    const EMPTY_MANIFEST: &str = "/ws/tests/fixtures/empty-suite/Cargo.toml";
+    const EMPTY_PACKAGE: &str = "tests/fixtures/empty-suite";
 
     fn package_id_for_manifest(manifest_path: &str) -> String {
         let package_dir = Path::new(manifest_path)
@@ -1996,7 +1996,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 EMPTY_UNIT,
                 "empty_suite",
                 true,
-                EMPTY_MANIFEST,
+                EMPTY_PACKAGE,
             ),
             workspace_artifact(
                 Some("target/debug/deps/fsl_bench_probe-6b51de41aa582e2f"),
@@ -2005,7 +2005,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 false,
                 "fsl-bench",
             ),
-            workspace_artifact(None, EMPTY_UNIT, "empty_suite", true, EMPTY_MANIFEST),
+            workspace_artifact(None, EMPTY_UNIT, "empty_suite", true, EMPTY_PACKAGE),
             workspace_artifact(None, "fsl-cst/src/lib.rs", "fsl_cst", true, "fsl-cst"),
             artifact_json(
                 None,
@@ -2044,7 +2044,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             reason: "no doc example",
         },
         EmptySuite {
-            source: EMPTY_DOC,
+            source: EMPTY_UNIT,
             kind: SuiteKind::Doctests,
             reason: "fixture has no doc example",
         },
@@ -2061,7 +2061,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             [
                 manifest_of("fsl-analyze"),
                 manifest_of("fsl-bench"),
-                PathBuf::from(EMPTY_MANIFEST),
+                manifest_of(EMPTY_PACKAGE),
             ]
             .into_iter()
             .collect(),
@@ -2245,7 +2245,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             reason: "probe binary",
         },
         EmptySuite {
-            source: EMPTY_DOC,
+            source: EMPTY_UNIT,
             kind: SuiteKind::Doctests,
             reason: "fixture has no doc example",
         },
