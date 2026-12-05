@@ -235,7 +235,7 @@ fn whole_source_forms_are_incomplete_and_value_free_forms_complete() {
 
 /// FSpec FR-145-AC-15: the incomplete outcome is charged the visit of the
 /// unavailable occurrence and nothing after it.
-#[trace("FSpec-TC-1483", "FSpec-FR-145-AC-15")]
+#[trace("FSpec-TC-1483", "FSpec-FR-145-AC-15", "FSpec-FR-323-AC-52")]
 #[test]
 fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
     let early = replay_witness(
@@ -252,6 +252,15 @@ fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
     assert_eq!(late.category(), Category::Incomplete);
     assert!(early.semantic_incomplete().is_some());
     assert!(late.semantic_incomplete().is_some());
+    let with_unrelated_limit = early.clone().with_limit(filament_exact::Incomplete {
+        limit_kind: filament_exact::LimitKind::WorkUnits,
+        limit: 1,
+        consumed: 0,
+        next_charge: filament_exact::Integer::one(),
+        charge_point: filament_exact::ChargePoint::CollectionVisit,
+    });
+    assert!(with_unrelated_limit.limit().is_none());
+    assert!(with_unrelated_limit.semantic_incomplete().is_some());
     // One visit is charged at `u` on `[u, 1]`; on `[2, u]` the visit and the
     // predicate of `2` come first.
     assert!(early.charges().work_units > 0);

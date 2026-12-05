@@ -886,11 +886,13 @@ impl WitnessArmResult {
     }
 
     /// This result carrying `limit` as the accounting limit that stopped
-    /// the replay.
+    /// the replay. A family-owned incomplete evaluation keeps its settlement;
+    /// an unrelated accounting limit cannot be attached to that result.
     #[must_use]
     pub fn with_limit(mut self, limit: Incomplete) -> Self {
-        self.limit = Some(limit);
-        self.semantic_incomplete = None;
+        if self.semantic_incomplete.is_none() {
+            self.limit = Some(limit);
+        }
         self
     }
 
@@ -1058,11 +1060,13 @@ impl InputArmResult {
     }
 
     /// This result carrying `limit` as the accounting limit that stopped
-    /// the replay.
+    /// the replay. A family-owned incomplete evaluation keeps its settlement;
+    /// an unrelated accounting limit cannot be attached to that result.
     #[must_use]
     pub fn with_limit(mut self, limit: Incomplete) -> Self {
-        self.limit = Some(limit);
-        self.semantic_incomplete = None;
+        if self.semantic_incomplete.is_none() {
+            self.limit = Some(limit);
+        }
         self
     }
 
