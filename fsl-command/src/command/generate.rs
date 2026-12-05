@@ -2243,6 +2243,7 @@ impl GenerateRequest {
     #[implements("FSpec-FR-834-AC-4")]
     #[implements("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22")]
     #[implements("FSpec-FR-834-AC-20")]
+    #[implements("FR-964-AC-6", "FSpec-FR-520-AC-20")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
         let document = crate::unique_json::Deep::new(document);
         let invalid = |pointer: &str, message: &str| GenerateAdmissionError {

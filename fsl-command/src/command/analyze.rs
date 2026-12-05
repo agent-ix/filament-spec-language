@@ -495,6 +495,7 @@ fn run_package(
 
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-964-AC-5")]
 fn run_package_with<R>(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -1068,6 +1069,7 @@ mod package_intake_tests {
 /// the libraries and domain packages compilation reads.
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
+#[implements("FR-964-AC-5", "FR-964-AC-6")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -1929,6 +1931,7 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
     Ok(engines)
 }
 
+#[implements("FR-964-AC-6")]
 fn read_engine_set(member: Option<serde_json::Value>) -> Result<Option<EngineSet>> {
     member
         .map(|value| {
@@ -1938,6 +1941,7 @@ fn read_engine_set(member: Option<serde_json::Value>) -> Result<Option<EngineSet
         .transpose()
 }
 
+#[implements("FR-964-AC-5")]
 fn request_provider_options(
     selection: Option<EngineSet>,
     options: &ProviderOptions,
@@ -2032,6 +2036,7 @@ fn run_input(
     reason = "The existing source-intake arguments plus a scoped visitor retain the original stack-owned native context."
 )]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-964-AC-5")]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
