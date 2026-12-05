@@ -1057,10 +1057,6 @@ fn duration_parity(cases: &[(&str, &str, Value, Option<i32>)]) {
 //   both routes (exit 0); 512 negations stop the source at exit 22 (a
 //   caller-limit stop), so no source-admitted clause was found that reaches
 //   the package's 1M `hyper-normal-form-work` allowance. Unproven.
-// * a protocol clause with `fair weak whole SB::Both::left`, `SB` or an attempt
-//   target: the source route refuses before analysis with
-//   `invalid_package/missing-name` at the fairness member's `target/parallel`
-//   (exit 20), so the pair has no settled source side.
 
 /// FR-337-AC-15, FR-370 "Window aggregate atom": a `duration` window's bounds
 /// are quantities of the clause's clock unit. A package whose clock row
@@ -1137,4 +1133,148 @@ fn clause_fact_inventory_exact_eventual_with_confidence_default_evidence() {
     report_source("confidence-default", &source);
     let package = package_run(&ws, &path);
     assert_pair("confidence-default", &source, &package);
+}
+
+#[trace("FR-212-AC-3", "FR-940-AC-74")]
+#[test]
+fn protocol_fairness_targets_preserve_source_package_analysis_without_sources() {
+    for (name, fairness, compensation) in [
+        ("root", "fair strong whole Fill;", false),
+        ("attempt", "fair weak each Fill::A;", false),
+        ("branch", "fair weak whole Fill::Both::left;", false),
+        ("compensation", "fair strong each Pay::Refund;", true),
+    ] {
+        let ws = Workspace::new(&format!("clause-fact-protocol-fairness-{name}"));
+        let (body, protocol, model, profiles, clock) = if compensation {
+            let template = "compensate Refund for Main::Paid as (fwd: M::Cell) \
+                by w on M::Cell::inc using t0 clock \"c\" { \
+                activate first (f: Boolean) when { f } { } \
+                within [0, 10]; attempts 1 of M::Attempt; \
+                retry (e: M::Attempt, l: M::Attempt) { false }; \
+                commit never; recover (r: M::Attempt) { true }; }";
+            let run = format!(
+                "sequence Main {{ {} effect Paid of Main::C as (pd: M::Cell) {{ true }}; \
+                 event Fail by w as (failed: Boolean) {{ true }}; }}",
+                crate::fill::attempt("C", "inc", "IncPre, IncPost", "c", "true"),
+            );
+            (
+                crate::fill::contracts("self.v = 0")
+                    + &crate::fill::protocol(
+                        "Pay",
+                        &format!("{template} requires temporal Fair;"),
+                        &run,
+                        "d",
+                    ),
+                "Pay",
+                crate::fill::single_object_document(),
+                "profile t0 = \"filament.temporal.timed/v1\";\n",
+                "model-time",
+            )
+        } else {
+            (
+                crate::fill::fill_unit("self.v = 0", "requires temporal Fair;"),
+                "Fill",
+                crate::fill::document(),
+                "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
+                "model-steps",
+            )
+        };
+        let body = body
+            + &format!(
+                "temporal Fair using t0 over (k: M::Cell) clock \"{clock}\" on origin \
+             {{ {fairness} eventually holds(k.v >= 1) }}\n"
+            );
+        let unit = crate::fill::unit_text_with(profiles, &body);
+        let mut documents = crate::fill::Documents::new();
+        documents.start("s0", &[("c", 0)]);
+        let snapshots = documents
+            .snapshots
+            .into_values()
+            .map(|bytes| {
+                if !compensation {
+                    return bytes;
+                }
+                let mut snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+                snapshot["populations"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|population| population["population"] != "ix://test/fill/idles");
+                serde_json::to_vec(&snapshot).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let path = request_over(
+            &ws,
+            &unit,
+            &model,
+            &snapshots,
+            json!({"subject": {"protocol": {"protocol": protocol,
+                "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+                "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+                "items": [{"claim": "Fair"}]}),
+        );
+        if compensation {
+            let mut document: Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("source request"))
+                    .expect("request JSON");
+            document["request"]["clocks"] = json!({
+                "c": {"kind": "timed", "unit": "ms"}
+            });
+            ws.write("analyze.json", document.to_string().as_bytes());
+        }
+        let source = analyze(&path);
+        assert_eq!(
+            source.document()["items"][0]["record"]["result"],
+            "proved",
+            "{name}: source analysis settles the actual fairness clause: {}",
+            source.document()
+        );
+        assert!(
+            source.item(0)["exploration"]["states"]
+                .as_str()
+                .and_then(|count| count.parse::<u64>().ok())
+                .is_some_and(|count| count > 0),
+            "{name}: the initially false claim requires protocol exploration: {}",
+            source.document()
+        );
+        let package = package_run(&ws, &path);
+        assert_pair(name, &source, &package);
+        assert!(!ws.path("program.fsl").exists());
+        assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());
+        if name == "branch" {
+            let package_path = ws.path(&format!("{HANDOFF}/checked-package.json"));
+            let mut document: Value = serde_json::from_slice(
+                &std::fs::read(&package_path).expect("emitted package bytes"),
+            )
+            .expect("package JSON");
+            let target = document["semantic_graph"]["nodes"]
+                .as_array_mut()
+                .expect("package nodes")
+                .iter_mut()
+                .find_map(|node| {
+                    let target = node
+                        .get_mut("body")?
+                        .get_mut("operation")?
+                        .get_mut("member")?
+                        .get_mut("target")?;
+                    (target["kind"] == "parallel_branch").then_some(target)
+                })
+                .expect("authored branch fairness target");
+            target["parallel"]["ordinal"] = json!(999999);
+            std::fs::write(&package_path, serde_json::to_vec(&document).unwrap())
+                .expect("write dangling target");
+            let refused = analyze(&ws.path("package.json"));
+            let result = refused.document();
+            assert_eq!(refused.exit, 20, "{result}");
+            assert_eq!(result["items"], json!([]), "{result}");
+            assert_eq!(
+                result["diagnostics"][0]["code"], "invalid_package",
+                "{result}"
+            );
+            assert!(
+                result["diagnostics"][0]["details"]["path"]
+                    .as_str().is_some_and(|path| path.ends_with("/dependencies")),
+                "strict admission retains the target/dependency mismatch before evaluation: {result}"
+            );
+        }
+    }
 }

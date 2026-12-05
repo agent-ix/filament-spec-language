@@ -286,10 +286,6 @@ fn branch_target(parallel: &str, branch: &str) -> ProtocolTarget {
 /// protocol from the system's checked input and the governing models from the
 /// subject's resolved memory.
 ///
-/// A package-route protocol refuses an authored protocol target as
-/// `UnknownProtocolTarget`, as the source target's checked node identity does
-/// not name a package control (QSL-4214 records the rest).
-///
 /// # Errors
 ///
 /// [`ProtocolFairnessError`] when an authored operation is not one the model
@@ -354,8 +350,15 @@ pub(crate) fn fairness_set<M: MemoryModel>(
             source_branches(protocol, &governing)
         }
         ProtocolDefinition::Package(view) => {
-            refuse_package_targets(targets.iter().map(CheckedProtocolFairness::protocol))?;
             operations(&mut members)?;
+            for constraint in targets {
+                members.push(member(
+                    constraint.kind(),
+                    package_target(view, input.admitted_package(), constraint)?,
+                    constraint.granularity(),
+                    FairnessOrigin::Authored,
+                ));
+            }
             members.extend(package_scheduler(view, input.admitted_package())?);
             let governing = inputs
                 .memory
@@ -374,17 +377,60 @@ pub(crate) fn fairness_set<M: MemoryModel>(
     Ok(keyed.into_values().collect())
 }
 
-/// The package route refuses an authored protocol target: the source target's
-/// checked node identity names no package control (QSL-4214).
-fn refuse_package_targets<'t>(
-    mut protocols: impl Iterator<Item = &'t str>,
-) -> Result<(), ProtocolFairnessError> {
-    match protocols.next() {
-        Some(name) => Err(ProtocolFairnessError::UnknownProtocolTarget {
-            name: name.to_owned(),
-        }),
-        None => Ok(()),
+fn package_target(
+    view: &ProtocolExecutionView<'_>,
+    admitted: Option<&fsl_package::CheckedPackageV2>,
+    constraint: &CheckedProtocolFairness,
+) -> Result<ProtocolTarget, ProtocolFairnessError> {
+    let unknown = || ProtocolFairnessError::UnknownProtocolTarget {
+        name: constraint.protocol().to_owned(),
+    };
+    if constraint.protocol() != view.name {
+        return Err(unknown());
     }
+    Ok(match constraint.target() {
+        CheckedProtocolTarget::Root => ProtocolTarget::Root,
+        CheckedProtocolTarget::AttemptNode { node } => {
+            let control = view
+                .controls
+                .iter()
+                .find(|control| control.id.0 == node.index())
+                .ok_or_else(unknown)?;
+            if control.operation != fsl_package::protocol_view::ControlOperation::Attempt {
+                return Err(unknown());
+            }
+            ProtocolTarget::AttemptNode {
+                node: control.path.join("/"),
+            }
+        }
+        CheckedProtocolTarget::Branch { parallel, branch } => {
+            let control = view
+                .controls
+                .iter()
+                .find(|control| control.id.0 == parallel.index())
+                .ok_or_else(unknown)?;
+            let ControlBody::Parallel { branches, .. } = &control.body else {
+                return Err(unknown());
+            };
+            if !branches.iter().any(|(label, _)| *label == branch) {
+                return Err(unknown());
+            }
+            branch_target(&control.path.join("/"), branch)
+        }
+        CheckedProtocolTarget::CompensationTemplate { index } => {
+            let package = admitted.ok_or_else(unknown)?;
+            let declarations = fsl_package::protocol_view::compensation_declarations(package, view)
+                .map_err(|_| unknown())?;
+            let name = declarations
+                .get(*index)
+                .and_then(|node| node.declaration.as_ref())
+                .and_then(|declaration| declaration.qualified_name.last())
+                .ok_or_else(unknown)?;
+            ProtocolTarget::CompensationTemplate {
+                template: format!("{}::{name}", view.name),
+            }
+        }
+    })
 }
 
 /// The target an authored protocol constraint names, as `protocol` resolves it.
@@ -652,23 +698,5 @@ impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
             step,
             identity_bytes,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The package route refuses an authored protocol target as the typed
-    /// `UnknownProtocolTarget`, naming the target's protocol, and accepts none.
-    #[test]
-    fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
-        assert_eq!(
-            refuse_package_targets(["Chatter"].into_iter()),
-            Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: "Chatter".to_owned()
-            })
-        );
-        assert_eq!(refuse_package_targets(std::iter::empty()), Ok(()));
     }
 }

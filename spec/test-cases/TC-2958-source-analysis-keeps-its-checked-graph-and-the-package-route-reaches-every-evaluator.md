@@ -9,6 +9,8 @@ relationships:
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-200
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-212
+    type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-230
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-945
@@ -21,7 +23,7 @@ relationships:
 Verify that analysis from source decides every item family over its compiled
 package, that a selected package reaches the source-checked evaluators through
 their package forms with equal records, and that the package route settles every item
-family as the source route does. Scope: FR-940-AC-4 to FR-940-AC-6, FR-940-AC-18, FR-940-AC-21, FR-940-AC-22, FR-940-AC-28 to FR-940-AC-32, FR-940-AC-40 to FR-940-AC-48, FR-630-AC-11 and FR-200-AC-8 to FR-200-AC-10: fair eventual claims with strong and per-instance constraints retain their source/package outcomes; a source run whose compiled package the strict reader refuses on read-back settles as the reader's typed refusal, and a refused replay package read settles only the replaying item `inconclusive` `replay_refused`.
+family as the source route does. Scope: FR-940-AC-4 to FR-940-AC-6, FR-940-AC-18, FR-940-AC-21, FR-940-AC-22, FR-940-AC-28 to FR-940-AC-32, FR-940-AC-40 to FR-940-AC-48, FR-940-AC-74, FR-212-AC-1/3, FR-630-AC-11 and FR-200-AC-8 to FR-200-AC-10: fair eventual claims with strong and per-instance constraints retain their source/package outcomes; a source run whose compiled package the strict reader refuses on read-back settles as the reader's typed refusal, and a refused replay package read settles only the replaying item `inconclusive` `replay_refused`.
 
 ## Test Procedure
 
@@ -106,12 +108,32 @@ family as the source route does. Scope: FR-940-AC-4 to FR-940-AC-6, FR-940-AC-18
     to its AC, add `TC-2958`, and verify complete source/package document and
     exit equality after deleting source files.
 
+14. Over the Cell model, use `Fill` with the root, attempt and branch constraints
+    `fair strong whole Fill`, `fair weak each Fill::A` and
+    `fair weak whole Fill::Both::left`, and `Pay` with
+    `fair strong each Pay::Refund` over its compensation template. Each protocol
+    declares `requires temporal Fair`. Run `eventually holds(k.v >= 1)` from
+    `k.v = 0` through
+    the source `program` route and through the `package` route over the same
+    emitted bytes after removing source files. Compare the complete item
+    documents and exits. `Fill` uses the infinite-trace profile; `Pay` uses the
+    timed profile for both its claim and compensation, with a dense `ms` model
+    clock and the compensation clock `c` selected as timed in `ms`. The scheduler
+    controls compare the admitted package
+    form's targets, protocol identities, kind, granularity and first-occurrence
+    order against the checked source, including two compensation templates
+    declared in reverse name order. Replace the branch target's `parallel` id
+    with an absent node while retaining its dependencies, and verify strict
+    admission refuses before any item runs. Trace these controls to
+    `FR-212-AC-3` and `FR-940-AC-74`.
+
 Tests: `fsl-analyze/tests/it/analyze_package_selection.rs` (steps 1 to 3 and 8 to 10),
 `fsl-analyze/tests/it/hyper_wire.rs` (step 4) and
 `fsl-analyze/tests/it/package_refusal_route.rs` (steps 5 and 6), and the
 named `operation_contract_package_route_matches_source` case for step 7.
 `fsl-analyze/tests/it/analyze_package_value.rs` covers step 11;
-`fsl-analyze/tests/it/package_probabilistic_refutation.rs` covers step 12.
+`fsl-analyze/tests/it/package_probabilistic_refutation.rs` covers step 12;
+`fsl-analyze/tests/it/package_clause_facts.rs` covers step 14.
 
 ## Expected Results
 
@@ -156,3 +178,9 @@ named `operation_contract_package_route_matches_source` case for step 7.
   `replay`, and exits 20. For `race-freedom`, both routes use cause
   `unsupported-requested-capability`; the item omits those three members and
   exits 21. Each package outcome document equals its source counterpart.
+- Step 14: all four targets and their protocol identities, kind, granularity
+  and first-occurrence order match the source clause; source and package item
+  documents and exits are equal, including package analysis after source
+  removal. A branch `parallel` reference replaced by an absent node, with its
+  original dependencies retained, is refused with `invalid_package` at the
+  fairness node's `dependencies`, exit 20, before any item runs.
