@@ -29,6 +29,7 @@ mod native_analyze;
 mod native_monitor;
 mod native_run;
 mod parse_cst;
+mod planner_settlement;
 mod protocol_analysis;
 mod protocol_refinement;
 mod qualify_corpus;

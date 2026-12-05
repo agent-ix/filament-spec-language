@@ -26,6 +26,7 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "linked-protocol"),
     (ConsumerType::Tool, "protocol-refinement"),
     (ConsumerType::Tool, "composition-analysis"),
+    (ConsumerType::Tool, "planner-settlement"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -85,6 +86,9 @@ pub(super) fn execute(
         }
         (ConsumerType::Tool, "composition-analysis") => {
             super::composition_analysis::execute(inputs, overrides, analysis)
+        }
+        (ConsumerType::Tool, "planner-settlement") => {
+            super::planner_settlement::execute(inputs, overrides, analysis)
         }
         _ => return None,
     })
