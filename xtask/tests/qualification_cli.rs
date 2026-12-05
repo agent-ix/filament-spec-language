@@ -192,6 +192,28 @@ fn qualify_scoped_passing_capability_keeps_all_gate_parts() {
         .as_array_mut()
         .unwrap()
         .push(refusal_rollup);
+    let published_corpus = filament_specification::published_file(
+        "proposals/conformance-corpus-v1/fixtures/complete-v1.json",
+    )
+    .expect("the pinned corpus is available");
+    let published_corpus: Value = serde_json::from_slice(published_corpus).unwrap();
+    let positive = published_corpus["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "V1-SRC-003-positive")
+        .expect("the pinned corpus has a positive source vector")
+        .clone();
+    let positive_source = filament_specification::published_file(
+        "proposals/conformance-corpus-v1/fixtures/inputs/src-003-positive.native",
+    )
+    .expect("the positive source is available");
+    fs::write(
+        corpus.join("inputs/src-003-positive.native"),
+        positive_source,
+    )
+    .unwrap();
+    value["vectors"].as_array_mut().unwrap().push(positive);
     value["vectors"]
         .as_array_mut()
         .unwrap()
@@ -213,7 +235,13 @@ fn qualify_scoped_passing_capability_keeps_all_gate_parts() {
     let passing = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
     assert_eq!(passing.status.code(), Some(0), "{}", utf8(&passing.stderr));
     let mut value: Value = serde_json::from_slice(&fs::read(&corpus_file).unwrap()).unwrap();
-    value["vectors"][1]["expected"]["cause"] = Value::String("unit-mismatch".into());
+    let refusal = value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|vector| vector["id"] == "V1-SRC-003-ill-typed-refusal")
+        .expect("the synthetic source refusal remains in the corpus");
+    refusal["expected"]["cause"] = Value::String("unit-mismatch".into());
     write_canonical(&corpus_file, &value);
 
     let control = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
