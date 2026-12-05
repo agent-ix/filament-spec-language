@@ -198,6 +198,58 @@ mod tests {
     use crate::qualification::{InputFile, InputKind};
     use ix_trace_rs::trace;
 
+    fn comparison_fails(
+        files: &[InputFile],
+        expected: serde_json::Value,
+        actual: serde_json::Value,
+    ) {
+        use crate::qualification::{
+            CapabilityOutcome, ConsumerType, Expected, Input, Operation, Subject, Vector,
+            VectorApplicability, VectorOutcome,
+        };
+        let vector = Vector {
+            id: "linked-owner-mutation".to_owned(),
+            capability_id: "linked".to_owned(),
+            class: "positive".to_owned(),
+            mutation_of: None,
+            subject: Subject {
+                consumer_type: ConsumerType::Tool,
+                operation: serde_json::from_value::<Operation>(serde_json::json!(
+                    "linked-protocol"
+                ))
+                .unwrap(),
+            },
+            applicability: VectorApplicability {
+                consumer_types: vec![ConsumerType::Tool],
+            },
+            input: Input {
+                files: files
+                    .iter()
+                    .map(|file| InputFile {
+                        kind: file.kind,
+                        path: file.path.clone(),
+                    })
+                    .collect(),
+            },
+            expected: Expected::Value {
+                value: fsl_command::unique_json::Deep::new(expected),
+            },
+        };
+        let (report, _) = crate::qualification::settle_execution(
+            &vector,
+            Ok(super::Execution {
+                actual: fsl_command::unique_json::Deep::new(actual),
+                bytes: None,
+                partition: super::Partition::Result,
+            }),
+        );
+        assert_eq!(report.outcome, VectorOutcome::Failed);
+        assert_eq!(
+            crate::qualification::settle(&[(vector.id, report.outcome)]),
+            CapabilityOutcome::Failed
+        );
+    }
+
     fn candidate(request: &str, reverse: bool) -> (Vec<InputFile>, Vec<Vec<u8>>) {
         let root = "proposals/conformance-corpus-v1/drafts/protocol-residuals/";
         let prefix = format!("{root}inputs/");
@@ -258,11 +310,11 @@ mod tests {
             assert_eq!(&*result.actual, &expected, "reverse={reverse}");
             let mut foreign = expected.clone();
             foreign["roles"][0]["model_member"]["package"] = serde_json::json!("test/plant-b");
-            assert_ne!(&*result.actual, &foreign);
+            comparison_fails(&files, foreign, (*result.actual).clone());
             let mut swapped = expected.clone();
             swapped["roles"][0]["model_member"]["node"] =
                 serde_json::json!("ix://test/plant-b/PumpOut");
-            assert_ne!(&*result.actual, &swapped);
+            comparison_fails(&files, swapped, (*result.actual).clone());
         }
     }
 
