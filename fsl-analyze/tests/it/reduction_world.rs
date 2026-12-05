@@ -440,7 +440,7 @@ impl World {
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
-        let nodes = translate(&self.clauses[index].evaluator_view(), 1 << 20)
+        let nodes = translate(&self.clauses[index].evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -939,7 +939,7 @@ impl Letters {
     /// and their footprints derived from the checked conditions.
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.clauses[index];
-        let holds = translate(&clause.evaluator_view(), 1 << 20)
+        let holds = translate(&clause.evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates")
             .atoms()
             .to_vec();

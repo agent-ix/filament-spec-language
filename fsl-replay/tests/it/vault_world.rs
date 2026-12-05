@@ -2462,8 +2462,7 @@ mod tp4 {
             let evaluator_clause = self.clause().evaluator_view();
             let mut automaton = translate(
                 &evaluator_clause,
-                ModelCheckLimits::default().max_automaton_states,
-            )
+                ModelCheckLimits::default().max_automaton_states, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates");
             let letter = Letter::from_bits((1u64 << automaton.atoms().len()) - 1);
             let mut seen = BTreeSet::new();

@@ -1972,7 +1972,7 @@ pub(crate) struct CellAtoms {
 
 impl CellAtoms {
     pub(crate) fn of(clause: &CheckedTemporalClause, reads: &[fn(i64) -> bool]) -> Self {
-        let automaton = fsl_eval::automaton::translate(&clause.evaluator_view(), 256)
+        let automaton = fsl_eval::automaton::translate(&clause.evaluator_view(), 256, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
@@ -2106,7 +2106,7 @@ fn walked_before_violation(
         .expect("translates");
     let evaluator_clause = clause.evaluator_view();
     let mut monitor = Monitor::bad_prefix(
-        translate_counted(&evaluator_clause, 256).expect("translates"),
+        translate_counted(&evaluator_clause, 256, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))).expect("translates"),
         256,
     )
     .expect("a safety automaton");

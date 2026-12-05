@@ -1461,6 +1461,9 @@ pub(super) fn zone_refusal(refusal: &ZoneCheckRefusal) -> Refusal {
         | ZoneCheckRefusal::CarriedClocks
         | ZoneCheckRefusal::HiddenCandidateClockBlocks
         | ZoneCheckRefusal::TimedAbstractLivenessTickSource => Refusal::Unsupported(NOT_YET),
+        ZoneCheckRefusal::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(source)) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+        }
         // A request defect: an obligation that is not the item's.
         ZoneCheckRefusal::ObligationMismatch => Refusal::Failed(INVALID_VALUE),
         // Engine defects, and refusals whose types name no catalog code:
@@ -1747,6 +1750,23 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             HyperRefusal::FormNotDecided { .. } | HyperRefusal::NotSingleExistential { .. },
         ) => Refusal::Failed(BROKEN),
         // Clauses and operations the engine cannot read: unsupported forms.
+        ModelCheckRefusal::Translation(fsl_eval::automaton::AutomatonError::Cancelled(source))
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(
+            fsl_eval::automaton::AutomatonError::Cancelled(source),
+        )) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
+        ModelCheckRefusal::Translation(fsl_eval::automaton::AutomatonError::Work {
+            limit_kind,
+            limit,
+        })
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(
+            fsl_eval::automaton::AutomatonError::Work { limit_kind, limit },
+        )) => Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                counter: *limit_kind,
+            },
+            value: *limit,
+            required: None,
+        }),
         ModelCheckRefusal::Translation(_) | ModelCheckRefusal::Footprint(_) => {
             Refusal::Unsupported(EXPRESSION_FORM)
         }

@@ -1872,6 +1872,11 @@ impl<S: ClauseConstraints> Check<'_, S> {
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()
             }
+            fsl_eval::automaton::AutomatonError::Cancelled(source) => {
+                Halt::Check(TemporalCertificateCheck::Stopped(
+                    IncompleteCause::Cancelled { source },
+                ))
+            }
             _ => fault("automaton-transition").into(),
         }
     }

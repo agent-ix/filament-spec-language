@@ -634,8 +634,12 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
     ];
     for body in bodies {
         let fixture = timed(body);
-        let mut property = translate_position_negation(&fixture.clause, 1 << 16)
-            .unwrap_or_else(|why| panic!("{body}: {why}"));
+        let mut property = translate_position_negation(
+            &fixture.clause,
+            1 << 16,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
             .explore()
             .unwrap_or_else(|why| panic!("{body}: {why}"));

@@ -38,7 +38,7 @@ struct ValueLetters {
 
 impl ValueLetters {
     fn of(clause: &CheckedTemporalClause, reads: Vec<Reading>, guard: Option<Reading>) -> Self {
-        let automaton = translate(&clause.evaluator_view(), 64).expect("the clause translates");
+        let automaton = translate(&clause.evaluator_view(), 64, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))).expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -164,7 +164,7 @@ fn walked_before_violation(
 ) -> ClosureCertificate {
     let keys = claim.monitor_keys(object);
     let mut monitor = Monitor::bad_prefix(
-        translate(&claim.clause.evaluator_view(), 64).expect("translates"),
+        translate(&claim.clause.evaluator_view(), 64, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))).expect("translates"),
         64,
     )
     .expect("a safety automaton");

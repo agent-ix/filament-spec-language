@@ -651,6 +651,10 @@ impl ModelTraceRefusal {
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 Code::ResourceExhausted
             }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => Code::Cancelled,
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
+                Code::ResourceExhausted
+            }
             Self::Automaton(fsl_eval::automaton::AutomatonError::UnknownState { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::AtomOutOfRange { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::NotSafetyAutomaton { .. })
@@ -720,6 +724,10 @@ impl ModelTraceRefusal {
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
                 "insufficient-next-charge"
             }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
+                "insufficient-next-charge"
+            }
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => "caller-cancelled",
             Self::Automaton(_) => "established-invariant-broken",
             Self::InitialState { .. }
             | Self::UntimedDelay { .. }

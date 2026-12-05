@@ -522,7 +522,7 @@ struct AllTrue {
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
         let evaluator_clause = clause.evaluator_view();
-        let atoms = translate(&evaluator_clause, 1 << 20)
+        let atoms = translate(&evaluator_clause, 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
             .expect("the clause translates")
             .atoms()
             .to_vec();

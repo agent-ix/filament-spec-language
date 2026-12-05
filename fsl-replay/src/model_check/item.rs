@@ -247,6 +247,14 @@ struct Tp4 {
     max_automaton_states: u64,
 }
 
+/// The meter of a clause's property-automaton translation: it polls the
+/// route's cancellation handle and bounds nothing else, as the route holds no
+/// accounting limits of its own.
+fn automaton_meter(cancel: &Cancel) -> filament_exact::Meter {
+    filament_exact::Meter::new(crate::spine::default_accounting(u64::MAX))
+        .with_cancel(cancel.clone())
+}
+
 /// Why an item has no canonical translation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ItemRefusal {
@@ -520,10 +528,18 @@ impl ModelCheckItem<'_> {
                         {
                             let automaton = match tp4.subject_kind {
                                 SubjectKind::Ordinary => {
-                                    translate(&evaluator_clause, tp4.max_automaton_states)
+                                    translate(
+                                        &evaluator_clause,
+                                        tp4.max_automaton_states,
+                                        automaton_meter(cancel),
+                                    )
                                 }
                                 SubjectKind::Protocol => {
-                                    translate_counted(&evaluator_clause, tp4.max_automaton_states)
+                                    translate_counted(
+                                        &evaluator_clause,
+                                        tp4.max_automaton_states,
+                                        automaton_meter(cancel),
+                                    )
                                 }
                             }
                             .map_err(ItemRefusal::Automaton)?;

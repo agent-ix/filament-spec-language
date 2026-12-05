@@ -1405,7 +1405,12 @@ fn check_safety<'a>(
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
     let (mut item, automaton, certified) =
-        prepare(request.item, max_automaton_states, Counting::Every)?;
+        prepare(
+        request.item,
+        max_automaton_states,
+        Counting::Every,
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    )?;
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -1767,7 +1772,12 @@ fn check_protocol_reading(
     }
     let max_automaton_states = request.limits.max_automaton_states;
     let (mut item, automaton, certified) =
-        prepare(request.item, max_automaton_states, Counting::ByKind)?;
+        prepare(
+            request.item,
+            max_automaton_states,
+            Counting::ByKind,
+            Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+        )?;
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
     let meter = simulation.meter;
@@ -2492,7 +2502,12 @@ fn check_reduced<'a>(
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    prepare(request.item, max_automaton_states, Counting::Every)?;
+    prepare(
+        request.item,
+        max_automaton_states,
+        Counting::Every,
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    )?;
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -2571,7 +2586,12 @@ fn check_reduced<'a>(
         let mut applied = Vec::new();
         for plan in plans {
             let (mut item, automaton, _) =
-                prepare(request.item, max_automaton_states, Counting::Every)?;
+                prepare(
+                request.item,
+                max_automaton_states,
+                Counting::Every,
+                Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+            )?;
             if let Item::Clause { bindings, .. } = &mut item {
                 *bindings = plan.bindings;
             }
@@ -3405,6 +3425,7 @@ fn prepare(
     item: ModelCheckItem<'_>,
     max_automaton_states: u64,
     counting: Counting,
+    meter: Meter,
 ) -> Result<Prepared<'_>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         // The derived items read one atom, true at every position, so they
@@ -3443,8 +3464,8 @@ fn prepare(
     };
     let evaluator_clause = clause.evaluator_view();
     let automaton = match counting {
-        Counting::Every => translate(&evaluator_clause, max_automaton_states),
-        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states),
+        Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
+        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states, meter),
     }
     .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
@@ -4209,6 +4230,16 @@ where
         match error {
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
+            }
+            AutomatonError::Work { limit_kind, limit } => Self::stopped(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                limit,
+            )
+            .into(),
+            AutomatonError::Cancelled(source) => {
+                Finish::Stopped(IncompleteCause::Cancelled { source }, None).into()
             }
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }

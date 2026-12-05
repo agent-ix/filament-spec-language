@@ -913,7 +913,7 @@ pub fn check_timed_model<S: Clone>(
     let mut total = ZoneStats::default();
     let mut spent = Spent::default();
     for plan in plans {
-        let (judged, window, live) = judge_plan(&request, plan.instances)?;
+        let (judged, window, live) = judge_plan(&request, plan.instances, cancel)?;
         let automaton_constants = live
             .as_ref()
             .map_or_else(Vec::new, PositionAutomaton::all_constants);
@@ -1158,6 +1158,7 @@ fn reduced<S>(cause: ZoneReduction) -> ZoneCheckOutcome<S> {
 fn judge_plan<'r, S>(
     request: &ZoneCheckRequest<'r, '_, '_, S>,
     instances: Vec<ModelInstance>,
+    cancel: &Cancel,
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
     let mut live = None;
@@ -1213,7 +1214,12 @@ fn judge_plan<'r, S>(
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
                 let automaton =
-                    position_automaton(&evaluator_clause, request.limits.max_automaton_states)
+                    position_automaton(
+                    &evaluator_clause,
+                    request.limits.max_automaton_states,
+                    Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
+                        .with_cancel(cancel.clone()),
+                )
                         .map_err(|error| match error {
                             AutomatonError::ProfileNotTranslated { .. }
                             | AutomatonError::RepeatedPunctualInterval

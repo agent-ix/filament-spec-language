@@ -44,8 +44,12 @@ struct Subject {
 
 fn subject_with(profile: &str, activation: &str, body: &str) -> Subject {
     let fixture = fixture(profile, "c: Counter", activation, body);
-    let mut property =
-        translate(&fixture.clause, LIMIT).unwrap_or_else(|why| panic!("{body}: {why}"));
+    let mut property = translate(
+        &fixture.clause,
+        LIMIT,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
         .explore()
         .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -69,8 +73,12 @@ fn bounded(body: &str) -> Subject {
 /// by kind (ADR-027 PB-3).
 fn counted(body: &str) -> Subject {
     let fixture = fixture(EVENT, "c: Counter", ORIGIN, body);
-    let mut property =
-        translate_counted(&fixture.clause, LIMIT).unwrap_or_else(|why| panic!("{body}: {why}"));
+    let mut property = translate_counted(
+        &fixture.clause,
+        LIMIT,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
         .explore()
         .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -84,8 +92,12 @@ fn counted(body: &str) -> Subject {
 
 fn counted_infinite(body: &str) -> Subject {
     let fixture = fixture(INFINITE, "c: Counter", ORIGIN, body);
-    let mut property =
-        translate_counted(&fixture.clause, LIMIT).unwrap_or_else(|why| panic!("{body}: {why}"));
+    let mut property = translate_counted(
+        &fixture.clause,
+        LIMIT,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
         .explore()
         .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -98,7 +110,11 @@ fn counted_infinite(body: &str) -> Subject {
 }
 
 fn translation_of(body: &str) -> Result<PropertyAutomaton, AutomatonError> {
-    translate(&fixture(INFINITE, "c: Counter", ORIGIN, body).clause, LIMIT)
+    translate(
+        &fixture(INFINITE, "c: Counter", ORIGIN, body).clause,
+        LIMIT,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
 }
 
 fn atom(index: usize) -> Atom {
@@ -545,8 +561,12 @@ fn a_counted_lasso_answers_to_counted_distance() {
         ("eventually always[0,1] holds(p)", AutomatonKind::Liveness),
     ] {
         let fixture = fixture(INFINITE, "c: Counter", ORIGIN, body);
-        let mut property =
-            translate_counted(&fixture.clause, LIMIT).unwrap_or_else(|why| panic!("{body}: {why}"));
+        let mut property = translate_counted(
+            &fixture.clause,
+            LIMIT,
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
             .explore()
             .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -709,7 +729,12 @@ fn a_safety_monitor_rejects_exactly_the_bad_prefixes() {
         let mut monitor =
             Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton has a monitor");
         let mut lazy = Monitor::bad_prefix(
-            translate(&subject.fixture.clause, LIMIT).expect("the clause translates"),
+            translate(
+                &subject.fixture.clause,
+                LIMIT,
+                filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            )
+            .expect("the clause translates"),
             LIMIT,
         )
         .expect("a safety automaton has a monitor");
@@ -856,7 +881,12 @@ fn the_automaton_state_limit_counts_the_states_the_product_reaches() {
         }
         Ok(next)
     };
-    let mut property = translate(&fixture.clause, 100).expect("translation reaches no state");
+    let mut property = translate(
+        &fixture.clause,
+        100,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .expect("translation reaches no state");
     assert_eq!(property.reached_states(), 0);
     let start = BTreeSet::from([property.initial().expect("within the limit")]);
     let mut states = start.clone();
@@ -879,7 +909,12 @@ fn the_automaton_state_limit_counts_the_states_the_product_reaches() {
     assert_eq!(property.reached_states(), 100);
 
     // The whole reachable graph does not fit under that limit.
-    let mut whole = translate(&fixture.clause, 100).expect("translation reaches no state");
+    let mut whole = translate(
+        &fixture.clause,
+        100,
+        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+    )
+    .expect("translation reaches no state");
     assert_eq!(
         whole.explore().unwrap_err(),
         AutomatonError::StateLimit { limit: 100 }
@@ -1105,6 +1140,7 @@ fn lassos_agree_in(form: &Form, stem: usize, looped: usize, mode: Mode) -> (usiz
             subject.fixture.clause.profile(),
             LIMIT,
             normal.then_some(&symmetry),
+            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
         )
         .unwrap_or_else(|why| panic!("{body}: {why}"));
         subject.gba = subject
@@ -1752,16 +1788,13 @@ fn translate_under_a_tiny_work_limit_stops_with_the_work_refusal() {
         ORIGIN,
         "always (holds(a0) implies eventually holds(a1))",
     );
-    let mut property = translate(
-        &fixture.clause,
-        LIMIT,
-        Meter::new(work_limited(1)),
-    )
-    .expect("the initial configuration is one work unit");
+    let mut property = translate(&fixture.clause, LIMIT, Meter::new(work_limited(1)))
+        .expect("the initial configuration is one work unit");
     assert_eq!(
         property.explore().err(),
         Some(AutomatonError::Work {
-            limit_kind: filament_exact::LimitKind::WorkUnits
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 1,
         })
     );
 }
