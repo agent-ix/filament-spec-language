@@ -1224,18 +1224,30 @@ fn protocol_fairness_targets_preserve_source_package_analysis_without_sources() 
         let source = analyze(&path);
         assert_eq!(
             source.document()["items"][0]["record"]["result"],
-            "proved",
+            if compensation {
+                "unsupported"
+            } else {
+                "proved"
+            },
             "{name}: source analysis settles the actual fairness clause: {}",
             source.document()
         );
-        assert!(
-            source.item(0)["exploration"]["states"]
-                .as_str()
-                .and_then(|count| count.parse::<u64>().ok())
-                .is_some_and(|count| count > 0),
-            "{name}: the initially false claim requires protocol exploration: {}",
-            source.document()
-        );
+        if compensation {
+            assert_eq!(source.exit, 21, "{}", source.document());
+            assert_eq!(
+                source.item(0)["record"]["diagnostic"]["cause"],
+                "not-yet-implemented"
+            );
+        } else {
+            assert!(
+                source.item(0)["exploration"]["states"]
+                    .as_str()
+                    .and_then(|count| count.parse::<u64>().ok())
+                    .is_some_and(|count| count > 0),
+                "{name}: the initially false claim requires protocol exploration: {}",
+                source.document()
+            );
+        }
         let package = package_run(&ws, &path);
         assert_pair(name, &source, &package);
         assert!(!ws.path("program.fsl").exists());

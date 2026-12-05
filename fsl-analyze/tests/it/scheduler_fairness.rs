@@ -1118,6 +1118,34 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             .map(|(fairness, _)| fairness.clone())
             .collect();
         assert_eq!(actual, expected, "{name}: typed source/package targets");
+        let documents = Documents {
+            packages: package_input([single_object_document().as_slice()])
+                .expect("the fixture model admits"),
+            snapshots: Default::default(),
+        };
+        let evaluator = source_clause.evaluator_view();
+        crate::package_protocol_forms::with_routes(
+            &checked,
+            || subject(&checked, &documents, Vec::new(), "Pay", "c"),
+            "Pay",
+            |source, package, _| {
+                let source_fairness = sc_system(source)
+                    .fairness_set_with_targets(evaluator.fairness(), evaluator.protocol_fairness())
+                    .expect("source compensation targets resolve");
+                let package_fairness = sc_system(package)
+                    .fairness_set_with_targets(evaluator.fairness(), evaluator.protocol_fairness())
+                    .expect("package compensation targets resolve");
+                assert_eq!(
+                    package_fairness, source_fairness,
+                    "{name}: runtime target classes retain the selected template"
+                );
+                assert!(package_fairness.iter().any(|fairness| {
+                    fairness.origin() == FairnessOrigin::Authored
+                        && matches!(fairness.target(), ProtocolTarget::CompensationTemplate { template }
+                            if template == &format!("Pay::{name}"))
+                }));
+            },
+        );
     }
 }
 
