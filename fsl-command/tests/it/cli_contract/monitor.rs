@@ -966,7 +966,7 @@ temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin { eve
         "{document}"
     );
     assert_eq!(
-        event["disposition"]["diagnostics"][0]["details"]["member"], "fields",
+        event["disposition"]["diagnostics"][0]["details"]["field"], "value",
         "{document}"
     );
 }
