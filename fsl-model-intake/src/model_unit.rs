@@ -122,23 +122,19 @@ pub fn package_input_from_sources<'a>(
                     ToString::to_string,
                 ))
             })?;
-        documents.push((
-            selected_identity.to_owned(),
-            compiled.identity().to_owned(),
-            compiled.bytes().to_vec(),
-        ));
+        documents.push((selected_identity.to_owned(), compiled));
     }
     let mut packages = ModelPackageInput::new();
-    for (identity, compiled_identity, bytes) in documents {
-        let parsed = super::package_input([bytes.as_slice()])?;
+    for (identity, compiled) in documents {
+        let parsed = super::package_input([compiled.bytes()])?;
         let document = parsed
-            .get(&compiled_identity)
+            .get(compiled.identity())
             .ok_or_else(|| refusal("compiled package identity changed"))?;
         if packages
             .insert_shared(
                 identity.clone(),
                 std::sync::Arc::clone(document),
-                bytes.len() as u64,
+                compiled.bytes().len() as u64,
             )
             .is_err()
         {
