@@ -591,7 +591,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
             continue;
         };
         let kept = fields.iter().map(Vec::capacity).sum::<usize>();
-        admission.release_to(mark.saturating_add(u64::try_from(kept).unwrap_or(u64::MAX)));
+        admission.release_to(mark.retaining(kept));
         if identities.len() == identities.capacity() {
             // Grow geometrically and reserve only the added capacity, so the
             // reserved total equals the held capacity rather than its sum
@@ -693,6 +693,104 @@ mod formula_admission_tests {
     use super::*;
     use filament_exact::{CancelCause, Charge, ChargePoint, Incomplete, LimitKind, Meter};
     use ix_trace_rs::trace;
+
+    fn monitor_key(index: usize) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(
+            format!("[0,1,2,3,4,[\"formula\",\"m{index:06}\"],6,7]").into_bytes(),
+        )
+    }
+
+    fn monitor_field(index: usize) -> usize {
+        format!("[\"formula\",\"m{index:06}\"]").len()
+    }
+
+    /// Storage reserved after admitting `count` distinct formula keys.
+    fn admitted_storage(
+        count: usize,
+        storage_bytes: u64,
+    ) -> Result<u64, ProbabilityDocumentError> {
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.storage_bytes = storage_bytes;
+        let keys = (0..count).map(monitor_key).collect::<Vec<_>>();
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits.accounting);
+        let mut storage = 0;
+        let admitted = fields_admitted(
+            keys.iter(),
+            std::iter::empty(),
+            [5],
+            KeyField::Formula,
+            limits,
+            &cancel,
+            &mut meter,
+            &mut storage,
+        )?;
+        assert!(admitted);
+        Ok(storage)
+    }
+
+    #[trace("FR-196-AC-9")]
+    #[test]
+    fn distinct_formula_keys_keep_only_their_identity_fields_reserved() {
+        let size = std::mem::size_of::<[Vec<u8>; 1]>();
+        for count in [64, 256, 1024] {
+            let storage = admitted_storage(count, 1 << 40).unwrap();
+            let fields = (0..count).map(monitor_field).sum::<usize>() as u64;
+            // The identity fields and the vector holding them, at most doubled
+            // by geometric growth: linear in the key count, never the parse of
+            // every key nor the sum of every regrowth.
+            let vector = (2 * count.max(4) * size) as u64;
+            assert!(storage >= fields, "{count} keys: {storage} < {fields}");
+            assert!(
+                storage <= 2 * fields + vector,
+                "{count} keys: {storage} exceeds {} retained bytes",
+                2 * fields + vector
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn the_storage_bound_still_refuses_one_byte_under_one_key_parse_peak() {
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        let key = monitor_key(0);
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits.accounting);
+        let mut storage = 0;
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 40, &cancel);
+            key_fields(&key, [5], KeyField::Formula, limits, &mut admission)
+                .unwrap()
+                .expect("a formula key");
+        }
+        let peak = storage;
+        assert!(peak > 0);
+        limits.storage_bytes = peak - 1;
+        let mut meter = Meter::new(limits.accounting);
+        let mut storage = 0;
+        let refused = fields_admitted(
+            [key.clone()].iter(),
+            std::iter::empty(),
+            [5],
+            KeyField::Formula,
+            limits,
+            &cancel,
+            &mut meter,
+            &mut storage,
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert!(admitted_storage(1, peak + 1024).is_ok());
+    }
 
     #[trace("FR-196-AC-9")]
     #[test]
