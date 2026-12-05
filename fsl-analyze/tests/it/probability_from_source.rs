@@ -3145,17 +3145,13 @@ fn probabilistic_on_each_state_limit_settles_incomplete_naming_the_limit() {
     assert!(item.to_string().contains("exact_prob.max_states"), "{item}");
 }
 
-/// FR-201-AC-80, FR-875 "Unbuilt on-each settlements (current)": an `on each`
-/// claim with authored fairness, and one under every scheduler, are outside
-/// the closed profile. Each settles `unsupported` with the
+/// An `on each` claim with authored fairness is outside the closed profile.
+/// It settles `unsupported` with the
 /// `not-yet-implemented` diagnostic and no `cause`, and writes no certificate.
-#[trace("TC-3209", "FR-201-AC-80")]
+#[trace("TC-3209", "FR-201-AC-80", "FR-875-AC-8")]
 #[test]
 fn probabilistic_on_each_out_of_profile_form_is_unsupported_with_no_cause() {
-    for (name, scheduler) in [
-        ("fairness", "every scheduler fair weak Msg::send_a"),
-        ("every-scheduler", "every scheduler"),
-    ] {
+    for (name, scheduler) in [("fairness", "every scheduler fair weak Msg::send_a")] {
         let claim = format!(
             "probabilistic E using inf on M under {scheduler} \
              on each (k: M::Msg) when (not k.delivered) \
@@ -3372,16 +3368,56 @@ fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     }
 }
 
-/// FR-875-AC-4: every-scheduler and free-delay optima.
+/// The two-send Link model loses both sends with probability 1/25 under
+/// send_b and 1/100 under send_a, giving extrema 24/25 and 99/100.
+#[trace("FR-875-AC-4", "FR-196-AC-16", "FSpec-FR-407-AC-18")]
+#[test]
+fn on_each_every_scheduler_certifies_both_conditioned_extrema() {
+    for (comparison, numerator, denominator, optimization) in [
+        (">= rational(24, 25)", "24", "25", "minimum"),
+        ("<= rational(99, 100)", "99", "100", "maximum"),
+    ] {
+        let body = format!("probability {comparison} [ eventually holds(k.delivered) ]");
+        let (one, none) = on_each_both(
+            optimization,
+            &unit(&on_each_form("E", "inf", "every scheduler", &body)),
+            json!({"claim": "E", "probabilistic": {"evidence": "exact"}}),
+        );
+        assert_eq!(label(&one), "proved", "{optimization}: {one}");
+        assert_eq!(
+            one["record"]["basis"]["entries"][0]["value"],
+            json!({"type": "exact", "value": {"numerator": numerator, "denominator": denominator}}),
+            "{optimization}: {one}"
+        );
+        assert_eq!(one["certificate"]["kind"], "conditional", "{one}");
+        assert_eq!(
+            one["certificate"]["document"]["conditional"]["mode"], "optimum",
+            "{one}"
+        );
+        assert_eq!(
+            one["certificate"]["document"]["objective"]["optimization"], optimization,
+            "{one}"
+        );
+        settles_no_instance(optimization, &none);
+    }
+    for comparison in [">= rational(97, 100)", "<= rational(98, 100)"] {
+        let body = format!("probability {comparison} [ eventually holds(k.delivered) ]");
+        let (one, _) = on_each_both(
+            comparison,
+            &unit(&on_each_form("E", "inf", "every scheduler", &body)),
+            json!({"claim": "E", "probabilistic": {"evidence": "exact"}}),
+        );
+        assert_eq!(label(&one), "refuted", "{comparison}: {one}");
+        assert!(one["counterexample"].is_object(), "{one}");
+        assert!(one.get("certificate").is_none(), "{one}");
+    }
+}
+
+/// FR-875-AC-4: free-delay optima remain outside the admitted profile.
 #[trace("TC-3211", "FR-875-AC-4")]
 #[test]
 fn on_each_optima_settle_at_the_profile_boundary() {
     let body = "probability >= rational(1, 2) [ eventually holds(k.delivered) ]";
-    assert_profile_boundary(
-        "every-scheduler",
-        &unit(&on_each_form("E", "inf", "every scheduler", body)),
-        json!({"claim": "E"}),
-    );
     assert_profile_boundary(
         "free-delay",
         &timed_unit(&on_each_form("E", "inf", "Even", body)),
