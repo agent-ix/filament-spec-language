@@ -3,7 +3,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Cancel, Integer, Meter, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -433,6 +433,7 @@ fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
 /// function-call path the `fsl` CLI takes (FR-296). The typed call runs over
 /// a package checked with an uncancelled handle, so a pre-cancelled handle
 /// reaches the seam as `CallFailure::Cancelled`.
+#[implements("FR-279-AC-6")]
 fn run_execute(
     input: &ExecuteInput,
     parameters: &RequestParameters,
@@ -470,10 +471,10 @@ fn run_execute(
         backend: choice,
     };
     let limits = ExecuteLimits {
-        accounting,
         prepare: PrepareLimits::default(),
         session: Default::default(),
     };
+    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     let evaluated = filament_semantic_value::supplied_stop::SuppliedRun::new(
         Default::default(),
         cancel.clone(),
@@ -485,6 +486,7 @@ fn run_execute(
             &request,
             &backends,
             &limits,
+            &mut meter,
             &mut run,
             cancel,
         )
