@@ -1224,7 +1224,7 @@ fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_input
     ] {
         write("run.json", &changed);
         let report = run();
-        assert_eq!(report.not_selected, 4, "{report:?}");
+        assert_eq!(report.not_selected, 5, "{report:?}");
         assert_eq!(report.unbuildable.len(), 1, "{report:?}");
         assert_eq!(report.unbuildable[0].id, "rounding-run");
     }
