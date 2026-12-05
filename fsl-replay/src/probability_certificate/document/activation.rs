@@ -11,9 +11,10 @@ pub(super) fn decode_profile_key(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     general: bool,
+    on_each: bool,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     if !general {
-        return decode_key(text, limits);
+        return decode_key_with(text, limits, on_each);
     }
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     GeneralLongRunControl::read_key_with_budget(
