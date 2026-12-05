@@ -183,12 +183,10 @@ fn every_pinned_fixture_subject_is_claimed_or_out_of_scope() {
 /// route; the test host registers no `fsl-hybrid-reference` engine (the
 /// driver host adds it), so their one difference from the authored value is
 /// that registry row. The `tool/prove` refusal vector (V1-TOOL-002) executes
-/// the real prove route and settles `failed`: its authored expectation
-/// (`unsupported_operation`/`operation-not-routed`, the unrouted-verb
-/// refusal) is stale against the routed `prove` operation, and the runner
-/// does not simulate it. V1-BACK-005 is not executed because its vector
-/// applicability is `analyzer/backend`, not its subject's consumer type;
-/// V1-BACK-014 and V1-BACK-019 are not in the pinned fixture.
+/// the real prove route and settles `failed`: its `unknown_wire` /
+/// `unsupported-wire` expectation is stale against the routed `prove`
+/// operation, and the runner does not simulate it. V1-BACK-005 was removed
+/// from the pinned fixture; V1-BACK-014 and V1-BACK-019 are also absent.
 #[test]
 #[trace("FR-350-AC-43", "FR-350-AC-44", "FR-350-AC-45")]
 fn library_subject_vectors_execute() {
@@ -242,7 +240,7 @@ fn library_subject_vectors_execute() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-unrouted")
+        .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
         .unwrap();
     assert_eq!(prove["outcome"], "failed", "{prove}");
 }
@@ -347,7 +345,7 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         ),
         (
             "V1-TOOL-002",
-            "V1-TOOL-002-refusal-prove-unrouted",
+            "V1-TOOL-002-refusal-prove-wrong-wire",
             "/expected/value/code",
         ),
         (
@@ -419,12 +417,12 @@ fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() 
 
     let (fspec, corpus) = published_corpus();
     let mut value = read_corpus(corpus.path());
-    only_vector(&mut value, "V1-TOOL-002-refusal-prove-unrouted");
+    only_vector(&mut value, "V1-TOOL-002-refusal-prove-wrong-wire");
     value["vectors"][0]["input"]["files"] =
         json!([{"kind": "model", "path": "inputs/plan-counter.semantic-ir.json"}]);
     write_corpus(corpus.path(), &value);
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-002"]);
-    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-unrouted");
+    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-wrong-wire");
     assert_eq!(vector["outcome"], "tool-failure", "{vector}");
     assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
 }
