@@ -133,6 +133,10 @@ by that registration's compensation-attempt and recovery observations in
 observation order, followed by its selected commit observation when one was
 observed. It carries this evidence for every verdict. Replaying the same
 complete registration identity adds neither an entry nor a witness index.
+Each compensation-attempt observation SHALL supply its original FR-236
+`outcome`: `successful`, `failed`, `timed-out` or `pending`. Missing labels
+refuse `invalid_runtime_input`/`missing-member`; another spelling refuses
+`invalid_runtime_input`/`invalid-value`, naming the observation before verdicts.
 The first admitted effect remains first and the selected commit remains last
 even when their array indices precede or follow the middle segment differently;
 only the distinct attempt and recovery representatives in that middle segment
@@ -358,6 +362,7 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-50 | An attempt beyond the authored retry maximum publishes `retry-bound-exceeded` with cause `unexpected`, not `duplicated`; replaying an in-bound attempt key adds no violation, and an exact-bound registration is not violated. Batch and settled incremental assessment agree. | Test |
 | FR-895-AC-51 | Effect 0, failed attempt 1, successful recovery 2, successful retry 3, equal replay of attempt 1 at 4, equal replay of recovery 2 at 5 and selected commit 6 publish compensation witness `[0,1,2,3,6]`. Permuting the array to original positions `[6,2,3,0,1,4,5]` and remapping local order publishes `[3,1,2,4,0]` with unchanged causal verdict; effect remains first and selected commit last. | Test |
 | FR-895-AC-52 | An observed await or compensation attempt with no reading of its declared window clock publishes window witness `[]`, pending while open and violated/missing when closed. An evaluated in-range or out-of-range reading publishes that observation's index. An absent await observation also publishes `[]`; it never acquires another observation's index. | Test |
+| FR-895-AC-53 | A compensation-attempt observation without `outcome` refuses `invalid_runtime_input`/`missing-member` at that observation; `recovered`, `Successful` and the empty string refuse `invalid_runtime_input`/`invalid-value`. The four exact FR-236 labels are admitted and retained without substitution. | Test |
 
 ## Dependencies
 
