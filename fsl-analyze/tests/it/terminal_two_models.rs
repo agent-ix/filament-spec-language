@@ -763,15 +763,17 @@ fn world_keys(world: &Two) -> fsl_semantics::check::TerminalKeys {
     fsl_eval::simulation::model::ModelCheckInput::source(&world.package).terminal_keys()
 }
 
-/// FR-411, FR-940, FR-128-AC-6: the deadlock-freedom item over the two-model
-/// unit whose first declaration is an undefined `when` is refuted at the
+/// FR-411, FR-940, FR-128-AC-6, FR-071-AC-34: the deadlock-freedom item over the
+/// two-model unit, read through the first model alone (a model-root item
+/// replays only when the effective selection names its model), whose first
+/// declaration is an undefined `when` is refuted at the
 /// terminal predicate, and the package route's run and its replay from the
 /// package bytes give the source route's outcome and settlement.
 #[trace("TC-2958", "FR-940-AC-6")]
 #[trace("TC-539", "FR-128-AC-6")]
 #[test]
 fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route() {
-    let world = two_models(&format!("{UNDEFINED_WHEN}{OTHER_FALSE}"));
+    let world = two_models(&format!("{UNDEFINED_WHEN}{OTHER_FALSE}")).reading_vault_only();
     let selection = world
         .package
         .graph()
