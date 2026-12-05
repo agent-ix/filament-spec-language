@@ -297,6 +297,21 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
             )
             .expect("genuine admitted-package refinement route");
         let projected = super::protocol_refinement::project(package.value.as_value()).unwrap();
+        let wire = serde_json::to_vec(package.value.as_value()).unwrap();
+        fsl_replay::read_outcome_document(&wire)
+            .expect("the real package refinement outcome satisfies its public strict reader");
+        if oracle["label"] == "refuted" {
+            assert_eq!(
+                package.value.as_value()["items"][0]["replay"]["target"]["refinement"],
+                package_request["request"]["items"][0]["claim"],
+            );
+            let mut wrong_target = package.value.as_value().clone();
+            wrong_target["items"][0]["replay"]["target"] = json!({"protocol":"Twice"});
+            assert!(
+                fsl_replay::read_outcome_document(&serde_json::to_vec(&wrong_target).unwrap())
+                    .is_err()
+            );
+        }
         let echoed = &package.value.as_value()["items"][0]["request"];
         let domains = echoed["extent"]["domains"]
             .as_array()
