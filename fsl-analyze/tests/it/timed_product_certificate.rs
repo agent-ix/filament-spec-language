@@ -528,9 +528,11 @@ fn timed_document_has_no_component_member() {
             timed_world::DENSE,
         ),
     );
-    let emission =
-        fsl_package::emit_checked(&emission_world.package, fsl_package::EmitLimits::fixture())
-            .expect("S4 emits the deterministic timed unit");
+    let emission = fsl_package::emit_checked_for_fixture(
+        &emission_world.package,
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("S4 emits the deterministic timed unit");
     let text = String::from_utf8_lossy(emission.package().bytes()).into_owned();
     assert!(!text.contains("timed-product/v1"));
 }
