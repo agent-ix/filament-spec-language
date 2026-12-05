@@ -1236,6 +1236,7 @@ pub(super) fn project_reference<S: StructuralSink>(
 
 /// Both an admitted reference and a borrowed model-universe view use these
 /// fields; the sink owns admission and emission of the universe itself.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 pub(super) fn project_reference_parts<S: StructuralSink>(
     sink: &mut S,
     universe: impl FnOnce(&mut S) -> Result<(), S::Error>,
@@ -1243,12 +1244,12 @@ pub(super) fn project_reference_parts<S: StructuralSink>(
     identity: &str,
 ) -> Result<(), S::Error> {
     tagged(sink, "reference", |sink| {
-        sink.name("universe")?;
-        universe(sink)?;
+        sink.name("identity")?;
+        sink.text(identity)?;
         sink.name("object_type")?;
         sink.effective(object_type)?;
-        sink.name("identity")?;
-        sink.text(identity)
+        sink.name("universe")?;
+        universe(sink)
     })
 }
 

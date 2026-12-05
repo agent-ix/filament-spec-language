@@ -2086,7 +2086,7 @@ mod tests {
         assert_eq!(parse_reference(&text), Some(reference));
     }
 
-    #[trace("FR-196-AC-6")]
+    #[trace("FR-196-AC-6", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn borrowed_reference_encoding_preserves_the_owner_schema() {
         let reference = ObjectReference::new(
