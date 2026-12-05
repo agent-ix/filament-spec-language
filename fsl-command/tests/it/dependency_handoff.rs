@@ -584,7 +584,7 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
     let directory = directory.path();
     let mut compile = prepare(directory, false);
     std::fs::remove_dir_all(directory.join("handoff")).unwrap();
-    std::fs::write(directory.join("a.native"), format!("{HEADER}model M = \"test/counter\"; function answer using v(): Integer pure {{ 42 }}\n")).unwrap();
+    std::fs::write(directory.join("a.native"), format!("{HEADER}model M = \"test/counter\"; function answer using v(): Integer pure {{ let value: M::Level = 2 in convert<Integer>(value) + 40 }}\n")).unwrap();
     std::fs::write(
         directory.join("counter.json"),
         include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
