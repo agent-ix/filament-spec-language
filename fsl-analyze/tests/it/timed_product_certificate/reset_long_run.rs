@@ -1358,36 +1358,33 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
 }
 
 /// FR-204 "Time-locks": an unproved or strict unreachable lock boundary is never
-/// made a terminal state, whether or not the model has other operations. `Tick`
-/// is enabled only on `[1, 2) ms`, so over `[2, 3) ms` nothing leaves and time
-/// only approaches the strict bound 3. A run that waits there never lets time
-/// diverge, so it is no behaviour (FSpec FR-416); every behaviour fires `Tick`,
-/// which keeps `holds(true)` for its whole delay: the infimum is 1. A closed
-/// bound `x <= 3 ms` is attained: waiting to 3 is a locked terminal, which
-/// contributes 0 (FR-204-AC-44), so the infimum is 0.
+/// made a terminal state, whether or not the model has other operations. The
+/// model has two: `Stay` (enabled on `[1, 2) ms`, resets `x`) and `Go`, whose
+/// phase 1 enables no operation. There time only approaches the strict bound
+/// 3 ms. A run that goes to phase 1 never lets time diverge, so it is no
+/// behaviour (FSpec FR-416) and no locked endpoint with payoff 0 may stand in
+/// for it: the claim has no fabricated numerical answer and stops with the
+/// route unavailable, as for an operation-free model. (The closed bound
+/// `x <= 3 ms`, a locked terminal of payoff 0, is the `<=` half of
+/// `an_unreached_strict_boundary_is_not_a_flow_to_lock`.)
 #[trace("FR-204-AC-44")]
 #[test]
-fn a_strict_boundary_beyond_the_only_operation_window_is_not_a_flow_to_lock() {
-    let package = timed_world::document(&["x"], &[("tick", &["x"])]);
-    for (invariant, expected) in [("<", 1), ("<=", 0)] {
-        let body = format!(
-            "{}\
-            pre Tick using v on M::Call::tick {{ self.x >= 1 ms and self.x < 2 ms }}\n\
-            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
-            time invariant Bound when {{ true }} {{ self.x {invariant} 3 ms }}\n\
-            probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
-            {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}",
-            timed_world::DENSE
-        );
-        let world = timed_world::world(&package, PROFILES, &body);
-        let record = settle(&world, "Lower");
-        assert_eq!(
-            checked_value(&record),
-            ratio(expected, 1),
-            "invariant x {invariant} 3 ms: {record:#?}"
-        );
-        assert_eq!(is_refuted(&record), expected == 0, "x {invariant} 3 ms");
-    }
+fn a_strict_boundary_in_a_state_with_no_operation_is_not_a_flow_to_lock() {
+    let package = timed_world::document(&["x"], &[("stay", &["x"]), ("go", &["phase", "x"])]);
+    let body = format!(
+        "{}\
+        pre Stay using v on M::Call::stay {{ self.phase = 0 and self.x >= 1 ms and self.x < 2 ms }}\n\
+        post Stayed using v on M::Call::stay {{ self.x = 0 ms }}\n\
+        pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
+        post Went using v on M::Call::go {{ self.phase = 1 and self.x = 0 ms }}\n\
+        time invariant Waiting when {{ self.phase = 0 }} {{ self.x <= 2 ms }}\n\
+        time invariant Stuck when {{ self.phase = 1 }} {{ self.x < 3 ms }}\n\
+        probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
+        {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}",
+        timed_world::DENSE
+    );
+    let world = timed_world::world(&package, PROFILES, &body);
+    incomplete(&settle(&world, "Lower"));
 }
 
 #[trace("FR-204-AC-44", "FR-921-AC-25")]
