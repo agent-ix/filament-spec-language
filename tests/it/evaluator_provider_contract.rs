@@ -29,7 +29,7 @@ fn output_text(output: Output, command: &str) -> String {
 }
 
 #[test]
-#[trace("FR-403-AC-1")]
+#[trace("FR-401-AC-1", "FR-403-AC-1")]
 fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let metadata = output_text(
@@ -55,7 +55,7 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
     assert!(
         package["source"]
             .as_str()
-            .is_some_and(|source| source.ends_with("#a9c5532d3c41fd179c9ff0907cdfc6f0c37c0ed0")),
+            .is_some_and(|source| source.ends_with("#ba51a6841c767d7a1c35fce97c9dd523e5a8c570")),
         "the provider resolves to the revision this FSL branch consumes"
     );
 
@@ -64,6 +64,7 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
         "filament-semantic-value",
         "filament-exact",
         "filament-walk",
+        "filament-canonical",
         "thiserror",
         "ix-trace-rs",
     ]
