@@ -1300,22 +1300,27 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 if removed && dead.contains(&index) && !absent {
                     return Ok(None);
                 }
-                let ordinary = self
-                    .preparation
-                    .system
-                    .value_key(value)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-                ordinary
-                    .or_else(|| {
-                        crate::automaton::capture_value_json(
-                            value,
-                            self.preparation.identity.input_bytes,
-                        )
-                        .ok()
-                    })
-                    .map(Some)
-                    .ok_or_else(|| fault("a-read-capture-has-a-typed-canonical-value"))
+                let encoded = if crate::automaton::is_step_capture(value) {
+                    crate::automaton::capture_value_json(
+                        value,
+                        self.preparation.identity.input_bytes,
+                    )
+                    .map_err(|failure| match failure {
+                        crate::automaton::KeyRefusal::Canonical(error) => AtomStop::Encoding(error),
+                        other => AtomStop::Encoding(
+                            crate::simulation::EncodingRefusal::NoEncoding(other.to_string()),
+                        ),
+                    })?
+                } else {
+                    let bytes = crate::simulation::key::canonical_bytes(
+                        &super::encode::value_enc(value, self.preparation.system.typing()),
+                        self.preparation.identity,
+                    )
+                    .map_err(AtomStop::Encoding)?;
+                    serde_json::from_slice(&bytes)
+                        .map_err(|_| fault("a-canonical-value-is-valid-json"))?
+                };
+                Ok(Some(encoded))
             })
             .collect()
     }

@@ -42,7 +42,14 @@ pub(crate) fn over_for_run(
         });
     };
     if has_reference_literal(package.graph(), node) {
-        return Ok((Some(node.over()), Vec::new()));
+        return Ok((
+            Some(node.over()),
+            node.capture_parameters()
+                .iter()
+                .cloned()
+                .map(Some)
+                .collect(),
+        ));
     }
     if let Some(held) = simulation.input.source_read.and_then(|read| {
         read.admitted_for(package, simulation.packages, selections, simulation.emit)
@@ -63,7 +70,14 @@ pub(crate) fn over_for_run(
                 .ok_or_else(|| fsl_package::ClauseRootUnresolved {
                     root: claim.clone(),
                 })?;
-            return Ok((identity.over().cloned(), identity.captures().to_vec()));
+            return Ok((
+                identity.over().cloned(),
+                node.capture_parameters()
+                    .iter()
+                    .cloned()
+                    .map(Some)
+                    .collect(),
+            ));
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
             return Err(ClauseRootRefusal::Cancelled(cause));

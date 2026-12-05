@@ -215,7 +215,12 @@ impl ClauseIdentity {
                 return Ok(Self {
                     occurrence: triple,
                     over: identity.over().cloned(),
-                    captures: identity.captures().to_vec(),
+                    captures: node
+                        .capture_parameters()
+                        .iter()
+                        .cloned()
+                        .map(Some)
+                        .collect(),
                 })
             }
             RootLookup::Admitted(package) => resolve_clause_root(package, &triple)?,

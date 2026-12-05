@@ -932,6 +932,47 @@ fn check_capture_closure(
     .expect("certificate check completes")
 }
 
+/// Capture-vector encoding retains the consuming operation's identity budget,
+/// including its typed limit result rather than an internal invariant fault.
+#[trace("FR-259-AC-7", "FR-338-AC-27")]
+#[test]
+fn capture_vector_values_preserve_the_identity_byte_limit() {
+    let world = world(
+        INFINITE,
+        "on origin",
+        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+    );
+    let subject = world.subject(&["c"], UNLIMITED);
+    let system = ModelSystem::new(subject.simulation).expect("subject admits");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("production letters");
+    let instance = ModelInstance {
+        population: world.domain.key(world.domain.population),
+        key: "c".to_owned(),
+    };
+    let state = system.initial_states().expect("initial domain").remove(0);
+    let (reading, values) = letters
+        .capture_values(&instance, &state, &mut Meter::new(UNLIMITED))
+        .expect("captures fixed");
+    assert_eq!(reading, CaptureReading::Fixed);
+    let tiny = system
+        .clause_letters_with_identity(
+            node,
+            filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 3 },
+        )
+        .expect("tiny identity allowance is admitted");
+    let fsl_eval::model_subject::AtomStop::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
+        limit,
+    )) = tiny
+        .capture_vector_values(&values, false)
+        .expect_err("capture encoding exceeds three bytes")
+    else {
+        panic!("capture encoding must preserve the typed identity-byte limit");
+    };
+    assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+    assert_eq!(limit.configured_bound(), 3);
+}
+
 #[trace("TC-525", "FR-338-AC-27", "FR-337-AC-12")]
 #[test]
 fn fr_338_ac_27_model_capture_vectors_are_certified_and_checked() {
