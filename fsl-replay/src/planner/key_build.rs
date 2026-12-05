@@ -266,7 +266,6 @@ pub(super) fn node_display_text(
 
 struct Subject<'a, 'b> {
     identity: &'a str,
-    assumptions: &'a [u64],
     scope: &'a Scope<'b>,
 }
 impl Encode for Subject<'_, '_> {
@@ -277,14 +276,6 @@ impl Encode for Subject<'_, '_> {
     ) -> Result<(), filament_canonical::Error> {
         self.scope.work(1)?;
         writer.begin_object()?;
-        if !self.assumptions.is_empty() {
-            writer.name("assumptions")?;
-            writer.begin_array()?;
-            for index in self.assumptions {
-                writer.integer(i128::from(*index))?;
-            }
-            writer.end_array()?;
-        }
         writer.name("identity")?;
         self.scope.text(self.identity)?;
         writer.string(self.identity)?;
@@ -321,12 +312,11 @@ fn encode(value: &impl Encode, scope: &Scope<'_>) -> Result<String, KeyBuildRefu
     String::from_utf8(output.bytes).map_err(|_| KeyWireError.into())
 }
 
-pub(super) fn subject_text(identity: &str, assumptions: &[u64]) -> Result<String, KeyWireError> {
+pub(super) fn subject_text(identity: &str) -> Result<String, KeyWireError> {
     let scope = Scope::new(None, locus()).map_err(|_| KeyWireError)?;
     encode(
         &Subject {
             identity,
-            assumptions,
             scope: &scope,
         },
         &scope,
@@ -335,14 +325,12 @@ pub(super) fn subject_text(identity: &str, assumptions: &[u64]) -> Result<String
 }
 pub(super) fn subject_text_with_budget(
     identity: &str,
-    assumptions: &[u64],
     budget: &mut NativeJoinBudget,
 ) -> Result<String, KeyBuildRefusal> {
     let scope = Scope::new(Some(budget), locus())?;
     encode(
         &Subject {
             identity,
-            assumptions,
             scope: &scope,
         },
         &scope,
@@ -436,7 +424,6 @@ fn item(mut input: ItemKeyInput<'_>, scope: &Scope<'_>) -> Result<ItemKey, KeyBu
             subject: encode(
                 &Subject {
                     identity: input.subject_identity,
-                    assumptions: input.assumptions,
                     scope,
                 },
                 scope,
@@ -448,7 +435,16 @@ fn item(mut input: ItemKeyInput<'_>, scope: &Scope<'_>) -> Result<ItemKey, KeyBu
     } else {
         None
     };
+    if !input.assumptions.is_empty() {
+        scope.finish(scope.charge(
+            NativeJoinChargeKind::Storage,
+            1 + input.assumptions.len() as u128,
+        ))?;
+        scope.finish(scope.work(input.assumptions.len() as u128))?;
+    }
     Ok(ItemKey {
+        component_package: None,
+        assumptions: input.assumptions.to_vec(),
         claim: input.claim,
         kind: input.kind,
         temporal,
@@ -610,12 +606,12 @@ mod tests {
     #[test]
     fn canonical_projection_matches_frozen_subject_and_constraint_bytes() {
         assert_eq!(
-            subject_text("lib using \"model\"\nα", &[]).expect("quoted identity"),
+            subject_text("lib using \"model\"\nα").expect("quoted identity"),
             r#"{"identity":"lib using \"model\"\nα","initial_states":[],"proof_bounds":[],"universes":[]}"#
         );
         assert_eq!(
-            subject_text("library using model", &[1, 3]).expect("slot assumptions"),
-            r#"{"assumptions":[1,3],"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
+            subject_text("library using model").expect("closed subject"),
+            r#"{"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
         );
         let weak = FairnessConstraint::new(
             FairnessKind::Weak,
@@ -670,7 +666,7 @@ mod tests {
         assert_eq!(temporal.fairness[0], temporal.fairness[1]);
         assert_eq!(
             temporal.subject,
-            r#"{"assumptions":[1,3],"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
+            r#"{"identity":"library using model","initial_states":[],"proof_bounds":[],"universes":[]}"#
         );
         let source =
             super::super::from_package::item_key_from_input(input(&assumptions, source_fairness))

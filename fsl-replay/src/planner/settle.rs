@@ -324,9 +324,20 @@ pub fn settle(
     if request.package != package.graph().package_name() {
         return Err(SettleRefusal::Mismatch);
     }
-    let declaration = PlannerDeclaration::from_package(package, &request.item.node)
-        .map_err(|_| SettleRefusal::Mismatch)?;
-    settle_declared_under(&declaration, request, budget, policy)
+    if !package
+        .graph()
+        .compositions()
+        .iter()
+        .any(|item| item.node() == &request.item.node)
+        && !package
+            .graph()
+            .implementation_guarantees()
+            .iter()
+            .any(|item| item.node() == &request.item.node)
+    {
+        return Err(SettleRefusal::Mismatch);
+    }
+    request.settle_bound(budget, policy)
 }
 
 /// [`settle_declared`] admitting as `proved` what `policy` admits: the part

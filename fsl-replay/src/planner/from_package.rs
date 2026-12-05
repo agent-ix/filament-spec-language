@@ -84,11 +84,10 @@ pub enum DeclarationRefusal {
 
 /// The canonical text of the `subject` member a premise's request item
 /// carries for the subject `identity` (the S3 slot key's subject text),
-/// checked under the peer guarantee slot indices `assumptions` (part of a
-/// component-guarantee slot's identity). A subject with no
-/// assumptions carries no `assumptions` member.
-pub fn subject_text(identity: &str, assumptions: &[u64]) -> Result<String, KeyWireError> {
-    super::key_build::subject_text(identity, assumptions)
+/// with empty snapshot, universe and proof-bound selections. Component peer
+/// assumptions are separate members of the slot identity.
+pub fn subject_text(identity: &str) -> Result<String, KeyWireError> {
+    super::key_build::subject_text(identity)
 }
 
 impl PlannerDeclaration {
@@ -398,6 +397,7 @@ fn guarantee_declaration(
         .collect::<Result<Vec<_>, _>>()?;
     let spans = guarantee.spans();
     Ok(PlannerDeclaration {
+        original_requests: Default::default(),
         role: ItemRole::Guarantee,
         node: guarantee.node().clone(),
         package: identity.to_owned(),
@@ -577,6 +577,7 @@ fn composition_declaration(
         .map(|slot| context.slot(slot))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(PlannerDeclaration {
+        original_requests: Default::default(),
         role: ItemRole::Composition,
         node: composition.node().clone(),
         package: identity.to_owned(),
@@ -630,7 +631,7 @@ impl CompositionContext<'_> {
             .iter()
             .find(|component| component.name == reference.component)
             .ok_or(DeclarationRefusal::NoDeclaration)?;
-        Ok(subject_text(&component.subject.to_string(), &[])?)
+        Ok(subject_text(&component.subject.to_string())?)
     }
 
     /// The item occurrence of the declared peer guarantee, when that clause
@@ -656,7 +657,25 @@ impl CompositionContext<'_> {
     #[implements("FSpec-FR-491-AC-9")]
     fn guarantee_item(&self, key: &ComponentGuaranteeKey) -> Result<ItemKey, DeclarationRefusal> {
         let assumptions = assumption_slot_indices(&key.peers, self.slots)?;
-        item_key(&key.key, &assumptions)
+        let mut item = item_key(&key.key, &assumptions)?;
+        let reference = self
+            .slots
+            .iter()
+            .find_map(|slot| match &slot.key {
+                Some(CompositionSlotKey::ComponentGuarantee(candidate)) if candidate == key => {
+                    slot.guarantee.as_ref()
+                }
+                _ => None,
+            })
+            .ok_or(DeclarationRefusal::NoDeclaration)?;
+        item.component_package = Some(
+            self.composition
+                .component_packages()
+                .of_component(&reference.component)
+                .ok_or(DeclarationRefusal::NoDeclaration)?
+                .to_owned(),
+        );
+        Ok(item)
     }
 
     fn slot(&self, slot: &CompositionSlot) -> Result<DerivedSlot, DeclarationRefusal> {
@@ -777,19 +796,12 @@ mod tests {
                 })
             })
             .collect::<Vec<_>>();
-        let actual_assumptions = subjects
+        let actual_assumptions = declaration
+            .slots
             .iter()
-            .map(|subject| {
-                subject
-                    .get("assumptions")
-                    .and_then(Value::as_array)
-                    .map(|indices| {
-                        indices
-                            .iter()
-                            .map(|index| index.as_u64().expect("assumption index is an integer"))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
+            .filter_map(|slot| match &slot.key {
+                SlotKey::Item(key) => Some(key.assumptions.clone()),
+                SlotKey::Local(_) => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(actual_assumptions, expected_assumptions);

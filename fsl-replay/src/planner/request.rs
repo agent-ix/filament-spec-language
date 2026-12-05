@@ -233,6 +233,10 @@ pub struct ItemRef {
 /// order, role and key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettlementRequest {
+    /// The original admitted declaration, including its bound request settings.
+    pub(crate) declaration: PlannerDeclaration,
+    /// The original source component scope, after held-slot normalization.
+    held_scope: Option<(ComponentPackages, Vec<CompositionSlot>, Vec<Vec<usize>>)>,
     /// The checked package's identity.
     pub(crate) package: String,
     /// The item settled.
@@ -256,10 +260,292 @@ pub struct SettlementRequest {
 }
 
 impl SettlementRequest {
+    /// Admit against an owned declaration bound to the operation's original requests.
+    /// Admitted-package callers supply structural identities; source callers use
+    /// [`Self::read_bound_source`] to resolve held component identities first.
+    ///
+    /// # Errors
+    /// The original FR-492 admission refusal.
+    pub fn read_bound(
+        declaration: PlannerDeclaration,
+        bytes: &[u8],
+        limits: &ReadLimits,
+        budget: Budget,
+    ) -> Result<Self, RequestRefusal> {
+        let document = parse_document(bytes, limits)?;
+        let top = object(&document, "")?;
+        admit_parsed(declaration, top, None, budget)
+    }
+
+    /// Admit with the original checked source owner's held component scope.
+    ///
+    /// # Errors
+    /// A foreign declaration or the original FR-492 admission refusal.
+    pub fn read_bound_source(
+        package: &CheckedPackage,
+        dependencies: &DependencyGraphs,
+        declaration: PlannerDeclaration,
+        bytes: &[u8],
+        limits: &ReadLimits,
+        budget: Budget,
+    ) -> Result<Self, RequestRefusal> {
+        if declaration.package != package.graph().package_name() {
+            return Err(Fault::invalid("/package".to_owned()).into());
+        }
+        let scope = held_scope(package, &declaration, dependencies)
+            .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
+        let document = parse_document(bytes, limits)?;
+        let top = object(&document, "")?;
+        admit_parsed(declaration, top, Some(&scope), budget)
+    }
+
+    /// Admit against the retained authenticated package owner, resolving held
+    /// component keys with the original dependency graphs.
+    ///
+    /// # Errors
+    /// Foreign ownership, unresolved held identities or the FR-492 refusal.
+    pub fn read_bound_admitted(
+        owner: &fsl_package::BarePackage<'_>,
+        dependencies: &DependencyGraphs,
+        declaration: PlannerDeclaration,
+        bytes: &[u8],
+        limits: &ReadLimits,
+        budget: Budget,
+    ) -> Result<Self, RequestRefusal> {
+        if declaration.package != owner.package().name() {
+            return Err(Fault::invalid("/package".to_owned()).into());
+        }
+        let document = parse_document(bytes, limits)?;
+        let mut top = object(&document, "")?.clone();
+        admit_header(true, &top, &declaration.package)?;
+        admit_item(&declaration, &top)?;
+        admit_limits(&top)?;
+        let slots = array(require(&top, "slots", "")?, "/slots")?;
+        let mut resolved = slots.clone();
+        for (index, (slot, derived)) in resolved.iter_mut().zip(&declaration.slots).enumerate() {
+            if derived.role != SlotRole::ComponentGuarantee {
+                continue;
+            }
+            let SlotKey::Item(key) = &derived.key else {
+                return Err(Fault::invalid(format!("/slots/{index}")).into());
+            };
+            let pointer = format!("/slots/{index}");
+            let identity = slot
+                .get_mut("identity")
+                .ok_or_else(|| Fault::invalid(pointer.clone()))?;
+            let package = key
+                .component_package
+                .as_deref()
+                .ok_or_else(|| Fault::invalid(pointer.clone()))?;
+            let assumptions =
+                source_assumptions(key).map_err(|_| Fault::invalid(pointer.clone()))?;
+            fsl_semantics::check::wire_id::check_component_key_package(Some(package), identity)
+                .map_err(|_| Fault::invalid(pointer.clone()))?;
+            if fsl_semantics::check::wire_id::key_holds_index_segment(identity) {
+                let graph = dependencies
+                    .get(package)
+                    .ok_or_else(|| Fault::invalid(pointer.clone()))?;
+                *identity = fsl_semantics::check::wire_id::component_key_structural(
+                    graph,
+                    Some(package),
+                    identity,
+                    &assumptions,
+                )
+                .map_err(|_| Fault::invalid(pointer))?;
+            }
+        }
+        top.insert("slots".to_owned(), Value::Array(resolved));
+        admit_parsed(declaration, &top, None, budget)
+    }
+
+    /// Settle using the exact declaration retained during admission.
+    ///
+    /// # Errors
+    /// The original planner settlement refusal.
+    pub fn settle_bound(
+        &self,
+        budget: Budget,
+        policy: crate::CertificationPolicy,
+    ) -> Result<super::PlannerResult, super::SettleRefusal> {
+        if let Some((packages, slots, assumptions)) = &self.held_scope {
+            let mut peers = assumptions.iter();
+            for (slot, derived) in slots.iter().zip(&self.declaration.slots) {
+                if derived.role != SlotRole::ComponentGuarantee {
+                    continue;
+                }
+                let SlotKey::Item(key) = &derived.key else {
+                    return Err(super::SettleRefusal::Mismatch);
+                };
+                let owner = slot
+                    .guarantee
+                    .as_ref()
+                    .and_then(|reference| packages.of_component(&reference.component));
+                let expected = peers.next().ok_or(super::SettleRefusal::Mismatch)?;
+                if key.component_package.as_deref() != owner
+                    || source_assumptions(key).map_err(|_| super::SettleRefusal::Mismatch)?
+                        != *expected
+                {
+                    return Err(super::SettleRefusal::Mismatch);
+                }
+            }
+        }
+        super::settle::settle_declared_under(&self.declaration, self, budget, policy)
+    }
+
     #[implements("FR-530-AC-13")]
     pub(super) fn effective_max_work(&self, budget: Budget) -> u64 {
         self.max_work
             .unwrap_or(budget.max_work.min(self.admission_budget))
+    }
+}
+
+/// Pay for inspecting and retaining an original JSON value without allocating a
+/// serialized copy first. Serialization visits every original member and value.
+fn charge_original_json(
+    value: &Value,
+    budget: &mut NativeJoinBudget,
+    identity_limit: Option<u64>,
+) -> Result<(), RequestRefusal> {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    struct Meter<'a> {
+        budget: &'a mut NativeJoinBudget,
+        failure: Option<RequestRefusal>,
+        bytes: u64,
+        limit: Option<u64>,
+    }
+    impl std::io::Write for Meter<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "planner_original_request",
+            };
+            for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+                if let Err(denied) = self
+                    .budget
+                    .accounted_charge(kind, bytes.len() as u128, locus)
+                {
+                    self.failure = Some(RequestRefusal::Native {
+                        denied,
+                        locus: self.budget.first_unpaid_locus(),
+                        configured_bound: match denied.kind {
+                            NativeJoinChargeKind::Work => self.budget.work_limit(),
+                            NativeJoinChargeKind::Storage => self.budget.storage_limit(),
+                        },
+                    });
+                    return Err(std::io::Error::other("native planner charge refused"));
+                }
+            }
+            self.bytes = self
+                .bytes
+                .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            if let Some(limit) = self.limit {
+                if self.bytes > limit {
+                    self.failure = Some(RequestRefusal::IdentityLimit {
+                        configured_bound: limit,
+                    });
+                    return Err(std::io::Error::other("planner identity ceiling reached"));
+                }
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut meter = Meter {
+        budget,
+        failure: None,
+        bytes: 0,
+        limit: identity_limit,
+    };
+    serde_json::to_writer(&mut meter, value).map_err(|_| {
+        meter
+            .failure
+            .unwrap_or_else(|| Fault::invalid("/item".to_owned()).into())
+    })
+}
+
+impl PlannerDeclaration {
+    /// Bind checked component identities to the original effective analyze
+    /// requests. Supplied premise results are never an authority for this call.
+    /// The caller retains the original native ledger and identity ceiling.
+    ///
+    /// # Errors
+    /// Missing or ambiguous original component requests, or an unchanged native
+    /// accounting/identity-limit refusal.
+    pub fn bind_original_requests(
+        &mut self,
+        requests: &[Value],
+        native: &mut NativeJoinBudget,
+        identity_limits: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<(), RequestRefusal> {
+        let mut parsed = Vec::new();
+        for request in requests {
+            charge_original_json(request, native, None)?;
+            if request.get("kind").and_then(Value::as_str)
+                == Some(super::ClaimKind::TemporalSatisfaction.as_str())
+            {
+                parsed.push((request, read_premise_item(request)?));
+            }
+        }
+        let mut originals = BTreeMap::new();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if slot.role != SlotRole::ComponentGuarantee {
+                continue;
+            }
+            let SlotKey::Item(original) = &slot.key else {
+                return Err(Fault::invalid(format!("/slots/{index}")).into());
+            };
+            if original.component_package.is_none() {
+                return Err(Fault::invalid(format!("/slots/{index}")).into());
+            }
+            let mut matching = None;
+            for (request, item) in &parsed {
+                charge_original_json(request, native, None)?;
+                if item.key.claim != original.claim || item.key.kind != original.kind {
+                    continue;
+                }
+                if matching.replace((*request, item)).is_some() {
+                    return Err(Fault::invalid(format!("/slots/{index}")).into());
+                }
+            }
+            let (request, item) =
+                matching.ok_or_else(|| Fault::invalid(format!("/slots/{index}")))?;
+            let mut item = item.clone();
+            item.key.component_package = original.component_package.clone();
+            item.key.assumptions = original.assumptions.clone();
+            let wire = item
+                .key
+                .to_wire()
+                .map_err(|_| Fault::invalid(format!("/slots/{index}")))?;
+            charge_original_json(&wire, native, Some(identity_limits.input_bytes))?;
+            charge_original_json(request, native, None)?;
+            originals.insert(index, request.clone());
+            slot.key = SlotKey::Item(item.key);
+        }
+        for slot in &mut self.slots {
+            let Some(occurrence) = &slot.peer_occurrence else {
+                continue;
+            };
+            let mut matching = None;
+            for request in originals.values() {
+                charge_original_json(request, native, None)?;
+                let item = read_premise_item(request)?;
+                if item.key.claim == *occurrence
+                    && item.key.kind == super::ClaimKind::TemporalSatisfaction
+                {
+                    if matching.is_some_and(|prior| prior != request) {
+                        return Err(Fault::invalid("/slots".to_owned()).into());
+                    }
+                    matching = Some(request);
+                }
+            }
+            let request = matching.ok_or_else(|| Fault::invalid("/slots".to_owned()))?;
+            slot.premise_subject =
+                Some(super::json::canonical_text(&request["temporal"]["subject"]));
+        }
+        self.original_requests = originals;
+        Ok(())
     }
 }
 
@@ -302,6 +588,22 @@ pub(crate) struct FixedPointResult {
 /// written.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RequestRefusal {
+    /// The original invocation's cumulative native allowance refused a charge.
+    #[error("native planner binding exceeded {denied:?} at {locus:?}")]
+    Native {
+        /// Original first unpaid charge.
+        denied: filament_contract_model::NativeJoinDeniedCharge,
+        /// Original first unpaid locus.
+        locus: Option<filament_contract_model::NativeJoinLocus>,
+        /// Configured bound of the exhausted resource.
+        configured_bound: u64,
+    },
+    /// The original invocation's canonical identity ceiling was reached.
+    #[error("planner identity exceeded identity.input_bytes={configured_bound}")]
+    IdentityLimit {
+        /// Original canonical identity byte ceiling.
+        configured_bound: u64,
+    },
     /// The request itself is malformed, forged or mismatched
     /// (`invalid_runtime_input`).
     #[error("{0}")]
@@ -321,6 +623,7 @@ impl RequestRefusal {
     /// The FR-272 code.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Native { .. } | Self::IdentityLimit { .. } => "stage_limit_exceeded",
             Self::Invalid(fault) => fault.cause.code(),
             Self::Entry { refusal, .. } => refusal.cause.code(),
         }
@@ -329,6 +632,8 @@ impl RequestRefusal {
     /// The FR-272 cause spelling.
     pub fn cause(&self) -> &'static str {
         match self {
+            Self::Native { .. } => "native-join-limit-exceeded",
+            Self::IdentityLimit { .. } => "input-bytes-exceeded",
             Self::Invalid(fault) => fault.cause.as_str(),
             Self::Entry { refusal, .. } => refusal.cause.as_str(),
         }
@@ -337,6 +642,7 @@ impl RequestRefusal {
     /// The offending member's RFC 6901 pointer within the request.
     pub fn pointer(&self) -> String {
         match self {
+            Self::Native { .. } | Self::IdentityLimit { .. } => String::new(),
             Self::Invalid(fault) => fault.pointer.clone(),
             Self::Entry { pointer, refusal } => format!("{pointer}{}", refusal.pointer),
         }
@@ -401,7 +707,7 @@ pub fn read_settlement_request_with_budget(
     admit_header(composition, top, package.graph().package_name())?;
     let declaration = declare(package, top)?;
     let scope = held_scope(package, &declaration, dependencies);
-    admit_parsed(&declaration, top, scope.as_ref(), budget)
+    admit_parsed(declaration, top, scope.as_ref(), budget)
 }
 
 /// Read and admit one settlement request for `declaration`.
@@ -426,7 +732,7 @@ pub(crate) fn read_declared_with_budget(
     let Value::Object(top) = &document else {
         return Err(Fault::new(Cause::MalformedJson, "").into());
     };
-    admit_parsed(declaration, top, None, budget)
+    admit_parsed(declaration.clone(), top, None, budget)
 }
 
 fn parse_document(bytes: &[u8], limits: &ReadLimits) -> Result<Value, Refusal> {
@@ -474,11 +780,12 @@ fn declare(
 
 #[implements("FSpec-FR-491-AC-9")]
 fn admit_parsed(
-    declaration: &PlannerDeclaration,
+    owned_declaration: PlannerDeclaration,
     top: &Map<String, Value>,
     held: Option<&HeldScope<'_>>,
     budget: Budget,
 ) -> Result<SettlementRequest, RequestRefusal> {
+    let declaration = &owned_declaration;
     // Steps 1 and 2: members, kinds, format, package, item.
     admit_header(
         declaration.role == ItemRole::Composition,
@@ -507,13 +814,30 @@ fn admit_parsed(
     // Step 5: each premise result, then the pool.
     let mut request_slots = Vec::with_capacity(slots.len());
     for (index, (slot, derived)) in slots.iter().zip(&declaration.slots).enumerate() {
-        request_slots.push(read_slot_result(index, slot, derived)?);
+        request_slots.push(read_slot_result(
+            index,
+            slot,
+            derived,
+            declaration.original_requests.get(&index),
+        )?);
     }
     let mut guarantees = Vec::new();
     if let Some(pool) = top.get("guarantees") {
         for (index, entry) in array(pool, "/guarantees")?.iter().enumerate() {
             let pointer = format!("/guarantees/{index}");
-            let (item, entry_value, wire) = read_premise_parts(entry, &pointer)?;
+            let (mut item, entry_value, wire) = read_premise_parts(entry, &pointer)?;
+            for (slot, original) in &declaration.original_requests {
+                let SlotKey::Item(key) = &declaration.slots[*slot].key else {
+                    continue;
+                };
+                if item.key.claim == key.claim && item.key.kind == key.kind {
+                    if entry.get("request") != Some(original) {
+                        return Err(Fault::invalid(pointer.clone()).into());
+                    }
+                    item.key.component_package = key.component_package.clone();
+                    item.key.assumptions = key.assumptions.clone();
+                }
+            }
             read_assumptions(entry, &pointer, false)?;
             guarantees.push(PremiseResult::from_entry(item, entry_value, wire));
         }
@@ -546,6 +870,13 @@ fn admit_parsed(
         max_work.unwrap_or(budget.max_work),
     )?;
     Ok(SettlementRequest {
+        held_scope: held.map(|scope| {
+            (
+                scope.packages.clone(),
+                scope.slots.clone(),
+                scope.assumptions.clone(),
+            )
+        }),
         package: declaration.package.clone(),
         item,
         slots: request_slots,
@@ -556,6 +887,7 @@ fn admit_parsed(
         discharges,
         max_work,
         admission_budget: budget.max_work,
+        declaration: owned_declaration,
     })
 }
 
@@ -829,13 +1161,7 @@ fn admit_fixed_point(
                 };
                 let normalized = normalized_fixed_point_key(key)
                     .map_err(|_| Fault::invalid("/item/node".to_owned()))?;
-                let temporal = key
-                    .temporal
-                    .as_ref()
-                    .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
-                let subject: Value = serde_json::from_str(&temporal.subject)
-                    .map_err(|_| Fault::invalid("/item/node".to_owned()))?;
-                let authorized = fixed_point_assumptions(&subject, "/item/node")?;
+                let authorized = key.assumptions.iter().copied().collect();
                 sources.entry(normalized).or_default().push(authorized);
                 Ok(sources)
             },
@@ -1069,22 +1395,10 @@ fn source_sccs(declaration: &PlannerDeclaration) -> Result<Vec<SourceScc>, Fault
 
 #[implements("FR-530-AC-12")]
 fn source_assumptions(base: &ItemKey) -> Result<Vec<usize>, KeyWireError> {
-    let temporal = base.temporal.as_ref().ok_or(KeyWireError)?;
-    let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
-    match subject.get("assumptions") {
-        None => Ok(Vec::new()),
-        Some(value) => value
-            .as_array()
-            .ok_or(KeyWireError)?
-            .iter()
-            .map(|index| {
-                index
-                    .as_u64()
-                    .and_then(|index| usize::try_from(index).ok())
-                    .ok_or(KeyWireError)
-            })
-            .collect(),
-    }
+    base.assumptions
+        .iter()
+        .map(|index| usize::try_from(*index).map_err(|_| KeyWireError))
+        .collect()
 }
 
 enum PoolResultSearch {
@@ -1124,26 +1438,12 @@ fn find_fixed_point_result(
 #[implements("FR-530-AC-12")]
 fn fixed_point_item_key(base: &ItemKey, prior: &BTreeSet<usize>) -> Result<ItemKey, KeyWireError> {
     let mut expected = base.clone();
-    let temporal = expected.temporal.as_mut().ok_or(KeyWireError)?;
-    let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
-    let identity = subject
-        .get("identity")
-        .and_then(Value::as_str)
-        .ok_or(KeyWireError)?;
-    let authorized = match subject.get("assumptions") {
-        None => Vec::new(),
-        Some(value) => value
-            .as_array()
-            .ok_or(KeyWireError)?
-            .iter()
-            .map(|index| index.as_u64().ok_or(KeyWireError))
-            .collect::<Result<Vec<_>, _>>()?,
-    };
-    let assumptions = authorized
-        .into_iter()
+    expected.assumptions = base
+        .assumptions
+        .iter()
+        .copied()
         .filter(|index| usize::try_from(*index).is_ok_and(|index| prior.contains(&index)))
         .collect::<Vec<_>>();
-    temporal.subject = super::from_package::subject_text(identity, &assumptions)?;
     Ok(expected)
 }
 
@@ -1158,12 +1458,11 @@ fn validate_fixed_point_candidate(
         return Ok(());
     }
     let pointer = format!("/guarantees/{pool_index}/request");
-    let Some(candidate_temporal) = candidate.temporal.as_ref() else {
-        return Err(Fault::invalid(pointer));
-    };
-    let candidate_subject: Value = serde_json::from_str(&candidate_temporal.subject)
-        .map_err(|_| Fault::invalid(pointer.clone()))?;
-    let actual = fixed_point_assumptions(&candidate_subject, &pointer)?;
+    let actual = candidate
+        .assumptions
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
     let normalized =
         normalized_fixed_point_key(candidate).map_err(|_| Fault::invalid(pointer.clone()))?;
     let Some(authorized_sets) = candidate_sources.get(&normalized) else {
@@ -1175,37 +1474,14 @@ fn validate_fixed_point_candidate(
     {
         Ok(())
     } else {
-        Err(Fault::invalid(format!("{pointer}/subject/assumptions")))
+        Err(Fault::invalid(format!("{pointer}/assumptions")))
     }
-}
-
-#[implements("FR-530-AC-12")]
-fn fixed_point_assumptions(subject: &Value, pointer: &str) -> Result<BTreeSet<u64>, Fault> {
-    let Some(value) = subject.get("assumptions") else {
-        return Ok(BTreeSet::new());
-    };
-    value
-        .as_array()
-        .ok_or_else(|| Fault::invalid(pointer.to_owned()))?
-        .iter()
-        .map(|value| {
-            value
-                .as_u64()
-                .ok_or_else(|| Fault::invalid(pointer.to_owned()))
-        })
-        .collect()
 }
 
 #[implements("FR-530-AC-12")]
 fn normalized_fixed_point_key(key: &ItemKey) -> Result<String, KeyWireError> {
     let mut normalized = key.clone();
-    let temporal = normalized.temporal.as_mut().ok_or(KeyWireError)?;
-    let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
-    let identity = subject
-        .get("identity")
-        .and_then(Value::as_str)
-        .ok_or(KeyWireError)?;
-    temporal.subject = super::from_package::subject_text(identity, &[])?;
+    normalized.assumptions.clear();
     Ok(super::json::canonical_text(&normalized.to_wire()?))
 }
 
@@ -1214,12 +1490,26 @@ fn read_slot_result(
     index: usize,
     slot: &Value,
     derived: &DerivedSlot,
+    original_request: Option<&Value>,
 ) -> Result<RequestSlot, Refusal> {
     let fill = match slot.get("result") {
         None => SlotFill::Unfilled,
         Some(result) => {
             let pointer = format!("/slots/{index}/result");
-            let (item, entry, wire) = read_premise_parts(result, &pointer)?;
+            let (mut item, entry, wire) = read_premise_parts(result, &pointer)?;
+            if let SlotKey::Item(key) = &derived.key {
+                if item.key.component_package.is_some()
+                    && (item.key.component_package != key.component_package
+                        || item.key.assumptions != key.assumptions)
+                {
+                    return Err(Fault::invalid(pointer).into());
+                }
+                item.key.component_package = key.component_package.clone();
+                item.key.assumptions = key.assumptions.clone();
+            }
+            if original_request.is_some_and(|original| result.get("request") != Some(original)) {
+                return Err(Fault::invalid(pointer).into());
+            }
             if SlotKey::Item(item.key.clone()) != derived.key {
                 return Err(Fault::invalid(pointer).into());
             }
@@ -1579,6 +1869,325 @@ fn resolve_held_slots(scope: &HeldScope<'_>, slots: &[Value]) -> Result<Vec<Valu
 }
 
 #[cfg(test)]
+mod original_context_tests {
+    use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+    use super::super::tests::proved_entry;
+    use super::super::PlannerValue;
+    use super::*;
+    use crate::proof_result::CertificationPolicy;
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn ledger() -> NativeJoinBudget {
+        NativeJoinBudget::new(100_000_000, 100_000_000)
+    }
+
+    fn source_declaration(fixture: &AdmittedCompositionFixture) -> PlannerDeclaration {
+        let node = fixture
+            .source
+            .graph()
+            .compositions()
+            .iter()
+            .find(|composition| composition.name() == "Sys")
+            .expect("authored Sys")
+            .node();
+        PlannerDeclaration::from_package(&fixture.source, node).expect("actual source declaration")
+    }
+
+    fn original_requests(declaration: &PlannerDeclaration) -> Vec<Value> {
+        declaration
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let SlotKey::Item(key) = &slot.key else {
+                    return None;
+                };
+                let mut request = key.to_wire().expect("checked key");
+                let members = request.as_object_mut().expect("item");
+                members.remove("component_package");
+                members.remove("assumptions");
+                request["request_index"] = json!(index);
+                request["candidates"] = json!({"type":"set","backends":["local"]});
+                request["options"] = json!({"depth":7});
+                request["temporal"]["limits"] = json!({"max_states":17});
+                request["temporal"]["subject"]["initial_states"] = json!([
+                    {"authority":"test","identity":"snapshot-original"}
+                ]);
+                request["temporal"]["subject"]["universes"] = json!([
+                    {"authority":"test","identity":"universe-original"}
+                ]);
+                request["temporal"]["subject"]
+                    .as_object_mut()
+                    .expect("native subject")
+                    .remove("identity");
+                Some(request)
+            })
+            .collect()
+    }
+
+    fn full_request(declaration: &PlannerDeclaration) -> Value {
+        let pair = |index: usize, key: &ItemKey| {
+            json!({
+                "request": declaration.original_requests[&index],
+                "result": proved_entry(key, index),
+            })
+        };
+        let slots = declaration
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| {
+                let mut wire =
+                    json!({"role":slot.role.as_str(),"identity":slot.key.to_wire().expect("key")});
+                if let SlotKey::Item(key) = &slot.key {
+                    wire["result"] = pair(index, key);
+                }
+                wire
+            })
+            .collect::<Vec<_>>();
+        let pool = declaration
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| match &slot.key {
+                SlotKey::Item(key) => Some(pair(index, key)),
+                SlotKey::Local(_) => None,
+            })
+            .collect::<Vec<_>>();
+        json!({"format":FORMAT,"package":declaration.package,
+            "item":{"role":"composition","node":super::super::tests::node_key_json(&declaration.node)},
+            "slots":slots,"guarantees":pool})
+    }
+
+    #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+    #[test]
+    fn source_and_admitted_settlement_retain_full_original_context_and_held_keys() {
+        let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
+        let mut native = ledger();
+        let mut source = source_declaration(&fixture);
+        let originals = original_requests(&source);
+        assert!(originals
+            .iter()
+            .all(|request| request["temporal"]["subject"].get("identity").is_none()));
+        source
+            .bind_original_requests(&originals, &mut native, IdentityLimits::default())
+            .expect("original source binding");
+        let bare = fixture.bare(&mut native).expect("actual admitted owner");
+        let mut admitted =
+            PlannerDeclaration::from_admitted_node(&bare, source.node(), &mut native)
+                .expect("actual admitted declaration");
+        admitted
+            .bind_original_requests(&originals, &mut native, IdentityLimits::default())
+            .expect("original package binding");
+        assert_eq!(
+            source
+                .slots
+                .iter()
+                .map(|slot| &slot.key)
+                .collect::<Vec<_>>(),
+            admitted
+                .slots
+                .iter()
+                .map(|slot| &slot.key)
+                .collect::<Vec<_>>()
+        );
+        let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
+            .expect("original dependency graphs");
+        let request = full_request(&source);
+        let structural = serde_json::to_vec(&request).expect("request bytes");
+        let mut held = request.clone();
+        for (index, slot) in source.slots.iter().enumerate() {
+            let SlotKey::Item(key) = &slot.key else {
+                continue;
+            };
+            let package = key
+                .component_package
+                .as_ref()
+                .expect("checked component owner");
+            held["slots"][index]["identity"] = fsl_semantics::check::wire_id::component_key_held(
+                &graphs[package],
+                &key.to_wire().expect("key"),
+                &source_assumptions(key).expect("slot indices"),
+            )
+            .expect("held original component key");
+            assert!(held["slots"][index]["identity"]["temporal"]["subject"]
+                .get("assumptions")
+                .is_none());
+        }
+        let held = serde_json::to_vec(&held).expect("held request bytes");
+        for bytes in [&structural, &held] {
+            let source_request = SettlementRequest::read_bound_source(
+                &fixture.source,
+                &graphs,
+                source.clone(),
+                bytes,
+                &ReadLimits::default(),
+                Budget::default(),
+            )
+            .expect("source bound admission");
+            let admitted_request = SettlementRequest::read_bound_admitted(
+                &bare,
+                &graphs,
+                admitted.clone(),
+                bytes,
+                &ReadLimits::default(),
+                Budget::default(),
+            )
+            .expect("package bound admission");
+            for request in [&source_request, &admitted_request] {
+                let result = request
+                    .settle_bound(Budget::default(), CertificationPolicy::AdmitAny)
+                    .expect("retained declaration settlement");
+                assert_eq!(result.value, PlannerValue::Proved);
+                assert!(result
+                    .discharge
+                    .as_ref()
+                    .expect("discharge record")
+                    .entries
+                    .iter()
+                    .any(|entry| entry.role == SlotRole::Rely));
+            }
+        }
+    }
+
+    #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+    #[test]
+    fn bound_premises_refuse_changed_settings_references_and_component_metadata() {
+        let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
+        let mut declaration = source_declaration(&fixture);
+        let originals = original_requests(&declaration);
+        declaration
+            .bind_original_requests(&originals, &mut ledger(), IdentityLimits::default())
+            .expect("original binding");
+        let request = full_request(&declaration);
+        let index = declaration
+            .original_requests
+            .keys()
+            .copied()
+            .next()
+            .expect("component slot");
+        let read = |value: &Value| {
+            SettlementRequest::read_bound(
+                declaration.clone(),
+                &serde_json::to_vec(value).expect("bytes"),
+                &ReadLimits::default(),
+                Budget::default(),
+            )
+        };
+        for (pointer, value) in [
+            ("/options/depth", json!(8)),
+            ("/temporal/limits/max_states", json!(18)),
+            (
+                "/temporal/subject/initial_states/0/identity",
+                json!("snapshot-foreign"),
+            ),
+            (
+                "/temporal/subject/universes/0/identity",
+                json!("universe-foreign"),
+            ),
+            ("/temporal/subject/proof_bounds", json!([{"max_depth":3}])),
+        ] {
+            let mut changed = request.clone();
+            *changed["slots"][index]["result"]["request"]
+                .pointer_mut(pointer)
+                .expect("original member") = value;
+            let refusal = read(&changed).expect_err("changed original request");
+            assert_eq!(refusal.pointer(), format!("/slots/{index}/result"));
+        }
+        let mut foreign = request.clone();
+        foreign["slots"][index]["identity"]["component_package"] = json!("foreign/component");
+        assert_eq!(
+            read(&foreign).expect_err("foreign owner").pointer(),
+            format!("/slots/{index}")
+        );
+        let mut peers = request.clone();
+        peers["slots"][index]["identity"]["assumptions"] = json!([999]);
+        assert_eq!(
+            read(&peers).expect_err("unauthorized peer").pointer(),
+            format!("/slots/{index}")
+        );
+        let assumed = declaration
+            .slots
+            .iter()
+            .enumerate()
+            .find_map(|(index, slot)| match &slot.key {
+                SlotKey::Item(key) if !key.assumptions.is_empty() => Some(index),
+                _ => None,
+            })
+            .expect("authored dependency has a peer assumption");
+        let mut unassumed = request.clone();
+        unassumed["slots"][assumed]["identity"]["assumptions"] = json!([]);
+        assert_eq!(
+            read(&unassumed)
+                .expect_err("missing authorized peer")
+                .pointer(),
+            format!("/slots/{assumed}")
+        );
+        let mut ambiguous = originals.clone();
+        let mut other_binding = ambiguous[0].clone();
+        other_binding["temporal"]["subject"]["initial_states"][0]["identity"] =
+            json!("other-component-binding");
+        ambiguous.push(other_binding);
+        assert_eq!(
+            source_declaration(&fixture)
+                .bind_original_requests(&ambiguous, &mut ledger(), IdentityLimits::default())
+                .expect_err("a component occurrence needs one original binding")
+                .pointer(),
+            format!("/slots/{index}")
+        );
+        let mut pool = request.clone();
+        pool["guarantees"][0]["request"]["options"]["depth"] = json!(8);
+        assert_eq!(
+            read(&pool).expect_err("changed pool settings").pointer(),
+            "/guarantees/0"
+        );
+    }
+
+    #[trace("FSpec-FR-492-AC-19")]
+    #[test]
+    fn original_native_unpaid_state_and_identity_ceiling_are_preserved() {
+        let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
+        let declaration = source_declaration(&fixture);
+        let originals = original_requests(&declaration);
+        let mut exhausted = NativeJoinBudget::new(0, 100_000_000);
+        let first = declaration
+            .clone()
+            .bind_original_requests(&originals, &mut exhausted, IdentityLimits::default())
+            .expect_err("original work exhausted");
+        let consumed = exhausted.consumed();
+        let second = declaration
+            .clone()
+            .bind_original_requests(&originals, &mut exhausted, IdentityLimits::default())
+            .expect_err("unpaid state remains unpaid");
+        assert_eq!(first, second);
+        assert_eq!(exhausted.consumed(), consumed);
+        assert!(matches!(first, RequestRefusal::Native { .. }));
+        let error = declaration
+            .clone()
+            .bind_original_requests(
+                &originals,
+                &mut ledger(),
+                IdentityLimits::default().with_input_bytes(1),
+            )
+            .expect_err("original identity ceiling");
+        assert_eq!(
+            error,
+            RequestRefusal::IdentityLimit {
+                configured_bound: 1
+            }
+        );
+        let mut paid = ledger();
+        declaration
+            .clone()
+            .bind_original_requests(&originals, &mut paid, IdentityLimits::default())
+            .expect("paid binding");
+        assert!(paid.consumed().work > 0 && paid.consumed().storage > 0);
+    }
+}
+
+#[cfg(test)]
 mod held_slot_tests {
     //! FSpec FR-322 "Scope", FR-492 "Admission": a held `component-guarantee`
     //! slot identity is read in its structural form at step 3, after the
@@ -1618,6 +2227,8 @@ mod held_slot_tests {
     fn key(package: &str, label: &str) -> ItemKey {
         let node = node_key_from_json(&wrapped(package, label)).expect("a node key");
         ItemKey {
+            component_package: Some(package.to_owned()),
+            assumptions: Vec::new(),
             claim: OccurrenceKey::new(node, Origin::new(Role::new("claim"), 0)),
             kind: ClaimKind::TemporalSatisfaction,
             temporal: Some(TemporalKey {
@@ -1644,6 +2255,7 @@ mod held_slot_tests {
             )
         };
         PlannerDeclaration {
+            original_requests: Default::default(),
             role: ItemRole::Composition,
             node: super::super::tests::node("S"),
             package: PACKAGE.to_owned(),
@@ -1744,7 +2356,12 @@ mod held_slot_tests {
         let Value::Object(top) = &document else {
             panic!("an object");
         };
-        admit_parsed(declaration, top, Some(&scope(graphs)), Budget::default())
+        admit_parsed(
+            declaration.clone(),
+            top,
+            Some(&scope(graphs)),
+            Budget::default(),
+        )
     }
 
     fn refusal(
@@ -1784,10 +2401,7 @@ mod held_slot_tests {
         let SlotKey::Item(key) = &mut declaration.slots[1].key else {
             panic!("an item slot");
         };
-        key.temporal.as_mut().expect("temporal").subject =
-            super::super::json::canonical_text(&json!({
-                "identity": format!("{CONSUMER} using Model"), "assumptions": [0]
-            }));
+        key.assumptions = vec![0];
         let mut owner = scope(&graphs);
         owner.assumptions[1] = vec![0];
         let read = |request: &Value| {
@@ -1796,7 +2410,7 @@ mod held_slot_tests {
             let Value::Object(top) = &document else {
                 panic!("an object");
             };
-            admit_parsed(&declaration, top, Some(&owner), Budget::default())
+            admit_parsed(declaration.clone(), top, Some(&owner), Budget::default())
         };
         let request = held_request(&declaration, &graphs);
         read(&request).expect("assumed held key and proof are admitted");
@@ -1811,7 +2425,7 @@ mod held_slot_tests {
             json!(null),
         ] {
             let mut changed = request.clone();
-            changed["slots"][1]["identity"]["temporal"]["subject"]["assumptions"] = forged;
+            changed["slots"][1]["identity"]["assumptions"] = forged;
             let error = read(&changed).expect_err("forged assumption vector");
             assert_eq!(
                 (error.code(), error.cause(), error.pointer()),
@@ -1819,10 +2433,8 @@ mod held_slot_tests {
             );
         }
         let mut unassumed = request.clone();
-        unassumed["slots"][1]["result"]["request"]["temporal"]["subject"]
-            .as_object_mut()
-            .expect("subject")
-            .remove("assumptions");
+        unassumed["slots"][1]["result"]["request"]["temporal"]["subject"]["identity"] =
+            json!("foreign using Model");
         let error = read(&unassumed).expect_err("an unassumed proof is not this proof");
         assert_eq!(
             (error.code(), error.cause(), error.pointer()),

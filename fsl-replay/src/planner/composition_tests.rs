@@ -49,6 +49,8 @@ fn guarantee_key(package: &str, label: &str, fairness: &[FairnessConstraint]) ->
         .collect();
     set.sort();
     ItemKey {
+        component_package: Some(package.to_owned()),
+        assumptions: Vec::new(),
         claim: OccurrenceKey::new(node_in(package, label), Origin::new(Role::new("claim"), 0)),
         kind: ClaimKind::TemporalSatisfaction,
         temporal: Some(TemporalKey {
@@ -104,6 +106,7 @@ fn pool_slot(
 
 fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
     PlannerDeclaration {
+        original_requests: Default::default(),
         role: ItemRole::Composition,
         node: node("S"),
         package: PACKAGE.to_owned(),
@@ -223,17 +226,10 @@ pub(super) fn positive_pool() -> Vec<ItemKey> {
 
 pub(super) fn with_assumptions(key: &ItemKey, assumptions: &[usize]) -> ItemKey {
     let mut key = key.clone();
-    let temporal = key.temporal.as_mut().expect("a temporal guarantee key");
-    let mut subject: Value = serde_json::from_str(&temporal.subject).expect("canonical subject");
-    if assumptions.is_empty() {
-        subject
-            .as_object_mut()
-            .expect("subject object")
-            .remove("assumptions");
-    } else {
-        subject["assumptions"] = json!(assumptions);
-    }
-    temporal.subject = json::canonical_text(&subject);
+    key.assumptions = assumptions
+        .iter()
+        .map(|index| u64::try_from(*index).expect("slot index"))
+        .collect();
     key
 }
 
@@ -383,14 +379,9 @@ fn incomplete_cycle_candidate(key: &ItemKey, index: usize) -> Value {
 }
 
 pub(super) fn authorized_assumptions(key: &ItemKey) -> Vec<usize> {
-    let subject = &key.temporal.as_ref().expect("temporal key").subject;
-    let subject: Value = serde_json::from_str(subject).expect("canonical subject");
-    subject
-        .get("assumptions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|index| index.as_u64().expect("slot index") as usize)
+    key.assumptions
+        .iter()
+        .map(|index| usize::try_from(*index).expect("slot index"))
         .collect()
 }
 
@@ -476,7 +467,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
                 authorized_assumptions(base)
             };
             assert_eq!(
-                results[position]["request"]["temporal"]["subject"]["assumptions"],
+                results[position]["request"]["assumptions"],
                 if expected.is_empty() {
                     Value::Null
                 } else {
@@ -649,7 +640,7 @@ fn selected_cycle_rejects_a_source_unauthorized_assumption() {
     assert_eq!(
         refusal(&declaration, &request),
         invalid(&format!(
-            "/guarantees/{unauthorized_index}/request/subject/assumptions"
+            "/guarantees/{unauthorized_index}/request/assumptions"
         ))
     );
 }
@@ -949,17 +940,17 @@ fn selected_composition_records_dependency_first_scc_groups_and_external_peers()
         json!([beta_first, beta_second])
     );
     assert_eq!(
-        groups[1]["rounds"][0]["results"][0]["request"]["temporal"]["subject"]["assumptions"],
+        groups[1]["rounds"][0]["results"][0]["request"]["assumptions"],
         json!([alpha_second])
     );
     assert_eq!(
-        groups[1]["rounds"][0]["results"][1]["request"]["temporal"]["subject"]["assumptions"],
+        groups[1]["rounds"][0]["results"][1]["request"]["assumptions"],
         json!([alpha_first])
     );
     assert_eq!(groups[2]["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(groups[2]["rounds"][0]["assumptions"], json!([]));
     assert_eq!(
-        groups[2]["rounds"][0]["results"][0]["request"]["temporal"]["subject"]["assumptions"],
+        groups[2]["rounds"][0]["results"][0]["request"]["assumptions"],
         json!([beta_first])
     );
     let reversed = settled(&declaration, &reversed_request);
