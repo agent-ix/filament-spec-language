@@ -35,11 +35,12 @@ fn snapshot(index: usize, value: &str, observation: &str) -> Value {
 /// Run the counter batch over `records` (lines) with `s0`, `s1`, `s2` listed
 /// and the clause's `over` key `key`; the complete monitor-run document.
 fn batch(second_observation: &str, key: &str, records: &[&str]) -> Value {
-    batch_with_empty_second_population(second_observation, key, records, false)
+    batch_with_empty_second_population(second_observation, "current", key, records, false)
 }
 
 fn batch_with_empty_second_population(
     second_observation: &str,
+    third_observation: &str,
     key: &str,
     records: &[&str],
     empty_second_population: bool,
@@ -55,7 +56,7 @@ fn batch_with_empty_second_population(
     for (index, (value, observation)) in [
         ("0", "current"),
         ("1", second_observation),
-        ("2", "current"),
+        ("2", third_observation),
     ]
     .into_iter()
     .enumerate()
@@ -165,8 +166,29 @@ fn a_complete_empty_second_population_refuses_the_bound_object_at_its_position()
         "format":"filament.monitor-run/1",
         "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
             "records":2,"refused":1}});
-    let document = batch_with_empty_second_population("current", "c1", &TWO, true);
+    let document = batch_with_empty_second_population("current", "current", "c1", &TWO, true);
     assert_eq!(document, expected);
+}
+
+/// FR-350-AC-35: an earlier missing bound object refusal wins over a later
+/// snapshot's unrelated admission failure.
+#[test]
+#[trace("FR-350-AC-35")]
+fn an_empty_second_population_refuses_before_a_later_bad_snapshot() {
+    let document = batch_with_empty_second_population("current", "pre", "c1", &TWO, true);
+    let refusal = document["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["category"] == "refusal")
+        .unwrap();
+    assert_eq!(refusal["record"], 1, "{document}");
+    assert_eq!(refusal["position"], 1, "{document}");
+    assert_eq!(
+        refusal["disposition"]["diagnostics"][0]["cause"],
+        "wrong-role-mapping",
+        "{document}"
+    );
 }
 
 /// FR-330-AC-3, FR-283-AC-13: an `over` naming no object is the clause's own
