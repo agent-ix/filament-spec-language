@@ -16,6 +16,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject, ProtocolSubjectData};
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_eval::simulation::model::{
     ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimulationRequest,
     ModelSystem, PackageModelInput, PopulationUniverse,
@@ -181,6 +182,15 @@ impl OwnClause<'_> {
         match self {
             Self::Source(node) => node.clause(),
             Self::Package { clause, .. } => clause,
+        }
+    }
+
+    /// The step identities the clause reads (FR-205-AC-17), which the
+    /// checker's protocol system keys its cycles by, as the search's does.
+    pub(crate) fn step_reads(&self, model: &ModelSystem<'_>) -> StepReads {
+        match self {
+            Self::Source(node) => StepReads::Source(node.step_reads()),
+            Self::Package { node, .. } => model.package_clause_step_reads(node),
         }
     }
 

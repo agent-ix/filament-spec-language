@@ -25,7 +25,7 @@ pub use crate::check::{
     FormulaNode, FormulaNodeId, ModelTimeSource, Operator, PackageStateGraphForm, PlaceStep, Port,
     PredicateRole, ProbForm, ProtocolNodeId, QuantifiedFamily, ReachTarget, ReadReward,
     RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative, StateGraphForm,
-    StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode, TerminalKeys,
+    StatePredicate, StepClass, StepRow, StepTarget, ClauseStepReads, TemporalClauseNode, TerminalKeys,
     TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm, UnaryTemporal, Urgency,
     VariantTypeDeclaration, Written,
 };

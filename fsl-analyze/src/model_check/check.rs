@@ -107,11 +107,13 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    visible as protocol_visible, AnchorName, Capacities, ClaimReads, CycleReads, DataRace,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace,
     MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     UnboundCapacity, WeakAccessShape,
 };
+#[cfg(feature = "test-support")]
+use fsl_eval::simulation::protocol::CycleReads;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
@@ -1687,7 +1689,7 @@ pub fn check_protocol_with_cycle_reads(
     check_protocol_reading(
         request,
         &Reductions::default(),
-        reads,
+        &StepReads::Explicit(reads.clone()),
         cancel,
         &retained,
         None,
@@ -1701,7 +1703,7 @@ pub fn check_protocol_with_cycle_reads(
 fn check_protocol_reading(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
-    reads: &CycleReads,
+    reads: &StepReads,
     cancel: &Cancel,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -1882,7 +1884,7 @@ fn check_protocol_reading(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_reads(reads.clone()),
+                                .with_step_reads(reads),
                             automaton,
                             bound,
                         )
@@ -1902,7 +1904,7 @@ fn check_protocol_reading(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_reads(reads.clone()),
+                                .with_step_reads(reads),
                             automaton,
                             Some(bound),
                         )
@@ -1921,7 +1923,7 @@ fn check_protocol_reading(
                             &system
                                 .with_channel_message_bound(channel_bound)
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_reads(reads.clone()),
+                                .with_step_reads(reads),
                             automaton,
                             Some(bound),
                         )
@@ -1970,7 +1972,7 @@ fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     partial_order: bool,
-    reads: &CycleReads,
+    reads: &StepReads,
     cancel: &Cancel,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -2046,7 +2048,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone()),
+                        .with_step_reads(reads),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -2078,7 +2080,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone()),
+                        .with_step_reads(reads),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -2105,7 +2107,7 @@ fn check_protocol_liveness(
                 &system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
-                    .with_cycle_reads(reads.clone()),
+                    .with_step_reads(reads),
                 None,
                 request.item,
                 request.temporal_clock_selections,

@@ -1761,6 +1761,18 @@ pub struct ClauseSite {
     pub span: fsl_foundation::Span,
 }
 
+/// The protocol control nodes a temporal clause reads an identity of, by
+/// field (FSpec FR-828).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ClauseStepReads {
+    /// The `send` and `receive` nodes whose message identity is read.
+    pub message: BTreeSet<ProtocolNodeId>,
+    /// The `receive` nodes whose delivery identity is read.
+    pub delivery: BTreeSet<ProtocolNodeId>,
+    /// The `effect` nodes whose occurrence identity is read.
+    pub effect: BTreeSet<ProtocolNodeId>,
+}
+
 impl TemporalClauseNode {
     /// The producer-assigned key of a formula node. Distinct source uses of
     /// equal checked atoms share this key even when their spans differ.
@@ -1795,6 +1807,41 @@ impl TemporalClauseNode {
         self.conditions
             .get(&atom.index())
             .map(|(body, slots)| (body.root(), *slots))
+    }
+
+    /// The protocol step identities the clause reads, by protocol control
+    /// node and identity field (FSpec FR-828). A step read is legal only in a
+    /// temporal clause's own expressions, so the clause's conditions,
+    /// aggregate expressions, guard and capture initializers hold every one.
+    #[implements("FR-205-AC-17")]
+    pub fn step_reads(&self) -> ClauseStepReads {
+        let mut roots: Vec<CheckedNode<'_>> = Vec::new();
+        roots.extend(self.conditions.values().map(|(body, _)| body.root()));
+        for aggregate in self.aggregates.values() {
+            roots.extend(
+                [&aggregate.value, &aggregate.filter, &aggregate.predicate]
+                    .into_iter()
+                    .flatten()
+                    .map(|(body, _)| body.root()),
+            );
+            roots.push(aggregate.threshold.0.root());
+        }
+        roots.extend(self.guard.iter().map(|(body, _)| body.root()));
+        roots.extend(self.captures.iter().map(|(body, _)| body.root()));
+        let mut reads = ClauseStepReads::default();
+        for root in roots {
+            for node in root.descendants() {
+                if let NodeKind::StepRead { field, node, .. } = node.kind() {
+                    let set = match field {
+                        filament_checked::node::StepIdentityField::Message => &mut reads.message,
+                        filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
+                        filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
+                    };
+                    set.insert(*node);
+                }
+            }
+        }
+        reads
     }
 
     /// Whether the `holds` or aggregate atom `atom` reads one of the clause's
