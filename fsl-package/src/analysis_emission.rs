@@ -164,7 +164,9 @@ impl EmissionGraph {
             } else {
                 crate::checked_v2::emitted_hyper_identity(node)
             };
-            let Some(identity) = identity else { continue };
+            let Some(identity) = identity else {
+                continue;
+            };
             for occurrence in &node.occurrences {
                 budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
                 if occurrence.role != CheckedOccurrenceRole::Claim {

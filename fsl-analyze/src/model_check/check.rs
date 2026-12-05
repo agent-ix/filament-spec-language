@@ -94,9 +94,10 @@ use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
-    closure_shape, invariant_atom, is_safety_translated, translate, translate_counted, Atom,
-    AutomatonError, AutomatonKind, BoundedState, BoundedTranslation, Gba, GbaBuilder, Guard,
-    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, StateId, SubjectKind,
+    capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
+    translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
+    BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard,
+    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
@@ -140,6 +141,7 @@ use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
+mod lanes;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
@@ -151,6 +153,7 @@ use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
 use crate::analyze::EngineBounds;
 use fsl_route::reductions::Reductions;
+use lanes::{keyable, LaneStore};
 
 pub(super) use fsl_eval::simulation::BOUND_POSITIONS;
 
@@ -390,6 +393,14 @@ pub enum ModelCheckRefusal {
         /// The clause's name.
         clause: String,
     },
+    /// A clause reads a step identity over a package-route protocol, whose
+    /// steps carry no position (FSpec FR-828 "Values at a position"; QSL-4287):
+    /// the engine returns no verdict and explores no state.
+    #[error("clause `{clause}` reads a step identity over a package-route protocol, which has no step position")]
+    StepReadNoPosition {
+        /// The clause's name.
+        clause: String,
+    },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
     #[error("the clause has no property automaton: {0}")]
@@ -502,6 +513,18 @@ enum Item<'a> {
         /// run follows beside the monitor's to key a TP-2 proof's closure
         /// certificate (FR-338); empty for every other run.
         canonical: Vec<BoundedTranslation>,
+        /// The captures a `holds` condition reads, ascending (FR-337 "Capture
+        /// observation"): non-empty for a clause the run keys by capture
+        /// vectors (FR-338 "Capture vectors and bound instances"), whose monitor
+        /// component is a set of obligation lanes (`lanes.rs`).
+        capture_reads: Vec<usize>,
+        /// Whether the subject is a protocol that activates `on each`: an
+        /// obligation is then bound to one protocol instance (FSpec FR-828
+        /// "Instance scope of an obligation").
+        each_activated: bool,
+        /// How the clause activates (FR-325): a run keyed by lanes forks its
+        /// lanes by it.
+        activation: Activation,
     },
     Deadlock,
     /// FR-224's derived race-freedom item: `always holds(not raced)`, read
@@ -526,6 +549,18 @@ enum Item<'a> {
 }
 
 impl Item<'_> {
+    /// Whether the run keys the clause's obligations by lanes (`lanes.rs`):
+    /// the clause reads a capture, or reads a step identity over a protocol
+    /// that activates `on each` (FSpec FR-828 "Instance scope of an
+    /// obligation").
+    fn keys_by_lanes(&self) -> bool {
+        matches!(
+            self,
+            Item::Clause { capture_reads, each_activated, .. }
+                if !capture_reads.is_empty() || *each_activated
+        )
+    }
+
     /// The item's authored fairness set: empty for the derived deadlock-
     /// and race-freedom items.
     fn fairness(&self) -> &[FairnessConstraint] {
@@ -918,18 +953,34 @@ enum Counting {
 }
 
 /// FR-337 "Capture observation": refuse a clause whose `holds` condition
-/// reads a capture, before any state is explored or charged.
-pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelCheckRefusal> {
+/// reads a capture the engine cannot key, before any state is explored or
+/// charged. A clause that reads only keyable captures (a step identity, a
+/// Boolean, a bounded integer, an enumeration, a reference) is decided by
+/// the safety engine through its obligation lanes (FR-338 "Capture vectors
+/// and bound instances"). `lanes` is false for a route that keeps no lanes
+/// (liveness, reductions), which refuses every capture read.
+pub(super) fn refuse_capture_read(
+    item: ModelCheckItem<'_>,
+    lanes: bool,
+) -> Result<(), ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    let Some(index) = letters.captured_read() else {
+    let declared: Vec<_> = clause.captures().collect();
+    // The first capture, in source order, that a condition reads and that the
+    // route cannot key.
+    let refused = letters.captured_reads().into_iter().find(|index| {
+        !lanes
+            || declared
+                .get(*index)
+                .is_none_or(|(_, declared)| !keyable(declared))
+    });
+    let Some(index) = refused else {
         return Ok(());
     };
-    let capture = clause
-        .captures()
-        .nth(index)
-        .map(|(name, _)| name.to_owned())
+    let capture = declared
+        .get(index)
+        .map(|(name, _)| (*name).to_owned())
         .ok_or_else(|| fault("a-read-capture-is-declared"))?;
     Err(ModelCheckRefusal::CaptureRead {
         clause: clause.name().to_owned(),
@@ -1408,6 +1459,7 @@ fn check_safety<'a>(
         request.item,
         max_automaton_states,
         Counting::Every,
+        false,
         Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
     ) {
         Ok(prepared) => prepared,
@@ -1481,7 +1533,7 @@ fn check_safety<'a>(
                 canonical.truncate(cap);
             }
         }
-        refuse_capture_read(request.item)?;
+        refuse_capture_read(request.item, true)?;
         if let Some(cap) = cap {
             instances.truncate(cap);
         }
@@ -1522,6 +1574,8 @@ fn check_safety<'a>(
             shared_names: BTreeSet::new(),
             monitor: Monitor::bad_prefix(automaton, max_automaton_states)
                 .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            lanes: LaneStore::default(),
+            lane_limit: max_automaton_states,
             group: SymmetryGroup::default(),
             constraint: None,
             boundary: 0,
@@ -1776,15 +1830,6 @@ fn check_protocol_reading(
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
-    let (mut item, automaton, certified) = match prepare(
-        request.item,
-        max_automaton_states,
-        Counting::ByKind,
-        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
-    ) {
-        Ok(prepared) => prepared,
-        Err(refusal) => return prepare_stop(refusal),
-    };
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
     let meter = simulation.meter;
@@ -1808,6 +1853,34 @@ fn check_protocol_reading(
         .simulation
         .input
         .protocol_activates_on_each(&definition);
+    let (mut item, automaton, certified) = match prepare(
+        request.item,
+        max_automaton_states,
+        Counting::ByKind,
+        on_each,
+        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal),
+    };
+    // A step read scoped to one protocol instance is keyed by lanes, which the
+    // closure certificate does not spell (QSL-4258).
+    let certified = certified
+        && !(on_each
+            && matches!(request.item, ModelCheckItem::Clause { letters, .. }
+                if letters.step_reads().reads_any() && letters.captured_reads().is_empty()));
+    if matches!(
+        definition,
+        fsl_eval::simulation::model::ProtocolDefinition::Package(_)
+    ) {
+        if let ModelCheckItem::Clause { clause, letters } = request.item {
+            if letters.step_reads().reads_any() {
+                return Err(ModelCheckRefusal::StepReadNoPosition {
+                    clause: clause.name().to_owned(),
+                });
+            }
+        }
+    }
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1841,7 +1914,7 @@ fn check_protocol_reading(
     let instance_bound = on_each.then_some(InstanceBound {
         value: live_instances,
     });
-    let (instances, root_cancelled) = if certified {
+    let (mut instances, root_cancelled) = if certified {
         let instances = request.item.instances_for_with_limits(
             &subject.model,
             &model,
@@ -1864,6 +1937,16 @@ fn check_protocol_reading(
     } else {
         (Vec::new(), None)
     };
+    if on_each
+        && matches!(request.item, ModelCheckItem::Clause { clause, letters }
+        if matches!(clause.activation(), Activation::Origin) && letters.step_reads().reads_any())
+    {
+        for instance in &mut instances {
+            if let Translation::Monitored(translation) = &mut instance.translation {
+                *translation = translation.clone().with_each_activate()?;
+            }
+        }
+    }
     let mut empty = None;
     if let (
         Item::Clause {
@@ -1888,8 +1971,15 @@ fn check_protocol_reading(
             claim.into_instances()
         };
     }
-    refuse_capture_read(request.item)?;
-    refuse_instance_scoped_step_read(request.item, on_each)?;
+    refuse_capture_read(request.item, true)?;
+    // FSpec FR-828 "Instance scope of an obligation": a step read over an
+    // `activation on each` protocol is read by one obligation lane per
+    // activation (`lanes.rs`), so the safety engine refuses none of them.
+    if let Item::Clause { each_activated, .. } = &mut item {
+        *each_activated = on_each
+            && matches!(request.item, ModelCheckItem::Clause { letters, .. }
+                if letters.step_reads().reads_any());
+    }
     let mut protocol_run = ProtocolRun {
         accounting,
         item: &item,
@@ -2336,6 +2426,8 @@ impl ProtocolRun<'_, '_> {
             shared_names: BTreeSet::new(),
             monitor: Monitor::bad_prefix(automaton, self.max_automaton_states)
                 .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            lanes: LaneStore::default(),
+            lane_limit: self.max_automaton_states,
             group: SymmetryGroup::default(),
             constraint: self.constraint,
             boundary: 0,
@@ -2516,6 +2608,7 @@ fn check_reduced<'a>(
         request.item,
         max_automaton_states,
         Counting::Every,
+        false,
         Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
     ) {
         return prepare_stop(refusal).map(ModelCheckRun::without_system);
@@ -2590,7 +2683,7 @@ fn check_reduced<'a>(
                 return Err(ModelCheckRefusal::LoopProofOverModel);
             }
         };
-        refuse_capture_read(request.item)?;
+        refuse_capture_read(request.item, false)?;
         let mut total = RunStats::default();
         let mut fingerprint_key_inputs = 0_u64;
         let mut boundary: usize = 0;
@@ -2601,6 +2694,7 @@ fn check_reduced<'a>(
                 request.item,
                 max_automaton_states,
                 Counting::Every,
+                false,
                 Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
             ) {
                 Ok(prepared) => prepared,
@@ -2651,6 +2745,8 @@ fn check_reduced<'a>(
                 shared_names: BTreeSet::new(),
                 monitor: Monitor::bad_prefix(automaton, max_automaton_states)
                     .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+                lanes: LaneStore::default(),
+                lane_limit: max_automaton_states,
                 group: plan.group.clone(),
                 constraint: reductions.constraint.as_deref(),
                 boundary: 0,
@@ -3474,10 +3570,12 @@ fn prepare_stop<T: SubjectTransition>(
 
 /// Read the item: a TP-1, TP-2 or TP-3 clause's translation, or the
 /// deadlock-freedom item's monitor of `always holds(not deadlocked)`.
+#[implements("FR-337-AC-12", "FR-338-AC-27")]
 fn prepare(
     item: ModelCheckItem<'_>,
     max_automaton_states: u64,
     counting: Counting,
+    on_each: bool,
     meter: Meter,
 ) -> Result<Prepared<'_>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
@@ -3516,11 +3614,26 @@ fn prepare(
         }
     };
     let evaluator_clause = clause.evaluator_view();
-    let automaton = match counting {
-        Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
-        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states, meter),
-    }
-    .map_err(ModelCheckRefusal::Translation)?;
+    // Translate once, retaining one work ledger. Rebuilding after `prepare`
+    // would give the lane automaton a fresh WorkUnits allowance.
+    let lanes = !letters.captured_reads().is_empty() || on_each && letters.step_reads().reads_any();
+    let automaton =
+        if lanes && matches!(clause.activation(), Activation::Each { guarded: false }) {
+            translate_per_activation(
+                &evaluator_clause,
+                counting == Counting::ByKind,
+                max_automaton_states,
+                meter,
+            )
+        } else {
+            match counting {
+                Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
+                Counting::ByKind => {
+                    translate_counted(&evaluator_clause, max_automaton_states, meter)
+                }
+            }
+        }
+        .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
         return Err(fault("a-safety-form-translates-to-a-safety-automaton"));
     }
@@ -3546,6 +3659,14 @@ fn prepare(
         && clause.profile() == TemporalProfile::InfiniteTrace)
         || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
+    // Capture lanes with the obligation suffix algebra carry certificates.
+    // TP-2 capture certification and capture-bearing past/window forms stay
+    // uncertified until their distinct state algebras carry the vector.
+    let certified = if letters.captured_reads().is_empty() {
+        certified
+    } else {
+        clause.profile() == TemporalProfile::InfiniteTrace
+    };
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
         Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
@@ -3572,6 +3693,9 @@ fn prepare(
         bounded,
         last_read,
         canonical: Vec::new(),
+        capture_reads: letters.captured_reads(),
+        each_activated: false,
+        activation: clause.activation(),
     };
     Ok((prepared, Box::new(automaton), certified))
 }
@@ -3727,6 +3851,11 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// Names that EN-1 classified shared in any reachable state (FR-220).
     shared_names: BTreeSet<Location>,
     monitor: Monitor<Box<dyn SafetyAutomaton>>,
+    /// The interned sets of obligation lanes a clause keyed by capture
+    /// vectors reads (QSL-4251); empty for every other run.
+    lanes: LaneStore,
+    /// `max_automaton_states`, which the distinct lane sets count against.
+    lane_limit: u64,
     /// The group states are canonicalised under (FR-152); trivial with no
     /// symmetry.
     group: SymmetryGroup,
@@ -4037,6 +4166,85 @@ where
         }
     }
 
+    /// The configurations and independently encoded capture values of each
+    /// activation represented by one lane-set handle.
+    #[implements("FR-338-AC-27")]
+    fn captured_configurations(
+        &self,
+        handle: StateId,
+        translation: &SafetyStates,
+    ) -> Result<Vec<CapturedLane>, ModelCheckRefusal> {
+        let Item::Clause { letters, .. } = self.item else {
+            return Err(fault("only-a-clause-has-captured-configurations"));
+        };
+        let lanes = self
+            .lanes
+            .lanes(handle)
+            .ok_or_else(|| fault("a-lane-handle-names-a-lane-set"))?;
+        lanes
+            .iter()
+            .map(|lane| {
+                let values = letters
+                    .capture_vector_values(
+                        &lane.values,
+                        lane.bound.is_some_and(|bound| bound.removed),
+                    )
+                    .map_err(|stop| {
+                        atom_refusal(stop).unwrap_or_else(|_| {
+                            fault("capture-values-encode-within-their-admitted-limits")
+                        })
+                    })?;
+                if values.len() != translation.capture_nodes().len() {
+                    return Err(fault("read-capture-values-match-their-parameter-nodes"));
+                }
+                Ok(CapturedLane {
+                    branches: self
+                        .monitor
+                        .configurations(lane.state, translation.max_key_bytes())
+                        .map_err(ModelCheckRefusal::Translation)?,
+                    captures: CaptureVector {
+                        values: translation
+                            .capture_nodes()
+                            .iter()
+                            .cloned()
+                            .zip(values)
+                            .collect(),
+                        bound: lane.bound.map(|bound| CaptureBound {
+                            instance: bound.instance,
+                            removed: bound.removed,
+                        }),
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// Whether every reached captured configuration has the currently
+    /// supported obligation suffix encoding. Other forms stay uncertified.
+    fn capture_certificate_supported(
+        &self,
+        instances: &[Instance],
+    ) -> Result<bool, ModelCheckRefusal> {
+        if instances.is_empty() {
+            return Ok(false);
+        }
+        for node in &self.nodes {
+            for (index, instance) in instances.iter().enumerate() {
+                let Translation::Monitored(translation) = &instance.translation else {
+                    return Ok(false);
+                };
+                let handle = *node
+                    .monitor
+                    .get(index)
+                    .ok_or_else(|| fault("a-monitored-node-has-a-monitor-state"))?;
+                if !capture_lanes_supported(&self.captured_configurations(handle, translation)?) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// The closure certificate of a run that proved its item: for a TP-1
     /// clause or the deadlock-freedom item, every explored model state under
     /// each instance's carried root; for a bounded clause, every explored
@@ -4044,11 +4252,15 @@ where
     /// TP-3 clause, under the key of its monitor's viable configurations.
     /// Sorted by model state then key. With no instance translation (a clause
     /// of another shape) it is empty.
+    #[implements("FR-338-AC-27")]
     fn certificate(
         &mut self,
         instances: &[Instance],
     ) -> Result<ClosureCertificate, ModelCheckRefusal> {
-        if self.spill_memory_ceiling_bytes.is_some() && instances.len() == 1 {
+        if self.spill_memory_ceiling_bytes.is_some()
+            && instances.len() == 1
+            && !self.item.keys_by_lanes()
+        {
             return self.certificate_spilled_single(instances);
         }
         if instances.is_empty() {
@@ -4081,6 +4293,14 @@ where
                             .monitor
                             .get(instance_index)
                             .ok_or_else(|| fault("a-monitored-node-has-a-monitor-state"))?;
+                        if self.item.keys_by_lanes() {
+                            let lanes = self.captured_configurations(*state, translation)?;
+                            states.push(ProductStateRef {
+                                model_state: model_state.clone(),
+                                automaton_state: translation.key_lanes(&lanes)?,
+                            });
+                            continue;
+                        }
                         let configurations = self
                             .monitor
                             .configurations(*state, translation.max_key_bytes())
@@ -4492,6 +4712,14 @@ where
                     }],
                     stats: self.stats(),
                 }
+            } else if self.item.keys_by_lanes() && !self.capture_certificate_supported(instances)? {
+                // An activation whose past/window or bounded form is outside
+                // the suffix algebra retains its exhaustive verdict without
+                // claiming a closure certificate.
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: Vec::new(),
+                    stats: self.stats(),
+                }
             } else {
                 let stats = self.stats();
                 let certificate = self.certificate(instances)?;
@@ -4579,7 +4807,11 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
-        let start = self.monitor.initial().map_err(Self::automaton)?;
+        let start = if self.item.keys_by_lanes() {
+            self.no_lanes()?
+        } else {
+            self.monitor.initial().map_err(Self::automaton)?
+        };
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
         let initial = admit_initial(
@@ -5133,6 +5365,12 @@ where
             let Some(state) = node.monitor.get(instance) else {
                 continue;
             };
+            if self.item.keys_by_lanes() {
+                if let Some(slot) = owing.get_mut(index) {
+                    *slot = self.lanes_owe(*state)?;
+                }
+                continue;
+            }
             let members = self
                 .monitor
                 .members(*state)
@@ -5521,6 +5759,11 @@ where
                     .saturating_add(sequence(product_identity.len(), 1)),
             );
         }
+        self.charge_retained(bytes)
+    }
+
+    /// Charge `bytes` against the run's retained-bytes allowance.
+    pub(super) fn charge_retained(&self, bytes: u64) -> Step<()> {
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => Ok(()),
             Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
@@ -5633,6 +5876,9 @@ where
         from: StateId,
         counted: bool,
     ) -> Step<(StateId, Option<CounterexampleKind>, Option<bool>, bool)> {
+        if self.item.keys_by_lanes() {
+            return self.read_lanes(node, instance, from, counted);
+        }
         let Item::Clause {
             bindings,
             letters,
@@ -5844,7 +6090,12 @@ where
         }
         let reached = self.nodes[at].monitor.clone();
         for (instance, state) in reached.into_iter().enumerate() {
-            if false_extension_rejects(&mut self.monitor, state).map_err(Self::automaton)? {
+            let rejects = if self.item.keys_by_lanes() {
+                self.lanes_reject_at_close(state)?
+            } else {
+                false_extension_rejects(&mut self.monitor, state).map_err(Self::automaton)?
+            };
+            if rejects {
                 let binding = self.binding_of(instance);
                 return Err(Finish::violated(CounterexampleKind::Formula, at, binding).into());
             }
@@ -6906,7 +7157,7 @@ pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
     let meter = Meter::new(fsl_replay::spine::default_accounting(u64::MAX));
-    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, meter)?;
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
     Ok(matches!(
         prepared,
         Item::Clause {

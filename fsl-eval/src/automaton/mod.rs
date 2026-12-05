@@ -44,6 +44,7 @@
 //!   [`AutomatonStateKey`] the closure certificate carries.
 
 mod bounded;
+mod capture_vector;
 mod counters;
 mod dnf;
 mod error;
@@ -64,6 +65,10 @@ mod timed_window;
 mod translate;
 
 pub use bounded::{bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation};
+pub use capture_vector::{
+    capture_lanes_supported, capture_value_json, is_step_capture, CaptureBound, CaptureVector,
+    CapturedLane,
+};
 pub use counters::{
     AlwaysOffsets, DeadlineCounter, EventuallyWindows, Expired, ExtentCounter, PastAgeCounter,
     ShiftCounter, Violated,
@@ -97,6 +102,6 @@ pub use timed_window::{
 pub(crate) use translate::UNMETERED;
 pub use translate::{
     translate, translate_body, translate_counted, translate_itself, translate_negation,
-    translate_position_clause, translate_position_negation, AtomSymmetry, AutomatonKind,
-    PropertyAutomaton,
+    translate_per_activation, translate_position_clause, translate_position_negation, AtomSymmetry,
+    AutomatonKind, PropertyAutomaton,
 };

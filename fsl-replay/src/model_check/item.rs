@@ -462,7 +462,7 @@ impl ModelCheckItem<'_> {
             Self::LoopInvariant { .. } | Self::LoopTermination { .. } => {
                 Err(ItemRefusal::LoopProofOverModel)
             }
-            Self::Clause { clause, .. } => {
+            Self::Clause { clause, letters } => {
                 // The source route reads the clause's identity from its own
                 // emission, the package route from its admitted bytes (FR-940).
                 let clause_identity = match (
@@ -519,7 +519,31 @@ impl ModelCheckItem<'_> {
                             clause_identity.occurrence().clone(),
                             binding,
                         );
-                        let translation = if closure_shape(&evaluator_clause).is_some() {
+                        let capture_reads = letters.captured_reads();
+                        let translation = if !capture_reads.is_empty() {
+                            let capture_nodes = capture_reads
+                                .iter()
+                                .map(|index| {
+                                    clause_identity
+                                        .captures()
+                                        .get(*index)
+                                        .and_then(Clone::clone)
+                                        .ok_or(ItemRefusal::Fault(InternalFault::new(
+                                            "model-check-item",
+                                            "a-read-capture-has-a-parameter-node",
+                                        )))
+                                })
+                                .collect::<Result<Vec<_>, _>>()?;
+                            Translation::Monitored(
+                                SafetyStates::clause_with_limits(
+                                    &evaluator_clause,
+                                    &context,
+                                    tp4.map_or(SubjectKind::Ordinary, |tp4| tp4.subject_kind),
+                                    identity,
+                                )?
+                                .with_capture_nodes(capture_nodes),
+                            )
+                        } else if closure_shape(&evaluator_clause).is_some() {
                             // FR-338: a protocol subject's steps do not all
                             // count, so its bounded `on each` has no
                             // canonical translation (the producer refuses it

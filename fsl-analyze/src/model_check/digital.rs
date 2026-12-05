@@ -182,6 +182,12 @@ pub fn check_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
     cancel: &Cancel,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
+    // FR-337 "Capture observation" (QSL-4251): this route keeps no capture
+    // lanes, so a clause whose `holds` condition reads a capture is refused
+    // before any state is read.
+    if !request.letters.captured_reads().is_empty() {
+        return Err(DigitalRefusal::UnsupportedForm);
+    }
     if let Some(strict) = strict_element(request.subject, request.clause) {
         return Err(DigitalRefusal::Strict(strict));
     }

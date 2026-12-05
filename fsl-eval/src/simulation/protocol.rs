@@ -4376,58 +4376,25 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         transition: Option<&ProtocolTransition>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
-        use filament_checked::node::StepIdentityField;
-        if self.package_program.is_some() {
-            return None;
-        }
-        let protocol = self
-            .model
-            .source_package()?
-            .graph()
-            .protocols()
-            .iter()
-            .position(|checked| checked.name == self.protocol_name)?;
-        let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
+        let position = self.step_position_reads(transition)?;
         let Some(transition) = transition else {
             return Some(position);
         };
-        let identity = self.identity_limits();
-        let bytes = |enc: crate::simulation::model::encode::Enc| {
-            crate::simulation::key::canonical_bytes(&enc, identity).ok()
+        // QSL-4251: the protocol instance the step belongs to, and whether
+        // it removes it (the `finish` step, ADR-027 AE-3), which an
+        // obligation instance bound to one instance reads its steps by.
+        let instance = match transition.kind() {
+            StepKind::Activate => transition.started_instance(),
+            _ => transition.thread().map(|thread| thread.instance),
         };
-        let node = |text: &str| self.program.node_of_text(text).map(|node| node.0);
-        match transition.kind() {
-            StepKind::Event => match transition.business_effect() {
-                Some(effect) => Some(position.carrying(
-                    StepIdentityField::Effect,
-                    node(effect.node())?,
-                    bytes(effect.enc())?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Send => match transition.message() {
-                Some(message) => Some(position.carrying(
-                    StepIdentityField::Message,
-                    node(transition.node()?)?,
-                    bytes(message.enc())?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Receive => {
-                let delivery = transition.delivery()?;
-                let at = node(transition.node()?)?;
-                Some(
-                    position
-                        .carrying(
-                            StepIdentityField::Message,
-                            at,
-                            bytes(delivery.message().enc())?,
-                        )
-                        .carrying(StepIdentityField::Delivery, at, bytes(delivery.enc())?),
-                )
-            }
-            _ => Some(position),
-        }
+        Some(match instance {
+            Some(instance) => position.in_instance(
+                instance,
+                transition.kind() == StepKind::Finish,
+                transition.kind() == StepKind::Activate,
+            ),
+            None => position,
+        })
     }
 
     fn blocked(
@@ -4481,6 +4448,64 @@ fn admit_initial_root<T: Clone>(
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// The identities the step carries (see [`Self::step_position`]).
+    pub(crate) fn step_position_reads(
+        &self,
+        transition: Option<&ProtocolTransition>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        use filament_checked::node::StepIdentityField;
+        if self.package_program.is_some() {
+            return None;
+        }
+        let protocol = self
+            .model
+            .source_package()?
+            .graph()
+            .protocols()
+            .iter()
+            .position(|checked| checked.name == self.protocol_name)?;
+        let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
+        let Some(transition) = transition else {
+            return Some(position);
+        };
+        let identity = self.identity_limits();
+        let bytes = |enc: crate::simulation::model::encode::Enc| {
+            crate::simulation::key::canonical_bytes(&enc, identity).ok()
+        };
+        let node = |text: &str| self.program.node_of_text(text).map(|node| node.0);
+        match transition.kind() {
+            StepKind::Event => match transition.business_effect() {
+                Some(effect) => Some(position.carrying(
+                    StepIdentityField::Effect,
+                    node(effect.node())?,
+                    bytes(effect.enc())?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Send => match transition.message() {
+                Some(message) => Some(position.carrying(
+                    StepIdentityField::Message,
+                    node(transition.node()?)?,
+                    bytes(message.enc())?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Receive => {
+                let delivery = transition.delivery()?;
+                let at = node(transition.node()?)?;
+                Some(
+                    position
+                        .carrying(
+                            StepIdentityField::Message,
+                            at,
+                            bytes(delivery.message().enc())?,
+                        )
+                        .carrying(StepIdentityField::Delivery, at, bytes(delivery.enc())?),
+                )
+            }
+            _ => Some(position),
+        }
+    }
     #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
     fn initial_for_check_using_identity(
         &self,

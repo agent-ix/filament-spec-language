@@ -123,7 +123,9 @@ impl BuchiStates {
             ContextActivation::EachWhen => (BuchiForm::Guarded, Activation::Each { guarded: true }),
             ContextActivation::Each => (BuchiForm::Each, Activation::Each { guarded: false }),
             ContextActivation::Infinite => (BuchiForm::Origin, Activation::Origin),
-            ContextActivation::Origin => return Err(not_translated()),
+            ContextActivation::Origin | ContextActivation::EachActivate => {
+                return Err(not_translated())
+            }
         };
         if clause.profile() != TemporalProfile::InfiniteTrace
             || context.profile != clause.profile()

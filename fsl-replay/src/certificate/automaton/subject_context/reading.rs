@@ -19,6 +19,7 @@ use crate::model_check::replay::identity::emit_owned_for_analysis;
 /// Resolve the original checked occurrence's raw `over` member, preserving
 /// the held-read, pending-reference and emission/read admission paths.
 #[implements("FR-621-AC-31", "FR-338-AC-4", "FR-338-AC-5")]
+#[implements("FR-338-AC-27")]
 pub(crate) fn over_for_run(
     simulation: &ModelSimulationRequest<'_>,
     package: &SubjectPackage<'_>,
@@ -26,12 +27,12 @@ pub(crate) fn over_for_run(
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
-) -> Result<Option<NodeKey>, ClauseRootRefusal> {
+) -> Result<(Option<NodeKey>, Vec<Option<NodeKey>>), ClauseRootRefusal> {
     let package = match package {
         SubjectPackage::Source { package, .. } => package,
         SubjectPackage::Package(owner) => {
             return resolve_clause_root(owner.package().package(), claim)
-                .map(|root| root.over().cloned())
+                .map(|root| (root.over().cloned(), root.captures().to_vec()))
                 .map_err(Into::into);
         }
     };
@@ -41,7 +42,14 @@ pub(crate) fn over_for_run(
         });
     };
     if has_reference_literal(package.graph(), node) {
-        return Ok(Some(node.over()));
+        return Ok((
+            Some(node.over()),
+            node.capture_parameters()
+                .iter()
+                .cloned()
+                .map(Some)
+                .collect(),
+        ));
     }
     if let Some(held) = simulation.input.source_read.and_then(|read| {
         read.admitted_for(package, simulation.packages, selections, simulation.emit)
@@ -50,7 +58,7 @@ pub(crate) fn over_for_run(
             return Err(ClauseRootRefusal::Cancelled(cause));
         }
         return resolve_clause_root(held, claim)
-            .map(|root| root.over().cloned())
+            .map(|root| (root.over().cloned(), root.captures().to_vec()))
             .map_err(Into::into);
     }
     let emission = match emit_owned_for_analysis(package, selections, cancel, simulation.emit) {
@@ -62,7 +70,14 @@ pub(crate) fn over_for_run(
                 .ok_or_else(|| fsl_package::ClauseRootUnresolved {
                     root: claim.clone(),
                 })?;
-            return Ok(identity.over().cloned());
+            return Ok((
+                identity.over().cloned(),
+                node.capture_parameters()
+                    .iter()
+                    .cloned()
+                    .map(Some)
+                    .collect(),
+            ));
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
             return Err(ClauseRootRefusal::Cancelled(cause));
@@ -99,7 +114,7 @@ pub(crate) fn over_for_run(
         .package(&library)
         .ok_or_else(|| ClauseRootRefusal::Package("the read recorded no package".to_owned()))?;
     resolve_clause_root(admitted, claim)
-        .map(|root| root.over().cloned())
+        .map(|root| (root.over().cloned(), root.captures().to_vec()))
         .map_err(Into::into)
 }
 
