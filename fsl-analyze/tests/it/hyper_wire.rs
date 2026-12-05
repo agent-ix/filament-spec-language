@@ -4,6 +4,7 @@
 use ix_trace_rs::trace;
 use serde_json::json;
 
+use crate::finite_hyper_request::{canonical_state, OBS_RUN_NAME};
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 use crate::hyper_world::{
     non_interference, opaque, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
@@ -829,7 +830,7 @@ fn analyze_hyper_over_an_explicit_finite_trace_set_uses_its_population() {
             "format": "filament.trace-population/1",
             "record_type": "Obs",
             "closure": "closed",
-            "traces": [{"identity": "a", "states": [{"inp": 0, "res": 1}]}]
+            "traces": [{"identity": "a", "states": [canonical_state(OBS_RUN_NAME, "0", "1")]}]
         })
         .to_string()
         .as_bytes(),
@@ -845,8 +846,8 @@ fn analyze_hyper_over_an_explicit_finite_trace_set_uses_its_population() {
             "record_type": "Obs",
             "closure": "closed",
             "traces": [
-                {"identity": "a", "states": [{"inp": 0, "res": 1}]},
-                {"identity": "b", "states": [{"inp": 0, "res": 2}]}
+                {"identity": "a", "states": [canonical_state(OBS_RUN_NAME, "0", "1")]},
+                {"identity": "b", "states": [canonical_state(OBS_RUN_NAME, "0", "2")]}
             ]
         })
         .to_string()
