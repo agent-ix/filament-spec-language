@@ -4698,7 +4698,8 @@ pub(crate) fn node_value_type(
         if let Some(clock) = clock_reference_carrier_type(index, id)? {
             return Ok(clock);
         }
-        if let Some(identity) = step_identity_carrier_type(index, id)? {
+        let declaration = &index.node(id).ok_or(TypeError::Unsupported)?.semantic_type;
+        if let Some(identity) = step_identity_carrier_type(index, declaration)? {
             return Ok(identity);
         }
     }
@@ -5073,12 +5074,9 @@ fn clock_reference_carrier_type(
 #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
 fn step_identity_carrier_type(
     index: &TypeReader<'_>,
-    id: &CheckedNodeId,
+    declaration: &CheckedNodeId,
 ) -> Result<Option<ValueType>, TypeError> {
-    let Some(carrier) = index.node(id).map(|node| &node.semantic_type) else {
-        return Ok(None);
-    };
-    let Some((layers, leaf)) = type_layers(index, carrier)? else {
+    let Some((layers, leaf)) = type_layers(index, declaration)? else {
         return Ok(None);
     };
     let CheckedTerm::StepIdentityType { kind } = leaf.body else {
@@ -5707,6 +5705,12 @@ fn literal_value(
 ) -> Option<Value> {
     use filament_contract_model::CheckedLiteralValue as Literal;
     Some(match value {
+        Literal::None => {
+            let ValueType::Option(payload) = project_literal_type(type_id, index)? else {
+                return None;
+            };
+            filament_exact::OptionValue::none((*payload).clone())
+        }
         Literal::Boolean(value) => Value::Boolean(value),
         Literal::Integer(value) => Value::Integer(value.to_string().parse().ok()?),
         Literal::Rational {
@@ -5829,6 +5833,9 @@ fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Optio
     match index.projections.get(type_id)?.as_ref() {
         Ok(projection) => Some(projection.value_type().clone()),
         Err(error) => {
+            if let Some(identity) = step_identity_carrier_type(&index.types(), type_id).ok()? {
+                return Some(identity);
+            }
             if let Some(value_type) = bounded_rational_literal_type(error, type_id, index) {
                 return Some(value_type);
             }
