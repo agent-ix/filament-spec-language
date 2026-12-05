@@ -92,7 +92,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) continue_state_clause_refusals: Late<bool>,
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
     pub(in crate::check) checked_task_sets: Late<CheckedTaskSets>,
-    pub(in crate::check) complete_value: Late<bool>,
     pub(in crate::check) contract_meter: Late<Meter>,
     pub(in crate::check) contract_meter_limits: Late<ScalarLimits>,
     pub(in crate::check) model_function_bodies: Late<Vec<bool>>,

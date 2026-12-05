@@ -764,7 +764,7 @@ pub(super) fn stage_scope(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusa
         model_function_bodies[index] = true;
         model_context_calls.extend(layer::called_functions(&self_functions[index].body));
     }
-    checkin!(cx; self_clock_reading,self_function_selections,self_functions,self_header_layers,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_model_clauses,self_models,self_operation_clauses,self_package_name,self_probabilistic,self_protocols,self_refinements,self_source,self_source_owners,self_state_clauses,self_state_graph_claims,self_temporal_clauses,self_terminals,self_time_sources,self_type_invariants,self_unit_alias_names,self_units,complete_value,model_function_bodies,package_unit_ids,scope);
+    checkin!(cx; self_clock_reading,self_function_selections,self_functions,self_header_layers,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_model_clauses,self_models,self_operation_clauses,self_package_name,self_probabilistic,self_protocols,self_refinements,self_source,self_source_owners,self_state_clauses,self_state_graph_claims,self_temporal_clauses,self_terminals,self_time_sources,self_type_invariants,self_unit_alias_names,self_units,model_function_bodies,package_unit_ids,scope);
     Ok(())
 }
 
@@ -6875,7 +6875,7 @@ pub(super) fn stage_lowering(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRef
         &source_owners,
         &models,
         &dispatch_tables,
-        units.clone(),
+        units,
         protocol_profile.as_ref(),
         drafts_len,
         &mut occurrences,
@@ -6888,6 +6888,6 @@ pub(super) fn stage_lowering(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRef
     stage_lower_remaining(cx, &mut lowering, &scope, &models, &checked_syntheses)?;
     checkout!(cx; lowered_temporal);
     let lowered = stage_finish_lowering(cx, lowering, &lowered_temporal)?;
-    checkin!(cx; scope,owner,source_owners,models,dispatch_tables,units,protocol_profile,occurrences,contract_meter,package_name,limits,nodes_used,checked_syntheses,lowered_temporal);
+    checkin!(cx; scope,models,dispatch_tables,occurrences,contract_meter,package_name,limits,checked_syntheses,lowered_temporal);
     stage_assemble_lowered(cx, lowered)
 }
