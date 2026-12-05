@@ -155,7 +155,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
     "FR-964-AC-6",
     "FR-1064-AC-10",
     "FSpec-FR-322-AC-667",
-    "FSpec-FR-520-AC-20",
+    "FSpec-FR-520-AC-21",
     "FSpec-FR-336-AC-1"
 )]
 fn the_checkout_induction_and_empty_registry_vectors_use_public_requests() {

@@ -405,7 +405,7 @@ fn fields<T: serde::de::DeserializeOwned>() -> BTreeSet<String> {
 }
 
 #[test]
-#[trace("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22", "FSpec-FR-520-AC-20")]
+#[trace("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22", "FSpec-FR-520-AC-21")]
 fn generate_admits_every_shared_request_member_and_adds_only_kani() {
     let mut analyze = fields::<AnalyzeRequest>();
     assert!(

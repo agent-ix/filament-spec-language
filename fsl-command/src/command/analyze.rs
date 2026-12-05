@@ -1935,6 +1935,12 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
 fn read_engine_set(member: Option<serde_json::Value>) -> Result<Option<EngineSet>> {
     member
         .map(|value| {
+            if !value.is_string() {
+                return Err(invalid(
+                    "engine_set",
+                    "engine_set must be `linked` or `empty`",
+                ));
+            }
             serde_json::from_value(value)
                 .map_err(|_| invalid("engine_set", "engine_set must be `linked` or `empty`"))
         })
@@ -1958,7 +1964,7 @@ mod engine_selection_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-964-AC-5", "FSpec-FR-520-AC-20")]
+    #[trace("FR-964-AC-5", "FSpec-FR-520-AC-21")]
     fn the_request_selector_preserves_provider_limits_and_absent_caller_selection() {
         for starting in [EngineSet::Empty, EngineSet::Linked] {
             let mut options = ProviderOptions {
@@ -1976,7 +1982,7 @@ mod engine_selection_tests {
     }
 
     #[test]
-    #[trace("FR-964-AC-6", "FSpec-FR-520-AC-20")]
+    #[trace("FR-964-AC-6", "FSpec-FR-520-AC-21")]
     fn only_the_two_engine_set_spellings_are_admitted() {
         assert_eq!(read_engine_set(None).unwrap(), None);
         assert_eq!(
@@ -1991,6 +1997,8 @@ mod engine_selection_tests {
             serde_json::Value::Null,
             serde_json::json!(true),
             serde_json::json!({}),
+            serde_json::json!({"empty":null}),
+            serde_json::json!({"linked":null}),
             serde_json::json!("other"),
         ] {
             let Err(RunCause::AnalyzeRequest { member, .. }) = read_engine_set(Some(value)) else {
