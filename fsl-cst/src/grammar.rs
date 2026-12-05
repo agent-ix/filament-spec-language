@@ -3770,6 +3770,7 @@ fn guarantee(g: &mut Grammar) {
 /// FR-1064's `induction-decl`. Every word it introduces is a contextual word
 /// spelled only in its position. The grammar admits each member any number of
 /// times, so S3 refuses a missing or repeated member by name.
+#[implements("FR-1064-AC-1")]
 fn induction(g: &mut Grammar) {
     g.insert(
         P::InductionDeclaration,

@@ -22,9 +22,11 @@ relationships:
 
 FSpec FR-347 admits an inductive proof over an unbounded or recursive domain
 from an authored base case, an authored inductive step and the well-founded
-order the step decreases under. FSpec's shared grammar states no source form
-for them. This requirement owns that FSL form: an `induction` declaration that
-names the property and its three parts, each a declaration of the same unit.
+order the step decreases under. FSpec FR-347 defines the proof obligation but
+does not prescribe its concrete source syntax. FSL therefore owns a native
+`induction` declaration that names the property and its three parts. Names
+resolve in the package namespace, consistently with FR-480; they need not be
+declared in the same source unit.
 S1 parses it, S2 builds its form, and S3 admits or refuses it and keeps the
 admitted declaration on the checked graph. It does not discharge the
 obligation: proving or refuting is the induction-capable backend's work
@@ -37,7 +39,7 @@ obligation: proving or refuting is the induction-capable backend's work
 | Write the property over a domain | FR-091 `predicate` declarations | `induction N of P` names the property predicate |
 | Write the base case | FR-091 `predicate` declarations | `base B;` names a predicate that selects the minimal elements |
 | Write the inductive step | FR-091 `predicate` declarations | `step S;` names a predicate over two values of the domain |
-| Write the well-founded order | FR-146 `decreases` measures, FR-218-AC-43 well-founded types | `order O;` names a function from the domain to an integer |
+| Write the well-founded order | FSpec FR-218-AC-43 well-founded orders | `order O;` names an integer-valued rank; the backend establishes well-foundedness over values reachable in the proof obligation |
 | Parse and build the form | FR-382 builds the neighbouring `terminal` form | FR-1064-AC-1, FR-1064-AC-2 |
 | Refuse a missing or malformed part | FR-529 refuses a guarantee's unresolved names | FR-1064-AC-3 to FR-1064-AC-8 |
 | Prove or refute | FSpec FR-347 | out of scope here (backend) |
@@ -84,10 +86,11 @@ refuses a missing or repeated member by name, at its own span.
   spelled and spanned as written.
 - S3: one checked induction per admitted declaration, in declaration order,
   holding the declaration's name and the node of the property predicate, the
-  base predicate, the step predicate and the order function; or a refusal
-  located at the declaration, with catalog code `invalid_model_binding` and
-  cause `malformed-declaration`, or `missing_declaration` and `missing-name`
-  where a name resolves to nothing.
+  base predicate, the step predicate and the order function; or a typed
+  refusal. A missing member is located at the declaration name, a duplicate
+  member at its second occurrence, and a bad or unresolved reference at the
+  referenced name. Refusals use `invalid_model_binding`/`malformed-declaration`
+  or, when a name resolves to nothing, `missing_declaration`/`missing-name`.
 
 ## Behavior
 
@@ -103,16 +106,20 @@ Let `T` be the type of the property predicate's one parameter.
   holds of a pair `(smaller, next)` when `next` is built from `smaller`: the
   property is obliged at `next` from the property at `smaller`.
 - `order` SHALL name a function with one parameter of type `T` whose result is
-  an integer type, the well-founded order of FR-218-AC-43: the step's `next`
-  is obliged to order strictly above `smaller`.
+  an integer type used as the rank for comparing the step's `next` and
+  `smaller`. S3 checks only the result type. Before returning `proved`, the
+  backend SHALL establish that the rank is well-founded over values reachable
+  in the proof obligation; an integer result type alone is insufficient
+  (FR-171).
 - S3 SHALL refuse a name that resolves to no function, a name where the
   declaration needs a predicate and it resolves to a function that is not
   one, a function where the declaration needs one whose result is not an
   integer type, and a parameter list that does not have the arity and types
   above.
 - S3 SHALL NOT discharge the obligation, enumerate the domain or classify the
-  domain as unbounded or recursive: the authored order is what admits the
-  domain (FSpec FR-347 Inputs).
+  domain as unbounded or recursive. The authored rank carries the order
+  choice; the backend remains responsible for establishing well-foundedness
+  before returning `proved` (FSpec FR-347 Inputs; FR-171).
 - Package emission of the checked induction is not part of this requirement.
 
 ## Acceptance Criteria
@@ -132,10 +139,9 @@ Let `T` be the type of the property predicate's one parameter.
 
 - FSpec FR-347 states the obligation this form carries; FSpec FR-144 and
   FR-143 name the domains it may range over.
-- FR-091 (`predicate` and `function` declarations), FR-146 (measures) and
-  FR-218-AC-43 (the well-founded integer order) supply what the three members
-  name.
-- FR-382 is the S2 precedent and FR-529 the S3 precedent for a declaration
-  that names other declarations of its unit.
-- The form is FSL-owned: FSpec's shared grammar has no production for it
-  (FR-600 parser-only list).
+- FR-091 (`predicate` and `function` declarations) and FSpec FR-218-AC-43
+  supply the member contracts; FR-382 and FR-529 supply S2 and S3 precedents.
+- FSpec FR-347 specifies the induction obligation without prescribing syntax
+  or adding a production to the shared grammar. This FSL-owned contextual
+  `induction` form is the native carrier for that obligation and is recorded
+  in the FSL-only parser allow-list for V1-EXPR-028 (FR-600).

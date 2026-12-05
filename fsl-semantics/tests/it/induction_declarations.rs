@@ -70,8 +70,10 @@ fn a_well_formed_induction_is_admitted() {
         panic!("one checked induction");
     };
     assert_eq!(induction.name(), "I");
-    assert_ne!(induction.base(), induction.step());
-    assert_ne!(induction.property(), induction.order());
+    assert_eq!(induction.property(), &graph.function_identity("Holds").unwrap());
+    assert_eq!(induction.base(), &graph.function_identity("IsBase").unwrap());
+    assert_eq!(induction.step(), &graph.function_identity("Extends").unwrap());
+    assert_eq!(induction.order(), &graph.function_identity("Measure").unwrap());
 }
 
 #[trace("FR-1064-AC-4", "TC-3304")]
@@ -103,10 +105,15 @@ fn a_missing_base_step_or_order_is_refused() {
 #[trace("FR-1064-AC-5", "TC-3304")]
 #[test]
 fn a_repeated_member_is_refused() {
-    let refused =
-        refusal("induction I of Holds { base IsBase; base IsBase; step Extends; order Measure; }");
+    let source =
+        "induction I of Holds { base IsBase; base IsBase; step Extends; order Measure; }";
+    let refused = refusal(source);
     malformed(&refused);
-    assert!(matches!(refused, InductionRefusal::DuplicateMember { .. }));
+    let InductionRefusal::DuplicateMember { kind, second, .. } = refused else {
+        panic!("duplicate member refusal: {refused:?}");
+    };
+    assert_eq!(kind.word(), "base");
+    assert_eq!(&source[second.start..second.end], "base IsBase;");
 }
 
 #[trace("FR-1064-AC-6", "TC-3304")]
@@ -149,4 +156,30 @@ fn a_member_with_the_wrong_parameters_is_refused() {
             ..
         }
     ));
+
+    let source = "induction I of Holds { base IsBase; step WrongType; order Measure; }";
+    let body = format!("{DEFINITIONS}predicate WrongType(a: Text, b: Integer): Boolean {{ true }}\n{source}");
+    let document = config_version_document(
+        attempt_update_modifies_version_number(),
+        Vec::new(),
+        Vec::new(),
+        json!([]),
+    );
+    let declarations = admit_and_assemble_with_body(&document, &body).expect("unit assembles");
+    let refusals = declarations.check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &crate::reward_evaluator::ZeroRewardEvaluator,
+    ).expect_err("wrong parameter type is refused");
+    let InductionRefusal::Shape { what, span, .. } = match *refusals[0].cause {
+        CheckCause::Abstraction(cause) => match *cause {
+            AbstractionRefusal::Induction(induction) => induction,
+            other => panic!("not an induction refusal: {other:?}"),
+        },
+        other => panic!("not an induction refusal: {other:?}"),
+    } else {
+        panic!("wrong parameter type refusal: {refusals:?}");
+    };
+    assert_eq!(what, InductionName::Step);
+    assert_eq!(&body[span.start..span.end], "WrongType");
 }

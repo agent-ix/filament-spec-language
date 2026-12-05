@@ -47,4 +47,5 @@ fn an_induction_builds_its_name_property_and_members_in_source_order() {
         ]
     );
     assert_eq!(slice(form.members[0].span), "order O;");
+    assert_eq!(slice(form.members[0].target.span), "O");
 }
