@@ -560,6 +560,8 @@ impl<'p> BarePackage<'p> {
         work.items(members.len())?;
         let mut protocols = Vec::new();
         let mut order = Vec::new();
+        let mut pending_protocols = Vec::new();
+        let mut branch_targets = BTreeSet::new();
         let mut operations = 0;
         for (source, member) in members.iter().enumerate() {
             work.visit()?;
@@ -587,28 +589,9 @@ impl<'p> BarePackage<'p> {
                 CheckedFairnessTarget::ParallelBranch { parallel, branch } => {
                     work.node(&parallel)?;
                     work.text(&branch)?;
-                    let (protocol, parallel_id) = self
-                        .protocol_branch_owner(&parallel, &branch)
-                        .ok_or_else(malformed)?;
-                    let index = protocols.len();
-                    protocols.push((
-                        CheckedProtocolFairness {
-                            kind: match fairness_kind {
-                                CheckedFairnessKind::Weak => FairnessKind::Weak,
-                                CheckedFairnessKind::Strong => FairnessKind::Strong,
-                            },
-                            protocol,
-                            target: CheckedProtocolTarget::Branch {
-                                parallel: parallel_id,
-                                branch: branch.to_string(),
-                            },
-                            granularity: match granularity {
-                                CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
-                                CheckedFairnessGranularity::Each => FairnessGranularity::Each,
-                            },
-                        },
-                        span,
-                    ));
+                    branch_targets.insert(parallel.clone());
+                    let index = pending_protocols.len();
+                    pending_protocols.push((parallel, branch, fairness_kind, granularity));
                     order.push(PackageFairnessMember::Protocol {
                         member: index,
                         source,
@@ -624,41 +607,118 @@ impl<'p> BarePackage<'p> {
                 }
             }
         }
+        if !pending_protocols.is_empty() {
+            let owners = self.protocol_branch_owners(&branch_targets, work)?;
+            for (parallel, branch, fairness_kind, granularity) in pending_protocols {
+                let (protocol, parallel_id, branches) =
+                    owners.get(&parallel).ok_or_else(malformed)?;
+                if !branches.contains(&branch) {
+                    return Err(malformed().into());
+                }
+                protocols.push((
+                    CheckedProtocolFairness {
+                        kind: match fairness_kind {
+                            CheckedFairnessKind::Weak => FairnessKind::Weak,
+                            CheckedFairnessKind::Strong => FairnessKind::Strong,
+                        },
+                        protocol: protocol.clone(),
+                        target: CheckedProtocolTarget::Branch {
+                            parallel: *parallel_id,
+                            branch,
+                        },
+                        granularity: match granularity {
+                            CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
+                            CheckedFairnessGranularity::Each => FairnessGranularity::Each,
+                        },
+                    },
+                    span,
+                ));
+            }
+        }
         Ok((protocols, order))
     }
 
     #[implements("FR-212-AC-3")]
-    fn protocol_branch_owner(
+    fn protocol_branch_owners<W: FairnessWork>(
         &self,
-        parallel: &CheckedNodeId,
-        branch: &str,
-    ) -> Option<(String, fsl_semantics::check::ProtocolNodeId)> {
+        targets: &BTreeSet<CheckedNodeId>,
+        work: &mut W,
+    ) -> Result<
+        BTreeMap<
+            CheckedNodeId,
+            (
+                String,
+                fsl_semantics::check::ProtocolNodeId,
+                BTreeSet<String>,
+            ),
+        >,
+        W::Error,
+    > {
         use crate::protocol_view::{protocol_execution_view, ControlBody};
 
-        let mut found = None;
-        for node in &self.package().resolved_graph().nodes {
-            if self.package().node_kind(&node.node_id)
+        let package = self.package();
+        let nodes = &package.resolved_graph().nodes;
+        let complexity = nodes.len().max(package.source_map().len());
+        let view_work = complexity.saturating_mul(complexity);
+        work.items(targets.len())?;
+        let mut found = BTreeMap::new();
+        for node in nodes {
+            work.visit()?;
+            work.node(&node.node_id)?;
+            if package.node_kind(&node.node_id)
                 != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
             {
                 continue;
             }
-            let Ok(view) = protocol_execution_view(self.package(), &node.node_id) else {
-                continue;
-            };
+            // The package view indexes the package and derives declaration
+            // ordinals by matching controls to source-map rows. Charge the
+            // quadratic upper bound before that traversal so rejected work
+            // never starts without its existing native allowance.
+            for _ in 0..view_work {
+                work.visit()?;
+            }
+            let view = protocol_execution_view(package, &node.node_id)
+                .map_err(|_| BareClauseRefusal::from(fault("fairness-member-is-admitted")))?;
             for control in &view.controls {
-                if &control.node.node_id != parallel {
+                work.visit()?;
+                if !targets.contains(&control.node.node_id) {
                     continue;
                 }
                 let ControlBody::Parallel { branches, .. } = &control.body else {
-                    return None;
+                    return Err(
+                        BareClauseRefusal::from(fault("fairness-member-is-admitted")).into(),
+                    );
                 };
-                if !branches.iter().any(|(label, _)| *label == branch) || found.is_some() {
-                    return None;
+                let mut labels = BTreeSet::new();
+                work.items(branches.len())?;
+                for (label, _) in branches {
+                    work.visit()?;
+                    work.text(label)?;
+                    if !labels.insert((*label).to_owned()) {
+                        return Err(
+                            BareClauseRefusal::from(fault("fairness-member-is-admitted")).into(),
+                        );
+                    }
                 }
-                found = Some((view.name.clone(), control.id));
+                work.text(&view.name)?;
+                work.node(&control.node.node_id)?;
+                if found
+                    .insert(
+                        control.node.node_id.clone(),
+                        (view.name.clone(), control.id, labels),
+                    )
+                    .is_some()
+                {
+                    return Err(
+                        BareClauseRefusal::from(fault("fairness-member-is-admitted")).into(),
+                    );
+                }
             }
         }
-        found
+        if targets.iter().any(|target| !found.contains_key(target)) {
+            return Err(BareClauseRefusal::from(fault("fairness-member-is-admitted")).into());
+        }
+        Ok(found)
     }
 
     /// The `holds` condition at use `position` of the `formula_graph()` of
