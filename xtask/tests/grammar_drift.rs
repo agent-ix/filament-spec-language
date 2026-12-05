@@ -876,7 +876,7 @@ fn drift_and_stale_entries_are_reported_by_name() {
 
 /// A parser alternative inside a shared production counts as a correspondence;
 /// stale and duplicate alternative mappings remain visible to the drift gate.
-#[trace("TC-1500", "FR-600-AC-1", "FSpec-TC-1010")]
+#[trace("TC-1500", "FR-600-AC-1", "FR-600-AC-2", "FSpec-TC-1010")]
 #[test]
 fn map_value_is_matched_by_collection_value_and_alternative_mappings_are_checked() {
     let standard = BTreeSet::from(["collection-value".to_owned()]);
@@ -890,6 +890,19 @@ fn map_value_is_matched_by_collection_value_and_alternative_mappings_are_checked
     let found = disagreements(&standard, &parser, &correspondence, &stale, &[], &[]);
     assert!(found.iter().any(|finding| {
         finding == "stale alternative correspondence entry `collection-value` -> `MissingMapValue`: not in the parser"
+    }));
+
+    let stale_standard = [("missing-collection-value", "MapValue")];
+    let found = disagreements(
+        &standard,
+        &parser,
+        &correspondence,
+        &stale_standard,
+        &[],
+        &[],
+    );
+    assert!(found.iter().any(|finding| {
+        finding == "stale alternative correspondence entry `missing-collection-value` -> `MapValue`: not in the standard"
     }));
 
     let duplicate = [
@@ -996,10 +1009,10 @@ fn every_name_the_shared_grammar_uses_is_defined() {
     );
 }
 
-/// FR-600-AC-1: every parser production the correspondence table and the
-/// parser-only allow-list name exists in the parser, so a misspelled entry
-/// cannot hide a production from the drift gate.
-#[trace("TC-1500", "FR-600-AC-1")]
+/// FR-600-AC-1/2: every parser production named by a correspondence or
+/// parser-only allow-list entry exists in the parser, so stale entries cannot
+/// hide a production from the drift gate.
+#[trace("TC-1500", "FR-600-AC-1", "FR-600-AC-2")]
 #[test]
 fn every_parser_production_the_tables_name_exists() {
     let parser = parser_productions();
