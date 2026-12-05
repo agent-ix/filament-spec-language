@@ -415,10 +415,13 @@ mod tests {
     fn missing_original_undefined_point_returns_the_owned_native_stop_unchanged() {
         let original = DiagnosticStop::KernelUndefined(Undefined::DivisionByZero);
         let (error, returned, point) =
-            DiagnosticCause::<()>::from_native_preserving(original.clone(), None, &grant())
+            DiagnosticCause::<()>::from_native_preserving(original, None, &grant())
                 .expect_err("a missing genuine point cannot be invented");
         assert_eq!(error, DiagnosticWireError::UndefinedLocusUnavailable);
-        assert_eq!(returned, original);
+        assert!(matches!(
+            returned,
+            DiagnosticStop::KernelUndefined(Undefined::DivisionByZero)
+        ));
         assert_eq!(point, None);
     }
 }

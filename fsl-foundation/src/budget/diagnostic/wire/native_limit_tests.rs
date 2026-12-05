@@ -40,10 +40,10 @@ fn identity_limit_keeps_actual_wide_counter_and_own_setting_in_native_transport(
         &grant(),
     )
     .expect("original native identity limit is not diagnostic grant exhaustion");
-    assert_eq!(
+    assert!(matches!(
         projected.native_stop(),
-        Some(&DiagnosticStop::NativeLimit(original))
-    );
+        Some(DiagnosticStop::NativeLimit(record)) if record == &original
+    ));
     let wire = serde_json::to_value(&projected).unwrap();
     assert_eq!(
         wire,
@@ -78,23 +78,29 @@ fn identity_limit_is_distinct_from_diagnostic_budget_and_preserves_refused_origi
     let identity = LimitExceeded::new(Setting::IdentityInputBytes, 3, 4);
     let wrong_owner = DiagnosticStop::Budget(crate::budget::BudgetStop::Limit(identity.clone()));
     let Err((error, recovered, at)) =
-        DiagnosticCause::<()>::from_native_preserving(wrong_owner.clone(), None, &grant())
+        DiagnosticCause::<()>::from_native_preserving(wrong_owner, None, &grant())
     else {
         panic!("identity byte limit cannot be relabelled as diagnostic grant exhaustion");
     };
     assert_eq!(error, DiagnosticWireError::LimitSetting);
-    assert_eq!(recovered, wrong_owner);
+    assert!(matches!(
+        recovered,
+        DiagnosticStop::Budget(crate::budget::BudgetStop::Limit(record)) if record == identity
+    ));
     assert_eq!(at, None);
 
     let actual_budget = LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 8);
-    let wrong_native = DiagnosticStop::NativeLimit(actual_budget);
+    let wrong_native = DiagnosticStop::NativeLimit(actual_budget.clone());
     let Err((error, recovered, at)) =
-        DiagnosticCause::<()>::from_native_preserving(wrong_native.clone(), None, &grant())
+        DiagnosticCause::<()>::from_native_preserving(wrong_native, None, &grant())
     else {
         panic!("diagnostic storage exhaustion keeps its actual Budget owner");
     };
     assert_eq!(error, DiagnosticWireError::LimitSetting);
-    assert_eq!(recovered, wrong_native);
+    assert!(matches!(
+        recovered,
+        DiagnosticStop::NativeLimit(record) if record == actual_budget
+    ));
     assert_eq!(at, None);
 
     let projected =
