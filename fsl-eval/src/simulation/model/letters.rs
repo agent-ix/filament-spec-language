@@ -37,6 +37,7 @@ use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use crate::simulation::protocol::StepReads;
 use crate::simulation::StateKey;
 use crate::temporal::{AtomReading, CaptureReading};
 use crate::value::{
@@ -393,6 +394,33 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
+    /// The step identities the package clause at `key` reads (FSpec FR-828),
+    /// read from the admitted package. A package or clause node the system
+    /// cannot resolve reads every step.
+    #[must_use]
+    #[implements("FR-205-AC-17")]
+    pub fn package_clause_step_reads(&self, key: &NodeKey) -> StepReads {
+        let Some(package) = self.input().admitted_package() else {
+            return StepReads::Unknown;
+        };
+        let bare = fsl_package::BarePackage::new(package);
+        let Some(clause) = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| bare.node_key(&node.node_id).as_ref() == Some(key))
+        else {
+            return StepReads::Unknown;
+        };
+        let reads = package.step_reads_of_clause(&clause.node_id);
+        StepReads::Package {
+            message: reads.message_targets().clone(),
+            delivery: reads.delivery_targets().clone(),
+            effect: reads.effect_targets().clone(),
+            exact: reads.is_exact(),
+        }
+    }
+
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
@@ -565,6 +593,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
+                            self.preparation.system.model.type_environment(),
                             meter,
                             claim,
                             &mut budget,
@@ -584,6 +613,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
+                            self.preparation.system.model.type_environment(),
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
@@ -936,6 +966,18 @@ fn reading(
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
+    /// The step identities the clause reads: the source clause's checked
+    /// reads, or the package's reads of the clause node.
+    #[implements("FR-205-AC-17")]
+    fn step_reads(&self) -> StepReads {
+        match self.preparation.node {
+            ClauseSource::Source(node) => StepReads::Source(node.step_reads()),
+            ClauseSource::Package { key, .. } => {
+                self.preparation.system.package_clause_step_reads(key)
+            }
+        }
+    }
+
     /// # Errors
     ///
     /// [`AtomStop::Incomplete`] when the meter runs out in the evaluation; [`AtomStop::Refused`] when the

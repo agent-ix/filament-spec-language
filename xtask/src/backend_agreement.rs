@@ -18,6 +18,12 @@ use crate::Outcome;
 
 #[path = "backend_agreement/driver.rs"]
 mod driver;
+#[path = "backend_agreement/hybrid.rs"]
+mod hybrid;
+#[path = "backend_agreement/model.rs"]
+mod model;
+#[path = "backend_agreement/protocol.rs"]
+mod protocol;
 
 /// A candidate's negotiated disposition, retained independently of its record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -131,6 +137,10 @@ pub struct Item<'a> {
     pub limits: &'a fsl_replay::CallerLimits,
     /// The caller's exact limit operands for the driver invocation.
     pub overrides: &'a [String],
+    /// The domain packages the request names; the replay's model subject reads them.
+    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    /// The snapshot documents the request provisions; the replay's model subject reads them.
+    pub documents: &'a fsl_semantics::model::observation::DocumentProvision,
 }
 
 /// The orchestrating provider seam: negotiation and execution stay with the driver.

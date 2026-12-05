@@ -54,20 +54,30 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         ) {
             return Err(ProbabilityWitnessError::Refused);
         }
-        return super::super::document::replay_on_each_undefined_witness_with_work_scope(
-            system,
-            claims,
-            item,
-            witness,
-            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
-            limits.max_witness_paths,
-            cancel,
-            work,
-        )
-        .map_err(Into::into);
+        // Only an untimed reachability claim has the on-each profile replay; a
+        // timed claim's witness names its instance in the timed replay.
+        if matches!(
+            TimedSystem::for_subject(system, &claim.subject),
+            Err(TimedSubjectRefusal::NoTimedModel { .. })
+        ) {
+            return super::super::document::replay_on_each_undefined_witness_with_work_scope(
+                system,
+                claims,
+                item,
+                witness,
+                ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+                limits.max_witness_paths,
+                cancel,
+                work,
+            )
+            .map_err(Into::into);
+        }
     }
     if super::undefined_timed::is_timed_key(&witness.product_state) {
         return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
+    }
+    if evidence.instance.is_some() {
+        return Err(ProbabilityWitnessError::Refused);
     }
     if claim.bounded_measure() {
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);

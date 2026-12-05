@@ -16,44 +16,44 @@ const LEAN: &str = "filament.output.lean4/v1";
 // Per-case bounds. Each is the measured need of its case: the smallest value of
 // the setting at which the case's exports (all of them, maximum taken) are not
 // refused on it, found by bisection with the other setting lifted (ix-build
-// run on main 1709448b79, QSL-3542; all nine cases pass with both lifted).
+// run on 731cf47b3a, QSL-3542; all nine cases pass with both lifted).
 // The published defaults (16 MiB read storage, 1,000,000 work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
 pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 46358912,
-    work_units: 18312638,
+    read_storage_bytes: 46358961,
+    work_units: 18312776,
 };
 pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
-    read_storage_bytes: 23971404,
-    work_units: 3488396,
+    read_storage_bytes: 23971453,
+    work_units: 3488534,
 };
 pub(crate) const SUM: DeepLimits = DeepLimits {
-    read_storage_bytes: 26317265,
-    work_units: 3481501,
+    read_storage_bytes: 26317314,
+    work_units: 3481639,
 };
 pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
-    read_storage_bytes: 46444688,
-    work_units: 18014851,
+    read_storage_bytes: 46444737,
+    work_units: 18014989,
 };
 pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
-    read_storage_bytes: 62466273,
-    work_units: 24555491,
+    read_storage_bytes: 62466322,
+    work_units: 24555629,
 };
 pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
-    read_storage_bytes: 25256515,
-    work_units: 5560065,
+    read_storage_bytes: 25256564,
+    work_units: 5560203,
 };
 pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 62841475,
-    work_units: 26179348,
+    read_storage_bytes: 62841524,
+    work_units: 26179486,
 };
 pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
-    read_storage_bytes: 107018267,
-    work_units: 66680300,
+    read_storage_bytes: 107018316,
+    work_units: 66680429,
 };
 pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
-    read_storage_bytes: 141408959,
-    work_units: 49305129,
+    read_storage_bytes: 141409008,
+    work_units: 49305258,
 };
 
 /// The finite `i2.read_storage_bytes` and `i2.work_units` bounds one deep case
@@ -384,13 +384,12 @@ fn a_deep_until_chain_reaches_an_outcome_in_both_targets() {
     });
 }
 
-/// Whether the run was refused at the stage limit named `setting`. Production
-/// gives `RunCause::PackageReadLimit` the category Refusal (exit 20, #4901). No
-/// FSL criterion states the exit of an export or package-run
-/// `i2.read_storage_bytes` refusal; FR-285-AC-5 maps `stage_limit_exceeded` to
-/// incomplete (22) for `run`.
+/// Whether the run was refused at the stage limit named `setting`. FR-255-AC-51
+/// and FR-286-AC-42 keep the catalog category of `stage_limit_exceeded` for an
+/// export, which is incomplete (exit 22); only a plan request refuses a reader
+/// limit at exit 20 (FR-805-AC-13).
 pub(crate) fn refused_on(exit: u8, value: &Value, setting: &str) -> bool {
-    exit == 20
+    exit == 22
         && value
             .to_string()
             .contains(&format!("\"setting\":\"{setting}\""))
@@ -560,7 +559,7 @@ read_control!(
     "FR-255-AC-51: the deep past operators' read-storage bound is exact."
 );
 read_control!(the_deep_temporal_conjunction_read_storage_bound_is_exact, TEMPORAL_FORMULAS, temporal_conjunction_tail, "T", TLA, 0,
-    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,466,273 bytes; its negation and atom exports needed 24.99 M and 27.33 M when measured on dafa04a269): N admits, N-1 refuses.");
+    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,466,322 bytes; its negation and atom exports needed 24.99 M and 27.33 M when measured on dafa04a269): N admits, N-1 refuses.");
 
 /// The work-unit bound of each case is tight: one unit less refuses the
 /// export naming `i2.work_units`. No FR-255 acceptance criterion states a

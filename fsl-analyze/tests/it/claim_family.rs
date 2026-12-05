@@ -782,7 +782,12 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         provision: world.source_provision(),
         items,
         certification: Default::default(),
-        invocation: None,
+        invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "analyze".to_owned(),
+            revision_namespace: "test".to_owned(),
+            revision: "1".to_owned(),
+        }),
     };
     let outcome = analyze(
         package,

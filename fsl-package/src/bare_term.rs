@@ -1577,9 +1577,9 @@ impl<'p> BarePackage<'p> {
         }
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
-            return Err(SlotFailure::Selection(BareSelectionFailure::Unsupported(Box::new(
-                UnsupportedView::missing_type(package.name(), root.clone()),
-            ))));
+            return Err(SlotFailure::Selection(BareSelectionFailure::Unsupported(
+                Box::new(UnsupportedView::missing_type(package.name(), root.clone())),
+            )));
         }
         if let Some(caller) = admission.0 {
             caller.work(1)?;
@@ -1667,6 +1667,35 @@ impl<'p> BarePackage<'p> {
             .map(|node| &node.node_id)
     }
 
+    /// Inspect only the admitted temporal profile law, without rebuilding a
+    /// formula or reading its interval provenance. Legacy callers use this
+    /// metadata gate to require the original ledger for a timed model class.
+    ///
+    /// # Errors
+    /// Preserves clause selection or malformed admitted-profile refusals.
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn temporal_clause_profile(
+        &self,
+        clause: &NodeKey,
+    ) -> Result<fsl_semantics::check::TemporalProfile, BareClauseRefusal> {
+        let node = self.temporal_clause_semantic_node(clause)?;
+        let CheckedTerm::Application { operation, .. } = &node.body else {
+            return Err(fault("clause-profile-is-admitted").into());
+        };
+        let operation = operation
+            .read()
+            .map_err(|_| fault("clause-profile-is-admitted"))?;
+        let profile = operation
+            .laws
+            .iter()
+            .find(|law| law.role == filament_contract_model::LawRole::TemporalProfile)
+            .and_then(|law| {
+                fsl_semantics::check::TemporalProfile::from_identity(&law.definition.identity)
+            })
+            .ok_or_else(|| fault("clause-profile-is-admitted"))?;
+        Ok(profile)
+    }
+
     #[ix_trace_rs::string_edge]
     fn temporal_clause_semantic_node(
         &self,
@@ -1728,6 +1757,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FSpec-FR-322-AC-663", "FSpec-FR-322-AC-666")]
     fn temporal_clause_forms_for_use(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
@@ -1765,7 +1795,7 @@ impl<'p> BarePackage<'p> {
             };
             let formula_rows =
                 crate::occurrence_source::admitted_use_rows(self.package(), &root, work.budget)?;
-            forms.push(self.finish_temporal_clause_form(
+            let mut form = self.finish_temporal_clause_form(
                 row,
                 node,
                 FormParts {
@@ -1797,7 +1827,107 @@ impl<'p> BarePackage<'p> {
                         },
                     work: &mut work,
                 },
-            )?);
+            )?;
+            work.items(body.formula.len())?;
+            form.temporal_intervals = Vec::with_capacity(body.formula.len());
+            for (position, entry) in body.formula.iter().enumerate() {
+                work.visit()?;
+                let formula_ordinal = u64::try_from(position)
+                    .map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
+                let interval_root = filament_contract_model::CheckedUseLocationRoot {
+                    declaration: row.declaration.clone(),
+                    occurrence: row.occurrence,
+                    slot: filament_contract_model::CheckedUseLocationSlot::TemporalInterval {
+                        formula_ordinal,
+                    },
+                };
+                let copied = {
+                    let cursor = self
+                        .package()
+                        .use_locations_with_budget(&interval_root, work.budget);
+                    match cursor {
+                        Err(error)
+                            if error.error
+                                == filament_contract_model::CheckedUseLocationReadError::MissingRoot
+                                && entry.interval.is_none() =>
+                        {
+                            None
+                        }
+                        Err(error) => {
+                            // The original native owner's denial stays its own typed
+                            // refusal, with its first unpaid charge and locus.
+                            if matches!(
+                                error.error,
+                                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied { .. }
+                            ) {
+                                if let Some(denied) = work.budget.first_unpaid() {
+                                    return Err(crate::native_row::NativeRowError::exhausted(
+                                        denied,
+                                        work.budget,
+                                    )
+                                    .into());
+                                }
+                            }
+                            return Err(crate::occurrence_source::UseSourceRefusal::Source(
+                                crate::occurrence_source::OccurrenceSourceRefusal::Use(error.error),
+                            )
+                            .into());
+                        }
+                        Ok(mut cursor) => {
+                            let selected = cursor.next_location().map_err(|error|
+                                crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(error)))?
+                                .ok_or(crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(
+                                        filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;
+                            let pair = selected.temporal_interval.ok_or(
+                                crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(
+                                        filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;
+                            Some((
+                                pair.operator_region.start,
+                                pair.operator_region.end,
+                                pair.region.start,
+                                pair.region.end,
+                                pair.source_ordinal,
+                            ))
+                        }
+                    }
+                };
+                let pair = if let Some((operator_start, operator_end, start, end, source_ordinal)) =
+                    copied
+                {
+                    // The native cursor independently admitted the shared pair.
+                    // Its source equals this same Formula visit's source; copy
+                    // only after releasing the cursor's borrow of our ledger.
+                    let selected = formula_rows
+                        .rows()
+                        .get(position)
+                        .ok_or(crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
+                    work.items(1)?;
+                    for _ in 0..2 {
+                        work.text(&selected.region.source.authority)?;
+                        work.text(&selected.region.source.identity)?;
+                    }
+                    Some(filament_contract_model::CheckedTemporalIntervalSource {
+                        operator_region: filament_contract_model::CheckedSourceRegion {
+                            source: selected.region.source.clone(),
+                            start: operator_start,
+                            end: operator_end,
+                        },
+                        region: filament_contract_model::CheckedSourceRegion {
+                            source: selected.region.source.clone(),
+                            start,
+                            end,
+                        },
+                        source_ordinal,
+                    })
+                } else {
+                    None
+                };
+                form.temporal_intervals.push(pair);
+            }
+            forms.push(form);
         }
         Ok(forms)
     }
@@ -2143,7 +2273,7 @@ impl<'p> BarePackage<'p> {
                 }
                 FormulaOperation::Aggregate => {
                     let atom_span = atom_span(position, entry, work)?;
-                    let aggregate = aggregate::read(entry, work)?;
+                    let aggregate = aggregate::read(self, entry, work)?;
                     work.items(1)?;
                     PackageFormulaNode::Aggregate {
                         span: atom_span,
@@ -2199,6 +2329,7 @@ impl<'p> BarePackage<'p> {
             trigger,
             captures,
             formula,
+            temporal_intervals: Vec::new(),
             fairness,
             populations: Vec::new(),
         })

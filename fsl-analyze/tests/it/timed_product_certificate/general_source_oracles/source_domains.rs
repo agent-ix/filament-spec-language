@@ -67,9 +67,9 @@ fn collection_source(carry: bool, divergent: bool) -> World {
         "self.x > 0 ms"
     };
     let bound = if carry {
-        "forall(e in self.ts: e.x < 1 ms)"
+        "forall(e in self.ts: e.x <= 1 ms)"
     } else {
-        "self.x < 1 ms"
+        "self.x <= 1 ms"
     };
     let body = format!(
         "{}\
@@ -179,7 +179,7 @@ fn context_source(divergent: bool) -> World {
         post SetUp using v on M::Call::setup {{ self.phase = 1 and self.v = 0 ms and present(self.v) }}\n\
         pre Pulse using v on M::Call::pulse {{ self.phase = 1 and self.x = rational(1, 2) ms }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse}present(self.v) }}\n\
-        time invariant Bound when {{ true }} {{ self.x < 1 ms }}\n\
+        time invariant Bound when {{ true }} {{ self.x <= 1 ms }}\n\
         {}",
         timed_world::DENSE,
         source_claim(divergent),

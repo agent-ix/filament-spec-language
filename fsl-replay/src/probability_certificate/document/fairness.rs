@@ -87,10 +87,10 @@ impl Encode for Record {
         })?;
         writer.name("target")?;
         writer.begin_object()?;
-        writer.name("kind")?;
-        writer.string("operation")?;
         writer.name("declaration")?;
         fsl_foundation::node_wire::encode_node_key(&self.declaration, writer)?;
+        writer.name("kind")?;
+        writer.string("operation")?;
         writer.name("name")?;
         writer.string(self.name.as_str())?;
         writer.end_object()?;

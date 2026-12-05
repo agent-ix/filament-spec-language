@@ -457,6 +457,8 @@ fn evaluate_package_timed_with_context(
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = PackageLetters {
         aggregates: None,
+        window_stamps: None,
+        absent: &[],
         context,
         evaluator,
         clause,
@@ -1319,20 +1321,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     }
 
     fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
-        let checked = source::temporal_aggregate(self.clause, atom.index())?;
-        let AggregateWindow::Duration(window) = &checked.window else {
-            return None;
-        };
-        let lower = &window.lower;
-        // A bound that does not convert reads as 0, the latest window end:
-        // the most conservative reading, never a window taken as complete.
-        let ceiling = || {
-            let denominator = filament_exact::NonZeroInteger::try_from(lower.denominator()).ok()?;
-            let (whole, rest) = lower.numerator().div_rem_truncating(denominator);
-            let whole = i128::from(whole.to_u64()?);
-            Some(if rest.is_zero() { whole } else { whole + 1 })
-        };
-        Some(ceiling().unwrap_or(0))
+        duration_lag(&source::temporal_aggregate(self.clause, atom.index())?.window)
     }
 
     fn valuation(
@@ -2090,6 +2079,13 @@ fn package_reading(
 
 struct PackageLetters<'a> {
     aggregates: Option<(&'a BTreeMap<usize, source::CheckedAggregate>, u64)>,
+    /// The exact clock stamps a `duration` aggregate window reads, when the
+    /// trace is timestamped.
+    window_stamps: Option<std::rc::Rc<WindowTrace>>,
+    /// The `(position, atom)` valuations absent from the admitted
+    /// observations: a window member absent for an aggregate atom reads as
+    /// missing (FR-194-AC-17).
+    absent: &'a [(u64, u64)],
     context: Option<PackageUseContext<'a>>,
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
     clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
@@ -2247,8 +2243,15 @@ impl PackageLetters<'_> {
         };
         let aggregate = AggregateAtom::of_checked(checked, threshold)
             .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
+        let window_trace = match &checked.window {
+            AggregateWindow::Duration(_) => self
+                .window_stamps
+                .clone()
+                .ok_or_else(|| fault("duration-window-reads-stamps"))?,
+            AggregateWindow::Positions { .. } => std::rc::Rc::new(WindowTrace::positions(len)),
+        };
         let reading = aggregate.evaluate_valuation_with_visits(
-            &WindowTrace::positions(len),
+            &window_trace,
             &mut PackageAggregateSource {
                 letters: self,
                 formula_ordinal,
@@ -2301,6 +2304,15 @@ struct PackageAggregateSource<'a, 'p> {
 }
 
 impl PackageAggregateSource<'_, '_> {
+    /// Whether the observation at `position` holds no valuation for this
+    /// aggregate atom (FR-194-AC-17).
+    #[implements("FR-194-AC-17")]
+    fn absent_at(&self, position: TemporalPosition) -> bool {
+        self.letters
+            .absent
+            .contains(&(position.index(), self.formula_ordinal))
+    }
+
     #[implements("FR-531-AC-76", "FR-531-AC-77")]
     fn boolean(
         &mut self,
@@ -2331,6 +2343,9 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<bool>, LetterStop> {
+        if self.absent_at(position) {
+            return Ok(WindowRead::Missing);
+        }
         Ok(self
             .boolean(
                 fsl_package::CheckedUseLocationSlot::AggregateFilter {
@@ -2347,6 +2362,9 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<Rational>, LetterStop> {
+        if self.absent_at(position) {
+            return Ok(WindowRead::Missing);
+        }
         match self.letters.aggregate_component(
             fsl_package::CheckedUseLocationSlot::AggregateValue {
                 formula_ordinal: self.formula_ordinal,
@@ -2752,6 +2770,8 @@ fn evaluate_package_finite_window_with_context(
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
             aggregates: aggregates.map(|facts| (facts, valuations.max_window_values)),
+            window_stamps: trace.timed_window_trace().ok().map(std::rc::Rc::new),
+            absent: valuations.absent,
             context,
             evaluator,
             clause,
@@ -2787,12 +2807,36 @@ fn evaluate_package_finite_window_with_context(
     }
 }
 
+/// The ticks a duration window ends before its position: the ceiling of its
+/// lower bound (FR-194-AC-16). `None` for a positions window.
+#[implements("FR-194-AC-16")]
+fn duration_lag(window: &AggregateWindow) -> Option<i128> {
+    let AggregateWindow::Duration(window) = window else {
+        return None;
+    };
+    let lower = &window.lower;
+    // A bound that does not convert reads as 0, the latest window end:
+    // the most conservative reading, never a window taken as complete.
+    let ceiling = || {
+        let denominator = filament_exact::NonZeroInteger::try_from(lower.denominator()).ok()?;
+        let (whole, rest) = lower.numerator().div_rem_truncating(denominator);
+        let whole = i128::from(whole.to_u64()?);
+        Some(if rest.is_zero() { whole } else { whole + 1 })
+    };
+    Some(ceiling().unwrap_or(0))
+}
+
 struct PackageWindowLetters<'a> {
     inner: PackageLetters<'a>,
     valuations: WindowValuations<'a>,
 }
 
 impl TemporalLetters for PackageWindowLetters<'_> {
+    fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
+        let (aggregates, _) = self.inner.aggregates?;
+        duration_lag(&aggregates.get(&atom.index())?.window)
+    }
+
     #[implements("FR-531-AC-78")]
     fn valuation_with_window_visits(
         &mut self,
@@ -2945,6 +2989,8 @@ fn package_observed_valuation_with_context(
 ) -> Result<ObservedValuation, ValuationStop> {
     let mut letters = PackageLetters {
         aggregates: None,
+        window_stamps: None,
+        absent: &[],
         context,
         evaluator,
         clause,
@@ -3135,6 +3181,8 @@ fn package_positions_run(
     let PackageClause { clause, key } = subject;
     let mut letters = PackageLetters {
         aggregates,
+        window_stamps: None,
+        absent: &[],
         context,
         evaluator,
         clause,

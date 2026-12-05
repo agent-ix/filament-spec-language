@@ -20,8 +20,14 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod decided_contracts;
+mod export;
+mod library_subjects;
 mod native_analyze;
 mod native_run;
+mod read_result;
+mod qualify_corpus;
+mod refinement_gate;
 mod replay;
 mod runtime_authority;
 mod runtime_authority_observation;
@@ -40,12 +46,23 @@ pub(super) use runtime_i11::{
 };
 pub(super) use specialized_run::requires_host as requires_specialized_host;
 
+/// Whether a library-level adapter executes the pair (QSL-4219).
+pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
+    library_subjects::claims(consumer, operation)
+}
+
 pub(super) struct Schemas {
+    fspec: PathBuf,
     call: jsonschema::JSONSchema,
     replay: jsonschema::JSONSchema,
 }
 
 impl Schemas {
+    /// The FSpec checkout whose published schema this runner reads.
+    pub(super) fn fspec(&self) -> &Path {
+        &self.fspec
+    }
+
     pub(super) fn new(fspec: &Path, corpus: &Value) -> crate::error::Result<Self> {
         let path = fspec.join("proposals/checked-package-v2/schema.json");
         let bytes = fs::read(&path).map_err(|error| {
@@ -73,6 +90,7 @@ impl Schemas {
                 .map_err(|error| crate::error::Error::QualificationRefusal(error.to_string()))
         };
         Ok(Self {
+            fspec: fspec.to_path_buf(),
             call: compile("CallInput")?,
             replay: compile("ReplayRequest")?,
         })
@@ -111,7 +129,7 @@ fn guard_witness_alternatives(corpus: &mut Value) -> usize {
     guarded
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct Failure {
     code: &'static str,
     cause: Option<&'static str>,
@@ -153,6 +171,7 @@ impl Failure {
     }
 }
 
+#[derive(Debug)]
 pub(super) enum Partition {
     Result,
     Unsupported,
@@ -160,6 +179,7 @@ pub(super) enum Partition {
     ToolFailure,
 }
 
+#[derive(Debug)]
 pub(super) struct Execution {
     pub(super) actual: Deep,
     pub(super) bytes: Option<Vec<u8>>,
@@ -645,10 +665,15 @@ fn execute(
                 Err(refusal) => diagnostic(&refusal),
             }
         }
-        _ => Err(Failure::decode(
-            "/subject",
-            "subject has no FSL public operation",
-        )),
+        (consumer, operation) => {
+            library_subjects::execute(inputs, consumer, operation, overrides, analysis, schemas)
+                .unwrap_or_else(|| {
+                    Err(Failure::decode(
+                        "/subject",
+                        "subject has no FSL public operation",
+                    ))
+                })
+        }
     }
 }
 

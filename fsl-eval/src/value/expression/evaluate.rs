@@ -46,7 +46,7 @@ use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
 use filament_eval::{
     LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
-    SessionLimits, StateModelUndefined,
+    SessionLimits, StateModelUndefined, StepReadNoProtocolPosition,
 };
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
@@ -3710,6 +3710,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FSpec-FR-015-AC-11")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
@@ -4609,9 +4610,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             // FR-308: the value of a protocol reference is the value of its
             // protocol clause, which nothing evaluates.
-            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
+            NodeKind::ProtocolReference { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
+                ))));
+            }
+            NodeKind::StepRead { .. } => {
+                return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                    StepReadNoProtocolPosition,
                 ))));
             }
             #[cfg(seam_probe_eval_downstream)]
@@ -7180,28 +7186,34 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Query { source, .. } | NodeKind::Fold { source, .. } => node.at(*source),
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        let population_origin = loop {
-            if let Some(declared) = declared_population(operand) {
-                let objects = self.objects_for(node)?;
-                break objects
-                    .population_node(declared)
-                    .filter(|key| objects.population_provenance(key).is_some())
-                    .map(|population| {
-                        ReferenceOrigins::from_occurrences(vec![
-                            fsl_semantics::model::object_environment::ReferenceOccurrence {
-                                path: Vec::new(),
-                                population: population.clone(),
-                            },
-                        ])
-                    });
-            }
-            match operand.kind() {
-                NodeKind::Query {
-                    visit: Visit::Filter,
-                    source,
-                    ..
-                } => operand = operand.at(*source),
-                _ => break None,
+        let population_origin = if self.enclosing_row.is_some() {
+            // FR-106's refinement-row boundary: a row cannot mint a clock
+            // place identity from the population it is currently iterating.
+            None
+        } else {
+            loop {
+                if let Some(declared) = declared_population(operand) {
+                    let objects = self.objects_for(node)?;
+                    break objects
+                        .population_node(declared)
+                        .filter(|key| objects.population_provenance(key).is_some())
+                        .map(|population| {
+                            ReferenceOrigins::from_occurrences(vec![
+                                fsl_semantics::model::object_environment::ReferenceOccurrence {
+                                    path: Vec::new(),
+                                    population: population.clone(),
+                                },
+                            ])
+                        });
+                }
+                match operand.kind() {
+                    NodeKind::Query {
+                        visit: Visit::Filter,
+                        source,
+                        ..
+                    } => operand = operand.at(*source),
+                    _ => break None,
+                }
             }
         };
         let source = self.pop_collection()?;

@@ -239,8 +239,9 @@ pub use emit::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission, EmitRefusal,
     MonitorPlanWire, OmissionCause, OmittedNode, ProtocolEmission, ProtocolEmissionAggregate,
     ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
-    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, TimedOrderFault,
+    SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
+    SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
+    TemporalRows, TimedOrderFault, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
@@ -563,6 +564,8 @@ mod package_admission;
 mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use emit::{emit_checked_for_fixture, emit_checked_with_temporal_selections_for_fixture};
 #[cfg(feature = "std")]
 pub use package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,

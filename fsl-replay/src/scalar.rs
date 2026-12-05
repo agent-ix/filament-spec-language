@@ -30,6 +30,10 @@ use crate::result::{same_element, value_bytes};
 use crate::witness::ReplaySource;
 use fsl_package::ObligationIdentity;
 
+pub(crate) mod operator;
+
+pub use operator::ScalarOperator;
+
 /// The outcome of one scalar evaluation, FSL's exact one or the generated
 /// code's: a value, a result outside the declared result range, or an
 /// undefined or otherwise refused evaluation.
@@ -196,35 +200,6 @@ pub enum ScalarOperation {
         /// The operand.
         operand: ScalarOperand,
     },
-}
-
-/// The catalog operator of a [`ScalarOperation`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScalarOperator {
-    /// `filament.op.integer.add`.
-    Add,
-    /// `filament.op.integer.sub`.
-    Subtract,
-    /// `filament.op.integer.mul`.
-    Multiply,
-    /// `filament.op.integer.negate`.
-    Negate,
-}
-
-impl ScalarOperator {
-    /// Every catalog operator, in declaration order.
-    pub(crate) const ALL: [Self; 4] = [Self::Add, Self::Subtract, Self::Multiply, Self::Negate];
-
-    /// The operation identity a checked application node of this operator
-    /// carries.
-    pub(crate) fn catalog_identity(self) -> &'static str {
-        match self {
-            Self::Add => "filament.op.integer.add",
-            Self::Subtract => "filament.op.integer.sub",
-            Self::Multiply => "filament.op.integer.mul",
-            Self::Negate => "filament.op.integer.negate",
-        }
-    }
 }
 
 impl ScalarOperation {

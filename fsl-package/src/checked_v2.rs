@@ -1261,7 +1261,18 @@ pub fn read_evaluation_package<'package>(
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
-    let emission = emit_checked(package, emit).map_err(|refusal| ImportViewRefusal::Emission {
+    // A package that carries its original prepared source owner is emitted by
+    // an explicit independent operation: this read supplies its own owner under
+    // `emit`, borrows the retained captures and pays its own traversal.
+    let emitted = if package.has_original_source_operation() {
+        let mut owner = crate::UseEmissionBudget::new(emit, &filament_exact::Cancel::new());
+        package
+            .source_emission_operation(&mut owner)
+            .and_then(|mut operation| operation.emit_checked(emit))
+    } else {
+        emit_checked(package, emit)
+    };
+    let emission = emitted.map_err(|refusal| ImportViewRefusal::Emission {
         package: identity.clone(),
         refusal: Some(Box::new(refusal)),
     })?;

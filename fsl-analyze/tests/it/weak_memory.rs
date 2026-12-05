@@ -937,16 +937,37 @@ fn a_multi_location_attempt_and_a_reader_explore_under_tso() {
     );
 }
 
-/// A reader constraint that calls a function has no footprint rule
-/// (FSpec FR-383), so the weak `parallel` is refused with the clause's own
-/// reason, and the same protocol checks under `sc`.
+/// A reader constraint that calls a local pure function whose body reads no
+/// model state adds no read of its own (FSpec FR-383 gives a local call a
+/// footprint rule), so the weak `parallel` builds under `tso` as it does
+/// under `sc`.
 #[trace("TC-665")]
 #[test]
-fn a_reader_constraint_with_no_footprint_rule_refuses_with_its_reason() {
+fn a_reader_constraint_that_calls_a_local_function_builds_under_tso() {
     let event = "event Seen by c as (s: Boolean) { s and inc(k.v) >= 0 };";
     let unit = "function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n".to_owned()
         + &object_unit("Cell", &sb_with_event(event), "{ d }");
     let case = Case::over_object(&unit, "cells", "x", false);
+    let tso = case.system(&[select("SB::Both", MemoryModelName::Tso)], Tso::default());
+    assert!(tso.is_ok(), "{:?}", tso.err());
+    assert!(case.system(&[], Sc).is_ok());
+}
+
+/// A reader constraint that calls an imported library function has no
+/// footprint rule (FSpec FR-383 gives the imported call none), so the weak
+/// `parallel` is refused with the clause's own reason, and the same protocol
+/// builds under `sc`.
+#[trace("TC-665")]
+#[test]
+fn a_reader_constraint_with_no_footprint_rule_refuses_with_its_reason() {
+    let event = "event Seen by c as (s: Boolean) { s and g::helper(k.v) >= 0 };";
+    let unit = object_unit("Cell", &sb_with_event(event), "{ d }");
+    let case = Case::over_checked(
+        &unit,
+        crate::litmus::package_importing_helper(&unit),
+        "cells",
+        "x",
+    );
     let refusal = case
         .system(&[select("SB::Both", MemoryModelName::Tso)], Tso::default())
         .err()
@@ -1990,6 +2011,10 @@ fn a_refuted_run_that_cut_a_store_states_its_bound_reached() {
 /// The claim `always holds(x.v <= 1)` over stores of 1: no state breaks it.
 static NEVER_BROKEN: Forbid = Forbid(|_, _| false);
 
+/// The authored claim [`NEVER_BROKEN`] stands for: no register leaves its range.
+const NEVER_BROKEN_CLAIM: &str = "temporal NeverBroken using t0 over (k: M::Core) clock \
+     \"model-steps\" on origin { always holds(k.r1 <= 3) }\n";
+
 /// FR-225-AC-2 (TC-670 step 2): a branch that stores to `x`, `y` and `z` in
 /// sequence with no fence, beside a branch that loads all three, under
 /// `tso` with a claim no state breaks. With `max_store_buffer` 2 the run
@@ -2009,7 +2034,10 @@ fn three_unfenced_stores_are_cut_at_bound_two_and_whole_at_bound_three() {
         attempt("Ly", "c", "Core::read2", "relaxed", "ReadsX2, ReadFlag2"),
         attempt("Lz", "c", "Core::read3", "relaxed", "ReadsY3, Read3"),
     );
-    let case = Case::with_letters(&sb_unit(&run), &NEVER_BROKEN);
+    let case = Case::with_letters(
+        &(contracts() + &protocol("SB", &run) + NEVER_BROKEN_CLAIM),
+        &NEVER_BROKEN,
+    );
     let tso = [select("SB::Both", MemoryModelName::Tso)];
 
     let cut = case.claim(&tso, Some(2));
@@ -2295,6 +2323,28 @@ fn coherent_reads(state: &ModelSimState, key: &str) -> bool {
     register(state, key, "r1") == 1 && register(state, key, "r2") == 0
 }
 
+/// The authored claim whose only violation is `weak`. The checker reads the
+/// package's own clause (FR-338-AC-1), not the letters a test hands the
+/// search, so a claim checked with a hand-written [`Forbid`] must say the
+/// same thing as its letters.
+pub(crate) fn claim_never(weak: &str) -> String {
+    format!(
+        "temporal NeverWeak using t0 over (k: M::Core) clock \"model-steps\" \
+         on origin {{ always holds(not ({weak})) }}\n"
+    )
+}
+
+/// The weak outcome of the litmus test `name` of [`forbidden_litmus`], as the
+/// condition its [`Forbid`] letters read.
+pub(crate) fn weak_outcome(name: &str) -> &'static str {
+    match name {
+        "MP" | "CoRR" => "k.r1 = 1 and k.r2 = 0",
+        "LB" | "2+2W" => "k.r1 = 1 and k.r2 = 1",
+        "IRIW" => "k.r1 = 1 and k.r2 = 0 and k.r3 = 1 and k.r4 = 0",
+        other => panic!("no weak outcome for {other}"),
+    }
+}
+
 pub(crate) static MP: Forbid = Forbid(message_passing);
 pub(crate) static LB: Forbid = Forbid(load_buffering);
 pub(crate) static IRIW: Forbid = Forbid(independent_reads);
@@ -2428,7 +2478,7 @@ fn tso_forbids_the_weak_outcomes_of_mp_lb_iriw_2_2w_and_corr() {
     let tso = [select("SB::Main::Both", MemoryModelName::Tso)];
     for (name, run, letters) in forbidden_litmus() {
         let case = Case::with_letters(
-            &(contracts() + &protocol("SB", &run) + NO_BOTH_ZERO),
+            &(contracts() + &protocol("SB", &run) + &claim_never(weak_outcome(name))),
             letters,
         );
         let under_tso = outcomes(&case.system(&tso, Tso::default()).expect("builds"));

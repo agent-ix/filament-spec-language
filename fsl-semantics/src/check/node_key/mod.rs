@@ -528,6 +528,65 @@ pub enum BodyTerm {
     Composition(CompositionTerm),
     /// An `extension`/`extension_form` node's body (FSpec FR-469).
     Extension(ExtensionTerm),
+    /// A `protocol`/`step_read` or `protocol`/`step_identity_type` node's body
+    /// (FSpec FR-322 "Protocol step identity reads", FR-828).
+    StepRead(StepReadTerm),
+}
+
+/// A protocol step identity read's body (FSpec FR-322, FR-828): the carrier
+/// of one read of `field` at `target`, or, with no target, the identity type
+/// node of that field's kind.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct StepReadTerm {
+    field: filament_checked::node::StepIdentityField,
+    target: Option<NodeRef>,
+}
+
+impl StepReadTerm {
+    /// The carrier of a read of `field` at the protocol node `target`.
+    pub(crate) fn read(field: filament_checked::node::StepIdentityField, target: NodeRef) -> Self {
+        Self {
+            field,
+            target: Some(target),
+        }
+    }
+
+    /// The identity type node of `field`'s kind.
+    pub(crate) fn identity_type(field: filament_checked::node::StepIdentityField) -> Self {
+        Self {
+            field,
+            target: None,
+        }
+    }
+
+    /// The field read, or the field whose kind the identity type node is.
+    pub fn field(&self) -> filament_checked::node::StepIdentityField {
+        self.field
+    }
+
+    /// The protocol node read, or `None` for an identity type node.
+    pub fn target(&self) -> Option<&NodeRef> {
+        self.target.as_ref()
+    }
+
+    fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
+        Self {
+            field: self.field,
+            target: self.target.as_ref().map(map),
+        }
+    }
+}
+
+impl DebugWith for StepReadTerm {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
+        f.debug_struct("StepReadTerm")
+            .field("field", &self.field)
+            .field(
+                "target",
+                &self.target.as_ref().map(|target| With(target, table)),
+            )
+            .finish()
+    }
 }
 
 /// One `modifies` entry of a `state`/`frame` node's body (FSpec FR-340's
@@ -702,6 +761,7 @@ impl DebugWith for BodyTerm {
                 .debug_tuple("Extension")
                 .field(&With(term, table))
                 .finish(),
+            Self::StepRead(term) => f.debug_tuple("StepRead").field(&With(term, table)).finish(),
         }
     }
 }
@@ -1408,7 +1468,8 @@ impl BodyTerm {
             | Self::Abstraction(_)
             | Self::ImplementationGuarantee(_)
             | Self::Composition(_)
-            | Self::Extension(_) => None,
+            | Self::Extension(_)
+            | Self::StepRead(_) => None,
         }
     }
 
@@ -1429,7 +1490,8 @@ impl BodyTerm {
             | Self::Abstraction(_)
             | Self::Extension(_)
             | Self::ImplementationGuarantee(_)
-            | Self::Composition(_) => {}
+            | Self::Composition(_)
+            | Self::StepRead(_) => {}
         }
     }
 
@@ -1448,7 +1510,8 @@ impl BodyTerm {
             | Self::Abstraction(_)
             | Self::Extension(_)
             | Self::ImplementationGuarantee(_)
-            | Self::Composition(_) => Vec::new(),
+            | Self::Composition(_)
+            | Self::StepRead(_) => Vec::new(),
         }
     }
 
@@ -1506,6 +1569,11 @@ impl BodyTerm {
                     visit(target);
                 }
             }
+            Self::StepRead(term) => {
+                if let Some(target) = term.target() {
+                    visit(target.require_admitted()?.clone());
+                }
+            }
             Self::Leaf(_) | Self::Aggregate(_) => {}
         }
         for leaf in self.leaves() {
@@ -1526,6 +1594,7 @@ impl BodyTerm {
     /// pending (a reference, a literal or result type, a dependency
     /// reference, a frame entry, an abstraction target, an operation
     /// member's declaration or population), without copying the body.
+    #[implements("FR-212-AC-3")]
     pub(crate) fn for_each_ref(&self, visit: &mut impl FnMut(&NodeRef)) {
         match self {
             Self::Application(ApplicationTerm {
@@ -1543,6 +1612,13 @@ impl BodyTerm {
                     .flatten()
                     {
                         visit(&NodeRef::Admitted(key));
+                    }
+                    if let Member::Fairness {
+                        target: crate::value::member::FairnessTarget::ProtocolRoot { node },
+                        ..
+                    } = member
+                    {
+                        visit(node);
                     }
                 }
                 visit(result_type);
@@ -1564,6 +1640,11 @@ impl BodyTerm {
             Self::ImplementationGuarantee(term) => term.for_each_ref(visit),
             Self::Composition(term) => term.for_each_ref(visit),
             Self::Extension(term) => term.for_each_ref(visit),
+            Self::StepRead(term) => {
+                if let Some(target) = term.target() {
+                    visit(target);
+                }
+            }
             Self::Leaf(_) | Self::Aggregate(_) => {}
         }
         self.for_each_leaf(&mut |leaf| match leaf {
@@ -1669,6 +1750,7 @@ impl BodyTerm {
             }
             Self::Composition(term) => Self::Composition(term.map_refs(map)),
             Self::Extension(term) => Self::Extension(term.map_refs(map)),
+            Self::StepRead(term) => Self::StepRead(term.map_refs(map)),
         }
     }
 }
@@ -1688,6 +1770,7 @@ fn map_key(
     }
 }
 
+#[implements("FR-212-AC-3")]
 fn map_member(
     member: Member,
     map: &mut impl FnMut(&NodeRef) -> NodeRef,
@@ -1763,9 +1846,7 @@ fn map_member(
                     }
                 }
                 crate::value::member::FairnessTarget::ProtocolRoot { node } => {
-                    crate::value::member::FairnessTarget::ProtocolRoot {
-                        node: map_key(map, pending_member, node),
-                    }
+                    crate::value::member::FairnessTarget::ProtocolRoot { node: map(&node) }
                 }
                 crate::value::member::FairnessTarget::AttemptNode { node } => {
                     crate::value::member::FairnessTarget::AttemptNode {
@@ -2264,6 +2345,59 @@ mod stack_safe_tests {
 
     fn leaf(index: usize) -> LeafTerm {
         LeafTerm::reference(key(index))
+    }
+
+    /// FR-212-AC-3: a protocol root carried as a pending fairness target is
+    /// visited by the checked graph and replaced when its group settles.
+    #[trace("FR-212-AC-3")]
+    #[test]
+    fn pending_protocol_root_fairness_reference_survives_body_settlement() {
+        let pending = NodeRef::Pending(PlaceholderId(42));
+        let body = BodyTerm::application(
+            Operator::TemporalFairness,
+            Operation {
+                member: Some(Member::Fairness {
+                    kind: filament_semantic_value::fairness::FairnessKind::Weak,
+                    granularity: filament_semantic_value::fairness::FairnessGranularity::Whole,
+                    target: crate::value::member::FairnessTarget::ProtocolRoot {
+                        node: pending.clone(),
+                    },
+                }),
+                ..Operation::plain("filament.op.temporal.fair")
+            },
+            key(0),
+            Vec::new(),
+        );
+
+        let mut references = Vec::new();
+        body.for_each_ref(&mut |reference| references.push(reference.clone()));
+        assert!(
+            references.contains(&pending),
+            "the SCC graph sees the root edge"
+        );
+
+        let root = NodeRef::Admitted(key(1));
+        let settled = body
+            .map_refs(&mut |reference| {
+                if reference == &pending {
+                    root.clone()
+                } else {
+                    reference.clone()
+                }
+            })
+            .expect("root fairness references can be substituted");
+        let member = match &settled {
+            BodyTerm::Application(application) => application.operation.member.as_ref(),
+            _ => None,
+        };
+        let Some(Member::Fairness {
+            target: crate::value::member::FairnessTarget::ProtocolRoot { node },
+            ..
+        }) = member
+        else {
+            panic!("settled temporal fairness member");
+        };
+        assert_eq!(node, &root);
     }
 
     /// The old recursive bodies of the three walks, on both terms of the

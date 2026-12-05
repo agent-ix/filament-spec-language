@@ -523,7 +523,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
         )
         .unwrap()
         .into_value();
-        let emission = fsl_package::emit_checked_with_temporal_selections(
+        let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
             checked.package(),
             &selections,
             fsl_package::EmitLimits::fixture(),

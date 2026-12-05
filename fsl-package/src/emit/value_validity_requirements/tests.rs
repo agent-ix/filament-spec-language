@@ -648,11 +648,11 @@ fn reordering_frames_remaps_every_record_citation() {
     let mut source_map = nodes
         .iter()
         .map(|node| CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: node.node_id.clone(),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
             regions: Vec::new(),
-            temporal_intervals: None,
         })
         .collect::<Vec<_>>();
     let row = |node: &CheckedSemanticNodeV2, cited: usize| RequirementItemRow {
@@ -1325,11 +1325,11 @@ fn rename_moved_records_updates_the_node_body_and_source_map() {
         body: body(0, 1),
     }];
     let mut source_map = vec![CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id("old"),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
         regions: Vec::new(),
-        temporal_intervals: None,
     }];
     let moved = [super::MovedRecord {
         old: id("old"),

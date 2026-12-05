@@ -35,10 +35,7 @@ use super::{
     DecidingElement, DisagreementCause, HybridTraceDisagreement, SeparatingWitnessRecord,
     SeparationReason, SeparationRefusal, Verdict, WitnessFailure,
 };
-use crate::hybrid_replay::{
-    ExactInterval, HybridCounterexample, HybridCounterexampleKind, HybridTrace, TraceBefore,
-    TraceJump, TraceState,
-};
+use crate::hybrid_replay::{HybridCounterexample, HybridCounterexampleKind};
 use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
 
@@ -112,6 +109,9 @@ pub enum CauseCodecError {
     /// A typed trace index does not name an entry in its checked model.
     #[error("the hybrid trace's {0} index is not present in the checked model")]
     HybridIndex(&'static str),
+    /// A hybrid counterexample wire value `HybridCounterexample::from_wire` refuses.
+    #[error(transparent)]
+    HybridWire(#[from] crate::hybrid_replay::HybridWireRefusal),
     /// This cause codec currently admits only the formula counterexample arm.
     #[error("the hybrid counterexample kind is not supported by this codec")]
     HybridKind,
@@ -378,10 +378,12 @@ impl CauseWire<ElementSlot> {
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 enum HybridDisagreementWire {
     NotReproduced {
-        counterexample: HybridCounterexampleWire,
+        #[serde(deserialize_with = "crate::shared_wire::unique_value")]
+        counterexample: serde_json::Value,
     },
     NotExact {
-        counterexample: HybridCounterexampleWire,
+        #[serde(deserialize_with = "crate::shared_wire::unique_value")]
+        counterexample: serde_json::Value,
     },
 }
 
@@ -392,10 +394,10 @@ impl HybridDisagreementWire {
     ) -> Result<Self, CauseCodecError> {
         match disagreement {
             HybridTraceDisagreement::NotReproduced { counterexample } => Ok(Self::NotReproduced {
-                counterexample: HybridCounterexampleWire::of(counterexample, model)?,
+                counterexample: counterexample_wire(counterexample, model)?,
             }),
             HybridTraceDisagreement::NotExact { counterexample } => Ok(Self::NotExact {
-                counterexample: HybridCounterexampleWire::of(counterexample, model)?,
+                counterexample: counterexample_wire(counterexample, model)?,
             }),
         }
     }
@@ -403,319 +405,27 @@ impl HybridDisagreementWire {
     fn read(self, model: &CheckedHybridModel) -> Result<HybridTraceDisagreement, CauseCodecError> {
         match self {
             Self::NotReproduced { counterexample } => Ok(HybridTraceDisagreement::NotReproduced {
-                counterexample: Box::new(counterexample.read(model)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model)?),
             }),
             Self::NotExact { counterexample } => Ok(HybridTraceDisagreement::NotExact {
-                counterexample: Box::new(counterexample.read(model)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model)?),
             }),
         }
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HybridCounterexampleWire {
-    #[serde(rename = "type")]
-    kind_tag: HybridCounterexampleTag,
-    kind: HybridCounterexampleKindWire,
-    trace: HybridTraceWire,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum HybridCounterexampleTag {
-    HybridCounterexample,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum HybridCounterexampleKindWire {
-    Formula,
-}
-
-impl HybridCounterexampleWire {
-    fn of(
-        counterexample: &HybridCounterexample,
-        model: &CheckedHybridModel,
-    ) -> Result<Self, CauseCodecError> {
-        let HybridCounterexampleKind::Formula = counterexample.kind else {
-            return Err(CauseCodecError::HybridKind);
-        };
-        Ok(Self {
-            kind_tag: HybridCounterexampleTag::HybridCounterexample,
-            kind: HybridCounterexampleKindWire::Formula,
-            trace: HybridTraceWire::of(&counterexample.trace, model)?,
-        })
-    }
-
-    fn read(self, model: &CheckedHybridModel) -> Result<HybridCounterexample, CauseCodecError> {
-        let HybridCounterexampleTag::HybridCounterexample = self.kind_tag;
-        Ok(HybridCounterexample {
-            kind: match self.kind {
-                HybridCounterexampleKindWire::Formula => HybridCounterexampleKind::Formula,
-            },
-            trace: self.trace.read(model)?,
-        })
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HybridTraceWire {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    delta: Option<RationalWire>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    end: Option<HybridBeforeWire>,
-    jumps: Vec<HybridJumpWire>,
-    #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
-    loop_to: Option<u64>,
-    start: HybridStateWire,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HybridStateWire {
-    enclosure: BTreeMap<String, HybridIntervalWire>,
-    mode: String,
-    time: HybridIntervalWire,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HybridBeforeWire {
-    enclosure: BTreeMap<String, HybridIntervalWire>,
-    time: HybridIntervalWire,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HybridJumpWire {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    before: Option<HybridBeforeWire>,
-    state: HybridStateWire,
-    transition: u64,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HybridIntervalWire {
-    lower: RationalWire,
-    upper: RationalWire,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RationalWire {
-    numerator: String,
-    denominator: String,
-}
-
-impl RationalWire {
-    fn of(value: &filament_exact::Rational) -> Self {
-        Self {
-            numerator: value.numerator().to_string(),
-            denominator: value.denominator().to_string(),
-        }
-    }
-
-    fn read(self) -> Result<filament_exact::Rational, CauseCodecError> {
-        let numerator =
-            canonical_integer(&self.numerator).ok_or(CauseCodecError::Value("rational"))?;
-        let denominator =
-            canonical_integer(&self.denominator).ok_or(CauseCodecError::Value("rational"))?;
-        let value = filament_exact::Rational::new(numerator.clone(), denominator.clone())
-            .map_err(|_| CauseCodecError::Value("rational"))?;
-        if value.numerator() != &numerator || value.denominator() != &denominator {
-            return Err(CauseCodecError::Value("rational"));
-        }
-        Ok(value)
-    }
-}
-
-impl HybridIntervalWire {
-    fn of(interval: &ExactInterval) -> Self {
-        Self {
-            lower: RationalWire::of(&interval.lower),
-            upper: RationalWire::of(&interval.upper),
-        }
-    }
-
-    fn read(self) -> Result<ExactInterval, CauseCodecError> {
-        Ok(ExactInterval::new(self.lower.read()?, self.upper.read()?))
-    }
-}
-
-impl HybridTraceWire {
-    fn of(trace: &HybridTrace, model: &CheckedHybridModel) -> Result<Self, CauseCodecError> {
-        crate::hybrid_replay::admit(model, trace)
-            .map_err(|_| CauseCodecError::HybridIndex("trace"))?;
-        let state = |state: &TraceState| state_wire(state, model);
-        let jumps = trace
-            .jumps
-            .iter()
-            .map(|jump| {
-                Ok(HybridJumpWire {
-                    before: jump
-                        .before
-                        .as_ref()
-                        .map(|before| before_wire(before, model))
-                        .transpose()?,
-                    state: state(&jump.state)?,
-                    transition: jump.transition,
-                })
-            })
-            .collect::<Result<_, CauseCodecError>>()?;
-        Ok(Self {
-            delta: trace.delta.as_ref().map(RationalWire::of),
-            end: trace
-                .end
-                .as_ref()
-                .map(|end| before_wire(end, model))
-                .transpose()?,
-            jumps,
-            loop_to: trace.loop_to,
-            start: state(&trace.start)?,
-        })
-    }
-
-    fn read(self, model: &CheckedHybridModel) -> Result<HybridTrace, CauseCodecError> {
-        let trace = HybridTrace {
-            start: read_state(self.start, model)?,
-            jumps: self
-                .jumps
-                .into_iter()
-                .map(|jump| {
-                    Ok(TraceJump {
-                        transition: jump.transition,
-                        before: jump
-                            .before
-                            .map(|before| read_before(before, model))
-                            .transpose()?,
-                        state: read_state(jump.state, model)?,
-                    })
-                })
-                .collect::<Result<_, CauseCodecError>>()?,
-            delta: self.delta.map(RationalWire::read).transpose()?,
-            loop_to: self.loop_to,
-            end: self.end.map(|end| read_before(end, model)).transpose()?,
-        };
-        crate::hybrid_replay::admit(model, &trace)
-            .map_err(|_| CauseCodecError::HybridIndex("trace"))?;
-        Ok(trace)
-    }
-}
-
-fn state_wire(
-    state: &TraceState,
+/// The `hybrid-counterexample` wire of a formula counterexample: the one
+/// FR-331 writer, [`HybridCounterexample::to_wire`].
+fn counterexample_wire(
+    counterexample: &HybridCounterexample,
     model: &CheckedHybridModel,
-) -> Result<HybridStateWire, CauseCodecError> {
-    let mode = model
-        .modes
-        .get(state.mode.get())
-        .ok_or(CauseCodecError::HybridIndex("mode"))?;
-    let enclosure = model
-        .variables
-        .iter()
-        .zip(&state.enclosure)
-        .map(|(variable, interval)| {
-            (
-                variable.name.as_str().to_owned(),
-                HybridIntervalWire::of(interval),
-            )
-        })
-        .collect();
-    if state.enclosure.len() != model.variables.len() {
-        return Err(CauseCodecError::HybridIndex("variable"));
-    }
-    Ok(HybridStateWire {
-        enclosure,
-        mode: mode.name.as_str().to_owned(),
-        time: HybridIntervalWire::of(&state.time),
-    })
-}
-
-fn before_wire(
-    before: &TraceBefore,
-    model: &CheckedHybridModel,
-) -> Result<HybridBeforeWire, CauseCodecError> {
-    let enclosure = model
-        .variables
-        .iter()
-        .zip(&before.enclosure)
-        .map(|(variable, interval)| {
-            (
-                variable.name.as_str().to_owned(),
-                HybridIntervalWire::of(interval),
-            )
-        })
-        .collect();
-    if before.enclosure.len() != model.variables.len() {
-        return Err(CauseCodecError::HybridIndex("variable"));
-    }
-    Ok(HybridBeforeWire {
-        enclosure,
-        time: HybridIntervalWire::of(&before.time),
-    })
-}
-
-fn read_state(
-    state: HybridStateWire,
-    model: &CheckedHybridModel,
-) -> Result<TraceState, CauseCodecError> {
-    let mode = model
-        .modes
-        .iter()
-        .position(|mode| mode.name.as_str() == state.mode)
-        .map(fsl_semantics::check::ModeIndex::new)
-        .ok_or(CauseCodecError::HybridIndex("mode"))?;
-    let enclosure = read_enclosure(state.enclosure, model)?;
-    Ok(TraceState {
-        mode,
-        time: state.time.read()?,
-        enclosure,
-    })
-}
-
-fn read_before(
-    before: HybridBeforeWire,
-    model: &CheckedHybridModel,
-) -> Result<TraceBefore, CauseCodecError> {
-    Ok(TraceBefore {
-        time: before.time.read()?,
-        enclosure: read_enclosure(before.enclosure, model)?,
-    })
-}
-
-fn read_enclosure(
-    values: BTreeMap<String, HybridIntervalWire>,
-    model: &CheckedHybridModel,
-) -> Result<Vec<ExactInterval>, CauseCodecError> {
-    if values.len() != model.variables.len() {
-        return Err(CauseCodecError::HybridIndex("variable"));
-    }
-    model
-        .variables
-        .iter()
-        .map(|variable| {
-            values
-                .get(variable.name.as_str())
-                .ok_or(CauseCodecError::HybridIndex("variable"))?
-                .clone()
-                .read()
-        })
-        .collect()
-}
-
-/// Whether `text` spells an integer in canonical decimal form.
-/// `#[string_edge]`: validates an integer spelling received from the wire.
-#[string_edge]
-fn canonical_integer(text: &str) -> Option<filament_exact::Integer> {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    let canonical = !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-        && (digits == "0" || !digits.starts_with('0'))
-        && text != "-0";
-    canonical.then(|| text.parse().ok()).flatten()
+) -> Result<serde_json::Value, CauseCodecError> {
+    let HybridCounterexampleKind::Formula = counterexample.kind else {
+        return Err(CauseCodecError::HybridKind);
+    };
+    crate::hybrid_replay::admit(model, &counterexample.trace)
+        .map_err(|_| CauseCodecError::HybridIndex("trace"))?;
+    Ok(counterexample.to_wire(model, &|_| serde_json::Value::Null))
 }
 
 /// A verdict on the wire: its category's [`Category::as_str`] label. A
@@ -2109,5 +1819,33 @@ mod tc235_path_tests {
         malformed["steps"][1]["object"]["universe"] = serde_json::json!("not hex");
         let wire: PathWire = serde_json::from_value(malformed).unwrap();
         assert!(wire.validate_shape().is_err());
+    }
+}
+
+#[cfg(test)]
+mod hybrid_duplicate_member_tests {
+    use super::HybridDisagreementWire;
+    use ix_trace_rs::trace;
+
+    /// FR-450-AC-21: the cause codec refuses a member written twice on the
+    /// counterexample wire, at any depth, as the declared structs did.
+    #[trace("FR-450-AC-21")]
+    #[test]
+    fn a_duplicate_member_of_the_counterexample_wire_is_refused() {
+        let once = r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","trace":{"jumps":[],"start":{}}}}"#;
+        assert!(serde_json::from_str::<HybridDisagreementWire>(once).is_ok());
+        for twice in [
+            r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","kind":"formula","trace":{"jumps":[],"start":{}}}}"#,
+            r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","trace":{"jumps":[],"start":{},"start":{}}}}"#,
+            r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","trace":{"jumps":[{"a":1,"a":1}],"start":{}}}}"#,
+        ] {
+            let refusal = serde_json::from_str::<HybridDisagreementWire>(twice)
+                .err()
+                .expect(twice);
+            assert!(
+                refusal.to_string().contains("duplicate member"),
+                "{refusal}"
+            );
+        }
     }
 }

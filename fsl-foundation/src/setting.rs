@@ -709,6 +709,8 @@ mod tests {
             ("replay.input_bytes", Some(1048576)),
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),
+            ("generate.output_bytes", Some(16777216)),
+            ("generate.work_units", Some(16777216)),
             ("prepare.compile_work_units", Some(16777216)),
             ("prepare.code_bytes", Some(67108864)),
             ("i2.input_bytes", Some(16777216)),

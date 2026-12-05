@@ -30,7 +30,8 @@ use crate::litmus::{
     attempt, contracts, field, protocol, protocol_with, sb_run, sb_unit, NO_BOTH_ZERO,
 };
 use crate::weak_memory::{
-    fenced_sb, memory_member, register, Forbid, CORR, IRIW, LB, MP, TWO_PLUS_TWO_W,
+    claim_never, fenced_sb, memory_member, register, weak_outcome, Forbid, CORR, IRIW, LB, MP,
+    TWO_PLUS_TWO_W,
 };
 use crate::weak_memory_support::{branch, counts, load_ordered, select, steps, Case};
 
@@ -152,6 +153,15 @@ fn run(branches: &[(&str, Vec<String>)], after: &str) -> String {
         .map(|(label, attempts)| (*label, steps(&label.to_uppercase(), attempts)))
         .collect();
     crate::weak_memory::litmus_run(&bodies, after)
+}
+
+/// [`unit`] whose authored claim never breaks on `weak`, so the checker's own
+/// reading of the package agrees with `letters`.
+fn unit_claiming(run: &str, letters: &'static dyn ModelLetters, weak: &str) -> Case {
+    Case::with_letters(
+        &(contracts() + &protocol("SB", run) + &claim_never(weak)),
+        letters,
+    )
 }
 
 /// A unit over `run` with the claim `NoBothZero`, whose atom is read by
@@ -412,7 +422,12 @@ fn the_sc_graph_member_names_events_and_edges_by_depth() {
         pairs(&left["value"]["cur"]["frontier"]),
         owned(&[("left", "2"), ("right", "1")])
     );
-    assert_eq!(pairs(&left["value"]["acq"]["at"]), owned(&[("y", "0")]));
+    // A view that points at a removed message is encoded as pointing at its
+    // location's earliest live message (FR-222), so `x` is named too.
+    assert_eq!(
+        pairs(&left["value"]["acq"]["at"]),
+        owned(&[("x", "0"), ("y", "0")])
+    );
     assert_eq!(
         pairs(&left["value"]["acq"]["frontier"]),
         owned(&[("right", "1")])
@@ -426,7 +441,12 @@ fn the_sc_graph_member_names_events_and_edges_by_depth() {
         .expect("x's messages");
     let first = &messages_x["value"]["elements"][0];
     assert_eq!(first["value"]["value"], "1");
-    assert_eq!(pairs(&first["view"]["at"]), owned(&[("x", "0")]));
+    // The view points at `y`'s first message, which was removed later; it is
+    // encoded at `y`'s earliest live message (FR-222).
+    assert_eq!(
+        pairs(&first["view"]["at"]),
+        owned(&[("x", "0"), ("y", "0")])
+    );
     assert_eq!(pairs(&first["view"]["frontier"]), owned(&[("left", "1")]));
     let location = |object: &str| {
         serde_json::json!({
@@ -685,7 +705,7 @@ fn fences_and_channels_pass_a_message_under_ra() {
         ],
         "",
     );
-    let case = unit(&fenced, &MP);
+    let case = unit_claiming(&fenced, &MP, weak_outcome("MP"));
     assert!(forbids(&case, &ra_main()));
     let outcome = case.claim(&ra_main(), None);
     let record = case.settle(&ra_main(), &outcome, false, None);
@@ -708,7 +728,7 @@ fn fences_and_channels_pass_a_message_under_ra() {
     );
     static DATA_SEEN: Forbid = Forbid(|state, key| register(state, key, "r2") == 0);
     let over_channel = Case::with_letters(
-        &(contracts() + &protocol_with("SB", channel, &sent) + NO_BOTH_ZERO),
+        &(contracts() + &protocol_with("SB", channel, &sent) + &claim_never("k.r2 = 0")),
         &DATA_SEEN,
     );
     assert!(forbids(&over_channel, &ra_both()));
@@ -736,7 +756,7 @@ fn fences_and_channels_pass_a_message_under_ra() {
         load_ordered("Lx", "x", 2, "relaxed"),
     );
     let racy = Case::with_letters(
-        &(contracts() + &protocol_with("SB", channel, &unsynchronised) + NO_BOTH_ZERO),
+        &(contracts() + &protocol_with("SB", channel, &unsynchronised) + &claim_never("k.r2 = 0")),
         &DATA_SEEN,
     );
     assert!(!forbids(&racy, &ra_both()));
@@ -787,7 +807,7 @@ fn seq_cst_store_buffering_prunes_the_old_message_choice() {
 #[trace("TC-668", "FR-223-AC-2")]
 #[test]
 fn seq_cst_iriw_is_forbidden_and_release_acquire_iriw_is_not() {
-    let sc = unit(&iriw("seq_cst", "seq_cst"), &IRIW);
+    let sc = unit_claiming(&iriw("seq_cst", "seq_cst"), &IRIW, weak_outcome("IRIW"));
     assert!(forbids(&sc, &ra_main()));
     let outcome = sc.claim(&ra_main(), None);
     let record = sc.settle(&ra_main(), &outcome, false, None);

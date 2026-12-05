@@ -7209,9 +7209,12 @@ mod tests {
         assert!(ClauseOutcome::NotBoolean
             .into_family_incomplete(|cause| cause)
             .is_none());
-        assert!(ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
-            .into_family_incomplete(|cause| cause)
-            .is_none(), "family refusal remains a distinct outcome");
+        assert!(
+            ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
+                .into_family_incomplete(|cause| cause)
+                .is_none(),
+            "family refusal remains a distinct outcome"
+        );
         assert_eq!(
             ClauseOutcome::Incomplete(Incomplete {
                 limit_kind: filament_exact::LimitKind::WorkUnits,

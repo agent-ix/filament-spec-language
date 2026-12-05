@@ -5889,7 +5889,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     if let Some(caller) = self.preparation {
                         caller.check().map_err(|_| BuildError::Preparation)?;
                     }
-                    return Err(unsupported());
+                    project_literal_type(literal.type_id, self.index).ok_or_else(unsupported)?
                 }
             },
         };
@@ -7810,7 +7810,7 @@ mod order_tests {
             CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
         };
         use filament_semantic_value::provenance::OccurrenceKey;
-        let (text, checked) = crate::emit::tests::package_from_text(
+        let (text, checked) = crate::emit::tests::package_from_text_prepared(
             "profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
              record Counter { ok: Boolean; }\n\
              temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
@@ -7830,12 +7830,11 @@ mod order_tests {
                 )
             })
             .collect::<Vec<_>>();
-        let emission = crate::emit::emit_checked_with_temporal_selections(
-            &checked,
-            &selections,
-            crate::checked::EmitLimits::new(1 << 20),
-        )
-        .unwrap();
+        let emission = checked
+            .original_source_operation()
+            .unwrap()
+            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -7994,7 +7993,7 @@ mod order_tests {
     fn rooted_control_positions_do_not_supply_missing_source_locations() {
         use filament_contract_model::NativeJoinBudget;
         use filament_semantic_value::provenance::OccurrenceKey;
-        let (_, checked) = crate::emit::tests::package_from_text(
+        let (_, checked) = crate::emit::tests::package_from_text_prepared(
             r#"profile t = "filament.temporal.event-position.false-extension/v1";
 record Counter { ok: Boolean; }
 temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
@@ -8014,12 +8013,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 )
             })
             .collect::<Vec<_>>();
-        let emission = crate::emit::emit_checked_with_temporal_selections(
-            &checked,
-            &selections,
-            crate::checked::EmitLimits::new(1 << 20),
-        )
-        .unwrap();
+        let emission = checked
+            .original_source_operation()
+            .unwrap()
+            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -8149,21 +8147,21 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         )
         .unwrap();
-        let graph = fsl_semantics::check::PackageDeclarations::assemble(
+        let declarations = fsl_semantics::check::PackageDeclarations::assemble(
             raw,
             "pkg".to_owned(),
             unit,
             models,
             Vec::new(),
         )
-        .unwrap()
-        .check(
+        .unwrap();
+        let (graph, owner) = crate::emit::tests::check_prepared(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap();
-        let checked = crate::CheckedPackage::link(graph);
+        let checked = crate::CheckedPackage::link_prepared(graph, owner).unwrap();
         let clocks = checked
             .graph()
             .temporal_clauses()
@@ -8178,12 +8176,11 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 )
             })
             .collect::<Vec<_>>();
-        let emission = crate::emit::emit_checked_with_temporal_selections(
-            &checked,
-            &clocks,
-            crate::checked::EmitLimits::new(1 << 20),
-        )
-        .unwrap();
+        let emission = checked
+            .original_source_operation()
+            .unwrap()
+            .emit_with_temporal_selections(&clocks, crate::EmitLimits::fixture())
+            .unwrap();
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document("acme/orders", model.as_slice())

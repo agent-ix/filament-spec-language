@@ -260,6 +260,29 @@ impl Case {
         }
     }
 
+    /// The unit `body` over the already `checked` package, `SB` over the
+    /// object `object` of `population`.
+    pub(crate) fn over_checked(
+        body: &str,
+        checked: CheckedPackage,
+        population: &str,
+        object: &str,
+    ) -> Self {
+        let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&checked);
+        Self {
+            body: body.to_owned(),
+            documents: Documents::new(),
+            checked,
+            temporal_clock_selections,
+            letters: &NoBothZero,
+            over: Some(ModelInstance {
+                population: key(population),
+                key: object.to_owned(),
+            }),
+            profiles: "",
+        }
+    }
+
     /// [`Self::with_letters`] with the protocol profile alias retained as a
     /// declaration but removed from the selected profiles, for FR-368's
     /// no-protocol-profile route case.

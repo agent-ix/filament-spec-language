@@ -374,12 +374,16 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
         );
         assert!(matches!(
             (&refusal, &expected),
-            (Err(StatisticalRefusal::EveryScheduler), StatisticalRefusal::EveryScheduler)
-                | (Err(StatisticalRefusal::ExactOnlyForm), StatisticalRefusal::ExactOnlyForm)
-                | (
-                    Err(StatisticalRefusal::MissingConfidence),
-                    StatisticalRefusal::MissingConfidence
-                )
+            (
+                Err(StatisticalRefusal::EveryScheduler),
+                StatisticalRefusal::EveryScheduler
+            ) | (
+                Err(StatisticalRefusal::ExactOnlyForm),
+                StatisticalRefusal::ExactOnlyForm
+            ) | (
+                Err(StatisticalRefusal::MissingConfidence),
+                StatisticalRefusal::MissingConfidence
+            )
         ));
     }
 

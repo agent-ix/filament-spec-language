@@ -2567,3 +2567,278 @@ fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
         ResultLabel::Refuted
     );
 }
+
+/// `claim` over `k: M::Cell` that also captures the identity of the `Paid`
+/// effect of `Charge` (FSpec FR-828), so the clause reads that effect.
+fn effect_reading_claim() -> String {
+    claim(
+        "capture e: Option<filament::protocol::EffectOccurrence> = \
+         filament::protocol::effect(Charge::Paid); always holds(k.v = 0)",
+    )
+}
+
+/// FR-205-AC-17: a clause whose capture reads the identity of an effect
+/// reports exactly that effect node as read, and the clause with no step read
+/// reports none. The expected sets are derived by hand: the clause names one
+/// node, the `Paid` effect, and no message or delivery.
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn a_clause_reports_the_effect_node_its_capture_reads() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let with = |claim: String| {
+        let body = contracts("self.v = 0") + &protocol("Charge", "", run, "d") + &claim;
+        Case::new(&body)
+    };
+    let reading = with(effect_reading_claim().replace("using tb over", "using t0 over"));
+    let paid = reading
+        .checked
+        .graph()
+        .protocol("Charge")
+        .expect("the protocol checks")
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .expect("the Paid effect node checks")
+        .node;
+    let reads = reading.checked.graph().temporal_clauses()[0].step_reads();
+    assert_eq!(reads.effect, std::collections::BTreeSet::from([paid]));
+    assert!(reads.message.is_empty() && reads.delivery.is_empty());
+    let silent = with(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
+    assert_eq!(
+        silent.checked.graph().temporal_clauses()[0].step_reads(),
+        fsl_semantics::source::ClauseStepReads::default()
+    );
+}
+
+/// FR-205-AC-16 and AC-17 through the production derivation: the same
+/// unbounded `repeat`, read through the clause's own letters. A clause that
+/// captures the `Paid` identity keeps each iteration's ordinal apart, so the
+/// run reaches the depth bound 8 and is never proved; the same clause with no
+/// step read closes the loop after one iteration and settles `Holds`.
+#[trace("TC-650", "FR-205-AC-16", "FR-205-AC-17")]
+#[test]
+fn a_clause_that_reads_the_effect_is_never_proved_by_the_production_check() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let check = |claim: String| {
+        let body = contracts("self.v = 0") + &protocol("Charge", "", run, "d") + &claim;
+        let case = Case::new(&body);
+        let model = fsl_eval::simulation::model::ModelSystem::new(
+            case.subject("Charge").model.simulation.clone(),
+        )
+        .expect("the subject admits");
+        let clause_letters = model
+            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .expect("the clause has letters");
+        let letters = ClauseReads {
+            atoms: CellV(|value| value == 0),
+            reads: clause_letters.step_reads(),
+        };
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 2000;
+        let request = ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Charge"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            constraint: None,
+            max_depth: Some(8),
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits,
+            ignore_memory_constraints: false,
+        };
+        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+            .expect("the protocol checks")
+    };
+    let silent = check(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
+    assert!(
+        matches!(silent, ModelCheckOutcome::Holds { .. }),
+        "an unread effect closes the loop: {silent:?}"
+    );
+    let read = check(effect_reading_claim().replace("using tb over", "using t0 over"));
+    assert!(
+        matches!(read, ModelCheckOutcome::BoundReached { .. }),
+        "a read effect keeps its ordinals apart: {read:?}"
+    );
+}
+
+/// The `holds` atoms of a test cell with the step reads the clause's own
+/// letters report, so the production derivation is read while the atoms stay
+/// the fixture's.
+struct ClauseReads {
+    atoms: CellV,
+    reads: fsl_eval::simulation::protocol::StepReads,
+}
+
+impl ModelLetters for ClauseReads {
+    crate::units::unguarded!();
+
+    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
+        self.atoms.reads(atom)
+    }
+
+    fn atom(
+        &self,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        self.atoms.atom(atom, instance, state, meter)
+    }
+
+    fn captures(
+        &self,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _meter: &mut Meter,
+    ) -> Result<fsl_eval::temporal::CaptureReading, AtomStop> {
+        Ok(fsl_eval::temporal::CaptureReading::Fixed)
+    }
+
+    fn step_reads(&self) -> fsl_eval::simulation::protocol::StepReads {
+        self.reads.clone()
+    }
+}
+
+/// The `Charge` run of the effect-reading tests: an unbounded `repeat` over an
+/// attempt and its `Paid` effect.
+const CHARGE_RUN: &str = "sequence Main { repeat Loop by w visible () while { true } \
+    sequence Body { \
+    attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+    effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+} }";
+
+/// The `Charge` case with the temporal clause text `clause`.
+fn charge_case(clause: &str) -> Case {
+    Case::new(&(contracts("self.v = 0") + &protocol("Charge", "", CHARGE_RUN, "d") + clause))
+}
+
+/// FR-205-AC-17: every expression root of a clause reports the step reads it
+/// holds. Each clause below reads the `Paid` effect in exactly one root (a
+/// capture, a `holds` condition, an activation guard), so
+/// the expected set is the one `Paid` node for each and a walk that drops that
+/// root reports none. A window aggregate has no row: the checker refuses an
+/// aggregate atom over a model or protocol subject (`AggregateModelSubject`),
+/// so no clause that can read a protocol step carries one.
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
+    let read = "present(filament::protocol::effect(Charge::Paid))";
+    let clauses = [
+        (
+            "capture",
+            format!(
+                "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin \
+                 {{ capture e: Option<filament::protocol::EffectOccurrence> = \
+                 filament::protocol::effect(Charge::Paid); always holds(k.v = 0) }}\n"
+            ),
+        ),
+        (
+            "holds condition",
+            format!(
+                "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin \
+                 {{ always holds({read}) }}\n"
+            ),
+        ),
+        (
+            "activation guard",
+            format!(
+                "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" \
+                 on each (t: M::Cell) when ({read}) {{ always holds(k.v = 0) }}\n"
+            ),
+        ),
+    ];
+    for (root, clause) in clauses {
+        let case = charge_case(&clause);
+        let paid = case
+            .checked
+            .graph()
+            .protocol("Charge")
+            .expect("the protocol checks")
+            .controls
+            .controls
+            .iter()
+            .find(|control| {
+                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+            })
+            .expect("the Paid effect node checks")
+            .node;
+        let reads = case.checked.graph().temporal_clauses()[0].step_reads();
+        assert_eq!(
+            reads,
+            fsl_semantics::source::ClauseStepReads {
+                effect: std::collections::BTreeSet::from([paid]),
+                ..Default::default()
+            },
+            "the {root} root reports its read"
+        );
+    }
+}
+
+/// FR-205-AC-16 and AC-17 through the independent closure checker: the
+/// closure certificate of the clause that reads no step identity closes the
+/// loop after one iteration, so the checker accepts it for that clause. The
+/// same certificate offered for the clause that captures the `Paid`
+/// identity is not accepted: the checker keeps that effect's ordinals in its
+/// keys, as the search does, so the certificate's quotient states are not
+/// closed. The checker built with no read line would accept both.
+#[trace("TC-650", "FR-205-AC-16", "FR-205-AC-17")]
+#[test]
+fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
+    let silent =
+        charge_case(&claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
+    let reading = charge_case(&effect_reading_claim().replace("using tb over", "using t0 over"));
+    let letters = CellV(|value| value == 0);
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &silent.temporal_clock_selections,
+        subject: silent.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: silent.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: None,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    let ModelCheckOutcome::Holds { certificate, .. } =
+        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+            .expect("the protocol checks")
+    else {
+        panic!("an unread effect loop is proved");
+    };
+    let ProofCertificate::Closure(certificate) = &certificate else {
+        panic!("a safety clause holds with a closure: {certificate:?}");
+    };
+    assert_eq!(
+        closure_check_over(&silent, "Charge", &letters, certificate),
+        TemporalCertificateCheck::Accepted
+    );
+    let checked = closure_check_over(&reading, "Charge", &letters, certificate);
+    assert!(
+        !matches!(checked, TemporalCertificateCheck::Accepted),
+        "a clause that reads the effect does not accept the quotient closure: {checked:?}"
+    );
+}

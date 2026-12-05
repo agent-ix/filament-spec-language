@@ -25,19 +25,21 @@
 
 pub mod accounting;
 mod counterexample;
-pub(crate) use counterexample::{binding_wire, model_clause_wire};
+pub(crate) use counterexample::{binding_wire, model_clause_wire, ProtocolWireKind};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
-    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
+    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
-    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
+    CounterexampleWireError, ModelCounterexampleWire, ProbabilisticValueSchema,
+    ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire, ReadCounterexample,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 

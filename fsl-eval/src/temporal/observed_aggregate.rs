@@ -39,7 +39,6 @@ pub(super) enum Reading {
 /// Evaluate `expression` with `bindings` bound after the clause's `over`
 /// parameter. A refused or failed evaluation is returned whole in
 /// `refusal`; the run then stops.
-#[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
 pub(super) fn read(
     package: &CheckedPackage,
@@ -54,6 +53,7 @@ pub(super) fn read(
 }
 
 /// Preserve the same whole outcome for source and admitted-package expressions.
+#[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-531-AC-76")]
 pub(super) fn reading(
     evaluation: filament_eval::Evaluation,

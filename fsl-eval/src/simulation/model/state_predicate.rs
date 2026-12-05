@@ -352,6 +352,7 @@ impl ModelSystem<'_> {
                         self.input().types,
                         &walk.observation.environment,
                         bound,
+                        further.clone(),
                         &mut meter,
                     )
                     .map_err(|_| stop(BROKEN))?

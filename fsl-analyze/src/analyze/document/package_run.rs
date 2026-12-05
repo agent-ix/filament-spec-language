@@ -2415,6 +2415,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// occurrence from the clause's name row, the record's kind, extent and
     /// candidates from the package form's claim.
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-940-AC-6", "FR-632-AC-1")]
     fn clause(
         &self,
         index: RequestIndex,
@@ -2529,7 +2530,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         self.registry,
                         named.as_ref(),
                     ),
-                    false,
+                    clause.timed(),
                 ),
             )
         } else {
@@ -4187,6 +4188,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-55")]
     #[implements("FR-940-AC-64")]
     #[implements("FSpec-FR-520-AC-11")]
+    #[implements("FR-940-AC-6", "FR-632-AC-1")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
@@ -4347,7 +4349,13 @@ impl<'a> WorkInputs<'_, 'a> {
                     protocol: None,
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
-                subject.configured(form.clone()).item(item.request_index)
+                if subject.clause().time_binding().is_some() {
+                    subject
+                        .configured(form.clone())
+                        .zone_item(item.request_index)
+                } else {
+                    subject.configured(form.clone()).item(item.request_index)
+                }
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Hyper(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>

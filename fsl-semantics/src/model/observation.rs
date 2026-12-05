@@ -811,7 +811,9 @@ impl AdmittedValueOrigins {
                     requested: name.len(),
                 })?;
             copied.push_str(name);
-            let origins = origins.try_clone_with_budget(budget).map_err(|_| Error::Denied)?;
+            let origins = origins
+                .try_clone_with_budget(budget)
+                .map_err(|_| Error::Denied)?;
             // Each existing key is visited at most once by the native tree
             // search; fund its original byte comparisons before insertion.
             for key in parameters.keys() {
@@ -825,7 +827,10 @@ impl AdmittedValueOrigins {
             }
             parameters.insert(copied, origins);
         }
-        let result = self.result.try_clone_with_budget(budget).map_err(|_| Error::Denied)?;
+        let result = self
+            .result
+            .try_clone_with_budget(budget)
+            .map_err(|_| Error::Denied)?;
         Ok(Self { parameters, result })
     }
 }

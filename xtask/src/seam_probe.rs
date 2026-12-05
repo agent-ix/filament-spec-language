@@ -270,11 +270,12 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             file: "fsl-eval/src/temporal/observed_window.rs".to_owned(),
             item: "ObservedWindowSource::read".to_owned(),
         },
-        // The aggregate-expression reader's `match` over `FamilyOutcome`,
+        // The aggregate-expression reader's `match` over `FamilyOutcome`
+        // (`reading`, which `read` calls),
         // mirroring `ObservedLetters::reading`.
         SeamLocation {
             file: "fsl-eval/src/temporal/observed_aggregate.rs".to_owned(),
-            item: "read".to_owned(),
+            item: "reading".to_owned(),
         },
         // The protocol simulation's two readers of `FamilyOutcome`: the
         // loop-proof value and the value route's outcome. #4684 moved the

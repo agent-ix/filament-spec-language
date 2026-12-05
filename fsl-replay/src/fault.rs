@@ -8,7 +8,6 @@ use fsl_foundation::diagnostic::FaultEnvelope;
 use crate::certificate::smt::{Halt as SmtHalt, SmtProofCheck};
 use crate::execute::ReplayRefusal;
 use crate::proof_result::{PluginResultRefusal, ValueFault};
-use crate::refinement::StepVerdict;
 use crate::result::CauseCodecError;
 use crate::spine::clause::{model_trace::ModelRun, ClauseDisposition, ClauseRunUsage};
 use crate::spine::RunRefusal;
@@ -83,11 +82,6 @@ pub(crate) fn model_trace(invariant: &'static str) -> ModelRun {
     }
 }
 
-/// Builds a refinement-step fault.
-pub(crate) fn refinement_step(invariant: &'static str) -> StepVerdict {
-    StepVerdict::Fault(identity("refinement-step", invariant))
-}
-
 /// Builds an SMT proof-check fault.
 pub(crate) fn smt_proof(invariant: &'static str) -> SmtHalt {
     SmtHalt::Check(SmtProofCheck::Fault(identity("smt-proof-check", invariant)))
@@ -151,29 +145,6 @@ pub(crate) fn malformed_probability_document_member(
     member: &'static str,
 ) -> crate::probability_certificate::ProbabilityDocumentError {
     crate::probability_certificate::ProbabilityDocumentError::MalformedMember(member)
-}
-
-/// Builds a malformed native-result refusal while retaining its parser source.
-pub(crate) fn malformed_native_run<T>(
-    error: serde_path_to_error::Error<serde_json::Error>,
-    path: &str,
-    parents: &[(T, &'static str)],
-) -> crate::spine::NativeRunReadError {
-    let suffix = error.path().to_string();
-    let mut member = path.to_owned();
-    for (_, segment) in parents {
-        member.push_str(segment);
-    }
-    if suffix != "." {
-        if !suffix.starts_with('[') {
-            member.push('.');
-        }
-        member.push_str(&suffix);
-    }
-    crate::spine::NativeRunReadError::MalformedMember {
-        member,
-        source: error.into_inner(),
-    }
 }
 
 /// Builds a source-free replay fault with the stable SV identity.

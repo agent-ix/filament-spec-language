@@ -985,6 +985,12 @@ impl ReplayRefusal {
             } => None,
             Self::Package(refusal) => Some(Cow::Owned(refusal.pointer())),
             Self::PackageWithIdentity { refusal, .. } => Some(Cow::Owned(refusal.pointer())),
+            Self::ModelTrace(refusal) => match refusal.as_ref() {
+                crate::model_check::replay::ModelTraceRefusal::NativeWire { pointer } => {
+                    Some(Cow::Owned(pointer.clone()))
+                }
+                _ => None,
+            },
             Self::RefinementInternals { pointer, .. } => Some(Cow::Owned(pointer.clone())),
             Self::WrongReplayTarget { target, .. } => {
                 Some(Cow::Borrowed(target.member().pointer()))

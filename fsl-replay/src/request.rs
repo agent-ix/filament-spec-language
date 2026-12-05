@@ -59,7 +59,7 @@ impl StateEnvironment {
 
 /// Whether a replay request's stage-limits wire can carry this setting
 /// (FR-255 lifecycle caller-limit coverage).
-#[implements("FR-255-AC-24", "FR-263-AC-3", "FR-399-AC-5")]
+#[implements("FR-255-AC-24", "FR-255-AC-60", "FR-263-AC-3", "FR-399-AC-5")]
 pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
     !matches!(
         setting,
@@ -107,6 +107,8 @@ pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorMaxActivations
             | Setting::MonitorPreparationWorkUnits
             | Setting::MonitorPreparationStorage
+            | Setting::GenerateOutputBytes
+            | Setting::GenerateWorkUnits
     ) && !setting.is_item_engine_setting()
 }
 
@@ -162,6 +164,8 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "monitor.max_activations",
     "monitor.preparation_work_units",
     "monitor.preparation_storage",
+    "generate.output_bytes",
+    "generate.work_units",
     "exact_prob.max_states",
     "exact_prob.max_transitions",
     "exact_prob.max_automaton_states",
@@ -1782,7 +1786,7 @@ mod tests {
     }
 
     /// Trace: TC-721, FR-255-AC-4
-    #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-24")]
+    #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-24", "FR-255-AC-60")]
     #[test]
     fn replay_wire_refuses_every_setting_for_an_operation_it_does_not_run() {
         for name in REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES {

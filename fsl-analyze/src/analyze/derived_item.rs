@@ -199,7 +199,7 @@ fn replay_derived(
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample,
 ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = crate::provider::emit_selected(
         inputs.package,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,

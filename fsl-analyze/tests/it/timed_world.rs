@@ -383,6 +383,7 @@ pub(crate) fn try_refusals(
         CheckMode::Linked,
         "fr-239",
         "package",
+        None,
     )
     .map(|_| ())
 }
@@ -608,6 +609,7 @@ fn check_unit(
     mode: CheckMode,
     source_identity: &str,
     checked_package: &str,
+    emission_owner: Option<&mut fsl_package::UseEmissionBudget>,
 ) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -644,11 +646,28 @@ fn check_unit(
         });
         declarations.protocol_profile = None;
     }
-    declarations.with_unwritten_timed_members().check(
-        mode,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
-    )
+    let declarations = declarations.with_unwritten_timed_members();
+    match emission_owner {
+        Some(owner) => owner
+            .check_source(
+                declarations,
+                mode,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                false,
+            )
+            .map_err(|failure| match failure {
+                fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+                fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                    panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+                }
+            }),
+        None => declarations.check(
+            mode,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        ),
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // one fixture's package, text and universe
@@ -667,6 +686,10 @@ fn world_built_in_with_protocol_selection_and_source(
 ) -> World {
     let packages = package_input(documents.iter().copied()).unwrap();
     let unit = unit_text(package, profiles, body);
+    let mut emission_owner = fsl_package::UseEmissionBudget::new(
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    );
     let graph = check_unit(
         &packages,
         &unit,
@@ -674,6 +697,7 @@ fn world_built_in_with_protocol_selection_and_source(
         mode,
         source_identity,
         checked_package,
+        Some(&mut emission_owner),
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let header = json!({"identity": package});
@@ -704,7 +728,8 @@ fn world_built_in_with_protocol_selection_and_source(
     });
     let bytes = snapshot.to_string().into_bytes();
     World {
-        package: CheckedPackage::link(graph),
+        package: CheckedPackage::link_prepared(graph, emission_owner)
+            .expect("the original prepared source owner"),
         packages,
         snapshots: BTreeMap::from([(
             fsl_semantics::model::observation::document_reference(&bytes)
@@ -1274,7 +1299,7 @@ fn waiting_lock_world(
             "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit and self.x = 0 ms",
             "self.phase = 2 and self.x < 1 ms",
             "time invariant BranchTime when { self.phase = 0 } { self.x <= 1 ms }\n\
-             time invariant LockedTime when { self.phase >= 2 } { self.x < 1 ms }".to_owned(),
+             time invariant LockedTime when { self.phase >= 2 } { self.x <= 1 ms }".to_owned(),
             String::new(),
         )
     };
