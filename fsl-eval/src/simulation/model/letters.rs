@@ -115,7 +115,7 @@ pub struct PreparedClauseLetters<'s, 'a> {
     /// Base package bindings extended with literals from this separately
     /// checked temporal clause.
     reference_bindings: std::borrow::Cow<'s, super::reference_bindings::ReferenceBindings>,
-    first_capture_read: Option<usize>,
+    capture_reads: Vec<usize>,
     parameter: &'s EffectiveId,
     /// The declaration key of the parameter's object type.
     type_key: &'s DeclarationKey,
@@ -320,7 +320,7 @@ impl<'a> ModelSystem<'a> {
             identity: IdentityLimits::default(),
             system: self,
             node: ClauseSource::Source(node),
-            first_capture_read: None,
+            capture_reads: Vec::new(),
             reference_bindings,
             parameter,
             type_key,
@@ -468,19 +468,19 @@ impl<'a> ModelSystem<'a> {
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?,
             (ClauseSource::Source(_), None) => self.reference_bindings.clone(),
         };
-        let first_capture_read = match node {
-            ClauseSource::Source(_) => None,
+        let capture_reads = match node {
+            ClauseSource::Source(_) => Vec::new(),
             ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
                 .evaluator()
-                .package_captured_read(&clause.evaluator_view(), key)?,
-            ClauseSource::Package { .. } => None,
+                .package_captured_reads(&clause.evaluator_view(), key)?,
+            ClauseSource::Package { .. } => Vec::new(),
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
             PreparedClauseLetters {
                 identity,
                 system: self,
                 node,
-                first_capture_read,
+                capture_reads,
                 reference_bindings: std::borrow::Cow::Owned(reference_bindings),
                 parameter,
                 type_key,
@@ -1162,11 +1162,43 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     }
 
     #[implements("FR-337-AC-12")]
-    fn captured_read(&self) -> Option<usize> {
+    fn captured_reads(&self) -> Vec<usize> {
         match self.preparation.node {
-            ClauseSource::Source(node) => node.captured_read(),
-            ClauseSource::Package { .. } => self.preparation.first_capture_read,
+            ClauseSource::Source(node) => node.captured_reads(),
+            ClauseSource::Package { .. } => self.preparation.capture_reads.clone(),
         }
+    }
+
+    #[implements("FR-337-AC-12")]
+    fn captured_read(&self) -> Option<usize> {
+        self.captured_reads().into_iter().min()
+    }
+
+    fn capture_values(
+        &self,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        meter: &mut Meter,
+    ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
+        self.captures_with_values(instance, state, meter)
+    }
+
+    fn atom_under(
+        &self,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        captures: &[Value],
+        meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        self.atom_with_captures(atom, instance, state, captures, meter)
+    }
+
+    fn capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
+        self.preparation
+            .system
+            .value_key(value)
+            .map_err(|_| fault("a-capture-value-has-a-canonical-key"))
     }
 
     #[implements("FR-337-AC-14")]

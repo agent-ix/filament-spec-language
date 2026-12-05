@@ -1956,16 +1956,25 @@ impl TemporalClauseNode {
     /// local at slot `first + j` is a read of capture `j`; the locals a
     /// condition binds itself follow them.
     pub fn captured_read(&self) -> Option<usize> {
+        self.captured_reads().into_iter().next()
+    }
+
+    /// Every capture a `holds` condition of the clause reads, ascending and
+    /// each once (QSL-4251): the capture vector keyed for the clause holds
+    /// exactly these.
+    pub fn captured_reads(&self) -> Vec<usize> {
         let first = 1 + usize::from(self.clause.trigger().is_some());
         let count = self.clause.captures().len();
-        self.conditions
+        let reads: std::collections::BTreeSet<usize> = self
+            .conditions
             .values()
             .flat_map(|(body, _)| body.root().descendants())
             .filter_map(|node| match node.kind() {
                 NodeKind::Local(slot) => slot.checked_sub(first).filter(|capture| *capture < count),
                 _ => None,
             })
-            .min()
+            .collect();
+        reads.into_iter().collect()
     }
 
     /// The declaration identities of the populations the clause's `holds`
