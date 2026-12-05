@@ -406,7 +406,7 @@ fn run002_fixture(clause: &str) -> Fixture {
         include_bytes!("../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json"),
     );
     fixture.file(
-        "input",
+        "bytes",
         "run-002-records.jsonl",
         b"{\"observation\":\"s0\"}\n{\"observation\":\"s1\"}\n{\"observation\":\"s2\"}\n",
     );
@@ -471,7 +471,13 @@ fn native_monitor_batch_matches_independent_complete_run002_values() {
         let actual_bytes = execution
             .outputs
             .get("V1-TOOL-004-operation")
-            .expect("the complete monitor document is retained for the passed vector");
+            .unwrap_or_else(|| {
+                panic!(
+                    "complete monitor doc missing; report={} outputs={:?}",
+                    report(&execution),
+                    execution.outputs.keys().collect::<Vec<_>>()
+                )
+            });
         let actual: Value = serde_json::from_slice(actual_bytes).unwrap();
         assert_eq!(actual, expected, "{clause}");
         assert!(actual.get("result").is_none(), "{actual}");
@@ -480,8 +486,11 @@ fn native_monitor_batch_matches_independent_complete_run002_values() {
             "{actual}"
         );
         assert_eq!(
-            report(&execution)["capabilities"][0]["vectors"][0]["outcome"],
-            "passed"
+            report(&execution)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+                ["passed"],
+            1,
+            "{}",
+            report(&execution)
         );
         assert_eq!(host.calls.get(), 1);
         assert_eq!(
@@ -491,7 +500,7 @@ fn native_monitor_batch_matches_independent_complete_run002_values() {
         );
     }
 
-    let fixture = run002_fixture("Reach");
+    let mut fixture = run002_fixture("Reach");
     for (pointer, mutation) in [
         ("/events/0/disposition/truth", json!(true)),
         (
@@ -513,9 +522,11 @@ fn native_monitor_batch_matches_independent_complete_run002_values() {
         };
         let execution = fixture.execute_with_host(&[], &host);
         assert_eq!(
-            report(&execution)["capabilities"][0]["vectors"][0]["outcome"],
-            "failed",
-            "{pointer}"
+            report(&execution)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+                ["failed"],
+            1,
+            "{pointer}: {}",
+            report(&execution)
         );
         assert_eq!(host.calls.get(), 1, "{pointer}");
     }
@@ -524,7 +535,7 @@ fn native_monitor_batch_matches_independent_complete_run002_values() {
 #[test]
 #[trace("FR-350-AC-34", "FR-350-AC-36")]
 fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
-    let fixture = run002_fixture("Reach");
+    let mut fixture = run002_fixture("Reach");
     let original_files = fixture.value["vectors"][0]["input"]["files"].clone();
     for missing in [
         "run-002.native",
@@ -556,7 +567,7 @@ fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
         );
     }
 
-    fixture.value["vectors"][0]["input"]["files"] = original_files;
+    fixture.value["vectors"][0]["input"]["files"] = original_files.clone();
     let request_bytes = fs::read(fixture.corpus.join("monitor.json")).unwrap();
     fixture.file("input", "monitor-copy.json", &request_bytes);
     let duplicate_host = MonitorHost {
@@ -565,8 +576,9 @@ fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
     };
     let duplicate = fixture.execute_with_host(&[], &duplicate_host);
     assert_eq!(
-        report(&duplicate)["capabilities"][0]["vectors"][0]["outcome"],
-        "tool-failure"
+        report(&duplicate)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+            ["tool-failure"],
+        1
     );
     assert_eq!(
         duplicate_host.calls.get(),
@@ -574,7 +586,7 @@ fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
         "duplicate requests do not execute"
     );
 
-    fixture.value["vectors"][0]["input"]["files"] = original_files;
+    fixture.value["vectors"][0]["input"]["files"] = original_files.clone();
     fs::write(fixture.corpus.join("monitor.json"), b"{").unwrap();
     let malformed_host = MonitorHost {
         calls: Cell::new(0),
@@ -582,8 +594,9 @@ fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
     };
     let malformed = fixture.execute_with_host(&[], &malformed_host);
     assert_eq!(
-        report(&malformed)["capabilities"][0]["vectors"][0]["outcome"],
-        "tool-failure"
+        report(&malformed)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]
+            ["tool-failure"],
+        1
     );
     assert_eq!(
         malformed_host.calls.get(),
