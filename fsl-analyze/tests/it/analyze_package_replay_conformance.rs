@@ -385,10 +385,12 @@ fn bare_finite_replay_dispositions_preserve_trace_settlement() {
             json!({"position":"0"}),
         ),
     ] {
-        let (source, package) = both_routes(
+        let (source, package) = both_routes_with_protocol_expect(
             &format!("bare-disposition-{name}"),
+            &order_protocol(true),
             json!([{"claim":"Flow", "kind":"finite-replay", "trace":{"authority":"test", "identity":name}}]),
             &[("trace.json", trace)],
+            20,
         );
         assert_equal(&source, &package);
         let item = source.item(0);
