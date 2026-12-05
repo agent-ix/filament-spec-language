@@ -3356,9 +3356,8 @@ fn channel_premise_obligations(
             if let Ordering::Fifo { binder, key } = &channel.ordering {
                 let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
                 for (send, delivered_receives) in &delivered {
-                    let value =
-                        evaluate_fifo_channel_key(package, protocol, document, key, binder, *send)
-                            .map(|value| format!("key:{value:?}"));
+                    let value = evaluate_fifo_channel_key(package, document, key, binder, *send)
+                        .map(|value| format!("key:{value:?}"));
                     let Some(value) = value else {
                         undecided = true;
                         continue;
