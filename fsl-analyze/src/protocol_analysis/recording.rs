@@ -99,6 +99,7 @@ impl RecordingObligation {
 
 impl Serialize for RecordingObligation {
     #[implements("FR-990-AC-16")]
+    #[implements("FR-990-AC-17")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
 
@@ -1932,6 +1933,7 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
 }
 
 #[implements("FR-895-AC-47")]
+#[implements("FR-895-AC-53")]
 fn validate_identities(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
@@ -2939,6 +2941,7 @@ fn await_window_obligations(
 #[implements("FR-990-AC-15")]
 #[implements("FSpec-FR-059-AC-10")]
 #[implements("FR-895-AC-51")]
+#[implements("FR-990-AC-17")]
 fn compensation_registration_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
