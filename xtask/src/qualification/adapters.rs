@@ -585,7 +585,10 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     "FR-350-AC-33",
     "FR-350-AC-34",
     "FR-350-AC-35",
-    "FR-350-AC-36"
+    "FR-350-AC-36",
+    "FR-350-AC-66",
+    "FR-350-AC-67",
+    "FR-350-AC-68"
 )]
 fn execute(
     vector: &Vector,

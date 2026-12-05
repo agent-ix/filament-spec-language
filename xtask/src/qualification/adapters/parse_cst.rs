@@ -3,6 +3,7 @@
 
 use fsl_command::unique_json::Deep;
 use fsl_foundation::SourceIdentity;
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use super::{Execution, Failure, InputKind, Inputs, Partition};
@@ -19,6 +20,7 @@ struct RecoveryRange {
     end: usize,
 }
 
+#[implements("FR-350-AC-68")]
 pub(super) fn execute(inputs: &Inputs<'_>, limits: fsl_cst::Limits) -> Result<Execution, Failure> {
     let (file, bytes) = inputs.one(InputKind::Source)?;
     let parsed = match fsl_cst::ParserContext::new().parse(

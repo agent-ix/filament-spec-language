@@ -39,7 +39,10 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
     "FR-350-AC-44",
     "FR-350-AC-45",
     "FR-350-AC-63",
-    "FR-350-AC-64"
+    "FR-350-AC-64",
+    "FR-350-AC-66",
+    "FR-350-AC-67",
+    "FR-350-AC-68"
 )]
 pub(super) fn execute(
     inputs: &Inputs<'_>,

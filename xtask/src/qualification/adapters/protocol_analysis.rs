@@ -3,6 +3,7 @@
 
 use fsl_command::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -18,6 +19,7 @@ struct ItemProjection<'a> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-350-AC-66", "FR-350-AC-67")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     overrides: &[String],
@@ -52,6 +54,7 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-350-AC-66", "FR-350-AC-67")]
 fn project(outcome: &Value) -> Result<Value, Failure> {
     let items = super::array(&outcome["items"], "/items")?;
     let [item] = items else {
