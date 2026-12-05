@@ -39,16 +39,31 @@ fn native_request_units_and_capacity_reason_survive_shared_carrier_and_wire() {
         for amount in [0, 1, 17, usize::MAX] {
             let request = StorageRequest::new(amount, unit);
             for capacity in [false, true] {
-                let stop = if capacity {
-                    DiagnosticStop::StorageCapacity(request)
+                let projected = if capacity {
+                    DiagnosticCause::<()>::from_native(
+                        DiagnosticStop::StorageCapacity(request),
+                        None,
+                        &grant(),
+                    )
                 } else {
-                    DiagnosticStop::StorageAllocation(request)
+                    DiagnosticCause::<()>::from_native(
+                        DiagnosticStop::StorageAllocation(request),
+                        None,
+                        &grant(),
+                    )
                 };
-                let projected = DiagnosticCause::<()>::from_native(stop.clone(), None, &grant())
-                    .expect(
-                        "original native request needs no payload rendering to construct cause",
-                    );
-                assert_eq!(projected.native_stop(), Some(&stop));
+                let projected = projected.expect(
+                    "original native request needs no payload rendering to construct cause",
+                );
+                assert!(
+                    matches!(
+                        (capacity, projected.native_stop()),
+                        (true, Some(DiagnosticStop::StorageCapacity(found))) if *found == request
+                    ) || matches!(
+                        (capacity, projected.native_stop()),
+                        (false, Some(DiagnosticStop::StorageAllocation(found))) if *found == request
+                    )
+                );
                 assert!(projected.is_fixed_storage());
                 let (cause, field) = if capacity {
                     ("reservation-size-overflow", "upstream")
@@ -123,22 +138,23 @@ fn native_storage_wire_rejects_unknown_units_and_noncanonical_amounts() {
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
 #[test]
 fn known_byte_allocation_and_unmeasured_size_overflow_keep_original_legacy_paths() {
-    for stop in [
+    let allocated = DiagnosticCause::<()>::from_native(
         DiagnosticStop::Allocation { requested: 257 },
-        DiagnosticStop::SizeOverflow,
-    ] {
-        let projected = DiagnosticCause::<()>::from_native(stop.clone(), None, &grant()).unwrap();
-        let wire = serde_json::to_value(&projected).unwrap();
-        match stop {
-            DiagnosticStop::Allocation { .. } => {
-                assert_eq!(wire["diagnostic"]["detail"], json!({"requested":"257"}));
-            }
-            DiagnosticStop::SizeOverflow => assert!(wire["diagnostic"].get("detail").is_none()),
-            _ => unreachable!("only original legacy storage variants supplied"),
-        }
-        let read: DiagnosticCause<()> = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(serde_json::to_value(read).unwrap(), wire);
-    }
+        None,
+        &grant(),
+    )
+    .unwrap();
+    let wire = serde_json::to_value(&allocated).unwrap();
+    assert_eq!(wire["diagnostic"]["detail"], json!({"requested":"257"}));
+    let read: DiagnosticCause<()> = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), wire);
+
+    let overflow =
+        DiagnosticCause::<()>::from_native(DiagnosticStop::SizeOverflow, None, &grant()).unwrap();
+    let wire = serde_json::to_value(&overflow).unwrap();
+    assert!(wire["diagnostic"].get("detail").is_none());
+    let read: DiagnosticCause<()> = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), wire);
 }
 
 /// Supplied original native errors, not a claim that this control executes a
@@ -153,18 +169,30 @@ fn native_identity_copy_keeps_original_record_and_byte_capacity_sentinel() {
             requested: usize::MAX,
         },
     ] {
-        let (cause, field, amount) = match original {
+        let (cause, field, amount, allocation) = match &original {
             filament_exact::IdentityCopyError::Policy(never) => match never {},
             filament_exact::IdentityCopyError::Allocation { requested } => {
-                ("allocation-failed", "requested", requested)
+                ("allocation-failed", "requested", *requested, true)
             }
             filament_exact::IdentityCopyError::Capacity { requested } => {
-                ("reservation-size-overflow", "upstream", requested)
+                ("reservation-size-overflow", "upstream", *requested, false)
             }
         };
         let stop = DiagnosticStop::IdentityCopy(original);
-        let projected = DiagnosticCause::<()>::from_native(stop.clone(), None, &grant()).unwrap();
-        assert_eq!(projected.native_stop(), Some(&stop));
+        let projected = DiagnosticCause::<()>::from_native(stop, None, &grant()).unwrap();
+        assert!(
+            matches!(
+                projected.native_stop(),
+                Some(DiagnosticStop::IdentityCopy(
+                    filament_exact::IdentityCopyError::Allocation { requested }
+                )) if allocation && *requested == amount
+            ) || matches!(
+                projected.native_stop(),
+                Some(DiagnosticStop::IdentityCopy(
+                    filament_exact::IdentityCopyError::Capacity { requested }
+                )) if !allocation && *requested == amount
+            )
+        );
         assert!(projected.is_fixed_storage());
         assert!(projected.catalog_detail_is_text(field));
         let wire = serde_json::to_value(&projected).unwrap();
