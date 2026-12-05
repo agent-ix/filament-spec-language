@@ -451,6 +451,26 @@ fn run002_fixture(clause: &str) -> Fixture {
     fixture
 }
 
+fn run002_actual(execution: &xtask::qualification::Execution) -> Value {
+    execution
+        .outputs
+        .get("V1-TOOL-004-operation")
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_else(|| report(execution)["capabilities"][0]["vectors"][0]["actual"].clone())
+}
+
+fn add_run002_provider_item(fixture: &Fixture) {
+    let path = fixture.corpus.join("monitor.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["request"]["items"] = json!([{"claim":"Reach"}, {"claim":"Short"}]);
+    request["request"]["documents"] = json!([
+        {"file":"run-002-s0.json"},
+        {"file":"run-002-s1.json"},
+        {"file":"run-002-s2.json"}
+    ]);
+    fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+}
+
 #[test]
 #[trace(
     "FR-350-AC-32",
@@ -602,6 +622,72 @@ fn native_monitor_preflight_requires_the_listed_closure_and_one_request() {
         malformed_host.calls.get(),
         0,
         "malformed request does not execute"
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-33", "FR-350-AC-36")]
+fn native_monitor_provider_items_reach_the_host_and_are_written_to_the_summary() {
+    let mut fixture = run002_fixture("Reach");
+    add_run002_provider_item(&fixture);
+    let host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let execution = fixture.execute_with_host(&[], &host);
+    let actual = run002_actual(&execution);
+    assert_eq!(host.calls.get(), 1);
+    assert_eq!(
+        host.negotiations.get(),
+        2,
+        "both provider items are negotiated"
+    );
+    assert_eq!(actual["format"], "filament.monitor-run/1", "{actual}");
+    assert_eq!(
+        actual["summary"]["items"].as_array().unwrap().len(),
+        2,
+        "{actual}"
+    );
+    for (index, item) in actual["summary"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(item["request_index"], index, "{actual}");
+        assert!(item["record"].is_object(), "{actual}");
+    }
+    assert!(actual["summary"]["registry"].is_array(), "{actual}");
+
+    // This branch exercises only the comparator's provider-summary member;
+    // the independent no-items RUN002 oracle is asserted above.
+    fixture.value["vectors"][0]["expected"]["value"] = actual.clone();
+    let matched_host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let matched = fixture.execute_with_host(&[], &matched_host);
+    assert_eq!(
+        report(&matched)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]["passed"],
+        1,
+        "{}",
+        report(&matched)
+    );
+
+    let mut changed_item = actual;
+    changed_item["summary"]["items"][1]["record"]["diagnostic"]["cause"] =
+        json!("mutated-summary-item");
+    fixture.value["vectors"][0]["expected"]["value"] = changed_item;
+    let changed_host = MonitorHost {
+        calls: Cell::new(0),
+        negotiations: Cell::new(0),
+    };
+    let changed = fixture.execute_with_host(&[], &changed_host);
+    assert_eq!(
+        report(&changed)["capabilities"][0]["vector_counts"]["positive"]["outcomes"]["failed"],
+        1,
+        "{}",
+        report(&changed)
     );
 }
 
