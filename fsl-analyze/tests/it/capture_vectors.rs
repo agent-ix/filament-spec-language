@@ -9,7 +9,9 @@ use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_replay::{IncompleteCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
+use fsl_replay::{
+    IncompleteCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, UndecidedCause,
+};
 use ix_trace_rs::trace;
 
 use crate::fill::{contracts, protocol};
@@ -127,7 +129,13 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
         None,
     )
     .expect("a step identity capture is keyable");
-    assert!(holds(&outcome), "{outcome:?}");
+    // The certificate is withheld for a capture-reading clause (commit 3 lifts
+    // that), which must not downgrade the verdict: an uncertified exhaustive
+    // proof settles `proved` (`HoldsReduced` with no reduction).
+    assert!(
+        matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. } if reductions.is_empty()),
+        "{outcome:?}"
+    );
 }
 
 /// FSpec FR-828-AC-5 and FSL FR-894-AC-7: the unbounded `repeat` of
@@ -231,34 +239,67 @@ fn limit_reached(outcome: &ModelCheckOutcome<ProtocolTransition>) -> bool {
     )
 }
 
+/// The `Once` protocol of FSpec FR-828-AC-8 over the unit's `Cell` model,
+/// one live instance at a time, with `claim` as its clause text.
+fn once(claim: &str) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    let channel = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
+         { true } delivery exactly-once-premise capacity 1 overflow block;";
+    let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
+         receive Rcv via ch of Main::Snd as (r: Boolean) { true }; }";
+    let unit = contracts("self.v = 0")
+        + &protocol("Once", channel, run, "d")
+            .replace("on origin {", "on each (x: M::Cell) when (true) {")
+        + claim;
+    run_case(&Case::new(&unit), "Once", Some(12), Some(1))
+}
+
+/// The settled outcome FSpec FR-828-AC-8 requires: no counterexample, and
+/// `instance-bound-reached` (never refuted, never proved).
+fn assert_instance_bound_reached(outcome: &ModelCheckOutcome<ProtocolTransition>) {
+    assert!(
+        matches!(
+            outcome,
+            ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::InstanceBoundReached { bound, .. },
+                ..
+            } if bound.value == 1
+        ),
+        "{outcome:?}"
+    );
+}
+
 /// FSpec FR-828-AC-8 and FSL FR-894-AC-8: over `Once`, an `on each`
 /// protocol of one live instance at a time, the second instance reuses
 /// message ordinal 0 and sends a message byte-equal to the first's. The
 /// obligation instance activated at the first receive is bound to the first
 /// instance, so it reads `none` at the second instance's receive: no
-/// counterexample, and never `Violated`.
+/// counterexample, and the run is `instance-bound-reached`, never `Violated`.
 #[trace("TC-2528", "FR-894-AC-8", "FSpec-FR-828-AC-8")]
 #[test]
 fn an_obligation_does_not_read_the_message_of_the_next_protocol_instance() {
-    let channel = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
-         { true } delivery exactly-once-premise capacity 1 overflow block;";
-    let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
-         receive Rcv via ch of Main::Snd as (r: Boolean) { true }; }";
-    let clause = each_claim(
+    let outcome = once(&each_claim(
         "present(filament::protocol::message(Once::Rcv))",
         "capture m: Option<filament::protocol::Message> = \
          filament::protocol::message(Once::Rcv);",
         "not eventually[1, *] holds(filament::protocol::message(Once::Rcv) = m)",
-    );
-    let unit = contracts("self.v = 0")
-        + &protocol("Once", channel, run, "d")
-            .replace("on origin {", "on each (x: M::Cell) when (true) {")
-        + &clause;
-    let case = Case::new(&unit);
-    let outcome = run_case(&case, "Once", Some(12), Some(1))
-        .expect("a message capture over an on-each protocol is keyable");
-    assert!(
-        !matches!(outcome, ModelCheckOutcome::Violated { .. }),
-        "{outcome:?}"
-    );
+    ))
+    .expect("a message capture over an on-each protocol is keyable");
+    assert_instance_bound_reached(&outcome);
+}
+
+/// FSpec FR-828-AC-8, `on origin` variant: the same claim written `on
+/// origin` binds one obligation instance per `activate` step (FSL FR-338
+/// activation `"each-activate"`) and settles the same way.
+#[trace("TC-2068", "FSpec-FR-828-AC-8")]
+#[test]
+fn an_on_origin_obligation_over_an_on_each_protocol_settles_the_same_way() {
+    let outcome = once(
+        "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin { \
+         capture m: Option<filament::protocol::Message> = \
+         filament::protocol::message(Once::Rcv); \
+         not eventually[1, *] holds(present(filament::protocol::message(Once::Rcv)) \
+         and filament::protocol::message(Once::Rcv) = m) }\n",
+    )
+    .expect("a message capture over an on-each protocol is keyable");
+    assert_instance_bound_reached(&outcome);
 }
