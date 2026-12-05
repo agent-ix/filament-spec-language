@@ -81,6 +81,12 @@ pub struct RecordingObligation {
     /// Observation indices that witness the verdict.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub witness: Vec<usize>,
+    /// FR-059 compensation violations in their wire-defined order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<String>,
+    /// FR-059 inputs that may still arrive on an open recording.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub awaiting: Vec<String>,
 }
 
 /// The closure facts copied from the recording.
@@ -248,6 +254,7 @@ pub struct RecordingRefusal {
     position: Option<usize>,
     kind: RefusalKind,
     header_admitted: bool,
+    limit: Option<(fsl_replay::ModelCheckLimit, u64)>,
 }
 
 /// Who a [`RecordingRefusal`] blames.
@@ -273,6 +280,7 @@ impl RecordingRefusal {
             position,
             kind: RefusalKind::Recording,
             header_admitted: false,
+            limit: None,
         }
     }
 
@@ -285,6 +293,21 @@ impl RecordingRefusal {
             position: None,
             kind: RefusalKind::Limit,
             header_admitted: false,
+            limit: None,
+        }
+    }
+
+    /// A protocol recording exceeded one of FR-059's bounded assessment
+    /// inputs; this settles `incomplete/limit-reached` with the configured
+    /// ceiling, not as an invalid recording.
+    fn limit_reached(limit: fsl_replay::ModelCheckLimit, value: u64, observed: u64) -> Self {
+        Self {
+            cause: limit.as_str(),
+            detail: format!("observed {observed} exceeds the configured value {value}"),
+            position: None,
+            kind: RefusalKind::Limit,
+            header_admitted: true,
+            limit: Some((limit, value)),
         }
     }
 
@@ -297,6 +320,7 @@ impl RecordingRefusal {
             position: None,
             kind: RefusalKind::Fault,
             header_admitted: false,
+            limit: None,
         }
     }
 
@@ -338,6 +362,10 @@ impl RecordingRefusal {
     /// The observation index named by the refusal, when present.
     pub fn position(&self) -> Option<usize> {
         self.position
+    }
+
+    pub(crate) fn reached_limit(&self) -> Option<(fsl_replay::ModelCheckLimit, u64)> {
+        self.limit
     }
 }
 
@@ -492,13 +520,16 @@ pub fn assess_recording_incrementally(
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
     let tables = join_tables_of(&source, None, bytes)?;
+    let compensation_limits = crate::analyze::request::RecordingCompensationLimits::default();
     assess_prefixes(bytes, |prefix| {
         assess_with_input(
             &source,
             None,
             prefix.to_string().as_bytes(),
             None,
+            &[],
             tables.as_ref(),
+            &compensation_limits,
         )
     })
 }
@@ -511,6 +542,8 @@ pub(super) fn assess_selected_prefixes(
     selected_protocol: &str,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let tables = join_tables_of(input, Some(selected_protocol), bytes)?;
     assess_prefixes(bytes, |prefix| {
@@ -532,7 +565,9 @@ pub(super) fn assess_selected_prefixes(
             Some(selected_protocol),
             prefix.to_string().as_bytes(),
             population.as_deref(),
+            capacities,
             tables.as_ref(),
+            compensation_limits,
         )
     })
 }
@@ -665,12 +700,15 @@ pub fn assess_recording_with_population(
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
+    let compensation_limits = crate::analyze::request::RecordingCompensationLimits::default();
     assess_with_input(
         &CheckedPackage::Source(package),
         None,
         bytes,
         population,
+        &[],
         None,
+        &compensation_limits,
     )
 }
 
@@ -680,8 +718,18 @@ pub(super) fn assess_selected_recording(
     selected_protocol: &str,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    assess_with_input(input, Some(selected_protocol), bytes, population, None)
+    assess_with_input(
+        input,
+        Some(selected_protocol),
+        bytes,
+        population,
+        capacities,
+        None,
+        compensation_limits,
+    )
 }
 
 /// Whether the selected declaration belongs to the implemented supplied-protocol slice.
@@ -737,7 +785,9 @@ fn assess_with_input(
     selected_protocol: Option<&str>,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     let document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
@@ -770,12 +820,19 @@ fn assess_with_input(
             None,
         )
     })?;
-    assess_admitted_input(package, &protocol, document, population, join_tables).map_err(
-        |mut refusal| {
-            refusal.header_admitted = true;
-            refusal
-        },
+    assess_admitted_input(
+        package,
+        &protocol,
+        document,
+        population,
+        capacities,
+        join_tables,
+        compensation_limits,
     )
+    .map_err(|mut refusal| {
+        refusal.header_admitted = true;
+        refusal
+    })
 }
 
 #[implements("FR-990-AC-12")]
@@ -784,7 +841,9 @@ fn assess_admitted_input(
     protocol: &CheckedProtocol<'_>,
     mut document: RecordingDocument,
     population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     document.join_tables = match join_tables {
         Some(tables) => tables.clone(),
@@ -864,10 +923,17 @@ fn assess_admitted_input(
     }
     validate_local_order(protocol, &document)?;
     validate_correlations(&document)?;
-    validate_identities(&document)?;
+    validate_identities(protocol, &document)?;
     validate_observed_population_members(protocol, &document, population)?;
+    check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
-    let mut obligations = assess_obligations(package, protocol, &document, closure_scope_complete)?;
+    let mut obligations = assess_obligations(
+        package,
+        protocol,
+        &document,
+        capacities,
+        closure_scope_complete,
+    )?;
     add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
     let trace_position = obligations
         .iter()
@@ -933,6 +999,133 @@ fn assess_admitted_input(
         },
         trace_position,
     })
+}
+
+/// Refuse before constructing assessment entries when an FR-059 compensation
+/// scope exceeds one of its request limits.
+#[implements("FR-059-AC-11")]
+#[implements("FR-636-AC-12")]
+fn check_recording_compensation_limits(
+    protocol: &CheckedProtocol<'_>,
+    document: &RecordingDocument,
+    limits: &crate::analyze::request::RecordingCompensationLimits,
+) -> Result<(), RecordingRefusal> {
+    use fsl_replay::ModelCheckLimit;
+
+    let check = |actual: usize,
+                 supplied: Option<std::num::NonZeroU64>,
+                 default: u64,
+                 limit: ModelCheckLimit|
+     -> Result<(), RecordingRefusal> {
+        let ceiling = supplied.map_or(default, std::num::NonZeroU64::get);
+        let actual = u64::try_from(actual).unwrap_or(u64::MAX);
+        if actual > ceiling {
+            Err(RecordingRefusal::limit_reached(limit, ceiling, actual))
+        } else {
+            Ok(())
+        }
+    };
+
+    if !protocol.obligations.compensations.is_empty() {
+        check(
+            protocol.controls.controls.len(),
+            limits.max_compensation_order_nodes,
+            40_000,
+            ModelCheckLimit::CompensationMaxOrderNodes,
+        )?;
+        check(
+            protocol.edges.len(),
+            limits.max_compensation_order_edges,
+            100_000,
+            ModelCheckLimit::CompensationMaxOrderEdges,
+        )?;
+    }
+
+    for observation in document
+        .observations
+        .iter()
+        .filter(|observation| observation.kind == ObservationKind::Effect)
+    {
+        let definitions = protocol
+            .obligations
+            .compensations
+            .iter()
+            .filter(|template| protocol_node_name(protocol, template.effect.0) == observation.node)
+            .count();
+        if definitions > 0 {
+            check(
+                definitions,
+                limits.max_compensation_definitions,
+                10_000,
+                ModelCheckLimit::CompensationMaxDefinitions,
+            )?;
+        }
+    }
+
+    let mut registrations = BTreeMap::<Option<String>, BTreeSet<String>>::new();
+    let mut attempts = BTreeMap::<(Option<String>, String), BTreeSet<String>>::new();
+    for observation in &document.observations {
+        match observation.kind {
+            ObservationKind::Effect => {
+                let Some(registration) = observation.keys.get("registration") else {
+                    continue;
+                };
+                registrations
+                    .entry(observation.instance.clone())
+                    .or_default()
+                    .insert(registration.to_string());
+            }
+            ObservationKind::CompensationAttempt => {
+                let (Some(registration), Some(attempt)) = (
+                    observation.keys.get("registration"),
+                    observation.keys.get("compensation_attempt"),
+                ) else {
+                    continue;
+                };
+                attempts
+                    .entry((observation.instance.clone(), registration.to_string()))
+                    .or_default()
+                    .insert(attempt.to_string());
+            }
+            _ => {}
+        }
+    }
+    for keys in registrations.values() {
+        check(
+            keys.len(),
+            limits.max_compensation_registrations,
+            10_000,
+            ModelCheckLimit::CompensationMaxRegistrations,
+        )?;
+    }
+    for keys in attempts.values() {
+        check(
+            keys.len(),
+            limits.max_compensation_attempts,
+            10_000,
+            ModelCheckLimit::CompensationMaxAttempts,
+        )?;
+    }
+
+    let identity_bytes = document.observations.iter().flat_map(|observation| {
+        observation
+            .instance
+            .as_ref()
+            .map(serde_json::to_vec)
+            .into_iter()
+            .chain(observation.role_instance.as_ref().map(serde_json::to_vec))
+            .chain(observation.keys.values().map(serde_json::to_vec))
+    });
+    for bytes in identity_bytes {
+        let size = bytes.map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+        check(
+            size,
+            limits.max_compensation_identity_bytes,
+            65_536,
+            ModelCheckLimit::CompensationMaxIdentityBytes,
+        )?;
+    }
+    Ok(())
 }
 
 /// Order obligations by their checked publication key; equal rows are all kept.
@@ -1696,8 +1889,19 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
     Ok(())
 }
 
-fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefusal> {
+#[implements("FR-895-AC-47")]
+fn validate_identities(
+    protocol: &CheckedProtocol<'_>,
+    document: &RecordingDocument,
+) -> Result<(), RecordingRefusal> {
     let mut facts = BTreeMap::<(String, String), serde_json::Value>::new();
+    let compensation_effect_nodes = protocol
+        .obligations
+        .compensations
+        .iter()
+        .map(|template| protocol_node_name(protocol, template.effect.0))
+        .collect::<BTreeSet<_>>();
+    let mut registration_effects = BTreeMap::<(Option<String>, String), serde_json::Value>::new();
     let mut messages = BTreeMap::<String, (Option<String>, Option<serde_json::Value>)>::new();
     let mut deliveries = BTreeMap::<String, (String, Option<String>)>::new();
     for (position, observation) in document.observations.iter().enumerate() {
@@ -1770,6 +1974,30 @@ fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefu
                 ));
             }
             _ => {}
+        }
+        if observation.kind == ObservationKind::Effect
+            && compensation_effect_nodes.contains(&observation.node)
+        {
+            if let Some(registration) = observation.keys.get("registration") {
+                let key = (observation.instance.clone(), registration.to_string());
+                let binding = serde_json::json!({
+                    "node": observation.node,
+                    "role": observation.role,
+                    "role_instance": observation.role_instance,
+                    "occurrence": observation.occurrence,
+                });
+                if registration_effects
+                    .get(&key)
+                    .is_some_and(|existing| existing != &binding)
+                {
+                    return Err(RecordingRefusal::new(
+                        "invalid-value",
+                        "registration key is reused with conflicting binding facts",
+                        Some(position),
+                    ));
+                }
+                registration_effects.entry(key).or_insert(binding);
+            }
         }
         let identity_kind = match observation.kind {
             ObservationKind::Attempt => Some("attempt"),
@@ -1845,10 +2073,13 @@ pub(super) fn edge_publication_key(
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-42")]
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[implements("FR-895-AC-47", "FR-895-AC-48", "FR-895-AC-49", "FR-895-AC-50")]
+#[implements("FR-990-AC-15")]
 fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     closure_scope_complete: bool,
 ) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
     let mut obligations = Vec::new();
@@ -1860,7 +2091,7 @@ fn assess_obligations(
     await_window_obligations(protocol, document, &mut obligations)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(package, protocol, document, &mut obligations)?;
-    channel_premise_obligations(package, protocol, document, &mut obligations)?;
+    channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
     constraint_obligations(
         package,
         protocol,
@@ -1910,6 +2141,8 @@ fn observation_enabledness_obligations(
             },
             cause: (enabled == Some(false)).then_some(RecordingCause::Unexpected),
             witness: vec![position],
+            violations: Vec::new(),
+            awaiting: Vec::new(),
         });
     }
     Ok(observed_nodes)
@@ -1958,6 +2191,8 @@ fn correlation_obligations(
                 None
             },
             witness: vec![correlation.receive, correlation.send],
+            violations: Vec::new(),
+            awaiting: Vec::new(),
         });
     }
     Ok(())
@@ -2064,6 +2299,8 @@ fn compiled_edge_obligations(
                     verdict,
                     cause,
                     witness: Vec::new(),
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 });
                 continue;
             }
@@ -2103,6 +2340,8 @@ fn compiled_edge_obligations(
                         None
                     },
                     witness: vec![target_pos, source_pos],
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 });
             }
         }
@@ -2464,6 +2703,8 @@ fn control_obligations(
                 verdict,
                 cause,
                 witness,
+                violations: Vec::new(),
+                awaiting: Vec::new(),
             });
         }
     }
@@ -2521,6 +2762,8 @@ fn compensation_window_obligations(
                 verdict,
                 cause,
                 witness: vec![position],
+                violations: Vec::new(),
+                awaiting: Vec::new(),
             });
         }
     }
@@ -2574,6 +2817,8 @@ fn await_window_obligations(
                     cause: (closure_closed && path_enabled == Some(true))
                         .then_some(RecordingCause::Missing),
                     witness: Vec::new(),
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 });
             }
             for (position, observation) in observed {
@@ -2611,6 +2856,8 @@ fn await_window_obligations(
                     verdict,
                     cause,
                     witness: vec![position],
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 });
             }
         }
@@ -2620,6 +2867,9 @@ fn await_window_obligations(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-13")]
+#[implements("FR-895-AC-47", "FR-895-AC-48", "FR-895-AC-49", "FR-895-AC-50")]
+#[implements("FR-990-AC-15")]
+#[implements("FSpec-FR-059-AC-10")]
 fn compensation_registration_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -2651,6 +2901,29 @@ fn compensation_registration_obligations(
                 });
         }
         for (position, observation) in document.observations.iter().enumerate() {
+            if !matches!(
+                observation.kind,
+                ObservationKind::CompensationAttempt | ObservationKind::Recovery
+            ) || observation.node != effect_name
+            {
+                continue;
+            }
+            let Some(registration) = observation.keys.get("registration") else {
+                continue;
+            };
+            registrations
+                .entry((observation.instance.clone(), registration.to_string()))
+                .or_insert_with(|| {
+                    (
+                        registration.clone(),
+                        observation.instance.clone(),
+                        Vec::new(),
+                        position,
+                    )
+                });
+        }
+        let mut seen_attempts = BTreeSet::new();
+        for (position, observation) in document.observations.iter().enumerate() {
             if observation.kind != ObservationKind::CompensationAttempt
                 || observation.node != effect_name
             {
@@ -2659,6 +2932,18 @@ fn compensation_registration_obligations(
             let Some(registration) = observation.keys.get("registration") else {
                 continue;
             };
+            let attempt_identity = observation
+                .keys
+                .get("compensation_attempt")
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            if !seen_attempts.insert((
+                observation.instance.clone(),
+                registration.to_string(),
+                attempt_identity,
+            )) {
+                continue;
+            }
             registrations
                 .entry((observation.instance.clone(), registration.to_string()))
                 .and_modify(|group| group.3 = group.3.min(position))
@@ -2685,19 +2970,17 @@ fn compensation_registration_obligations(
                         && observation.node == effect_name
                 })
                 .map(|(position, _)| position);
-            let outcomes_valid = attempts.iter().all(|position| {
-                matches!(
-                    document.observations[*position].outcome.as_deref(),
-                    Some("successful" | "failed" | "timed-out")
-                )
-            });
-            let after_effect = effect_position.is_some_and(|effect| {
-                attempts
-                    .iter()
-                    .all(|attempt| causally_after(protocol, document, *attempt, effect))
-            });
-            let within_limit =
-                u64::try_from(attempts.len()).is_ok_and(|count| count <= template.maximum_attempts);
+            let distinct_attempts = attempts
+                .iter()
+                .filter_map(|position| {
+                    document.observations[*position]
+                        .keys
+                        .get("compensation_attempt")
+                        .map(ToString::to_string)
+                })
+                .collect::<BTreeSet<_>>();
+            let within_limit = u64::try_from(distinct_attempts.len())
+                .is_ok_and(|count| count <= template.maximum_attempts);
             let commit_position = match template.commit {
                 fsl_semantics::check::CheckedCommit::Never => None,
                 fsl_semantics::check::CheckedCommit::Node(node) => {
@@ -2714,11 +2997,15 @@ fn compensation_registration_obligations(
                         .map(|(position, _)| position)
                 }
             };
-            let before_commit = commit_position.is_none_or(|commit| {
+            let registration_after_commit = effect_position
+                .zip(commit_position)
+                .is_some_and(|(effect, commit)| causally_after(protocol, document, effect, commit));
+            let after_commit = commit_position.is_some_and(|commit| {
                 attempts
                     .iter()
-                    .all(|attempt| causally_after(protocol, document, commit, *attempt))
+                    .any(|attempt| causally_after(protocol, document, *attempt, commit))
             });
+            let mut seen_recoveries = BTreeSet::new();
             let recoveries = document
                 .observations
                 .iter()
@@ -2728,21 +3015,74 @@ fn compensation_registration_obligations(
                         && observation.instance == instance
                         && observation.keys.get("registration") == Some(&registration)
                 })
+                .filter(|(_, observation)| {
+                    let identity = (
+                        observation.instance.clone(),
+                        observation
+                            .keys
+                            .get("registration")
+                            .map(ToString::to_string),
+                    );
+                    seen_recoveries.insert(identity)
+                })
                 .collect::<Vec<_>>();
+            let mut witness = effect_position.into_iter().collect::<Vec<_>>();
+            witness.extend(attempts.iter().copied());
+            witness.extend(recoveries.iter().map(|(position, _)| *position));
+            witness.extend(commit_position);
+            let mut violations = Vec::new();
+            if registration_after_commit {
+                violations.push("registration-after-commit".to_owned());
+            }
+            let compensation_before_effect = match effect_position {
+                Some(effect) => attempts
+                    .iter()
+                    .any(|attempt| !causally_after(protocol, document, *attempt, effect)),
+                None => document.closure.state == "closed" && !attempts.is_empty(),
+            };
+            if compensation_before_effect {
+                violations.push("compensation-before-forward-effect".to_owned());
+            }
+            if after_commit {
+                violations.push("compensation-after-commit".to_owned());
+            }
+            if !within_limit {
+                violations.push("retry-bound-exceeded".to_owned());
+            }
+            let mut awaiting = Vec::new();
+            if document.closure.state != "closed" {
+                if effect_position.is_none() {
+                    awaiting.push("registration".to_owned());
+                    awaiting.push("forward-effect".to_owned());
+                }
+                if attempts.is_empty() {
+                    awaiting.push("compensation-effect".to_owned());
+                }
+                if matches!(
+                    template.commit,
+                    fsl_semantics::check::CheckedCommit::Node(_)
+                ) && commit_position.is_none()
+                {
+                    awaiting.push("commit".to_owned());
+                }
+            }
             let recovery_valid = recoveries.iter().all(|(_, recovery)| {
                 matches!(
                     recovery.outcome.as_deref(),
-                    Some("successful" | "failed" | "timed-out")
+                    Some("successful" | "failed" | "timed-out" | "pending")
                 )
             });
             let settled = !recoveries.is_empty();
-            let valid =
-                outcomes_valid && after_effect && within_limit && before_commit && recovery_valid;
-            let witness = attempts
+            let recovery_pending = recoveries
                 .iter()
-                .copied()
-                .chain(recoveries.iter().map(|(position, _)| *position))
-                .collect();
+                .any(|(_, recovery)| recovery.outcome.as_deref() == Some("pending"));
+            let missing_recovery =
+                !settled && !attempts.is_empty() && document.closure.state == "closed";
+            let violation = !violations.is_empty();
+            let pending = !violation
+                && (recovery_pending
+                    || (!awaiting.is_empty())
+                    || (!settled && document.closure.state != "closed" && recovery_valid));
             obligations.push(RecordingObligation {
                 publication_key: PublicationKey::new(
                     Subject::Compensation {
@@ -2757,27 +3097,33 @@ fn compensation_registration_obligations(
                     instance,
                     role_instance: None,
                 },
-                verdict: if valid && settled {
-                    RecordingVerdict::Satisfied
-                } else if valid && document.closure.state != "closed" {
+                verdict: if pending {
                     RecordingVerdict::Pending
-                } else {
+                } else if violation || !recovery_valid || missing_recovery {
                     RecordingVerdict::Violated
+                } else {
+                    RecordingVerdict::Satisfied
                 },
-                cause: if valid && !settled && document.closure.state == "closed" {
+                cause: if violation
+                    && violations
+                        .iter()
+                        .any(|violation| violation != "retry-bound-exceeded")
+                {
+                    Some(RecordingCause::Misordered)
+                } else if violation {
+                    Some(RecordingCause::Unexpected)
+                } else if !recovery_valid {
+                    Some(RecordingCause::Unexpected)
+                } else if pending {
+                    None
+                } else if !settled && document.closure.state == "closed" && !attempts.is_empty() {
                     Some(RecordingCause::Missing)
-                } else if !valid {
-                    Some(if !outcomes_valid || !recovery_valid || !before_commit {
-                        RecordingCause::Unexpected
-                    } else if within_limit {
-                        RecordingCause::Misordered
-                    } else {
-                        RecordingCause::Duplicated
-                    })
                 } else {
                     None
                 },
                 witness,
+                violations,
+                awaiting,
             });
         }
     }
@@ -2892,6 +3238,8 @@ fn requirement_obligations(
             verdict,
             cause,
             witness: Vec::new(),
+            violations: Vec::new(),
+            awaiting: Vec::new(),
         });
     }
     Ok(())
@@ -2899,13 +3247,22 @@ fn requirement_obligations(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-26")]
+#[implements("FSpec-FR-059-AC-14")]
 fn channel_premise_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (channel_index, channel) in protocol.channels.iter().enumerate() {
+        let resolved_capacity = match &channel.capacity {
+            filament_semantic_value::protocol::ChannelCapacity::Literal(value) => Some(*value),
+            filament_semantic_value::protocol::ChannelCapacity::Symbolic(name) => capacities
+                .iter()
+                .find(|binding| binding.name == *name)
+                .map(|binding| binding.value),
+        };
         let mut sends = document
             .observations
             .iter()
@@ -2937,6 +3294,29 @@ fn channel_premise_obligations(
         let mut violated = None;
         let mut witness = Vec::new();
         let mut undecided = false;
+        let occupancy_undecided = match channel.overflow {
+            filament_semantic_value::protocol::ChannelOverflow::Reject
+            | filament_semantic_value::protocol::ChannelOverflow::Block => {
+                document.closure.state != "closed"
+            }
+            filament_semantic_value::protocol::ChannelOverflow::Loss(_) => true,
+        };
+        if let Some(pair) = document
+            .correlations
+            .iter()
+            .filter(|pair| receives.contains(&pair.receive))
+            .filter_map(|pair| {
+                let send = document.observations.get(pair.send)?;
+                let send_channel = channel_for_send(protocol, send)?;
+                let receive = document.observations.get(pair.receive)?;
+                let same_message = send.keys.get("message") == receive.keys.get("message");
+                (send_channel != channel.name || !same_message).then_some(pair)
+            })
+            .min_by_key(|pair| pair.receive)
+        {
+            violated = Some(RecordingCause::WronglyCorrelated);
+            witness.extend([pair.receive, pair.send]);
+        }
         let (minimum, maximum) = match channel.delivery {
             ChannelDelivery::Unknown => (None, None),
             ChannelDelivery::AtMostOnce => (Some(0), Some(1)),
@@ -2945,41 +3325,52 @@ fn channel_premise_obligations(
             ChannelDelivery::Between { lower, upper } => (Some(lower), Some(upper)),
         };
         if violated.is_none() {
-            if let Ordering::Fifo { key } = &channel.ordering {
+            if let Some(maximum) = maximum {
+                if let Some(send) = sends.iter().find(|send| {
+                    delivered.get(send).is_some_and(|items| {
+                        let count = items
+                            .iter()
+                            .filter_map(|position| {
+                                document.observations[*position].keys.get("delivery")
+                            })
+                            .map(serde_json::Value::to_string)
+                            .collect::<BTreeSet<_>>()
+                            .len();
+                        u64::try_from(count).unwrap_or(u64::MAX) > maximum
+                    })
+                }) {
+                    violated = Some(RecordingCause::Duplicated);
+                    let mut deliveries = delivered
+                        .get(send)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .collect::<Vec<_>>();
+                    deliveries.sort_unstable();
+                    witness.extend(deliveries);
+                    witness.push(*send);
+                }
+            }
+        }
+        if violated.is_none() {
+            if let Ordering::Fifo { binder, key } = &channel.ordering {
                 let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
                 for (send, delivered_receives) in &delivered {
-                    let value = evaluate_body_value(
-                        package,
-                        protocol,
-                        document,
-                        key,
-                        document.observations[*send].instance.as_deref(),
-                        &document.observations[*send].role,
-                        document.observations[*send].role_instance.as_ref(),
-                        *send,
-                    )
-                    .map(|value| format!("key:{value:?}"))
-                    .or_else(|| {
-                        // The key expression is pure. Identical recorded
-                        // payloads therefore prove equal keys even when a
-                        // channel binder is unavailable in this assessor's
-                        // protocol-slot frame; differing payloads stay
-                        // undecided rather than being grouped speculatively.
+                    let value = evaluate_fifo_channel_key(package, document, key, binder, *send)
+                        .map(|value| format!("key:{value:?}"));
+                    let Some(value) = value else {
                         undecided = true;
-                        document.observations[*send]
-                            .record
-                            .as_ref()
-                            .map(|record| format!("record:{record}"))
-                    });
-                    let Some(value) = value else { continue };
-                    for receive in delivered_receives {
+                        continue;
+                    };
+                    if let Some(receive) = delivered_receives.iter().min() {
                         keyed_pairs
                             .entry(value.clone())
                             .or_default()
                             .push((*send, *receive));
                     }
                 }
-                'fifo: for pairs in keyed_pairs.values() {
+                let mut fifo_violations = Vec::new();
+                for pairs in keyed_pairs.values() {
                     for (first_index, (first_send, first_receive)) in pairs.iter().enumerate() {
                         for (second_send, second_receive) in pairs.iter().skip(first_index + 1) {
                             if causally_after(protocol, document, *second_send, *first_send)
@@ -2990,9 +3381,15 @@ fn channel_premise_obligations(
                                     *second_receive,
                                 )
                             {
-                                violated = Some(RecordingCause::Misordered);
-                                witness.extend([*second_receive, *first_receive]);
-                                break 'fifo;
+                                fifo_violations.push((
+                                    (*first_send, *second_send),
+                                    vec![
+                                        *second_receive,
+                                        *first_receive,
+                                        *first_send,
+                                        *second_send,
+                                    ],
+                                ));
                             }
                             if causally_after(protocol, document, *first_send, *second_send)
                                 && causally_after(
@@ -3002,93 +3399,45 @@ fn channel_premise_obligations(
                                     *first_receive,
                                 )
                             {
-                                violated = Some(RecordingCause::Misordered);
-                                witness.extend([*first_receive, *second_receive]);
-                                break 'fifo;
+                                fifo_violations.push((
+                                    (*first_send, *second_send),
+                                    vec![
+                                        *first_receive,
+                                        *second_receive,
+                                        *second_send,
+                                        *first_send,
+                                    ],
+                                ));
                             }
                         }
                     }
+                }
+                fifo_violations.sort_by_key(|(send_pair, _)| *send_pair);
+                if let Some((_, evidence)) = fifo_violations.into_iter().next() {
+                    violated = Some(RecordingCause::Misordered);
+                    witness = evidence;
                 }
             }
         }
-        let mut dropped = BTreeSet::<usize>::new();
-        if violated.is_none() {
-            let order = causal_topological_order(protocol, document);
-            let mut queue = Vec::<usize>::new();
-            let mut max_occupancy = 0usize;
-            for position in order {
-                if sends.contains(&position) {
-                    let capacity = match channel.capacity {
-                        filament_semantic_value::protocol::ChannelCapacity::Literal(value) => {
-                            usize::try_from(value).ok()
-                        }
-                        filament_semantic_value::protocol::ChannelCapacity::Symbolic(_) => None,
-                    };
-                    if let Some(capacity) = capacity {
-                        if queue.len() >= capacity {
-                            match channel.overflow {
-                                filament_semantic_value::protocol::ChannelOverflow::Reject
-                                | filament_semantic_value::protocol::ChannelOverflow::Block => {
-                                    violated = Some(RecordingCause::Unexpected);
-                                    witness.push(position);
-                                    break;
-                                }
-                                filament_semantic_value::protocol::ChannelOverflow::Loss(
-                                    filament_semantic_value::protocol::LossSelector::Head,
-                                ) => {
-                                    if let Some(oldest) = queue.first().copied() {
-                                        dropped.insert(oldest);
-                                        queue.remove(0);
-                                    } else {
-                                        dropped.insert(position);
-                                        continue;
-                                    }
-                                }
-                                filament_semantic_value::protocol::ChannelOverflow::Loss(
-                                    filament_semantic_value::protocol::LossSelector::Tail,
-                                ) => {
-                                    if let Some(newest) = queue.pop() {
-                                        dropped.insert(newest);
-                                    }
-                                }
-                                filament_semantic_value::protocol::ChannelOverflow::Loss(
-                                    filament_semantic_value::protocol::LossSelector::New,
-                                ) => {
-                                    dropped.insert(position);
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                    queue.push(position);
-                    max_occupancy = max_occupancy.max(queue.len());
-                } else if receives.contains(&position) {
-                    let Some(send) = document
-                        .correlations
-                        .iter()
-                        .find(|pair| pair.receive == position && sends.contains(&pair.send))
-                        .map(|pair| pair.send)
-                    else {
-                        continue;
-                    };
-                    if dropped.contains(&send) {
-                        violated = Some(RecordingCause::WronglyCorrelated);
-                        witness.extend([send, position]);
-                        break;
-                    }
-                    if let Some(index) = queue.iter().position(|queued| *queued == send) {
-                        queue.remove(index);
+        if violated.is_none()
+            && matches!(
+                channel.overflow,
+                filament_semantic_value::protocol::ChannelOverflow::Reject
+                    | filament_semantic_value::protocol::ChannelOverflow::Block
+            )
+        {
+            if let Some(capacity) = resolved_capacity {
+                let receives_count = u64::try_from(receives.len()).unwrap_or(u64::MAX);
+                let count_limit = capacity.saturating_add(receives_count);
+                if u64::try_from(sends.len()).unwrap_or(u64::MAX) > count_limit {
+                    let offset = usize::try_from(capacity)
+                        .unwrap_or(usize::MAX)
+                        .saturating_add(receives.len());
+                    if let Some(send) = sends.get(offset) {
+                        violated = Some(RecordingCause::Unexpected);
+                        witness.push(*send);
                     }
                 }
-            }
-            if violated.is_none()
-                && matches!(
-                    channel.capacity,
-                    filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
-                )
-                && max_occupancy > 0
-            {
-                violated = None;
             }
         }
         if violated.is_none() {
@@ -3105,7 +3454,7 @@ fn channel_premise_obligations(
                             .len()
                     });
                     let count = u64::try_from(count).unwrap_or(u64::MAX);
-                    if count < minimum && !dropped.contains(send) {
+                    if count < minimum {
                         if document.closure.state == "closed" {
                             violated = Some(RecordingCause::Missing);
                             witness.push(*send);
@@ -3113,44 +3462,19 @@ fn channel_premise_obligations(
                         }
                         undecided = true;
                     }
-                    if maximum.is_some_and(|maximum| count > maximum) {
-                        violated = Some(RecordingCause::Duplicated);
-                        witness.extend(delivered.get(send).into_iter().flatten().copied());
-                        break;
-                    }
                 }
             }
-        }
-        let duplicate_delivery = duplicate_deliveries(protocol, document)
-            .into_iter()
-            .filter(|duplicate| duplicate.channel == channel.name)
-            .collect::<Vec<_>>();
-        if violated.is_none()
-            && duplicate_delivery.iter().any(|duplicate| {
-                matches!(
-                    duplicate.policy,
-                    ChannelDelivery::AtMostOnce
-                        | ChannelDelivery::ExactlyOncePremise
-                        | ChannelDelivery::Between { upper: 0..=1, .. }
-                )
-            })
-        {
-            violated = Some(RecordingCause::Duplicated);
-            witness.extend(
-                duplicate_delivery
-                    .iter()
-                    .flat_map(|duplicate| duplicate.receive_positions.iter().copied()),
-            );
         }
         let (verdict, cause) = if let Some(cause) = violated {
             (RecordingVerdict::Violated, Some(cause))
         } else if undecided
             || document.closure.state != "closed"
             || channel.delivery == ChannelDelivery::Unknown
-            || matches!(
+            || occupancy_undecided
+            || (matches!(
                 channel.capacity,
                 filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
-            )
+            ) && resolved_capacity.is_none())
         {
             (RecordingVerdict::Pending, None)
         } else {
@@ -3170,6 +3494,8 @@ fn channel_premise_obligations(
             verdict,
             cause,
             witness,
+            violations: Vec::new(),
+            awaiting: Vec::new(),
         });
     }
     Ok(())
@@ -3220,6 +3546,8 @@ fn constraint_obligations(
                     verdict,
                     cause,
                     witness: Vec::new(),
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 });
                 continue;
             }
@@ -3253,6 +3581,8 @@ fn constraint_obligations(
                     verdict,
                     cause,
                     witness: vec![position],
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 });
             }
         }
@@ -3312,6 +3642,8 @@ fn closure_obligations(
             verdict,
             cause,
             witness,
+            violations: Vec::new(),
+            awaiting: Vec::new(),
         });
     }
     Ok(())
@@ -3400,6 +3732,8 @@ fn add_fanout_control_obligations(
                         verdict,
                         cause,
                         witness: observed,
+                        violations: Vec::new(),
+                        awaiting: Vec::new(),
                     });
                 }
             }
@@ -3679,6 +4013,38 @@ fn evaluate_body_value<'a>(
         before,
         &mut meter,
     )
+}
+
+/// Evaluate an admitted FIFO key against the payload recorded by one send.
+#[implements("FSpec-FR-059-AC-14")]
+fn evaluate_fifo_channel_key(
+    package: &CheckedPackage<'_>,
+    document: &RecordingDocument,
+    key: &Body<'_>,
+    binder: &fsl_semantics::check::CheckedBinder,
+    send: usize,
+) -> Option<Value> {
+    let CheckedPackage::Source(package) = package else {
+        return None;
+    };
+    let Body::Source(key) = key else {
+        return None;
+    };
+    let record = document.observations.get(send)?.record.as_ref()?;
+    let payload = recording_value(record, &binder.value_type, package.graph().scope().types())?;
+    let mut meter = recording_meter();
+    let evaluation = fsl_eval::value::evaluate_protocol_slot(
+        package,
+        key,
+        vec![Some(payload)],
+        &ObjectEnvironment::default(),
+        &mut meter,
+    )
+    .ok()?;
+    match evaluation.outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Some(value),
+        _ => None,
+    }
 }
 
 #[allow(

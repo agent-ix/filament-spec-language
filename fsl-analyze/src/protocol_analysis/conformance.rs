@@ -75,6 +75,13 @@ fn recording_payload(bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// or an evaluator fault (`runtime_invariant`), never a defect of the
 /// recording. `detail` names the join.
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
+    if let Some((limit, value)) = refusal.reached_limit() {
+        return crate::analyze::Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+            limit,
+            value,
+            required: None,
+        });
+    }
     if refusal.is_fault() {
         return crate::analyze::Refusal::failed_with_detail(
             refusal.code(),
@@ -136,11 +143,13 @@ fn recording_result(
     package: &super::recording_input::Input<'_>,
     selected_protocol: &str,
     subject: Option<&fsl_eval::model_subject::ProtocolSubject<'_>>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
     recording_identity: Option<&fsl_semantics::model::observation::DocumentRef>,
     recording: &[u8],
     population: Option<serde_json::Value>,
     incremental: bool,
     replay_limits: ReplayLimits,
+    compensation_limits: crate::analyze::request::RecordingCompensationLimits,
     cancel: &Cancel,
 ) -> crate::analyze::EngineReport {
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
@@ -191,11 +200,14 @@ fn recording_result(
             },
             None => None,
         };
+        let capacities = subject.map_or(capacities, |subject| subject.capacities.as_slice());
         let assessment = match super::recording::assess_selected_recording(
             package,
             selected_protocol,
             &recording,
             population.as_deref(),
+            capacities,
+            &compensation_limits,
         ) {
             Ok(assessment) => assessment,
             Err(refusal) => {
@@ -230,6 +242,8 @@ fn recording_result(
                 selected_protocol,
                 &recording,
                 population.as_deref(),
+                capacities,
+                &compensation_limits,
             ) {
                 Ok(prefixes) => Some(prefixes),
                 Err(refused) => {
@@ -390,23 +404,27 @@ pub(crate) fn global_recording_item<'a>(
     index: fsl_foundation::RequestIndex,
     package: &'a fsl_package::CheckedPackage,
     selected_protocol: String,
+    capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
     recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
     recording: Option<&'a [u8]>,
     population: Option<serde_json::Value>,
     incremental: bool,
     replay_limits: ReplayLimits,
+    compensation_limits: crate::analyze::request::RecordingCompensationLimits,
 ) -> crate::analyze::AnalyzeItem<'a> {
     global_recording_item_in(
         index,
         super::recording_input::Input::Source(package),
         selected_protocol,
+        capacities,
         subject,
         recording_identity,
         recording,
         population,
         incremental,
         replay_limits,
+        compensation_limits,
     )
 }
 
@@ -419,6 +437,7 @@ pub(crate) struct PackageRecordingRequest<'a> {
     pub(crate) population: Option<serde_json::Value>,
     pub(crate) incremental: bool,
     pub(crate) replay_limits: ReplayLimits,
+    pub(crate) compensation_limits: crate::analyze::request::RecordingCompensationLimits,
 }
 
 pub(crate) fn package_global_recording_item<'a>(
@@ -429,12 +448,14 @@ pub(crate) fn package_global_recording_item<'a>(
         index,
         super::recording_input::Input::Package(Box::new(request.input)),
         request.selected_protocol,
+        Vec::new(),
         None,
         request.recording_identity,
         request.recording,
         request.population,
         request.incremental,
         request.replay_limits,
+        request.compensation_limits,
     )
 }
 
@@ -631,12 +652,14 @@ fn global_recording_item_in<'a>(
     index: fsl_foundation::RequestIndex,
     package: super::recording_input::Input<'a>,
     selected_protocol: String,
+    capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
     recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
     recording: Option<&'a [u8]>,
     population: Option<serde_json::Value>,
     incremental: bool,
     replay_limits: ReplayLimits,
+    compensation_limits: crate::analyze::request::RecordingCompensationLimits,
 ) -> crate::analyze::AnalyzeItem<'a> {
     crate::analyze::AnalyzeItem::new(
         index,
@@ -650,11 +673,13 @@ fn global_recording_item_in<'a>(
                 &package,
                 &selected_protocol,
                 subject.as_ref(),
+                &capacities,
                 recording_identity.as_ref(),
                 recording,
                 population,
                 incremental,
                 replay_limits,
+                compensation_limits,
                 cancel,
             ),
             None => crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
@@ -1788,11 +1813,15 @@ fn replay_counterexample_in(
                 .simulation
                 .source_package()
                 .ok_or_else(ConformanceReplayRefusal::package_route)?;
+            let compensation_limits =
+                crate::analyze::request::RecordingCompensationLimits::default();
             let assessment = super::recording::assess_selected_recording(
                 &super::recording_input::Input::Source(package),
                 &subject.protocol,
                 recording,
                 None,
+                &subject.capacities,
+                &compensation_limits,
             )
             .map_err(ConformanceReplayRefusal::recording)?;
             if assessment.global.label == "refuted"
@@ -1879,6 +1908,8 @@ fn behavior_obligations(
             cause: row_cause,
             basis: basis.to_owned(),
             witness: row_witness,
+            violations: Vec::new(),
+            awaiting: Vec::new(),
         }
     };
     let mut rows = Vec::new();
@@ -2035,6 +2066,7 @@ pub(crate) fn recording_output(
 /// The wire results of a recording's obligations.
 #[implements("FR-990-AC-7")]
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[implements("FR-990-AC-15")]
 fn obligation_outputs(
     obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
@@ -2064,6 +2096,8 @@ fn obligation_outputs(
                 basis: "observed".to_owned(),
                 witness: (!obligation.witness.is_empty())
                     .then(|| serde_json::json!(obligation.witness)),
+                violations: obligation.violations,
+                awaiting: obligation.awaiting,
             }
         })
         .collect()
@@ -2211,7 +2245,7 @@ mod tests {
             .is_some_and(|text| text.contains("a prefix was refused")));
     }
 
-    #[trace("FR-990-AC-1")]
+    #[trace("FR-990-AC-1", "FR-990-AC-15")]
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
         let output = recording_output(
@@ -2232,14 +2266,16 @@ mod tests {
                         super::super::obligation_order::Occurrence::Observed(3),
                     ),
                     obligation: super::super::recording::RecordingObligationId {
-                        kind: "enabledness".to_owned(),
+                        kind: "compensation".to_owned(),
                         node: Some("Flow::Main::Ship".to_owned()),
                         instance: Some("w-1".to_owned()),
                         role_instance: None,
                     },
-                    verdict: super::super::recording::RecordingVerdict::Violated,
-                    cause: Some(super::super::recording::RecordingCause::Unexpected),
+                    verdict: super::super::recording::RecordingVerdict::Pending,
+                    cause: None,
                     witness: vec![3],
+                    violations: Vec::new(),
+                    awaiting: vec!["commit".to_owned()],
                 }],
                 closure: super::super::recording::RecordingClosure {
                     state: "open".to_owned(),
@@ -2261,11 +2297,12 @@ mod tests {
             },
         );
 
-        assert_eq!(output.obligations[0].verdict, "violated");
-        assert_eq!(output.obligations[0].obligation["kind"], "enabledness");
+        assert_eq!(output.obligations[0].verdict, "pending");
+        assert_eq!(output.obligations[0].obligation["kind"], "compensation");
         assert_eq!(output.obligations[0].basis, "observed");
-        assert_eq!(output.obligations[0].cause.as_deref(), Some("unexpected"));
+        assert_eq!(output.obligations[0].cause, None);
         assert_eq!(output.obligations[0].witness, Some(serde_json::json!([3])));
+        assert_eq!(output.obligations[0].awaiting, ["commit".to_owned()]);
         assert_eq!(output.closure.state, "open");
         assert_eq!(output.closure.producer, "recording");
         assert_eq!(output.global.label, "refuted");

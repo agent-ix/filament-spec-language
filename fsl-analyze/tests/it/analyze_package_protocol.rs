@@ -2591,6 +2591,30 @@ fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals()
     }
 }
 
+/// FSpec FR-785-AC-2: the native analyze route preserves the capacity
+/// pre-check as `requires_bound`, with every symbolic name and channel.
+#[trace("FSpec-FR-785-AC-2")]
+#[test]
+fn analyze_unbound_symbolic_capacity_requires_bound_with_channels() {
+    let ws = Workspace::new("analyze-symbolic-capacity-requires-bound");
+    let path = symbolic_capacity_request(&ws, None, true);
+    let run = analyze(&path);
+    let item = run.item(0);
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "requires_bound",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "requires-bound",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["capacities"],
+        json!([{"name":"Bound","channels":["Flow::Release","Flow::Alpha"]}]),
+        "{item}"
+    );
+}
+
 /// A real deadlock's package replay keeps the capacity binding, disagrees at
 /// another capacity and refuses missing, unknown and duplicate bindings by type.
 #[trace("TC-2958", "FR-940-AC-6", "FSpec-TC-1911", "FSpec-FR-785-AC-5")]

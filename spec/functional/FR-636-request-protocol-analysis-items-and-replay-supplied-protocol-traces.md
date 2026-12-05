@@ -9,6 +9,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-331
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-461
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-205
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-209
@@ -110,8 +112,11 @@ be accepted while changing nothing.
   member. V1 admits no nonempty premise set ([FR-571](./FR-571-decide-whether-local-strategies-realize-a-global-protocol.md)).
 - `temporal.limits`: FR-625's limits plus `max_live_instances`,
   `max_messages` (FR-225: the live messages per RA location after garbage
-  collection, and each channel's occupancy, counted per channel) and
-  `max_walk_steps`.
+  collection, and each channel's occupancy, counted per channel),
+  `max_walk_steps`, and recording compensation limits
+  `max_compensation_definitions`, `max_compensation_registrations`,
+  `max_compensation_order_nodes`, `max_compensation_order_edges`,
+  `max_compensation_attempts` and `max_compensation_identity_bytes`.
 - `trace`: for `finite-replay`, the `{authority, identity}` of a provisioned
   document holding the trace in FSpec FR-433's spelling.
 - `recording`: for `global-conformance` in replay mode, the `{authority, identity}`
@@ -135,7 +140,21 @@ be accepted while changing nothing.
 ## Behavior
 
 - **Budgets.** A run that reaches a limit settles `incomplete` naming it
-  (FR-572 keys the result).
+  (FR-572 keys the result). A recording-mode compensation assessment uses the
+  six `max_compensation_*` limits above, each a positive count with these
+  defaults and scopes: definitions inspected for one established effect
+  (10,000); registrations held by one registry (10,000); nodes in one
+  authored causal order (40,000); edges in one authored causal order
+  (100,000); attempt facts of one registration (10,000); bytes in any one
+  offered protocol identity (65,536). An omitted member uses its default,
+  which is the owner maximum. A supplied value above its default refuses the
+  item `invalid-request` with `invalid_runtime_input`/`invalid-value` at
+  `/temporal/limits/<member>` before assessment; no value is clamped. These
+  settings only lower the limit, and the reported `setting` is
+  `conformance.<member>`; the generic CLI `--limit` option does not accept
+  these names. Crossing a limit during assessment settles `incomplete` with
+  FR-331 `limit-reached{limit, value, setting}` and retains no registration
+  from the refused observation.
 - **Realizability premise presence.** When both premise options have valid
   encodings, the native adapter SHALL preserve each option's presence:
   decoded `null` becomes the present optional-valued member `Some(None)`;
@@ -237,6 +256,7 @@ then a choice by `Seller` between `Ship` and `Cancel`.
 | FR-636-AC-9 | The adverse request below settles its invalid items `invalid-request`, runs no analysis for those items and exits 20. An omitted option names `missing-member`; malformed encoded JSON, encoded booleans, numbers, objects, strings, arrays with non-string elements, duplicate strings and trailing non-whitespace name `invalid-value`. A well-formed nonempty string set instead settles `declined`/`invalid-input` with `invalid_runtime_input`/`invalid-value` and no result, as FR-571 and FR-573 require. Each diagnostic names the affected option and its item locus; replacing one option leaves the other option's presence unchanged. A valid item still runs. | Test |
 | FR-636-AC-10 | Supplying an outer JSON null, array, boolean, number or object for either premise option refuses the whole request `invalid-request`, exit 20, at that option's locus before any item runs. Supplying either option on a local-projection item settles that item `invalid-request`/`unknown-member`. | Test |
 | FR-636-AC-11 | The admitted request's items use only FSpec FR-331's existing members and string-valued `options`. A realizability item with an item-level `premises` object, array or null, or any `assumptions` member, refuses the whole request at that member before any item runs. An otherwise valid composition item retains its array-valued `premises` and `assumptions` and round-trips without conversion to either realizability option. | Test |
+| FR-636-AC-12 | Each recording compensation limit admits its default and exact effective ceiling, refuses a value above its default as `invalid-request`/`invalid-value` at `/temporal/limits/<member>`, and settles `incomplete` with `limit-reached{limit,value,setting}` when one candidate exceeds the effective ceiling; the refused observation adds no compensation entry. Each reported setting is `conformance.<member>`. | Test |
 
 ### FR-636-AC-8
 
