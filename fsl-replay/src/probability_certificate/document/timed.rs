@@ -10311,7 +10311,7 @@ pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<Json
 /// that names a clock twice or not at all, or a value that is not a whole
 /// number of ticks.
 #[ix_trace_rs::string_edge]
-pub fn digital_key_clocks(
+pub(crate) fn digital_key_clocks(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &ProbabilityProductKey,

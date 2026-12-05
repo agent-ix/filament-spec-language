@@ -1122,7 +1122,6 @@ use compile_package_with_temporal_selections_and_execution_points
 use conditional_measure_probability_certificate
 use derive_state_clause_witness
 use digital_closed_constraint
-use digital_key_clocks
 use digital_probability_product_key
 use digital_probability_product_key_with_delay
 use encode_hyper_query
