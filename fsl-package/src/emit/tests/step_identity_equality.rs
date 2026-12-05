@@ -494,3 +494,23 @@ fn a_step_identity_literal_fix_also_projects_a_plain_option_none() {
         );
     });
 }
+
+/// Ordinary model references keep their selected identity under the same
+/// option wrappers used by the existing optional-reference route.
+#[ix_trace_rs::trace("FR-940-AC-70", "FR-390-AC-17")]
+#[test]
+fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
+    let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
+        capture selected: Option<M::OrderView> = none;
+        always[0,3] holds(selected = none)
+    }"#;
+    with_projected_atom(clause, |projection, _| {
+        let none = projected_nodes(projection).into_iter().find(|node| matches!(projection.kind(*node),
+            Some(filament_checked::node::NodeKind::Literal(CheckedLiteral(filament_exact::Value::Option(value))))
+            if value.payload().is_none())).expect("reference option none literal");
+        assert!(
+            matches!(projection.value_type(none), Some(ValueType::Option(payload))
+            if matches!(payload.as_ref(), ValueType::Reference(_)))
+        );
+    });
+}
