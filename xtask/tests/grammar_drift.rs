@@ -552,13 +552,13 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
     ),
     (
         "MapEntry",
-        "parser-internal helper: one `key -> value` pair of a source map literal, which the shared grammar does not define as a production (FSpec FR-144-AC-35 describes the form in prose); FSpec-FR-144-AC-35",
-        "FSpec-FR-144-AC-35",
+        "the standard has no ebnf production for the source map literal pair `key -> value` (FSpec FR-144 describes it in prose); QSL-4247; FSpec FR-144-AC-35",
+        "FSpec FR-144-AC-35",
     ),
     (
         "MapValue",
-        "parser-internal helper: the source map literal `map[k -> v, ...]`, written in place inside primary by the standard without its own production (FR-600 Behavior); FSpec-FR-144-AC-35",
-        "FSpec-FR-144-AC-35",
+        "the standard has no ebnf production for the source map literal `map[k -> v, ...]` (FSpec FR-144 describes it in prose); QSL-4247; FSpec FR-144-AC-35",
+        "FSpec FR-144-AC-35",
     ),
     (
         "ModelUnit",

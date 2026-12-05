@@ -433,6 +433,37 @@ fn the_import_scan_reports_only_undeclared_crates() {
         ]
     );
 
+    // Source that `#[cfg(any())]` removes from every build names no dependency;
+    // only that exact, always-false predicate is skipped.
+    let mut held = Imports::default();
+    held.read(
+        "held.rs",
+        "#[cfg(any())]\nuse held_item::Thing;\n\
+         #[cfg(any())]\nmod held_mod { use held_nested::Thing; }\n\
+         #[cfg(any())]\nfn held_fn() { let _ = ::held_path::value(); }\n\
+         use sibling_of_held::Thing;",
+    );
+    assert_eq!(
+        held.undeclared(&BTreeSet::new(), &BTreeSet::new()),
+        ["sibling_of_held"]
+    );
+    let mut held_file = Imports::default();
+    held_file.read("held_file.rs", "#![cfg(any())]\nuse held_file_item::Thing;");
+    assert!(held_file
+        .undeclared(&BTreeSet::new(), &BTreeSet::new())
+        .is_empty());
+    let mut compiled = Imports::default();
+    compiled.read(
+        "compiled.rs",
+        "#[cfg(not(any()))]\nuse not_held::Thing;\n\
+         #[cfg_attr(unix, cfg(any()))]\nuse cfg_attr_item::Thing;\n\
+         #[cfg(feature = \"never\")]\nuse feature_item::Thing;",
+    );
+    assert_eq!(
+        compiled.undeclared(&BTreeSet::new(), &BTreeSet::new()),
+        ["cfg_attr_item", "feature_item", "not_held"]
+    );
+
     let verifier_roots = BTreeSet::from(["vstd".to_owned()]);
     let mut guarded_verifier_import = Imports::default();
     guarded_verifier_import.read(
