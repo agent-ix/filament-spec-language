@@ -8262,6 +8262,7 @@ impl<'a> Lowering<'a> {
 
     /// The equality operation for operands of `compared` type (FR-093
     /// `Equality` row).
+    #[implements("FSpec-FR-322-AC-481")]
     fn equality(
         &mut self,
         compared: &ValueType,

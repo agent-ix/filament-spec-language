@@ -1185,7 +1185,7 @@ fn project_index(
 
 /// Whether `identity` names one of the equality operations whose decision
 /// the equality rows carry.
-#[implements("FR-940-AC-70")]
+#[implements("FR-940-AC-70", "FSpec-FR-322-AC-481")]
 fn is_equality_identity(identity: &str) -> bool {
     matches!(
         identity,
@@ -2742,7 +2742,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
-    #[implements("FR-940-AC-30", "FR-940-AC-29")]
+    #[implements("FR-940-AC-30", "FR-940-AC-29", "FSpec-FR-828-AC-3")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -4674,7 +4674,7 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
-#[implements("FR-940-AC-30")]
+#[implements("FR-940-AC-30", "FSpec-FR-828-AC-1")]
 #[ix_trace_rs::string_edge]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,

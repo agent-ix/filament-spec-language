@@ -4359,7 +4359,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     /// graph to index the protocol in, and a node or identity that does not
     /// resolve has no encoding: each gives no position, so the read refuses
     /// rather than reading `none`.
-    #[implements("FR-205-AC-17")]
+    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
     fn step_position(
         &self,
         transition: Option<&ProtocolTransition>,
