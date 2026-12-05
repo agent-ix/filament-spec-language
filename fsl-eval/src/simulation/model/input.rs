@@ -227,10 +227,7 @@ pub struct ModelCheckInput<'a> {
     /// such read.
     pub source_read: Option<fsl_package::SourceRead<'a>>,
     normalized_models: Option<std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>>,
-    reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    )>,
+    reference_budget: Option<ReferenceBudget>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
     #[cfg(feature = "engine-probe")]
@@ -246,6 +243,13 @@ pub enum ProtocolDefinition<'a> {
     /// The package route's typed protocol-node form.
     Package(Box<fsl_package::protocol_view::ProtocolExecutionView<'a>>),
 }
+
+/// The original invocation's native-join ledger and identity ceiling.
+/// Cloning its shared handle does not clone or reset the ledger.
+pub type ReferenceBudget = (
+    std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+    filament_semantic_value::identity_limits::IdentityLimits,
+);
 
 impl<'a> ModelCheckInput<'a> {
     /// The original checked identity of a selectable current-state constraint.
@@ -927,10 +931,7 @@ pub struct PackageModelInput<'p> {
     /// The package's original clock declaration table, when it reads one.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
-    reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    )>,
+    reference_budget: Option<ReferenceBudget>,
 }
 
 impl<'p> PackageModelInput<'p> {

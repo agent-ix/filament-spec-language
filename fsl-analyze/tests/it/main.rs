@@ -44,6 +44,7 @@ mod hybrid_provider;
 mod hybrid_reference;
 mod hybrid_requests;
 mod hyper;
+mod hyper_identity_limit;
 mod hyper_projected;
 mod hyper_projected_support;
 mod hyper_spill;

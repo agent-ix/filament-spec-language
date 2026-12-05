@@ -264,12 +264,14 @@ impl TaskSetRefusal {
     }
 }
 
-/// A task set for one preemptive uniprocessor whose tasks passed FR-246's
-/// policy-independent checks.
+/// Native declarations of a task set for one preemptive uniprocessor.
+/// Each producer or checker admits these members before judging a claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskSet {
-    name: QualifiedName,
-    tasks: Vec<Task>,
+    /// The supplied task-set identity.
+    pub name: QualifiedName,
+    /// Task declarations in their supplied order.
+    pub tasks: Vec<Task>,
 }
 
 impl TaskSet {
@@ -344,13 +346,15 @@ fn check_task(task: &Task) -> Result<(), TaskSetRefusal> {
     }
 }
 
-/// A task set and a claim over it, admitted together (FR-246): the subject
-/// of EN-7's analysis and of the closed-form checker's recomputation. Its
+/// Native task-set and claim members, admitted independently by EN-7 and
+/// the closed-form checker (FR-246). Its
 /// obligation identity binds every premise (RT-2); CG mints that identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScheduleSubject {
-    task_set: TaskSet,
-    claim: ScheduleClaim,
+    /// The supplied task-set declarations.
+    pub task_set: TaskSet,
+    /// The supplied scheduling claim.
+    pub claim: ScheduleClaim,
 }
 
 impl ScheduleSubject {

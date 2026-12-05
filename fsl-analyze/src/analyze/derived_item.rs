@@ -114,6 +114,8 @@ pub(super) fn deadlock_item<'a>(
 /// at `claim`, its certificate check and its replay over the source
 /// provision, which [`super::derived_model_item`] settles against the
 /// request item; `None` when the derived replay target is not formed.
+#[implements("FR-1051-AC-4")]
+#[implements("FR-128-AC-20")]
 #[implements("FR-1051-AC-4", "FR-071-AC-34")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
@@ -124,6 +126,7 @@ pub fn deadlock_model_item<'a>(
     form: &TemporalItem,
 ) -> Option<ModelItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
+    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -164,10 +167,12 @@ pub fn deadlock_model_item<'a>(
         item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
-    let replay: Box<CounterexampleReplayFn<'a>> =
-        Box::new(move |payload: &TemporalCounterexample| {
+    let replay: Box<CounterexampleReplayFn<'a>> = Box::new(
+        move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
             replay_derived(
                 &ReplayInputs {
+                    cancel,
+                    reference_budget: reference_budget.clone(),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &replay_binding,
@@ -181,7 +186,8 @@ pub fn deadlock_model_item<'a>(
                 &claim,
                 payload,
             )
-        });
+        },
+    );
     Some(ModelItem {
         request,
         stutter_closure: false,
@@ -199,6 +205,7 @@ fn replay_derived(
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample,
 ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
+    super::clause_item::poll_replay_cancel(inputs.cancel)?;
     let emission = crate::provider::emit_selected(
         inputs.package,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
@@ -232,8 +239,9 @@ fn replay_derived(
             stutter_closure: inputs.stutter_closure,
         },
         &envelope,
-        &NoLetters,
+        inputs.reference_budget.clone(),
         inputs.limits.replay,
+        inputs.cancel,
     )
 }
 
@@ -343,6 +351,7 @@ impl<'a> PackageDeadlockSubject<'a> {
                 binding: self.binding.clone(),
                 limits: super::subject_run_limits(&self.simulation()),
                 proof_bounds: self.form.proof_bounds.clone(),
+                reference_budget: None,
             },
             item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
@@ -352,7 +361,11 @@ impl<'a> PackageDeadlockSubject<'a> {
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
-            replay: Box::new(move |payload: &TemporalCounterexample| self.replay(payload)),
+            replay: Box::new(
+                move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
+                    self.replay(payload, cancel)
+                },
+            ),
         }
     }
 
@@ -394,10 +407,13 @@ impl<'a> PackageDeadlockSubject<'a> {
     /// supply, in the envelope that names the item by its anchor: the request
     /// carries the package and the subject's documents and no source
     /// provision.
+    #[implements("FR-128-AC-20")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
+        super::clause_item::poll_replay_cancel(cancel)?;
         let package = super::clause_item::read_package(self.package_bytes, &self.limits)?;
         let (wire, target, envelope) = request_and_envelope_model_subject(
             WireParts {
@@ -426,8 +442,9 @@ impl<'a> PackageDeadlockSubject<'a> {
                 stutter_closure: false,
             },
             &envelope,
-            &NoLetters,
+            super::clause_item::replay_budget(&self.owner.input()),
             self.limits.replay,
+            cancel,
         )
     }
 }

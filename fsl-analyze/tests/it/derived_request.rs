@@ -153,7 +153,7 @@ fn zone_run<'w>(
             item: certified,
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|_| panic!("a proof has no counterexample to replay")),
+        replay: Box::new(|_, _| panic!("a proof has no counterexample to replay")),
     };
     derived_zone_item(derived, timed_item)
 }
@@ -632,11 +632,13 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
     assert!(matches!(value, TerminalValue::Refuted), "{value:?}");
 
     let mut stale = none.model_item();
-    stale.replay =
-        Box::new(|payload| crate::model_settle_support::replay(&at_two, payload.clone()));
+    stale.replay = Box::new(|payload, cancel| {
+        crate::model_settle_support::replay(&at_two, payload.clone(), cancel)
+    });
     let reproduced = crate::model_settle_support::replay(
         &at_two,
         crate::model_settle_support::counterexample(&none),
+        &Cancel::new(),
     )
     .expect("replays");
     assert!(
@@ -697,7 +699,7 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             item: CertifiedItem::DeadlockFreedom,
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|_| panic!("refused before it runs")),
+        replay: Box::new(|_, _| panic!("refused before it runs")),
     };
     assert_eq!(
         fsl_analyze::analyze::zone_item(index, zone).err(),

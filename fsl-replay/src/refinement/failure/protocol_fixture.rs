@@ -199,3 +199,37 @@ pub(super) fn candidate() -> super::ProtocolCandidate {
         .expect("initial admission");
     super::ProtocolCandidate::Sc(state)
 }
+
+/// Every transition the fixture's system reaches, each once by its canonical
+/// key, with the system's fairness set.
+pub(super) fn reached_transitions() -> (
+    Vec<fsl_eval::simulation::protocol::ProtocolTransition>,
+    Vec<fsl_eval::simulation::protocol::ProtocolFairness>,
+    Vec<Vec<u8>>,
+) {
+    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    let fixture = fixture();
+    let system = system(&fixture);
+    let mut states: Vec<_> = system
+        .initial_iter()
+        .map(|state| state.expect("initial admission"))
+        .collect();
+    let mut known = std::collections::BTreeSet::new();
+    let mut transitions = Vec::new();
+    let mut keys = Vec::new();
+    let mut at = 0;
+    while at < states.len() && at < 64 {
+        let successors = system.successors(&states[at]).expect("expands").successors;
+        for (transition, next) in successors {
+            let key = system.transition_key(&transition).expect("a key");
+            if known.insert(key.clone()) {
+                keys.push(key);
+                transitions.push(transition);
+            }
+            states.push(next);
+        }
+        at += 1;
+    }
+    let set = system.fairness_set(&[]).expect("the set builds");
+    (transitions, set, keys)
+}

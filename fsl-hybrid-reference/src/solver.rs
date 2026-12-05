@@ -13,14 +13,14 @@
 //! never certifies itself: `proved` is returned only when `check_certificate`
 //! accepts the certificate it wrote.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_replay::{
-    box_hull, box_tube, box_within, check_hybrid_certificate, read_hybrid_certificate,
-    BoundDimension, HybridAnswer, HybridBox, HybridCertificateExpect, HybridCertificateOutcome,
-    HybridCertificateRule, HybridModelReader, HybridProofCoverage, HybridReadStop,
+    check_hybrid_certificate, read_hybrid_certificate, BoundDimension, HybridAnswer, HybridBox,
+    HybridCertificateExpect, HybridCertificateOutcome, HybridCertificateRule, HybridProofCoverage,
     HybridReplayMeter, HybridSolveRequest, SolverCoverage, SolverHorizon, SolverMethod,
     SolverOutcome, SolverResult, SolverStop,
 };
@@ -28,6 +28,8 @@ use fsl_semantics::check::{HybridActivation, HybridClock, HybridHorizon};
 use serde_json::Value;
 
 use crate::arith::{bounded, box_round, widen};
+use crate::box_arithmetic::{box_hull, box_tube, box_within};
+use crate::model_kernel::{Reader, Stop};
 use crate::options::Settings;
 use crate::wire::{self, Step};
 
@@ -39,13 +41,19 @@ const WORK_UNITS: u64 = 1 << 60;
 pub(crate) enum Halt {
     /// A budget stopped it.
     Stop(SolverStop),
+    /// The original request token denied a read or solver step.
+    Cancelled(CancelCause),
     /// It cannot decide: the answer is `solver-inconclusive`.
     Give,
 }
 
-impl From<HybridReadStop> for Halt {
-    fn from(_: HybridReadStop) -> Self {
-        Self::Give
+impl From<Stop> for Halt {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Native(_) => Self::Give,
+            Stop::Cancelled(cause) => Self::Cancelled(cause),
+            Stop::Deadline => Self::Stop(SolverStop::Time),
+        }
     }
 }
 
@@ -104,7 +112,7 @@ struct Pending {
 /// One run of the solver over one request.
 pub(crate) struct Run<'a, 'w> {
     pub(crate) req: &'a HybridSolveRequest<'a>,
-    pub(crate) reader: HybridModelReader<'a, 'w>,
+    pub(crate) reader: Reader<'a, 'w>,
     pub(crate) set: Settings,
     steps_max: u64,
     used: u64,
@@ -128,7 +136,7 @@ pub(crate) fn unknown() -> HybridAnswer {
     })
 }
 
-fn stopped(stop: SolverStop) -> HybridAnswer {
+pub(crate) fn stopped(stop: SolverStop) -> HybridAnswer {
     HybridAnswer::solved(SolverResult {
         method: SolverMethod::Unclassified,
         outcome: SolverOutcome::Stopped(stop),
@@ -136,19 +144,37 @@ fn stopped(stop: SolverStop) -> HybridAnswer {
     })
 }
 
-/// Solve `request`.
-pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
-    let mut meter = HybridReplayMeter::new(WORK_UNITS);
-    let Ok(reader) = HybridModelReader::new(request.graph, request.model, &mut meter) else {
-        return unknown();
-    };
+/// The existing request budget produces one absolute solver deadline.
+#[implements("FSpec-FR-193-AC-8")]
+fn deadline(request: &HybridSolveRequest<'_>) -> Option<Instant> {
     let seconds = request.budget.time_seconds().map(Duration::from_secs);
     // A limit too large for the clock to represent is no deadline.
-    let deadline = [seconds, request.deadline_ms.map(Duration::from_millis)]
+    [seconds, request.deadline_ms.map(Duration::from_millis)]
         .into_iter()
         .flatten()
         .min()
-        .and_then(|limit| Instant::now().checked_add(limit));
+        .and_then(|limit| Instant::now().checked_add(limit))
+}
+
+/// The lifecycle's existing post-engine guard (analyze.rs's verdict_cancel)
+/// settles this same token's exact cause before inspecting the carrier answer.
+pub(crate) fn cancelled(cause: CancelCause, cancel: &Cancel) -> HybridAnswer {
+    debug_assert_eq!(cancel.tripped(), Some(cause));
+    unknown()
+}
+
+/// Solve `request`, starting its original wall-clock window after preparation.
+#[implements("FR-1019-AC-1", "FR-1019-AC-2", "FR-1019-AC-6")]
+pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
+    let mut meter = HybridReplayMeter::new(WORK_UNITS);
+    let mut reader = match Reader::new(request.graph, request.model, &mut meter, cancel, None) {
+        Ok(reader) => reader,
+        Err(Stop::Cancelled(cause)) => return cancelled(cause, cancel),
+        Err(Stop::Deadline) => return stopped(SolverStop::Time),
+        Err(Stop::Native(_)) => return unknown(),
+    };
+    let deadline = deadline(request);
+    reader.set_deadline(deadline);
     let mut run = Run {
         req: request,
         reader,
@@ -161,14 +187,23 @@ pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> Hybrid
     match run.decide() {
         Ok(answer) => answer,
         Err(Halt::Stop(stop)) => stopped(stop),
+        Err(Halt::Cancelled(cause)) => cancelled(cause, cancel),
         Err(Halt::Give) => unknown(),
     }
 }
 
 impl<'a> Run<'a, '_> {
     /// Stop on cancellation or the wall-clock budget, charging no step.
+    #[implements("FSpec-FR-193-AC-8", "FR-276-AC-7")]
     pub(crate) fn tick(&self) -> Result<(), Halt> {
-        if self.cancel.poll() || self.deadline.is_some_and(|limit| Instant::now() >= limit) {
+        if self.cancel.poll() {
+            return Err(Halt::Cancelled(
+                self.cancel
+                    .tripped()
+                    .expect("denied poll records its cause"),
+            ));
+        }
+        if self.deadline.is_some_and(|limit| Instant::now() >= limit) {
             return Err(Halt::Stop(SolverStop::Time));
         }
         Ok(())
@@ -189,6 +224,7 @@ impl<'a> Run<'a, '_> {
     /// `witness` reads the uncontracted inclusion FSpec FR-652
     /// `witness-picard` states, `uncontracted` leaves `B` unclipped by the
     /// invariant.
+    #[implements("FR-1019-AC-1", "FSpec-FR-652-AC-10")]
     pub(crate) fn picard(
         &mut self,
         mode: usize,
@@ -214,10 +250,7 @@ impl<'a> Run<'a, '_> {
             let rates = self.reader.rates(mode, &cand)?;
             let region = box_tube(bx, h, &rates);
             let (fits, next) = if witness {
-                (
-                    fsl_replay::box_within(&region, &cand),
-                    box_hull(&cand, &region),
-                )
+                (box_within(&region, &cand), box_hull(&cand, &region))
             } else {
                 match self.reader.contract_invariant(mode, region)? {
                     None => (true, cand.clone()),
@@ -322,23 +355,22 @@ impl<'a> Run<'a, '_> {
 
     /// The claim rule of `flowpipe` for a sub-box of the initial states:
     /// every rule but the first box covering the initial states.
+    #[implements("FSpec-FR-652-AC-14")]
     pub(crate) fn probe(
-        &self,
+        &mut self,
         value: &Value,
         coverage: &HybridProofCoverage,
-    ) -> Option<fsl_replay::HybridProbeOutcome> {
-        let certificate =
+    ) -> Result<Option<fsl_replay::HybridProbeOutcome>, Halt> {
+        let Ok(certificate) =
             read_hybrid_certificate(self.req.model, HybridCertificateExpect::Bounded, value)
-                .ok()?;
-        let mut meter = HybridReplayMeter::new(WORK_UNITS);
-        fsl_replay::probe_hybrid_flowpipe_claim(
-            self.req.graph,
-            self.req.claim,
-            &certificate,
-            coverage,
-            &mut meter,
-        )
-        .ok()
+        else {
+            return Ok(None);
+        };
+        match self.reader.probe(self.req.claim, &certificate, coverage) {
+            Ok(outcome) => Ok(Some(outcome)),
+            Err(Stop::Native(_)) => Ok(None),
+            Err(stop) => Err(stop.into()),
+        }
     }
 
     /// The flowpipe from `starts` under `cap` (FR-1019 "Dwells", "Guards and
@@ -623,7 +655,13 @@ impl<'a> Run<'a, '_> {
             let bx = match known {
                 Some(bx) => bx,
                 None => {
-                    let whole = vec![fsl_replay::HybridInterval::whole(); self.reader.variables()];
+                    let whole = vec![
+                        fsl_replay::HybridInterval {
+                            lower: None,
+                            upper: None
+                        };
+                        self.reader.variables()
+                    ];
                     match self.reader.contract_invariant(mode, whole)? {
                         Some(hull) if bounded(&hull) => box_round(&hull, bits),
                         _ => return Err(Halt::Give),

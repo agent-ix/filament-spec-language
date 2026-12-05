@@ -4,8 +4,9 @@
 use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
+use fsl_replay::refinement::map_state;
 use fsl_replay::{
-    map_state, EvalFailure, HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey,
+    EvalFailure, HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey,
 };
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::ModelState;

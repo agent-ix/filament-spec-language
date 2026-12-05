@@ -832,8 +832,10 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
         ),
         "{counterexample:?}"
     );
-    let source_replay = (source_item().replay)(&counterexample).expect("the source replays");
-    let package_replay = (package_item().replay)(&counterexample).expect("the bytes replay");
+    let source_replay = (source_item().replay)(&counterexample, &filament_exact::Cancel::new())
+        .expect("the source replays");
+    let package_replay = (package_item().replay)(&counterexample, &filament_exact::Cancel::new())
+        .expect("the bytes replay");
     assert!(
         format!("{:?}", source_replay.settlement).contains("Reproduced"),
         "{:?}",

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Literal published fixtures and assertions shared by the analysis unit tests.
 
+use crate::task_admission::schedule as admission;
+
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay::{
     Arrival, ClosedFormOutcome, Criticality, Identifier, QualifiedName, ScheduleClaim,
-    ScheduleSubject, SchedulingPolicy, Task, TaskFixpoint, TaskSet, Wcet,
+    ScheduleSubject, SchedulingPolicy, Task, TaskFixpoint, Wcet,
 };
 
 use super::{analyze, ScheduleLimits};
@@ -37,8 +39,8 @@ pub(super) fn task(name: &str, c: i64, t: i64, d: i64, priority: u64) -> Task {
 
 pub(super) fn subject(name: &str, tasks: Vec<Task>, policy: SchedulingPolicy) -> ScheduleSubject {
     let name = QualifiedName::new(vec![id(name)]).expect("one name segment");
-    let set = TaskSet::new(name, tasks).expect("valid published task set");
-    ScheduleSubject::new(set, ScheduleClaim::Schedulable(policy)).expect("valid scheduling claim")
+    let set = admission::task_set(name, tasks).expect("valid published task set");
+    admission::subject(set, ScheduleClaim::Schedulable(policy)).expect("valid scheduling claim")
 }
 
 pub(super) fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {

@@ -70,7 +70,9 @@ population's identity, its closure (`closed` or `open`) and the traces,
 each with a trace identity and a finite sequence of `Q` records. The
 population is refused `invalid_runtime_input`/`invalid-value` naming the
 trace when a record does not conform to `Q`, or when two traces share an
-identity with different records. A population of more than `N` traces
+identity, even when their records are identical. Each duplicate is refused
+at that trace's `identity` member, by FSpec FR-739's population contract.
+A population of more than `N` traces
 settles `requires-bound` naming `N` (FSpec FR-191-AC-3).
 
 **Evaluation.** Quantifiers are evaluated left to right over the
@@ -87,12 +89,24 @@ FR-191-AC-5).
 | --- | --- |
 | `proved` | the prefix holds over a `closed` population with every needed tuple decided |
 | `refuted` | a decisive tuple violates it: a universal tuple for which every existential completion is decided false. The counterexample names the universal tuple's trace identities and, for each existential completion, the joint position at which the body is false |
-| `inconclusive` | the population is `open`, or a needed tuple is incomplete and no decisive tuple exists |
+| `inconclusive` | no decisive refuting tuple exists and the population is `open`, or a needed tuple is incomplete |
+
+An `open` population can refute an actual violating prefix under FSpec
+FR-739. It cannot prove the clause: when its supplied traces contain no
+decisive refutation, its result remains `inconclusive`. A refutation is decisive over the supplied traces: an existential completion is decided false when the body is false for every supplied trace (including when none is supplied), even in an `open` population; a trace that is not supplied is not a candidate. A completion with an incomplete tuple and no true one is not decided false. This population
+contract governs the open/closed distinction in FSpec FR-191's general
+finite-domain reading.
 
 **Replay.** `fsl-replay` reproduces a refutation from the population
 document and the counterexample alone, by re-evaluating the body over the
 named traces. A counterexample whose trace identities or positions are
 edited does not reproduce.
+
+Replay uses one replay-stage scalar meter over the complete quantifier
+evaluation, under the original caller's `ScalarLimits`. It does not reset
+that meter between positions or tuples. A scalar stop retains its native
+accounting cause, and cancellation retains the original invocation's cause;
+neither is a fabricated refutation or an evaluator invariant failure.
 
 ### Decision: the trace domain is a record type, and the traces are request data
 
@@ -111,9 +125,9 @@ stays incomplete, because FSpec FR-191 forbids comparing unrelated positions.
 | FR-898-AC-1 | `hyper Det using ep over t in Obs bounded 3 forall trace a forall trace b { (a.in = b.in) -> (a.out = b.out) }`, `Obs` a record `{in: Int[0, 3]; out: Int[0, 3]}`, checks and compiles to a hyperproperty node carrying `Obs`, bound 3 and the prefix. | Test (TC-2534) |
 | FR-898-AC-2 | Refusals, each at its span: `Q` naming no declaration; `Q` naming an object type; `bounded 0`; an infinite-trace profile; two quantifiers named `a`; a body reading `c`, which is not quantified; and a non-Boolean body. | Test (TC-2534) |
 | FR-898-AC-3 | Over a closed population of three traces in which equal `in` values always give equal `out` values, `Det` settles `proved`. With a third trace whose `out` differs at position 1, it settles `refuted`, naming the two traces and joint position 1. | Test (TC-2535) |
-| FR-898-AC-4 | `forall trace a exists trace b { a.out = b.in }` and `exists trace b forall trace a { a.out = b.in }` over one population give different results, as FSpec FR-191-AC-2 requires. A population of four traces under `bounded 3` settles `requires-bound` naming 3. An open population settles `inconclusive`. | Test (TC-2535) |
+| FR-898-AC-4 | `forall trace a exists trace b { a.out = b.in }` and `exists trace b forall trace a { a.out = b.in }` over one population give different results, as FSpec FR-191-AC-2 requires. A population of four traces under `bounded 3` settles `requires-bound` naming 3. An open population with AC-3's actual violating tuple settles `refuted`; an open population with no decisive refutation settles `inconclusive`. A duplicate trace identity, including an identical repeated trace, refuses at its `identity` member. | Test (TC-2535) |
 | FR-898-AC-5 | A body that reads `a` at position 2 when trace `a` has two records leaves that tuple incomplete: the clause settles `inconclusive`, unless another tuple refutes it. | Test (TC-2535) |
-| FR-898-AC-6 | `fsl-replay` reproduces AC-3's refutation from the population and the counterexample. The counterexample with one trace identity swapped, or the joint position changed, does not reproduce. | Test (TC-2535) |
+| FR-898-AC-6 | `fsl-replay` reproduces AC-3's refutation from the population and the counterexample. The counterexample with one trace identity swapped, or the joint position changed, does not reproduce. Replay keeps one cumulative replay-stage meter under the original scalar limits across positions and tuples, and preserves native accounting and cancellation causes. | Test (TC-2535) |
 | FR-898-AC-7 | `Det` of AC-1 under event-position, compiled with `clocks` `{"t": {"kind": "event_position", "sequence_authority": "obs"}}`, emits two `temporal_bindings` rows at its `hyperproperty` node and `claim` occurrence, `trace` `a` then `b`, each with `clock_name` `t` and that configuration, and the package is admitted; the same compile with no `clocks` member, with an extra unused role, or with a `fixed_sample` configuration for `t` refuses with no package. | Test (TC-3001) |
 | FR-898-AC-8 | A finite population admits states only as canonical tagged values of the declared record type `Q`. It refuses a record with a wrong type, missing/extra fields, wrong field types or values outside their declared bounds at the offending state/field JSON Pointer. Any repeated trace identity, including an identical repetition, is refused at the repeated identity's pointer; an empty trace is refused at its `states` pointer. | Test (FSpec TC-1786) |
 

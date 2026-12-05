@@ -29,7 +29,7 @@ use fsl_semantics::check::{Capability, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
-use super::derived_item::{derived_target, NoLetters, DEADLOCK_TRANSCRIPT};
+use super::derived_item::{derived_target, DEADLOCK_TRANSCRIPT};
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
     INVALID_VALUE, NOT_YET,
@@ -122,6 +122,7 @@ struct Run<'r, 'a> {
 }
 
 #[implements("FR-1051-AC-4")]
+#[implements("FR-237-AC-17")]
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     let Run {
         index,
@@ -165,6 +166,8 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         return EngineReport::Refused(Refusal::Failed(BROKEN));
     };
     let inputs = ReplayInputs {
+        cancel,
+        reference_budget: super::clause_item::replay_budget(system.input()),
         backend: en6::BACKEND_ID,
         package,
         binding,
@@ -211,7 +214,8 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
-        replay: Box::new(|payload| {
+        replay: Box::new(|payload, cancel| {
+            let inputs = ReplayInputs { cancel, ..inputs };
             replay_over(
                 &inputs,
                 ReplayShape {
@@ -222,7 +226,6 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
-                &letters,
             )
         }),
     };
@@ -394,6 +397,7 @@ pub(super) fn certificate_simulation<'a>(
 /// is a symbolic run concretised with exact rational delays (FR-241), and a
 /// Zeno behaviour is reported by it (FR-240).
 #[implements("FR-1051-AC-4")]
+#[implements("FR-237-AC-17")]
 pub(super) fn zone_derived_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -437,6 +441,8 @@ pub(super) fn zone_derived_item<'a>(
                     Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
                 };
                 let inputs = ReplayInputs {
+                    cancel,
+                    reference_budget: super::clause_item::replay_budget(system.input()),
                     backend: en6::BACKEND_ID,
                     package,
                     binding: &binding,
@@ -491,7 +497,8 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
-                        Box::new(|payload| {
+                        Box::new(|payload, cancel| {
+                            let inputs = ReplayInputs { cancel, ..inputs };
                             replay_over(
                                 &inputs,
                                 ReplayShape {
@@ -505,7 +512,6 @@ pub(super) fn zone_derived_item<'a>(
                                     transcript: DEADLOCK_TRANSCRIPT,
                                 },
                                 payload,
-                                &NoLetters,
                             )
                         }),
                         package.graph().terminal_keys(),

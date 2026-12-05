@@ -23,7 +23,6 @@ use fsl_semantics::check::DeclarationFamily;
 use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
-use super::derived_item::NoLetters;
 use super::items::{run_model_item, CounterexampleReplayFn, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
@@ -33,6 +32,7 @@ use crate::model_check::ModelCheckRequest;
 /// `state_clause` node and `claim` occurrence) over the binding, with the
 /// budgets of `form`; `None` when `claim` names no checked invariant.
 #[implements("FR-1051-AC-4")]
+#[implements("FR-128-AC-20")]
 pub(super) fn invariant_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -50,6 +50,7 @@ pub(super) fn invariant_item<'a>(
     })?;
     let name =
         QualifiedName::new(vec![filament_exact::Identifier::new(clause.name()).ok()?]).ok()?;
+    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -97,10 +98,12 @@ pub(super) fn invariant_item<'a>(
     let replay_binding = binding.clone();
     let max_candidates = form.max_candidates;
     let occurrence = claim.clone();
-    let replay: Box<CounterexampleReplayFn<'a>> =
-        Box::new(move |payload: &TemporalCounterexample| {
+    let replay: Box<CounterexampleReplayFn<'a>> = Box::new(
+        move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
             replay_over(
                 &ReplayInputs {
+                    cancel,
+                    reference_budget: reference_budget.clone(),
                     backend: en1::BACKEND_ID,
                     package,
                     binding: &replay_binding,
@@ -119,9 +122,9 @@ pub(super) fn invariant_item<'a>(
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
-                &NoLetters,
             )
-        });
+        },
+    );
     Some(
         run_model_item(
             index,
@@ -252,6 +255,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 binding: self.binding.clone(),
                 limits: super::subject_run_limits(&self.simulation()),
                 proof_bounds: self.form.proof_bounds.clone(),
+                reference_budget: None,
             },
             item: fsl_replay::CheckItem::Invariant {
                 node: &self.clause.identity,
@@ -268,7 +272,11 @@ impl<'a> PackageInvariantSubject<'a> {
                 stutter_closure: false,
                 certificate,
                 engines: self.limits.engines,
-                replay: Box::new(move |payload: &TemporalCounterexample| self.replay(payload)),
+                replay: Box::new(
+                    move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
+                        self.replay(payload, cancel)
+                    },
+                ),
             },
         )
         .claimed(claim)
@@ -276,10 +284,13 @@ impl<'a> PackageInvariantSubject<'a> {
 
     /// FR-128's replay of `payload` over the package bytes and the handoff
     /// supply, naming the invariant as its `state_clause` target.
+    #[implements("FR-128-AC-20")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+        super::clause_item::poll_replay_cancel(cancel)?;
         let fault = |cause: &'static str| {
             fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "analyze", cause,
@@ -321,8 +332,9 @@ impl<'a> PackageInvariantSubject<'a> {
                 stutter_closure: false,
             },
             &envelope,
-            &NoLetters,
+            super::clause_item::replay_budget(&self.owner.input()),
             self.limits.replay,
+            cancel,
         )
     }
 }

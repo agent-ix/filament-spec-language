@@ -35,7 +35,8 @@ use super::map::{
 /// (FR-138 `HistoryValues`), sorted by object key and field.
 #[derive(Clone, Debug, Default)]
 pub struct HistoryValues {
-    entries: BTreeMap<(ObjectKey, String), Value>,
+    /// The native history values, by object and field.
+    pub entries: BTreeMap<(ObjectKey, String), Value>,
 }
 
 impl HistoryValues {

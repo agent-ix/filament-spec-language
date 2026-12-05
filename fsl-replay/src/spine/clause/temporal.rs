@@ -34,9 +34,9 @@ use super::progress::{
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{
     convert_call_failure, convert_outcome, ClauseDisposition, ClauseRunReport, ClauseRunUsage,
-    CompiledRun, ConsequentEventRefusal, ConsequentSourceEvents, RunRefusal,
-    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
+    CompiledRun, ConsequentEventRefusal, ConsequentSourceEvents, IdentityEncodingRefusal,
+    NativeConstructionFailure, RunRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
+    TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
 };
 use crate::proof_result::SettlementBasis;
 
@@ -3652,7 +3652,9 @@ pub(crate) fn with_decisive_by<C>(
         Some(Ok(Some(atom))) => atom,
         Some(Err(DecisiveStop::NativeConstruction(outcome))) => {
             return stopped(ClauseDisposition::TemporalRefusal(
-                TemporalTraceRefusal::NativeConstruction(outcome),
+                TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::from_outcome(
+                    outcome,
+                )),
             ))
         }
         Some(Err(DecisiveStop::Incomplete(incomplete))) => {
@@ -4475,10 +4477,12 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
     match refusal {
-        TemporalRefusal::NativeConstruction(outcome) => {
-            TemporalTraceRefusal::NativeConstruction(outcome)
+        TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
+            NativeConstructionFailure::from_outcome(outcome),
+        ),
+        TemporalRefusal::Encoding(error) => {
+            TemporalTraceRefusal::Encoding(IdentityEncodingRefusal::from_refusal(error))
         }
-        TemporalRefusal::Encoding(error) => TemporalTraceRefusal::Encoding(error),
         TemporalRefusal::EmptyTrace => TemporalTraceRefusal::EmptyTrace,
         TemporalRefusal::TupleArity { expected, found } => {
             TemporalTraceRefusal::TupleArity { expected, found }

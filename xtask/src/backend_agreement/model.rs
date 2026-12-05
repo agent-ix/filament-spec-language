@@ -7,6 +7,7 @@
 //! package, subject and limits through `replay_model_wire`; nothing a backend
 //! supplied identifies the claim or the subject.
 
+use filament_exact::Cancel;
 use fsl_analyze::analyze::TemporalItem;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
@@ -132,21 +133,17 @@ pub(super) fn recheck_model(
     if spells_delay(counterexample) {
         return refused("evaluator_unsupported", "timed-model-replay");
     }
-    let Ok(letters) = system.clause_letters_with_identity(node, system.identity_limits()) else {
-        return Recheck::Fault {
-            detail: "clause-letters".to_owned(),
-        };
-    };
     let source = CheckedItemSource {
         package,
         packages: item.packages,
         snapshots: item.documents,
         limits,
     };
-    let replayed = replay_model_wire(&source, &subject, &wire, key, &letters);
-    if letters.take_use_failure().is_some() {
-        return refused("evaluator_unsupported", "consuming-use-source-projection");
-    }
+    // A consuming-use failure of the replay arrives as
+    // `ReplayRefusal::ConsumingUse` and is recorded by `from_refusal` under
+    // the failure's own catalog code and cause, not as the former
+    // `consuming-use-source-projection` refusal.
+    let replayed = replay_model_wire(&source, &subject, &wire, key, &Cancel::new());
     match replayed {
         Ok(result) => match result.settlement {
             ModelTraceSettlement::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,

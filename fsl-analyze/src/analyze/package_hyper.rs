@@ -27,7 +27,6 @@ use crate::model_check::{check_hyper_capturing_reductions, manifest, HyperCheckR
 /// again by the independent checker before its proof can settle.
 pub(super) struct PackageHyperSubject<'a> {
     input: ModelCheckInput<'a>,
-    package: &'a fsl_package::BarePackage<'a>,
     source_clause: fsl_semantics::check::CheckedHyperClause,
     evaluator_clause: CheckedHyperClause,
     source: fsl_semantics::source::HyperClauseMetadata,
@@ -47,7 +46,6 @@ impl<'a> PackageHyperSubject<'a> {
     ) -> Self {
         Self {
             input: input.input(),
-            package: input.package(),
             source_clause,
             evaluator_clause: clause,
             source,
@@ -117,23 +115,18 @@ impl<'a> PackageHyperSubject<'a> {
             let Some(occurrence) = self.source.occurrence() else {
                 return EngineReport::Refused(Refusal::Failed(BROKEN));
             };
-            let certificate = match fsl_replay::PackageHyperClosureRequest::new(
-                self.package,
-                occurrence,
-                &subjects,
-                limits.accounting,
-                crate::plan::MODEL_BASED_POSITIONS,
-            ) {
-                Ok(request) => request,
-                Err(fsl_replay::ProductClosureRefusal::NativeConstruction(stop)) => {
-                    return EngineReport::Refused(crate::analyze::items::native_construction(stop))
-                }
-                Err(fsl_replay::ProductClosureRefusal::Admission(failure)) => {
-                    return EngineReport::Refused(admission(&failure))
-                }
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            let certificate = fsl_replay::PackageHyperClosureRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: match super::hyper_route::checked_hyper_subjects(&subjects) {
+                        Ok(subjects) => subjects,
+                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    },
+                    claim: occurrence.clone(),
+                    position_limit: crate::plan::MODEL_BASED_POSITIONS,
+                },
+                meter: limits.accounting,
             };
-            let source_clause = certificate.clause();
+            let source_clause = &self.source_clause;
             let evaluator_clause = self.evaluator_clause.clone();
             let Some(package_models) = self.source.subject_models() else {
                 return EngineReport::Refused(Refusal::Failed(BROKEN));
@@ -243,31 +236,17 @@ impl<'a> PackageHyperSubject<'a> {
                 &certificate,
                 cancel,
                 |payload| {
-                    let fault = |cause| {
-                        fsl_replay::ReplayRefusal::Fault(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "package-hyper-item",
-                                cause,
-                            ),
-                        )
-                    };
-                    let instance = super::hyper_route::counterexample_instance(
-                        source_clause,
-                        &owned,
-                        &slot_of,
-                        &payload.instance,
-                    )
-                    .ok_or_else(|| fault("counterexample-instance"))?;
                     fsl_replay::replay_hyper_trace_tuple(
-                        &fsl_replay::HyperReplay {
-                            clause: source_clause,
-                            evaluator_clause: evaluator_clause.clone(),
-                            systems: systems.clone(),
-                            instance: &instance,
-                            letters: &letters,
-                            matcher: &matcher,
+                        &fsl_replay::HyperReplayRequest {
+                            subject: fsl_replay::CheckedProductSubject {
+                                subjects: super::hyper_route::checked_hyper_subjects(&subjects)?,
+                                claim: occurrence.clone(),
+                                position_limit: crate::plan::MODEL_BASED_POSITIONS,
+                            },
+                            instance: payload.instance.clone(),
                             meter: limits.accounting,
                             max_witness_set: form.limits.max_witness_set,
+                            identity: form.limits.identity,
                             max_states: u64::try_from(form.limits.limits.max_states)
                                 .unwrap_or(u64::MAX),
                             cancel,

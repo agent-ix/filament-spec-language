@@ -14,9 +14,10 @@ use fsl_analyze::zone_check::{
 };
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
 use fsl_eval::simulation::Limits;
+use fsl_replay::refinement::open_systems;
 use fsl_replay::{
-    open_systems, replay_free_delay_refinement_trace, replay_timed_refinement_trace,
-    RefinementFailure, RefinementTraceSettlement, TemporalCounterexample,
+    replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
+    RefinementTraceSettlement, TemporalCounterexample,
 };
 use fsl_replay::{CertifiedItem, ZoneCertificateRequest};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -151,6 +152,26 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
             abstract_package: &world.package,
             abstract_initial: std::slice::from_ref(&world.abstract_initial),
         },
+    }
+}
+
+/// Native claim and initial bindings for the checker-owned replay subjects.
+pub(crate) fn replay_request<'w, 'r>(
+    world: &'w Refining,
+    abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
+    cancel: &'r Cancel,
+) -> fsl_replay::RefinementReplayRequest<'w, 'r> {
+    fsl_replay::RefinementReplayRequest {
+        cancel,
+        subject: fsl_replay::SimulationCertificateRequest {
+            concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
+                .expect("the native concrete timed subject"),
+            refinement: fsl_replay::RefinementRead::name(the_refinement(world)).to_owned(),
+            abstract_initial: abstract_initial.into(),
+        },
+        abstract_protocol_binding: None,
+        limits: fsl_replay::ModelCheckLimits::default(),
+        retained: None,
     }
 }
 
@@ -634,20 +655,14 @@ fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
         counterexample.refinement.as_ref(),
         Some(RefinementFailure::AbstractClockGuard { .. })
     ));
-    let refinement = the_refinement(&world);
-    let systems = open_systems(
-        refinement,
-        &world.concrete_request(),
-        &world.package,
-        vec![world.abstract_initial.clone()],
-    )
-    .expect("the subjects open");
     assert!(matches!(
         replay_free_delay_refinement_trace(
-            refinement,
-            &systems,
+            &replay_request(
+                &world,
+                vec![world.abstract_initial.clone()],
+                &filament_exact::Cancel::new()
+            ),
             &counterexample,
-            &Limits::default(),
         ),
         Ok(RefinementTraceSettlement::Reproduced {
             failure: RefinementFailure::AbstractClockGuard { .. },
@@ -811,17 +826,14 @@ pub(crate) fn replay_attempt(
     world: &Refining,
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
-    let [refinement] = world.package.graph().refinements() else {
-        panic!("one refinement");
-    };
-    let systems = open_systems(
-        refinement,
-        &world.concrete_request(),
-        &world.package,
-        world.abstract_initials.clone(),
+    replay_timed_refinement_trace(
+        &replay_request(
+            world,
+            world.abstract_initials.clone(),
+            &filament_exact::Cancel::new(),
+        ),
+        payload,
     )
-    .expect("the subjects open");
-    replay_timed_refinement_trace(refinement, &systems, payload, &Limits::default())
 }
 
 /// FR-430-AC-2: without the time invariant, the safety half is violated by
@@ -899,21 +911,13 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
         panic!("the half is violated");
     };
     counterexample.prefix[0].delay = Some(Rational::from_integer(0_i64.into()));
-    let [refinement] = free.package.graph().refinements() else {
-        panic!("one refinement");
-    };
-    let systems = open_systems(
-        refinement,
-        &free.concrete_request(),
-        &free.package,
-        vec![free.abstract_initial.clone()],
-    )
-    .expect("the subjects open");
     assert!(replay_timed_refinement_trace(
-        refinement,
-        &systems,
+        &replay_request(
+            &free,
+            vec![free.abstract_initial.clone()],
+            &filament_exact::Cancel::new()
+        ),
         &counterexample,
-        &Limits::default()
     )
     .is_err());
 }
@@ -1293,10 +1297,6 @@ fn analyzed_with_reference_budget(
     use fsl_analyze::analyze::{
         analyze_items, timed_refinement_item, Engines, TimedRefinementItem,
     };
-    let [refinement] = world.package.graph().refinements() else {
-        panic!("one refinement");
-    };
-    let concrete = world.concrete_request();
     let mut request = safety_request(world);
     if let Some((budget, identity)) = reference_budget {
         request.concrete.input = request
@@ -1304,24 +1304,18 @@ fn analyzed_with_reference_budget(
             .input
             .with_reference_budget(budget, identity);
     }
+    let replay_cancel = Cancel::new();
+    let mut replay = replay_request(world, vec![world.abstract_initial.clone()], &replay_cancel);
+    replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
+        .expect("the original timed subject and its reference ledger");
+    let mut certificate = certificate_request(world);
+    certificate.subject = fsl_replay::checked_subject(&request.concrete, Vec::new())
+        .expect("the certificate retains the same reference ledger");
     let item = TimedRefinementItem {
         request,
-        certificate: certificate_request(world),
+        certificate,
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
-        replay: Box::new(move |payload| {
-            let systems = open_systems(
-                refinement,
-                &concrete,
-                &world.package,
-                vec![world.abstract_initial.clone()],
-            )
-            .map_err(|_| {
-                fsl_replay::ReplayRefusal::ModelTrace(Box::new(
-                    fsl_replay::ModelTraceRefusal::NoRefinementFailure,
-                ))
-            })?;
-            replay_timed_refinement_trace(refinement, &systems, payload, &Limits::default())
-        }),
+        replay: Box::new(move |payload| replay_timed_refinement_trace(&replay, payload)),
     };
     let mut records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
@@ -1329,7 +1323,7 @@ fn analyzed_with_reference_budget(
             fsl_foundation::RequestIndex::new(0),
             item,
         )],
-        &Cancel::new(),
+        &replay_cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);

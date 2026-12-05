@@ -13,7 +13,7 @@
 
 use crate::model_settle_support::{
     allocation_refusal, assert_allocation_outcome, case, counterexample, deadlock_freedom_clause,
-    envelope_at, kernel_case, replay, request, trace_subject, Case, NO_ATOMS,
+    envelope_at, kernel_case, replay, request, trace_subject, Case,
 };
 use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::catalog::Category;
@@ -47,7 +47,7 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);
     let mut item = case.model_item();
     let calls = std::cell::Cell::new(0);
-    item.replay = Box::new(|payload| {
+    item.replay = Box::new(|payload, _cancel| {
         assert!(!payload.prefix.is_empty(), "actual native counterexample");
         calls.set(calls.get() + 1);
         Err(allocation_refusal(7331))
@@ -74,7 +74,7 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
 fn a_deadlock_counterexample_reproduces_and_a_truncated_one_disagrees() {
     let case = case(CONTRACT, &[0]);
     let payload = counterexample(&case);
-    let replayed = replay(&case, payload.clone()).expect("replays");
+    let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
     assert_eq!(
         replayed.settlement,
         ModelTraceSettlement::Reproduced {
@@ -82,12 +82,17 @@ fn a_deadlock_counterexample_reproduces_and_a_truncated_one_disagrees() {
             trace_position: None,
         }
     );
-    assert_eq!(replay(&case, payload.clone()).expect("replays"), replayed);
+    assert_eq!(
+        replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays"),
+        replayed
+    );
 
     let mut truncated = payload;
     truncated.prefix.pop();
     let ModelTraceSettlement::Inconclusive(cause) =
-        replay(&case, truncated).expect("replays").settlement
+        replay(&case, truncated, &filament_exact::Cancel::new())
+            .expect("replays")
+            .settlement
     else {
         panic!("a truncated deadlock disagrees");
     };
@@ -142,7 +147,7 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
         .expect("encodes");
     let recorded = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
     altered.prefix[1].post_state = recorded.clone();
-    let (cause, code, tag) = refusal(replay(&case, altered));
+    let (cause, code, tag) = refusal(replay(&case, altered, &filament_exact::Cancel::new()));
     assert_eq!(
         cause,
         ModelTraceRefusal::PostState {
@@ -156,7 +161,7 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     let mut extended = payload.clone();
     let last = extended.prefix[2].clone();
     extended.prefix.push(last.clone());
-    let (cause, code, tag) = refusal(replay(&case, extended));
+    let (cause, code, tag) = refusal(replay(&case, extended, &filament_exact::Cancel::new()));
     assert_eq!(
         cause,
         ModelTraceRefusal::NotEnabled {
@@ -168,7 +173,7 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
 
     let mut outside = payload.clone();
     outside.initial_state = 1;
-    let (cause, code, _) = refusal(replay(&case, outside));
+    let (cause, code, _) = refusal(replay(&case, outside, &filament_exact::Cancel::new()));
     assert_eq!(
         cause,
         ModelTraceRefusal::InitialState { index: 1, count: 1 }
@@ -202,8 +207,9 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
             ),
             &trace_subject(&case),
             &envelope_at(payload, node, occurrence),
-            &NO_ATOMS,
+            None,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     };
     assert!(matches!(
@@ -280,7 +286,9 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
     assert_eq!(
-        replay(&case, payload.clone()).expect("replays").settlement,
+        replay(&case, payload.clone(), &filament_exact::Cancel::new())
+            .expect("replays")
+            .settlement,
         ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Undefined(evaluation.clone()),
             trace_position: Some(2),
@@ -288,7 +296,9 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
     );
     let disagrees = |payload: TemporalCounterexample| {
         matches!(
-            replay(&case, payload).expect("replays").settlement,
+            replay(&case, payload, &filament_exact::Cancel::new())
+                .expect("replays")
+                .settlement,
             ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
         )
     };
@@ -325,7 +335,7 @@ fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
         &case.request(),
         &Cancel::new(),
         |payload| {
-            let mut result = replay(&case, payload.clone())?;
+            let mut result = replay(&case, payload.clone(), &filament_exact::Cancel::new())?;
             result.settlement = ModelTraceSettlement::Stopped {
                 reached: ReachedLimit {
                     limit: ModelCheckLimit::MaxStates,
@@ -585,7 +595,7 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
         &Cancel::new(),
         |payload| {
             replayed = true;
-            replay(&case, payload.clone())
+            replay(&case, payload.clone(), &filament_exact::Cancel::new())
         },
     )
     .expect("the fixture native construction succeeds");
@@ -630,7 +640,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
-        |payload| replay(&case, payload.clone()),
+        |payload| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(cause) = &parity.value else {
@@ -663,7 +673,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
-        |payload| replay(&case, payload.clone()),
+        |payload| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(
@@ -718,7 +728,9 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
     );
     let witness = ModelTraceValue::Undefined(evaluation.clone());
     assert_eq!(
-        replay(&case, payload.clone()).expect("replays").settlement,
+        replay(&case, payload.clone(), &filament_exact::Cancel::new())
+            .expect("replays")
+            .settlement,
         ModelTraceSettlement::Reproduced {
             value: witness.clone(),
             trace_position: Some(3),
@@ -728,7 +740,9 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
     let mut deadlock = payload;
     deadlock.kind = CounterexampleKind::Deadlock;
     let ModelTraceSettlement::Reproduced { value, .. } =
-        replay(&case, deadlock.clone()).expect("replays").settlement
+        replay(&case, deadlock.clone(), &filament_exact::Cancel::new())
+            .expect("replays")
+            .settlement
     else {
         panic!("the deadlock kind reproduces");
     };
@@ -741,7 +755,7 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
-        |payload| replay(&case, payload.clone()),
+        |payload| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
@@ -772,8 +786,9 @@ fn a_race_counterexample_over_a_model_subject_refuses_the_replay() {
         ),
         &trace_subject(&case),
         &envelope_at(payload, node, occurrence),
-        &NO_ATOMS,
+        None,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     );
     let (refused, _, _) = refusal(result);
     assert_eq!(refused, ModelTraceRefusal::RaceOverModel);
@@ -847,8 +862,9 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             ),
             &trace_subject(&case),
             &envelope_at(payload, node.clone(), occurrence.clone()),
-            &NO_ATOMS,
+            None,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     };
     let reproduced = run(payload.clone()).expect("the counterexample replays");
@@ -1019,6 +1035,47 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
     );
 }
 
+/// Automatic readmission forwards the live caller handle into its real replay;
+/// cancellation at that boundary cannot publish the engine's candidate as refuted.
+#[trace("FR-128-AC-20")]
+#[test]
+fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
+    use fsl_analyze::analyze::{analyze_items, Engines};
+    use std::cell::Cell;
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let case = case(&crate::derived_request_support::counter_body(""), &[0]);
+        let cancel = Cancel::new();
+        let called = Cell::new(false);
+        let observed = &called;
+        let mut item = case.model_item();
+        let native_replay = item.replay;
+        item.replay = Box::new(move |payload, supplied| {
+            observed.set(true);
+            supplied.cancel(cause);
+            native_replay(payload, supplied)
+        });
+        let records = analyze_items(
+            &Engines::fsl().expect("the actual source engines register"),
+            vec![crate::derived_request_support::derived_deadlock(item)],
+            &cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
+        assert!(
+            called.get(),
+            "the real engine reached automatic readmission"
+        );
+        assert_eq!(cancel.tripped(), Some(cause));
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            records[0]
+                .terminal()
+                .expect("a typed terminal record")
+                .value(),
+            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+        );
+    }
+}
+
 /// FR-237-AC-15: the FR-364 document of a native undefined-guard refutation,
 /// read as a wire and replayed over the checked item's own subject, settles as
 /// the typed replay does; a post-state of one step replaced by another's is
@@ -1047,11 +1104,13 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
         .expect("the written document reads");
     assert!(read.undefined_claim().is_some());
     let native =
-        fsl_replay::replay_model_wire(&source, &trace_subject(&case), &read, &item, &NO_ATOMS)
+        fsl_replay::replay_model_wire(&source, &trace_subject(&case), &read, &item, &Cancel::new())
             .expect("the native subject replays the wire");
     assert_eq!(
         native.settlement,
-        replay(&case, payload).expect("replays").settlement
+        replay(&case, payload, &Cancel::new())
+            .expect("replays")
+            .settlement
     );
 
     let mut tampered = written.clone();
@@ -1060,7 +1119,7 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
     let read = fsl_replay::read_model_counterexample_wire(&tampered, &operations)
         .expect("a well-shaped document reads");
     let refusal =
-        fsl_replay::replay_model_wire(&source, &trace_subject(&case), &read, &item, &NO_ATOMS);
+        fsl_replay::replay_model_wire(&source, &trace_subject(&case), &read, &item, &Cancel::new());
     let Err(refusal) = refusal else {
         panic!("expected the native-wire refusal");
     };

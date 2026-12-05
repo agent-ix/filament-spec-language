@@ -28,12 +28,15 @@
 
 use std::cell::Cell;
 
+#[path = "../smt/independent_query/mod.rs"]
+mod independent_query;
+use independent_query::{encode_refinement_query, encode_smt_query};
+
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
-    encode_refinement_query, encode_smt_query, RefinementCertificateRequest, RefinementQueryKind,
-    SmtEncodingRefusal, SmtItem, SmtQueryKind,
+    RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
@@ -289,6 +292,7 @@ impl<'a> RefinementSmtRequest<'a> {
                     binding: binding.clone(),
                     limits,
                     proof_bounds: Vec::new(),
+                    reference_budget: None,
                 }
                 .model_subject()
             };
@@ -389,7 +393,8 @@ fn validate_basis(
         });
     };
     let evaluator_clause = clause.evaluator_view();
-    let horizon = fsl_eval::automaton::bounded_shape(&evaluator_clause).map(|(_, upper, _)| upper);
+    let horizon =
+        super::automaton::shape::bounded_shape(&evaluator_clause).map(|(_, upper, _)| upper);
     if clause.profile() != TemporalProfile::EventPositionFalseExtension
         || !matches!(clause.activation(), Activation::Origin)
         || horizon.is_none_or(|horizon| *depth < horizon)
@@ -702,7 +707,18 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
 }
 
 /// The number of step rows of the refinement `request` names.
+#[implements("FR-492-AC-8", "FR-492-AC-9", "FR-492-AC-13")]
 fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
-    crate::refinement_query::refinement_step_rows(request.package, &request.refinement)
+    request
+        .package
+        .graph()
+        .refinements()
+        .iter()
+        .find(|refinement| {
+            refinement
+                .v2_emission()
+                .is_ok_and(|emission| emission.identity == request.refinement)
+        })
+        .and_then(|refinement| u64::try_from(refinement.steps().len()).ok())
         .ok_or_else(|| crate::fault::smt_proof("the request names a refinement of its package"))
 }

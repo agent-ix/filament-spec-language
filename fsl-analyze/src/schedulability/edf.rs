@@ -2,6 +2,10 @@
 //! The EDF processor-demand test with Quick Processor-demand Analysis
 //! (ADR-026 RT-5; Baruah, Rosier and Howell; Zhang and Burns).
 
+use ix_trace_rs::implements;
+
+use crate::task_admission::schedule as admission;
+
 use filament_exact::Rational;
 use fsl_replay::{
     ClosedFormEvidence, ClosedFormOutcome, DemandWitness, MissEvidence, ScheduleSubject,
@@ -10,18 +14,27 @@ use fsl_replay::{
 use super::arith::{ceil, floor, int, quotient};
 use super::{Analysed, Pace};
 
+#[implements("FR-247-AC-1", "FR-247-AC-11")]
 fn utilization(subject: &ScheduleSubject) -> Rational {
     subject.task_set().tasks().iter().fold(int(0), |sum, task| {
-        sum.add(&quotient(task.wcet.hi(), task.arrival.interval()))
+        sum.add(&quotient(
+            admission::high_budget(&task.wcet),
+            admission::interval(&task.arrival),
+        ))
     })
 }
 
 /// `dbf(t) = sum of max(0, floor((t - D) / T) + 1) * C`.
+#[implements("FR-247-AC-1")]
 fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
     subject.task_set().tasks().iter().fold(int(0), |sum, task| {
-        let jobs = floor(&quotient(&t.sub(&task.deadline), task.arrival.interval())).add(&int(1));
+        let jobs = floor(&quotient(
+            &t.sub(&task.deadline),
+            admission::interval(&task.arrival),
+        ))
+        .add(&int(1));
         if jobs > int(0) {
-            sum.add(&jobs.mul(task.wcet.hi()))
+            sum.add(&jobs.mul(admission::high_budget(&task.wcet)))
         } else {
             sum
         }
@@ -30,16 +43,17 @@ fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
 
 /// The synchronous busy period: the least `w` with
 /// `w = sum of ceil(w / T) * C`, which exists when utilization is at most 1.
+#[implements("FR-247-AC-10")]
 fn busy_period(subject: &ScheduleSubject, pace: &mut Pace<'_>) -> Analysed<Rational> {
     let tasks = subject.task_set().tasks();
-    let mut window = tasks
-        .iter()
-        .fold(int(0), |sum, task| sum.add(task.wcet.hi()));
+    let mut window = tasks.iter().fold(int(0), |sum, task| {
+        sum.add(admission::high_budget(&task.wcet))
+    });
     loop {
         pace.step()?;
         let next = tasks.iter().fold(int(0), |sum, task| {
-            let count = ceil(&quotient(&window, task.arrival.interval()));
-            sum.add(&count.mul(task.wcet.hi()))
+            let count = ceil(&quotient(&window, admission::interval(&task.arrival)));
+            sum.add(&count.mul(admission::high_budget(&task.wcet)))
         });
         if next == window {
             return Ok(window);
@@ -49,6 +63,7 @@ fn busy_period(subject: &ScheduleSubject, pace: &mut Pace<'_>) -> Analysed<Ratio
 }
 
 /// The greatest absolute deadline strictly below `t`.
+#[implements("FR-247-AC-1")]
 fn deadline_below(subject: &ScheduleSubject, t: &Rational) -> Option<Rational> {
     subject
         .task_set()
@@ -56,9 +71,13 @@ fn deadline_below(subject: &ScheduleSubject, t: &Rational) -> Option<Rational> {
         .iter()
         .filter(|task| *t > task.deadline)
         .map(|task| {
-            let before =
-                ceil(&quotient(&t.sub(&task.deadline), task.arrival.interval())).sub(&int(1));
-            task.deadline.add(&before.mul(task.arrival.interval()))
+            let before = ceil(&quotient(
+                &t.sub(&task.deadline),
+                admission::interval(&task.arrival),
+            ))
+            .sub(&int(1));
+            task.deadline
+                .add(&before.mul(admission::interval(&task.arrival)))
         })
         .max()
 }

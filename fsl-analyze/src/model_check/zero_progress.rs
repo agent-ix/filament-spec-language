@@ -14,19 +14,19 @@
 //! [`ZeroProgress`] collects the debt-holding states of a product, the steps
 //! between them that do not count and the transitions each state enables,
 //! and asks the fairness kernels for a fair component. EN-1 builds the
-//! lasso of that component, and the core's closure checker rejects a proof
-//! that has one, from the same search.
+//! lasso of that component. The closure checker runs its own search over the
+//! same loops and shares none of this code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
 
-use crate::fairness::{
+use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
-use crate::simulation::protocol::ProtocolFairnessError;
-use crate::simulation::{EncodingRefusal, SubjectSystem};
+use fsl_eval::simulation::protocol::ProtocolFairnessError;
+use fsl_eval::simulation::{ConstraintError, EncodingRefusal, SubjectSystem};
 
 /// Why the search for a fair loop could not run to an answer.
 #[derive(Debug, thiserror::Error)]
@@ -166,6 +166,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
         self,
         system: &S,
         authored: &[FairnessConstraint],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
         cancel: &Cancel,
     ) -> Result<Option<FairLoop<S::TransitionId>>, ZeroProgressError> {
         if self.edges.is_empty() {
@@ -194,13 +195,23 @@ impl<S: SubjectSystem> ZeroProgress<S> {
                 .map_err(|_| ZeroProgressError::Graph)?;
         }
         let numbers = &self.numbers;
-        let constraints =
-            system.progress_constraints(authored, &self.transitions, &|transition| {
-                let key = system.transition_key(transition)?;
-                numbers
-                    .get(&key)
-                    .map(|number| identity(*number))
-                    .ok_or(ZeroProgressError::Graph)
+        let constraints = system
+            .clause_constraints(
+                authored,
+                authored_targets,
+                &self.transitions,
+                &|transition| {
+                    let key = system.transition_key(transition)?;
+                    Ok(numbers.get(&key).map(|number| identity(*number)))
+                },
+            )
+            .map_err(|error| match error {
+                ConstraintError::Encoding(refusal) => ZeroProgressError::Encoding(refusal),
+                ConstraintError::UnknownOperation { name } => {
+                    ZeroProgressError::Fairness(ProtocolFairnessError::UnknownOperation { name })
+                }
+                ConstraintError::Protocol(error) => ZeroProgressError::Fairness(error),
+                ConstraintError::Unnumbered => ZeroProgressError::Graph,
             })?;
         let all: BTreeSet<Vertex> = graph.vertices().collect();
         let analyses = match analyze(&graph, &all, &constraints, cancel) {

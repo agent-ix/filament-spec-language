@@ -111,3 +111,32 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
         "{settled:?}"
     );
 }
+
+/// The same declaration name and genuine model steps do not authorize the
+/// other checked owner's body: its equality of each trace with itself holds.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn a_same_named_foreign_body_does_not_refute_the_native_hyper_claim() {
+    let foreign = super::leaky();
+    let counterexample = refuted(&foreign);
+    assert!(matches!(
+        foreign
+            .replay(&counterexample)
+            .expect("the honest false claim replays"),
+        ModelTraceSettlement::Reproduced { .. }
+    ));
+    let body = non_interference(EQUAL_INPUTS).replace("v.l @ a = v.l @ b", "v.l @ a = v.l @ a");
+    let native = World::new(Vault::Leaky, false, &STARTS, &body);
+    assert!(matches!(
+        native
+            .run(ModelCheckLimits::default(), &Cancel::new())
+            .expect("the native claim admits"),
+        HyperOutcome::Holds { .. } | HyperOutcome::HoldsReduced { .. }
+    ));
+    assert!(matches!(
+        native
+            .replay(&counterexample)
+            .expect("the same genuine model steps replay"),
+        ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+    ));
+}

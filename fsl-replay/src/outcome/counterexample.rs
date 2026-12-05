@@ -140,6 +140,28 @@ pub enum TemporalCounterexampleReadRefusal {
 /// rebuilt product.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TaskProductTraceReplayRefusal {
+    /// The native claim does not select one release-backed task set in the
+    /// checked source package.
+    #[error("task-product replay cannot resolve the checked schedulability claim")]
+    Claim,
+    /// Initial subject admission refused before task execution.
+    #[error("task-product replay subject admission refused: {0}")]
+    Admission(#[from] fsl_semantics::model::observation::AdmissionFailure),
+    /// The selected release model has no admitted timed reading.
+    #[error("task-product replay timed subject refused: {0}")]
+    Timed(#[from] fsl_eval::simulation::model::TimedSubjectRefusal),
+    /// The checked declarations cannot form the selected task product.
+    #[error("task-product replay plan refused: {0}")]
+    Plan(#[from] fsl_eval::simulation::model::TaskProductPlanRefusal),
+    /// Checker-owned task lowering refused before sequence execution.
+    #[error("task-product replay lowering refused: {0}")]
+    Lowering(fsl_eval::simulation::model::TaskAutomatonRefusal),
+    /// A native finite task identity could not be represented.
+    #[error("task-product replay task key refused: {0}")]
+    TaskKey(crate::TaskProductKeyRefusal),
+    /// Original caller accounting, cancellation or identity admission stopped.
+    #[error("task-product replay resources stopped: {0}")]
+    Resources(crate::TaskReplayResourceRefusal),
     /// The supplied typed counterexample uses the model transition alphabet.
     #[error("task-product replay received another trace alphabet at {pointer}")]
     TraceAlphabet {
@@ -186,8 +208,11 @@ pub struct TaskProductCounterexampleDocument {
 /// enabled transition, post-state key and positive-time lasso closure is then
 /// checked by the product's FR-237 replay path.
 #[allow(private_bounds)] // Only FR-364 subject transitions with canonical spelling are accepted.
+#[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
-    product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
+    subject: &crate::certificate::subject::CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    max_clocks: std::num::NonZeroU64,
     counterexample: &TemporalCounterexample<T>,
 ) -> Result<(), TaskProductTraceReplayRefusal> {
     if TypeId::of::<T>() != TypeId::of::<TaskProductTransition>() {
@@ -203,6 +228,49 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             pointer: format!("{}/transition/type", step.site.pointer()),
         });
     }
+    let crate::certificate::subject::SubjectPackage::Source { package, .. } = subject.package
+    else {
+        return Err(TaskProductTraceReplayRefusal::Claim);
+    };
+    let tasks = package.graph().task_sets();
+    let checked_claim = tasks
+        .claims()
+        .iter()
+        .find(|selected| {
+            selected.occurrence().as_ref() == Some(claim)
+                && matches!(
+                    selected.claim,
+                    fsl_semantics::check::ScheduleClaim::Schedulable(_)
+                )
+        })
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let task_set = tasks
+        .task_set_of(checked_claim)
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let mut releases = tasks
+        .releases()
+        .iter()
+        .filter(|release| release.task_set() == task_set.name);
+    let first = releases
+        .next()
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let model = first.operation().model();
+    let package_identity = &first.operation().key().package;
+    if releases.any(|release| {
+        release.operation().model() != model
+            || &release.operation().key().package != package_identity
+    }) {
+        return Err(TaskProductTraceReplayRefusal::Claim);
+    }
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation())?
+        .with_proof_bounds(&subject.proof_bounds);
+    let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
+        &system,
+        model,
+        package_identity,
+        max_clocks,
+    )?;
+    let product = fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name)?;
     let mut steps = Vec::with_capacity(counterexample.prefix.len());
     for (index, step) in counterexample.prefix.iter().enumerate() {
         let Some(delay) = step.delay.clone() else {
@@ -1981,11 +2049,63 @@ fn refinement(failure: &RefinementFailure) -> Result<Json, CounterexampleWireErr
     })
 }
 
+/// The members of a FR-364 document that are derived, not copied from the
+/// counterexample's fields. The producer derives them from its own
+/// counterexample ([`Derived::of_producer`]); the checker derives them from
+/// its own subject and passes them to the field writers
+/// [`write_temporal`] and [`write_protocol_temporal`].
+#[derive(Clone, Debug)]
+pub(crate) struct Derived<'a> {
+    /// The state a terminal-stutter step repeats.
+    pub(crate) terminal_state: Option<&'a fsl_eval::simulation::StateKey>,
+    /// The document's `trace_position`.
+    pub(crate) trace_position: Option<u64>,
+    /// The written `where.position` of an undefined evaluation, past any
+    /// closure stutters the document drops.
+    pub(crate) undefined_position: Option<u64>,
+}
+
+impl<'a> Derived<'a> {
+    /// The producer's derivation from its own counterexample.
+    pub(crate) fn of_producer<T: Spelling>(
+        counterexample: &'a TemporalCounterexample<T>,
+        terminal_state: Option<&'a fsl_eval::simulation::StateKey>,
+    ) -> Self {
+        Self {
+            terminal_state: terminal_state
+                .or_else(|| counterexample.prefix.last().map(|last| &last.post_state)),
+            trace_position: counterexample.trace_position(),
+            undefined_position: match &counterexample.kind {
+                CounterexampleKind::UndefinedEvaluation(evaluation) => {
+                    Some(counterexample.written_position(evaluation.site.position))
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
 fn temporal<T: Spelling>(
     counterexample: &TemporalCounterexample<T>,
     over: Option<&ObjectReference>,
     claim: Option<&OccurrenceKey>,
     terminal_state: Option<&fsl_eval::simulation::StateKey>,
+) -> Result<Json, CounterexampleWireError> {
+    write_temporal(
+        counterexample,
+        over,
+        claim,
+        &Derived::of_producer(counterexample, terminal_state),
+    )
+}
+
+/// The field writer of a FR-364 model-arm document: each member is copied
+/// from `counterexample`, except the `derived` ones, which the caller supplies.
+pub(crate) fn write_temporal<T: Spelling>(
+    counterexample: &TemporalCounterexample<T>,
+    over: Option<&ObjectReference>,
+    claim: Option<&OccurrenceKey>,
+    derived: &Derived<'_>,
 ) -> Result<Json, CounterexampleWireError> {
     let mut race_member = None;
     let mut loop_proof_member = None;
@@ -2034,8 +2154,8 @@ fn temporal<T: Spelling>(
         .as_ref()
         .is_some_and(|lasso| lasso.terminal_stutter)
     {
-        let terminal = terminal_state
-            .or_else(|| counterexample.prefix.last().map(|last| &last.post_state))
+        let terminal = derived
+            .terminal_state
             .ok_or(CounterexampleWireError::Unspelled(
                 "initial terminal stutter",
             ))?;
@@ -2095,8 +2215,8 @@ fn temporal<T: Spelling>(
     ) {
         // A mixed engine lasso is written without its closure stutters, so
         // its positions are re-indexed past each dropped one.
-        if let Some(position) = kind["where"]["position"].as_u64() {
-            kind["where"]["position"] = json!(counterexample.written_position(position));
+        if let Some(position) = derived.undefined_position {
+            kind["where"]["position"] = json!(position);
         }
     }
     let mut written = json!({
@@ -2108,7 +2228,7 @@ fn temporal<T: Spelling>(
         "over_binding": over_binding,
         "fairness": fairness,
         "interval": Json::Null,
-        "trace_position": counterexample.trace_position(),
+        "trace_position": derived.trace_position,
     });
     if let Some(delay) = &counterexample.final_delay {
         written["final_delay"] = rational(delay);
@@ -2711,7 +2831,24 @@ pub fn protocol_temporal_wire(
     subject: &ProtocolWire,
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    let mut written = temporal(counterexample, Some(&subject.over), claim, None)?;
+    write_protocol_temporal(
+        counterexample,
+        subject,
+        claim,
+        &Derived::of_producer(counterexample, None),
+    )
+}
+
+/// The field writer of a FR-433 protocol document: each member is copied from
+/// `counterexample` and `subject`, except the `derived` ones, which the
+/// caller supplies.
+pub(crate) fn write_protocol_temporal(
+    counterexample: &TemporalCounterexample<ProtocolTransition>,
+    subject: &ProtocolWire,
+    claim: Option<&OccurrenceKey>,
+    derived: &Derived<'_>,
+) -> Result<Json, CounterexampleWireError> {
+    let mut written = write_temporal(counterexample, Some(&subject.over), claim, derived)?;
     let roles: serde_json::Map<String, Json> = subject
         .roles
         .iter()

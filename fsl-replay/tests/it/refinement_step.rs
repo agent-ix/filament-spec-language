@@ -4,9 +4,10 @@
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_replay::refinement::{check_initial, check_step, map_state};
 use fsl_replay::{
-    check_initial, check_step, map_state, ConcreteStep, HistoryValues, RefinementFailure,
-    RefinementPosition, StepRejection, StepVerdict, Taken,
+    ConcreteStep, HistoryValues, RefinementFailure, RefinementPosition, StepRejection, StepVerdict,
+    Taken,
 };
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;

@@ -25,7 +25,10 @@
 
 pub mod accounting;
 mod counterexample;
-pub(crate) use counterexample::{binding_wire, model_clause_wire, ProtocolWireKind};
+pub(crate) use counterexample::{
+    binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
+    ProtocolWireKind,
+};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
@@ -5004,6 +5007,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::FrameIdentity(_)
         | ReplayRefusal::ClauseIdentity(_)
         | ReplayRefusal::UnknownClause { .. }
+        | ReplayRefusal::UnknownRefinement { .. }
+        | ReplayRefusal::RefinementSubject(_)
         | ReplayRefusal::WrongObservation { .. }
         | ReplayRefusal::Admission(_)
         | ReplayRefusal::UnusedObjectEnvironment

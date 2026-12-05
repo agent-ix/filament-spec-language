@@ -32,6 +32,10 @@ pub use reader::{
     ReadStop,
 };
 pub use wire::{read_certificate, CertificateRefusal, Expect, HybridCertificate, RefusalCode};
+pub use wire::{
+    Body as HybridCertificateBody, WireBox as HybridCertificateBox,
+    WireStep as HybridCertificateStep,
+};
 
 use machine::{Machine, Stop};
 

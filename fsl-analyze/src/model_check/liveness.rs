@@ -4816,7 +4816,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// The outcome of an analysis that stopped: the meter settles V-7
     /// naming it (FR-153 "Limits").
-    #[implements("FR-259-AC-7")]
+    #[implements("FR-259-AC-7", "FR-259-AC-8")]
     fn quotient_stop(&self, stop: QuotientStop) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match stop {
             QuotientStop::Meter(counter) => Ok(Second::Stopped(

@@ -101,12 +101,19 @@ impl PackageRefinementRefusal {
     }
 }
 
-struct Expression<'a> {
-    world: &'a BareWorld,
-    projection: ReaderProtocolProjection,
+/// An admitted row expression and its package-owned evaluation projection.
+pub struct Expression<'a> {
+    /// The admitted package world that owns the row expression.
+    pub world: &'a BareWorld,
+    /// The checked row expression and its original bindings.
+    pub projection: ReaderProtocolProjection,
 }
 impl read::sealed::Sealed for Expression<'_> {}
 impl MappingExpression for Expression<'_> {
+    fn member_view(&self) -> read::MappingExpressionView<'_> {
+        read::MappingExpressionView::Package(self)
+    }
+
     fn read(
         &self,
         system: &ModelSystem<'_>,
@@ -117,10 +124,14 @@ impl MappingExpression for Expression<'_> {
     }
 }
 
-struct Population {
-    abstract_population: DeclarationKey,
-    concrete_population: DeclarationKey,
-    order_key: NodeKey,
+/// A key-preserving association of two declared populations.
+pub struct Population {
+    /// The abstract population named by the mapping row.
+    pub abstract_population: DeclarationKey,
+    /// The concrete population whose keys the row maps.
+    pub concrete_population: DeclarationKey,
+    /// The abstract population node used for mapping order.
+    pub order_key: NodeKey,
 }
 impl read::sealed::Sealed for Population {}
 impl PopulationMapping for Population {
@@ -135,9 +146,12 @@ impl PopulationMapping for Population {
     }
 }
 
-struct Field<'a> {
-    key: DeclarationKey,
-    expression: Expression<'a>,
+/// An abstract field and its declared value expression.
+pub struct Field<'a> {
+    /// The abstract field's declaration identity.
+    pub key: DeclarationKey,
+    /// The expression that supplies this abstract field.
+    pub expression: Expression<'a>,
 }
 impl read::sealed::Sealed for Field<'_> {}
 impl FieldMapping for Field<'_> {
@@ -149,14 +163,22 @@ impl FieldMapping for Field<'_> {
     }
 }
 
-struct Object<'a> {
-    abstract_type: DeclarationKey,
-    concrete_type: DeclarationKey,
-    fields: Vec<Field<'a>>,
-    hidden: Vec<DeclarationKey>,
+/// An admitted concrete-to-abstract object mapping.
+pub struct Object<'a> {
+    /// The abstract object type produced by this object row.
+    pub abstract_type: DeclarationKey,
+    /// The concrete object type selected by this object row.
+    pub concrete_type: DeclarationKey,
+    /// The visible abstract fields and their row expressions.
+    pub fields: Vec<Field<'a>>,
+    /// The abstract fields left open by the declaration.
+    pub hidden: Vec<DeclarationKey>,
 }
 impl read::sealed::Sealed for Object<'_> {}
 impl ObjectMapping for Object<'_> {
+    fn member_view(&self) -> read::ObjectMappingView<'_> {
+        read::ObjectMappingView::Package(self)
+    }
     fn abstract_type(&self) -> &DeclarationKey {
         &self.abstract_type
     }
@@ -171,25 +193,41 @@ impl ObjectMapping for Object<'_> {
     }
 }
 
-struct OperationTarget<'a> {
-    key: DeclarationKey,
-    target_type: DeclarationKey,
-    receiver: Expression<'a>,
-    arguments: Vec<Option<Expression<'a>>>,
-    binds_result: bool,
+/// The abstract operation application written by a step row.
+pub struct OperationTarget<'a> {
+    /// The abstract operation's declaration identity.
+    pub key: DeclarationKey,
+    /// The declared receiver type of the abstract operation.
+    pub target_type: DeclarationKey,
+    /// The row expression that selects the abstract receiver.
+    pub receiver: Expression<'a>,
+    /// Parameter expressions in declaration order, with absent open slots.
+    pub arguments: Vec<Option<Expression<'a>>>,
+    /// Whether the row binds the abstract operation result.
+    pub binds_result: bool,
 }
 
-enum Target<'a> {
+/// The abstract behaviour selected by an admitted step row.
+pub enum Target<'a> {
+    /// A declared abstract operation application.
     Operation(Box<OperationTarget<'a>>),
+    /// An authored stuttering step.
     Stutter,
+    /// An authored unrestricted abstract step.
     Any,
 }
-struct Step<'a> {
-    class: StepClass,
-    target: Target<'a>,
+/// A concrete step class and its declared abstract target.
+pub struct Step<'a> {
+    /// The declared concrete operation or protocol step class.
+    pub class: StepClass,
+    /// The abstract target written by this step row.
+    pub target: Target<'a>,
 }
 impl read::sealed::Sealed for Step<'_> {}
 impl StepMapping for Step<'_> {
+    fn member_view(&self) -> read::StepMappingView<'_> {
+        read::StepMappingView::Package(self)
+    }
     fn class(&self) -> &StepClass {
         &self.class
     }
@@ -220,13 +258,20 @@ impl StepMapping for Step<'_> {
 /// The authentic admitted rows read by the same refinement rules as source.
 /// Construction accepts an admitted view and the existing model input only.
 pub struct PackageRefinement<'a> {
-    name: &'a str,
-    concrete_model: String,
-    abstract_model: String,
-    populations: Vec<Population>,
-    objects: Vec<Object<'a>>,
-    steps: Vec<Step<'a>>,
-    occurrences: &'a [filament_contract_model::CheckedOccurrence],
+    /// The refinement's declared identifier.
+    pub name: &'a str,
+    /// The admitted concrete model package identity.
+    pub concrete_model: String,
+    /// The admitted abstract model package identity.
+    pub abstract_model: String,
+    /// The population mappings in stored declaration order.
+    pub populations: Vec<Population>,
+    /// The object and field mappings in stored declaration order.
+    pub objects: Vec<Object<'a>>,
+    /// The step mappings in stored declaration order.
+    pub steps: Vec<Step<'a>>,
+    /// The generated claim occurrences supplied by the admitted package.
+    pub occurrences: &'a [filament_contract_model::CheckedOccurrence],
 }
 
 fn local(key: &RefinementKey) -> Result<&CheckedNodeId, PackageRefinementRefusal> {
@@ -476,6 +521,9 @@ impl<'a> PackageRefinement<'a> {
 
 impl read::sealed::Sealed for PackageRefinement<'_> {}
 impl RefinementRead for PackageRefinement<'_> {
+    fn member_view(&self) -> read::RefinementMemberView<'_> {
+        read::RefinementMemberView::Package(self)
+    }
     fn name(&self) -> &str {
         self.name
     }

@@ -511,14 +511,20 @@ fn check_universal_atoms_and_certificate<'a>(
         simulation,
         proof_bounds: Vec::new(),
     }];
-    let original = PackageHyperClosureRequest::new(
-        bare,
-        clause.assembled_occurrence().expect("occurrence"),
-        &subjects,
-        UNLIMITED,
-        10_000,
-    )
-    .expect("checker independently rebuilds package clause");
+    let original = PackageHyperClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native package subject")
+                })
+                .collect(),
+            claim: clause.assembled_occurrence().expect("occurrence").clone(),
+            position_limit: 10_000,
+        },
+        meter: UNLIMITED,
+    };
     let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
@@ -588,14 +594,23 @@ fn check_universal_atoms_and_certificate<'a>(
             // closure (its states are at most 3, the automaton of `Tight`
             // moves to acceptance at value 3), so the check rejects it
             // `SuccessorMissing`.
-            let forged_request = PackageHyperClosureRequest::new(
-                bare,
-                tight.assembled_occurrence().expect("occurrence"),
-                &subjects,
-                UNLIMITED,
-                10_000,
-            )
-            .expect("the checker rebuilds the tight package clause");
+            let forged_request = PackageHyperClosureRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: subjects
+                        .iter()
+                        .map(|subject| {
+                            fsl_replay::checked_subject(
+                                &subject.simulation,
+                                subject.proof_bounds.clone(),
+                            )
+                            .expect("native package subject")
+                        })
+                        .collect(),
+                    claim: tight.assembled_occurrence().expect("occurrence").clone(),
+                    position_limit: 10_000,
+                },
+                meter: UNLIMITED,
+            };
             let checked = check_package_hyper_closure(
                 &forged_request,
                 &certificate,

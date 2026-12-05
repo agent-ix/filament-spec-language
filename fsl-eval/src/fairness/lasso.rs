@@ -12,8 +12,10 @@ use crate::fairness::graph::{EdgeLabel, Identity};
 /// leaves and what the step takes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoopStep {
-    enabled: BTreeSet<Identity>,
-    label: EdgeLabel,
+    /// Transition identities supplied as enabled at the source state.
+    pub enabled: BTreeSet<Identity>,
+    /// The supplied transition or terminal-stutter label.
+    pub label: EdgeLabel,
 }
 
 impl LoopStep {

@@ -6,7 +6,10 @@
 /// is storage local to that automaton or graph, never a state's identity
 /// (ADR-018 §12).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct StateId(usize);
+pub struct StateId(
+    /// The storage index within this automaton or graph.
+    pub usize,
+);
 
 impl StateId {
     /// The state at `index`.

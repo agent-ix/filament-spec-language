@@ -583,6 +583,17 @@ pub enum ReplayRefusal {
         /// The recompiled package it was looked up in.
         package: LibraryName,
     },
+    /// The retained checked owner declares no refinement with this native
+    /// claim name.
+    #[error("missing_declaration/missing-name: no checked refinement {refinement}")]
+    UnknownRefinement {
+        /// The refinement selected by the native request.
+        refinement: String,
+    },
+    /// Fresh refinement subject admission retained its original typed
+    /// setup failure.
+    #[error("refinement replay subject admission refused: {0:?}")]
+    RefinementSubject(Box<crate::refinement::ProtocolSystemsRefusal>),
     /// FR-331: an observed trace carries no enabledness with which to check
     /// this fairness constraint, so the formula is not evaluated.
     #[error(
@@ -790,7 +801,35 @@ impl ReplayRefusal {
             | Self::ClauseIdentity(_)
             | Self::ScalarIdentity(_)
             | Self::TargetMismatch { .. } => Code::StaleDependency,
-            Self::UnknownClause { .. } => Code::MissingDeclaration,
+            Self::UnknownClause { .. } | Self::UnknownRefinement { .. } => Code::MissingDeclaration,
+            Self::RefinementSubject(refusal) => {
+                use crate::refinement::{
+                    ProtocolSystemsRefusal as Open, SubjectRefusal as Subject,
+                };
+                match &**refusal {
+                    Open::Subject(Subject::Admission(failure)) => match &**failure {
+                        AdmissionFailure::Refused(record)
+                        | AdmissionFailure::Incomplete(record) => {
+                            Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant)
+                        }
+                        AdmissionFailure::Fault(_) => Code::RuntimeInvariant,
+                    },
+                    Open::Subject(Subject::Stopped(stop)) => {
+                        Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+                    }
+                    Open::Subject(Subject::InitialStateLimit(_)) => Code::ResourceExhausted,
+                    Open::Subject(Subject::ProtocolSubject | Subject::ProtocolAbstractSide) => {
+                        Code::UnsupportedConstruct
+                    }
+                    Open::Subject(Subject::NoModels | Subject::NoUniverse) => {
+                        Code::InvalidModelBinding
+                    }
+                    Open::Subject(Subject::InitialEncoding) => Code::RuntimeInvariant,
+                    Open::Subject(Subject::InitialConstruction(refusal)) => refusal.code(),
+                    Open::Capacity(refusal) => refusal.code(),
+                    Open::UnboundCapacity(_) => Code::InvalidRuntimeInput,
+                }
+            }
             Self::UnusedObjectEnvironment | Self::UnusedProfileSelections { .. } => {
                 Code::InvalidRuntimeInput
             }
@@ -876,7 +915,31 @@ impl ReplayRefusal {
             Self::UnknownFunction { .. }
             | Self::UnknownOperation { .. }
             | Self::ClaimOccurrence { .. }
-            | Self::UnknownClause { .. } => Some("missing-name"),
+            | Self::UnknownClause { .. }
+            | Self::UnknownRefinement { .. } => Some("missing-name"),
+            Self::RefinementSubject(refusal) => {
+                use crate::refinement::{
+                    ProtocolSystemsRefusal as Open, SubjectRefusal as Subject,
+                };
+                match &**refusal {
+                    Open::Subject(Subject::Admission(failure)) => match &**failure {
+                        AdmissionFailure::Refused(record)
+                        | AdmissionFailure::Incomplete(record) => Some(record.catalog.cause()),
+                        AdmissionFailure::Fault(_) => None,
+                    },
+                    Open::Subject(Subject::Stopped(stop)) => Some(stop.cause.cause()),
+                    Open::Subject(Subject::InitialStateLimit(_)) => {
+                        Some("insufficient-next-charge")
+                    }
+                    Open::Subject(Subject::ProtocolSubject | Subject::ProtocolAbstractSide) => {
+                        Some("not-yet-implemented")
+                    }
+                    Open::Subject(Subject::NoModels | Subject::NoUniverse) => Some("invalid-value"),
+                    Open::Subject(Subject::InitialEncoding) | Open::UnboundCapacity(_) => None,
+                    Open::Subject(Subject::InitialConstruction(refusal)) => Some(refusal.cause()),
+                    Open::Capacity(refusal) => Some(refusal.cause()),
+                }
+            }
             Self::UnknownOwner { .. } => Some("missing-selection"),
             Self::NotImportable { .. } => Some("operator-ineligible"),
             Self::ImportedFunctionTarget { .. } => Some("unknown-member"),

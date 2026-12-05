@@ -634,11 +634,11 @@ impl<'a> ModelSystem<'a> {
     /// `state` as an observation the application memo identifies by its
     /// model key bytes and anchor.
     pub(crate) fn observed<'s>(&self, state: Cow<'s, ModelSimState>) -> Observed<'s> {
-        let key = super::encode::model_key(&self.model, state.state(), self.typing());
+        let key = super::encode::model_key_tree(&self.model, state.state(), self.typing());
         let identity = self
             .canonical()
             .to_vec(
-                &key.0,
+                &key,
                 filament_canonical::Limits::new(super::identity_limits().input_bytes),
             )
             .ok()

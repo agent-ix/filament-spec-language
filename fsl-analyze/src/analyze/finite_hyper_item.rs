@@ -8,8 +8,8 @@ use fsl_eval::hyper::{
     FiniteTrace, FiniteTraceClosure, FiniteTracePopulation, FiniteTupleOutcome,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use serde::Deserialize;
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 
@@ -17,22 +17,6 @@ use super::{AnalyzeItem, EngineReport, FiniteHyperReport, Refusal, RunInput, Sub
 use crate::analyze::{AnalyzeLimits, ClaimItem, FiniteHyperItem};
 use fsl_semantics::model::observation::{admit_record_sample, PathStep};
 use ix_trace_rs::implements;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PopulationDocument {
-    format: String,
-    record_type: String,
-    closure: String,
-    traces: Vec<PopulationTrace>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PopulationTrace {
-    identity: String,
-    states: Vec<Json>,
-}
 
 #[derive(Clone, Debug)]
 struct FiniteRecord {
@@ -47,6 +31,7 @@ impl PartialEq for FiniteRecord {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-898-AC-3", "FR-898-AC-4", "FR-898-AC-6")]
 #[implements("FR-898-AC-8")]
 pub(super) fn item<'a>(
     analysis: &'a RunInput<'a>,
@@ -71,7 +56,7 @@ pub(super) fn item<'a>(
         ),
         fsl_route::Mode::Bounded,
         crate::model_check::manifest::BACKEND_ID,
-        move |_| {
+        move |cancel| {
             let Some(reference) = request.options.traces.as_ref() else {
                 return invalid_population(None, None, "finite trace population is not selected");
             };
@@ -316,8 +301,8 @@ pub(super) fn item<'a>(
                             "/traces".to_owned(),
                             "finite trace contains no states".to_owned(),
                         ),
-                        FinitePopulationError::ConflictingTraceIdentity { .. } => (
-                            "/traces".to_owned(),
+                        FinitePopulationError::DuplicateTraceIdentity { index, .. } => (
+                            format!("/traces/{index}/identity"),
                             "finite trace identity is duplicated".to_owned(),
                         ),
                     };
@@ -433,55 +418,53 @@ pub(super) fn item<'a>(
                     EngineReport::Refused(Refusal::RequiresFiniteHyperBound { bound, found })
                 }
                 FiniteHyperOutcome::Refuted { false_tuples } => {
-                    let replay_body = |selected: &[&FiniteTrace<FiniteRecord>]| {
-                        let max_positions = selected
-                            .iter()
-                            .map(|trace| trace.records.len())
-                            .max()
-                            .unwrap_or(0);
-                        for position in 0..max_positions {
-                            let mut arguments = Vec::new();
-                            for trace in selected {
-                                let Some(record) = trace.records.get(position) else {
-                                    return FiniteTupleOutcome::Incomplete;
-                                };
-                                arguments.extend(record.values.iter().cloned());
-                            }
-                            let Ok(evaluation) = package.evaluate(
-                                &expression,
-                                arguments,
-                                &ObjectEnvironment::default(),
-                                &mut Meter::new(limits.accounting),
-                            ) else {
-                                return FiniteTupleOutcome::Incomplete;
-                            };
-                            match evaluation.outcome {
-                                filament_eval::FamilyOutcome::Evaluated(
-                                    filament_exact::Outcome::Completed(Value::Boolean(true)),
-                                ) => {}
-                                filament_eval::FamilyOutcome::Evaluated(
-                                    filament_exact::Outcome::Completed(Value::Boolean(false)),
-                                ) => {
-                                    return FiniteTupleOutcome::False {
-                                        position: position as u64,
-                                    };
-                                }
-                                _ => return FiniteTupleOutcome::Incomplete,
-                            }
-                        }
-                        FiniteTupleOutcome::True
+                    let replay_request = FiniteHyperReplayRequest {
+                        source: package,
+                        claim: request.claim.clone(),
+                        binding: binding.clone(),
+                        traces: reference.clone(),
+                        accounting: limits.accounting,
+                        cancel,
                     };
-                    let Some(reproduced) = fsl_replay::reproduce_finite_hyper_refutation(
-                        &population,
-                        form.clause.bound(),
-                        &quantifiers,
+                    let reproduced = match fsl_replay::reproduce_finite_hyper_refutation(
+                        &replay_request,
                         &false_tuples,
-                        replay_body,
-                    ) else {
-                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        )));
+                    ) {
+                        Ok(Some(reproduced)) => reproduced,
+                        Err(FiniteHyperReplayFailure::Accounting(incomplete)) => {
+                            return EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
+                                terminal: fsl_replay::TerminalRecord::incomplete(
+                                    request_index,
+                                    backend,
+                                    fsl_replay::IncompleteCause::LimitReached {
+                                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                                            counter: incomplete.limit_kind,
+                                        },
+                                        value: incomplete.limit,
+                                        required: None,
+                                    },
+                                ),
+                                counterexample: None,
+                            }));
+                        }
+                        Err(FiniteHyperReplayFailure::Refused(
+                            fsl_replay::ReplayRefusal::Cancelled(source),
+                        )) => {
+                            return EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
+                                terminal: fsl_replay::TerminalRecord::incomplete(
+                                    request_index,
+                                    backend,
+                                    fsl_replay::IncompleteCause::Cancelled { source },
+                                ),
+                                counterexample: None,
+                            }));
+                        }
+                        _ => {
+                            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            )))
+                        }
                     };
                     let counterexample = serde_json::json!({
                         "false_tuples": false_tuples.iter().map(|tuple| serde_json::json!({

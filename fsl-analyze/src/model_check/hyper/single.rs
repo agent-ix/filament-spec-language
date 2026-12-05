@@ -396,7 +396,7 @@ impl<'a> Run<'_, 'a, '_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Some(
-                    fsl_replay::product_certificate(fsl_replay::ProductEvidence {
+                    super::certificate::product_certificate(fsl_replay::ProductEvidence {
                         clause: self.request.clause,
                         systems: &[&self.system],
                         instance: binding,

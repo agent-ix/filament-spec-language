@@ -26,6 +26,11 @@ pub(crate) use bare::{
     evaluate_model_holds_with_types, evaluate_model_relation_tuple,
 };
 mod causes;
+pub use causes::{
+    ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
+    NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
+    UnsupportedConstruct,
+};
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;

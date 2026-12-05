@@ -95,6 +95,8 @@ pub(crate) struct BaseRow {
     pub(crate) except: &'static [&'static str],
     /// The items recorded under the row, canonical.
     pub(crate) recorded: &'static [&'static str],
+    /// Exact native interface type items admitted in addition to the module extent.
+    pub(crate) type_items: &'static [&'static str],
 }
 
 /// A row of FR-1051's "Recorded exceptions" table.
@@ -454,6 +456,7 @@ impl Check<'_> {
         module_row
             || self.policy.base.iter().any(|row| {
                 row.recorded.contains(&item.path.as_str())
+                    || (item.kind == Kind::Type && row.type_items.contains(&item.path.as_str()))
                     || match row.extent {
                         Extent::WholeCrate => self.row_holds(row, item),
                         Extent::TypeItems => item.kind == Kind::Type && self.row_holds(row, item),
@@ -547,6 +550,17 @@ impl Check<'_> {
             }
         }
         for row in policy.base {
+            for path in row.type_items {
+                let items = found(path);
+                if items.is_empty() {
+                    errors.push(format!(
+                        "{} native type {path}: the item does not exist",
+                        row.id
+                    ));
+                } else if items.iter().any(|item| item.kind != Kind::Type) {
+                    errors.push(format!("{} native type {path}: is not a type item", row.id));
+                }
+            }
             for path in row.recorded {
                 let items = found(path);
                 if items.is_empty() {

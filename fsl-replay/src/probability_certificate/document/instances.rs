@@ -1506,11 +1506,14 @@ fn reset_optimum_outcome(
     let reset_policy_rows = reset_policy
         .into_iter()
         .map(|(key, action)| {
-            let bytes = action
-                .to_bytes()
-                .map_err(|_| ProbabilityDocumentError::Malformed)?;
-            let value =
-                serde_json::from_slice(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
+            let value = match action {
+                None => serde_json::json!(["reset"]),
+                Some(triple) => {
+                    let triple = serde_json::from_slice::<serde_json::Value>(&triple)
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                    serde_json::json!(["identity", triple])
+                }
+            };
             Ok((key, value))
         })
         .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
@@ -1912,7 +1915,9 @@ struct ResetSolution {
     reaches_activation: bool,
     values: BTreeMap<Key, Rational>,
     ranks: BTreeMap<Key, u64>,
-    policy: BTreeMap<Key, crate::ProductAction>,
+    /// The selected identity's canonical triple octets per waiting state;
+    /// `None` is Reset.
+    policy: BTreeMap<Key, Option<Vec<u8>>>,
 }
 
 struct ResetGraphContext<'a, 's> {
@@ -2083,19 +2088,12 @@ fn reset_graph_optimum(
             let ids = choice_ids
                 .get(key)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            let action = if ids.get(selected).is_some_and(Option::is_none) {
-                crate::ProductAction::Reset
-            } else {
-                crate::ProductAction::Identity(
-                    crate::Schedule::of(
-                        system,
-                        ids.get(selected)
-                            .and_then(Option::as_ref)
-                            .ok_or(ProbabilityDocumentError::Malformed)?,
-                    )
-                    .map_err(|_| ProbabilityDocumentError::Malformed)?,
-                )
-            };
+            let action = ids
+                .get(selected)
+                .ok_or(ProbabilityDocumentError::Malformed)?
+                .as_ref()
+                .map(|identity| reset_identity_triple(system, identity))
+                .transpose()?;
             Ok((key.clone(), action))
         })
         .collect::<Result<BTreeMap<_, _>, ProbabilityDocumentError>>()?;
@@ -3665,7 +3663,7 @@ fn encode_optimum(
 struct PartRows {
     values: Vec<ExactProbabilityValue>,
     ranks: Vec<(Key, u64)>,
-    policy: Vec<(Key, serde_json::Value)>,
+    policy: Vec<(Key, crate::ProductAction)>,
 }
 
 enum Mode {
@@ -3879,6 +3877,7 @@ fn decode_timed_windows(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-201-AC-54")]
 fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -4033,12 +4032,7 @@ fn decode(
                     poll(cancel)?;
                     let state = decode_key_with(&row.state, limits, true)
                         .map_err(|error| member_error(error, "policy"))?;
-                    let choice: serde_json::Value = serde_json::from_str(row.choice.get())
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                    let bytes = serde_json::to_vec(&choice)
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                    crate::ProductAction::parse(&bytes)
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+                    let choice = reset_policy_action(row.choice.get())?;
                     policy.push((state, choice));
                 }
                 ordered(policy.iter().map(|(state, _)| state.clone()))
@@ -4061,6 +4055,83 @@ fn decode(
         _ => return Err(ProbabilityDocumentError::MalformedMember("mode")),
     };
     Ok(Decoded { identity, mode })
+}
+
+/// The canonical `[operation,receiver,arguments]` octets of a scheduled
+/// identity, from the identity's own canonical transition key. The reset
+/// policy compares and writes these octets; it never derives a `Schedule`.
+fn reset_identity_triple(
+    system: &ModelSystem<'_>,
+    identity: &ScheduledIdentity,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    struct Triple<'d>([filament_canonical::NodeRef<'d>; 3]);
+    impl Encode for Triple<'_> {
+        fn encode_into<S: filament_canonical::Sink + ?Sized>(
+            &self,
+            writer: &mut filament_canonical::Writer<'_, S>,
+        ) -> Result<(), filament_canonical::Error> {
+            writer.begin_array()?;
+            for node in &self.0 {
+                node.encode_into(writer)?;
+            }
+            writer.end_array()
+        }
+    }
+    let malformed = || ProbabilityDocumentError::Malformed;
+    let key = system
+        .scheduled_identity_key(identity)
+        .map_err(|_| malformed())?;
+    let read =
+        |bytes: &[u8]| filament_canonical::read(bytes, u64::try_from(bytes.len()).ok()?).ok();
+    let transition = read(&key).ok_or_else(malformed)?;
+    let filament_canonical::Node::Object(members) = transition.root().node() else {
+        return Err(malformed());
+    };
+    let (mut operation, mut receiver, mut arguments) = (None, None, None);
+    for (name, member) in members {
+        match name {
+            "operation" => operation = Some(member),
+            "receiver" => receiver = Some(member),
+            "arguments" => arguments = Some(member),
+            _ => {}
+        }
+    }
+    let (Some(operation), Some(receiver), Some(arguments)) = (operation, receiver, arguments)
+    else {
+        return Err(malformed());
+    };
+    let filament_canonical::Node::String(operation) = operation.node() else {
+        return Err(malformed());
+    };
+    let operation = read(operation.as_bytes()).ok_or_else(malformed)?;
+    filament_canonical::to_vec(
+        &Triple([operation.root(), receiver, arguments]),
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .map_err(|_| malformed())
+}
+
+/// Admit the reset policy's two action forms, retaining the native action.
+/// A Schedule is supplied syntax here; enabledness is checked against the
+/// independently reconstructed choices in `check_optimum_document`.
+#[ix_trace_rs::string_edge]
+#[implements("FR-201-AC-54")]
+fn reset_policy_action(text: &str) -> Result<crate::ProductAction, ProbabilityDocumentError> {
+    let malformed = || ProbabilityDocumentError::MalformedMember("policy");
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|_| malformed())?;
+    let Some(parts) = value.as_array() else {
+        return Err(malformed());
+    };
+    match parts.as_slice() {
+        [tag] if tag.as_str() == Some("reset") => Ok(crate::ProductAction::Reset),
+        [tag, schedule] if tag.as_str() == Some("identity") => {
+            let bytes = serde_json::to_vec(schedule).map_err(|_| malformed())?;
+            crate::Schedule::read_canonical(&bytes)
+                .map(crate::ProductAction::Identity)
+                .map_err(|_| malformed())
+        }
+        _ => Err(malformed()),
+    }
 }
 
 pub(super) fn identity(
@@ -4505,6 +4576,7 @@ struct OptimumCheckContext<'a, 's> {
     meter: &'a mut filament_exact::Meter,
 }
 
+#[implements("FR-201-AC-54")]
 fn check_optimum_document(
     context: OptimumCheckContext<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
@@ -4785,11 +4857,7 @@ fn check_optimum_document(
     // The selected deterministic policy must satisfy its equations and make
     // progress to an activating terminal copy under the offered rank.
     for key in &waiting {
-        let choice_value = policy.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-        let choice_bytes = serde_json::to_vec(choice_value)
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        let action = crate::ProductAction::parse(&choice_bytes)
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let action = policy.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         let node = graph
             .nodes
             .get(key)
@@ -4802,8 +4870,8 @@ fn check_optimum_document(
                     .enumerate()
                     .find_map(|(index, identity)| {
                         let identity = identity.as_ref()?;
-                        let known = crate::Schedule::of(system, identity).ok()?;
-                        (known == schedule).then_some(index)
+                        let known = reset_identity_triple(system, identity).ok()?;
+                        (known == schedule.as_bytes()).then_some(index)
                     })
                     .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?,
             ),
@@ -5510,6 +5578,41 @@ fn free_scheduler(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-201-AC-54")]
+    #[test]
+    fn reset_policy_admits_only_its_two_complete_action_forms() {
+        assert_eq!(
+            reset_policy_action(r#"["reset"]"#).unwrap(),
+            crate::ProductAction::Reset
+        );
+        let identity = r#"["identity",[{"node":"op","package":"p"},{"key":"x","type":"T"},[]]]"#;
+        let crate::ProductAction::Identity(schedule) = reset_policy_action(identity).unwrap()
+        else {
+            panic!("the supplied identity is retained as a native Schedule");
+        };
+        assert_eq!(
+            schedule.as_bytes(),
+            br#"[{"node":"op","package":"p"},{"key":"x","type":"T"},[]]"#
+        );
+        for text in [
+            r#"["delay"]"#,
+            r#"["reset",0]"#,
+            r#"["identity"]"#,
+            r#"["identity",[{},{}]]"#,
+            r#"["identity",[{},null,[]]]"#,
+            r#"["identity",[{}, {}, {}]]"#,
+            r#"{"reset":true}"#,
+        ] {
+            assert!(
+                matches!(
+                    reset_policy_action(text),
+                    Err(ProbabilityDocumentError::MalformedMember("policy"))
+                ),
+                "{text}"
+            );
+        }
+    }
 
     fn test_walk(states: BTreeMap<Key, WalkState>, root: Key) -> Walk {
         Walk {

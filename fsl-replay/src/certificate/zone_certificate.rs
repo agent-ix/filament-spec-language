@@ -87,8 +87,8 @@ pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 mod product;
 mod state_graph;
 pub use task_check::{
-    explore_task_product, recomputed_member, QuotientEdge, QuotientIdentity, QuotientInitial,
-    QuotientStop, QuotientVertex, TaskProductQuotient,
+    EdgeEffect, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    TaskProductQuotient, TaskReplayResourceRefusal, TaskReplayResources,
 };
 mod task_check;
 
@@ -103,7 +103,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowClaim, WindowRefusal,
 };
-use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
@@ -951,14 +950,37 @@ pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
     limits: CertificateCheckLimits,
     cancel: &Cancel,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    check_zone_certificate_with_time_source(
+    check_zone_certificate_accounted(request, item, certificate, limits, cancel)
+        .map(|(verdict, _)| verdict)
+}
+
+/// Check the same certificate and retain the actual task quotient after acceptance.
+/// Other profiles and unfinished or rejected checks return no task snapshot.
+/// The graph is moved from the funded check, without recomputation or copying.
+///
+/// # Errors
+/// Preserves the ordinary check entry's original-input and reconstruction refusals.
+#[implements("FR-245-AC-1", "FR-249-AC-1")]
+pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
+    request: ZoneCertificateRequest<'_>,
+    item: &O,
+    certificate: &ZoneCertificate<O>,
+    limits: CertificateCheckLimits,
+    cancel: &Cancel,
+) -> Result<(ZoneCertificateVerdict, Option<TaskProductQuotient>), ZoneCertificateRefusal<O>> {
+    let mut quotient = None;
+    let verdict = check_zone_certificate_with_time_source(
         request,
         item,
         certificate,
         limits,
         cancel,
-        (false, &mut None),
-    )
+        (false, &mut None, &mut quotient),
+    )?;
+    if !matches!(verdict, ZoneCertificateVerdict::Accepted) {
+        quotient = None;
+    }
+    Ok((verdict, quotient))
 }
 
 fn package_state_graph_identity(
@@ -1035,7 +1057,7 @@ pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
         certificate,
         limits,
         cancel,
-        (true, &mut None),
+        (true, &mut None, &mut None),
     )
 }
 
@@ -1075,7 +1097,7 @@ pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
         certificate,
         limits,
         cancel,
-        (false, &mut decision),
+        (false, &mut decision, &mut None),
     )?;
     Ok((verdict, decision))
 }
@@ -1088,7 +1110,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
-    (free_delay, decision): (bool, &mut Option<StateGraphCertificateDecision>),
+    (free_delay, decision, task_quotient): (
+        bool,
+        &mut Option<StateGraphCertificateDecision>,
+        &mut Option<TaskProductQuotient>,
+    ),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     let simulation = request.subject.simulation();
     if certificate.task_product.is_some()
@@ -1299,9 +1325,16 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
     let mut release_ops = None;
     if let CertifiedItem::Schedulability { claim } = request.item.clone() {
-        match task_check::route(&timed, claim, certificate)? {
+        match task_check::route(&timed, claim, certificate, limits, cancel)? {
             task_check::Route::FiniteProduct => {
-                return task_check::schedulability(timed, claim, certificate, limits, cancel);
+                return task_check::schedulability(
+                    timed,
+                    claim,
+                    certificate,
+                    limits,
+                    cancel,
+                    task_quotient,
+                );
             }
             task_check::Route::Verdict(verdict) => return Ok(verdict),
             task_check::Route::NoRelease(operations) => release_ops = Some(operations),
@@ -1354,7 +1387,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // A clause declaring a fairness is read on the liveness
             // product, which alone reads one (FR-240).
             let fair = !clause.fairness().is_empty();
-            let atom = fsl_eval::automaton::invariant_atom(&evaluator_clause).filter(|_| !fair);
+            let atom = super::automaton::shape::invariant_atom(&evaluator_clause).filter(|_| !fair);
             // A TT-2 window nesting no interval operator under another has
             // FR-242's horizon automaton; any other clause is read on the
             // liveness product.
@@ -1774,6 +1807,17 @@ impl<O> Checker<'_, '_, O> {
     ) -> Step<(), O> {
         self.poll()?;
         self.budgets(limits)?;
+        // A writer supplies each node zone as its own closed matrix; the
+        // checker accepts a zone only when it is its own shortest-path
+        // closure. Each node's closure is polled for cancellation, after the
+        // refusals and budgets above; it is not charged against the edge
+        // budget, which counts edges.
+        for (node, entry) in self.certificate.nodes.iter().enumerate() {
+            self.poll()?;
+            if !entry.zone.is_canonical() {
+                return reject(CertificateRule::Malformed, at_node(node));
+            }
+        }
         self.members()?;
         if self.claim.is_none() && self.refined.is_none() {
             // FR-232's deadlocks are not preserved by the aLU simulation:
@@ -4163,45 +4207,42 @@ impl<O> Checker<'_, '_, O> {
     /// divergence the checker cannot rule out. The components are computed
     /// once, under the caller's `cancel`, and divergence is propagated back
     /// along the valid edges.
+    #[implements("FR-245-AC-5")]
     fn divergent(&self) -> Step<Vec<bool>, O> {
         let count = self.certificate.nodes.len();
-        let mut graph = Graph::new();
-        let vertices: Vec<_> = (0..count)
-            .map(|_| graph.add_vertex(std::iter::empty::<Identity>()))
-            .collect();
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut into: Vec<Vec<usize>> = vec![Vec::new(); count];
         for (index, edge) in self.certificate.edges.iter().enumerate() {
             if self.covers[index].is_some() {
-                graph
-                    .add_edge(vertices[edge.from], vertices[edge.to], EdgeLabel::Stutter)
-                    .map_err(|_| fault(CheckerFault::Graph))?;
+                if edge.to >= count || edge.from >= count {
+                    return Err(fault(CheckerFault::Graph));
+                }
+                edges[edge.from].push(edge.to);
                 into[edge.to].push(edge.from);
             }
         }
-        let within: BTreeSet<_> = (0..count)
-            .filter(|&node| self.states[node].is_some())
-            .map(|node| vertices[node])
-            .collect();
-        let found = components(&graph, &within, self.cancel).map_err(|error| match error {
-            FairnessError::Cancelled => match self.cancel.cause() {
-                Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                    IncompleteCause::Cancelled { source },
-                )),
-                None => fault(CheckerFault::CancellationWithoutCause),
-            },
-            _ => fault(CheckerFault::Graph),
-        })?;
+        let within: Vec<bool> = self.states.iter().map(Option::is_some).collect();
+        let found = crate::certificate::scc::ordered_components(
+            &edges,
+            &into,
+            Some(&within),
+            &mut |_| self.poll(),
+            || fault(CheckerFault::Graph),
+        )?;
         let mut divergent = vec![false; count];
         for (node, divergent) in divergent.iter_mut().enumerate() {
             *divergent = self.states[node].is_some() && self.idles(node)?;
         }
-        for component in found.iter().filter(|component| component.has_edge()) {
+        for component in &found {
+            let has_edge = component.len() > 1
+                || component
+                    .first()
+                    .is_some_and(|&node| edges[node].contains(&node));
+            if !has_edge {
+                continue;
+            }
             self.poll()?;
-            let members: BTreeSet<usize> = component
-                .vertices()
-                .iter()
-                .map(|vertex| vertex.index())
-                .collect();
+            let members: BTreeSet<usize> = component.iter().copied().collect();
             let inside: Vec<usize> = members
                 .iter()
                 .flat_map(|&node| self.leaving[node].iter().copied())

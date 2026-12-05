@@ -24,6 +24,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::model_check::refinement_kernel::{
+    abstract_classes, candidate_lasso_has_fair_run,
+    candidate_lasso_has_fair_run_with_recurring_edge, check_step, physical_clock_block_count,
+    AbstractClass,
+};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -34,8 +39,6 @@ use fsl_eval::fairness::{
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_replay::{
-    abstract_classes, candidate_lasso_has_fair_run,
-    candidate_lasso_has_fair_run_with_recurring_edge, check_step, AbstractClass,
     CandidateFairState, CandidateFairStep, CandidateStep, ConcreteStep, CounterexampleKind, Lasso,
     ModelCheckLimit, ReachedLimit, RefinementFailure, RefinementPosition, Taken,
     TemporalCounterexample, Undetermined,
@@ -150,7 +153,7 @@ struct Live {
 /// The dense divergence clock follows the concrete clocks, the currently
 /// allocated abstract candidate blocks, and the optional horizon clock.
 fn divergence_clock(run: &Run<'_, '_, '_>, position: &RefinementPosition) -> usize {
-    run.dim_with_auxiliary_blocks(position.candidate_clock_block_count())
+    run.dim_with_auxiliary_blocks(physical_clock_block_count(&position))
 }
 
 /// What a position's abstract candidates enable over the abstract clocks
@@ -403,7 +406,7 @@ impl Product<'_, '_> {
         for (index, initial) in run.timed.initial()?.iter().enumerate() {
             run.poll()?;
             let state = initial.discrete().clone();
-            let verdict = fsl_replay::check_initial(
+            let verdict = crate::model_check::refinement_kernel::check_initial(
                 self.refinement,
                 concrete,
                 self.abstract_system,
@@ -593,11 +596,11 @@ impl Product<'_, '_> {
             // holds is time-locked, no behaviour.
             let invariants = run.timed(run.timed.invariants(&node.state))?;
             let mut later = node.zone.clone();
-            let blocks = self
+            let position = self
                 .positions
                 .get(node.q)
-                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-                .candidate_clock_block_count();
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?;
+            let blocks = physical_clock_block_count(position);
             run.up_zone_with_blocks(&mut later, blocks)?;
             constrain_at(&mut later, &invariants, &scale)?;
             let extra = self.abstract_view(run, live, node.q)?.atoms;

@@ -13,6 +13,7 @@
 
 use ix_trace_rs::implements;
 
+use crate::model_check::refinement_kernel::open_systems;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -22,8 +23,8 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    open_systems, replay_refinement_trace_retained, settle_refinement, settle_refinement_refusal,
-    AbstractInitial, RefinementTraceSettlement, SimulationCertificateRequest,
+    replay_refinement_trace, settle_refinement, settle_refinement_refusal, AbstractInitial,
+    RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
 use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement, DeclarationFamily};
@@ -123,6 +124,7 @@ struct RefinementTarget<'a> {
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
 #[implements("FR-940-AC-61")]
+#[implements("FR-145-AC-9")]
 #[implements("FR-621-AC-37")]
 fn run(
     index: RequestIndex,
@@ -191,31 +193,32 @@ fn run(
         let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
             return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
         };
-        let certified = SimulationCertificateRequest {
-            concrete: checked,
-            refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
-            abstract_initial: abstract_initial.clone(),
+        let replay_request = RefinementReplayRequest {
+            cancel,
+            subject: SimulationCertificateRequest {
+                concrete: checked,
+                refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
+                abstract_initial: abstract_initial.clone(),
+            },
+            abstract_protocol_binding: None,
+            limits: form.limits,
+            retained: Some(&retained),
         };
         // FR-630 "Outputs": the replay that reproduces a counterexample gives
         // the abstract image of each of its positions.
         let mut steps = None;
         let mut output = Ok(None);
         let replay = |payload: &TemporalCounterexample| {
-            let systems = open_systems(refinement, concrete, package, abstract_initial.clone())
-                .map_err(|_| {
-                    fsl_replay::ReplayRefusal::Fault(InternalFault::new(
-                        "analyze",
-                        "the-refinement-subjects-reopen",
-                    ))
-                })?;
-            let settled = replay_refinement_trace_retained(
-                refinement,
-                &systems,
-                payload,
-                &form.limits,
-                Some(&retained),
-            )?;
+            let settled = replay_refinement_trace(&replay_request, payload)?;
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
+                let systems =
+                    open_systems(refinement, concrete, package, abstract_initial.clone())
+                        .map_err(|_| {
+                            fsl_replay::ReplayRefusal::Fault(InternalFault::new(
+                                "analyze",
+                                "the-refinement-subjects-reopen",
+                            ))
+                        })?;
                 steps = Some(counterexample_steps(refinement, &systems, mapped)?);
                 output = super::reference_output::refinement(
                     &systems,
@@ -227,7 +230,13 @@ fn run(
             }
             Ok(settled)
         };
-        let settled = match settle_refinement(&outcome, &form.limits, &certified, cancel, replay) {
+        let settled = match settle_refinement(
+            &outcome,
+            &form.limits,
+            &replay_request.subject,
+            cancel,
+            replay,
+        ) {
             Ok(settled) => settled,
             Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
         };
@@ -247,9 +256,10 @@ fn run(
 /// typed canonical form, and `step_simulations`, the refinement's FR-146 step records by their
 /// occurrence (role `generated`, ordinal 0 for `Initial`, row position + 1
 /// for a `Step`).
+#[implements("FR-630-AC-1")]
 fn counterexample_steps(
     refinement: &dyn fsl_replay::RefinementRead,
-    systems: &fsl_replay::RefinementSystems<'_>,
+    systems: &crate::model_check::refinement_kernel::RefinementSystems<'_>,
     mapped: &[ModelState],
 ) -> Result<Value, fsl_replay::ReplayRefusal> {
     let fault =
@@ -267,10 +277,10 @@ fn counterexample_steps(
             Ok(json!({"position": position, "abstract_state": state}))
         })
         .collect::<Result<Vec<_>, fsl_replay::ReplayRefusal>>()?;
-    let records: Vec<Value> = refinement
-        .step_simulation_occurrences()
-        .map(|(role, ordinal)| json!({"role": role, "ordinal": ordinal}))
-        .collect();
+    let records: Vec<Value> =
+        crate::model_check::refinement_kernel::step_simulation_occurrences(refinement)
+            .map(|(role, ordinal)| json!({"role": role, "ordinal": ordinal}))
+            .collect();
     Ok(json!({"steps": positions, "step_simulations": records}))
 }
 
@@ -297,7 +307,7 @@ impl<'a> PackageRefinementSubject<'a> {
             .package()
             .refinement(declaration)
             .map_err(|refusal| fsl_replay::PackageRefinementRefusal::Unsupported(refusal.fact))?;
-        let refinement = fsl_replay::PackageRefinement::read(
+        let refinement = crate::model_check::refinement_kernel::read_package_refinement(
             view,
             input.package(),
             input,

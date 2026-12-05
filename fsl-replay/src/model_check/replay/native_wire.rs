@@ -13,7 +13,7 @@
 
 use super::*;
 use crate::limits::CallerLimits;
-use crate::model_check::counterexample::ModelStep;
+use crate::model_check::counterexample::{ModelStep, StepSite};
 use crate::{ModelCounterexampleWire, ProtocolCounterexampleWire, ProtocolWire};
 use filament_exact::ObjectReference;
 use serde_json::Value as Json;
@@ -157,10 +157,11 @@ pub fn replay_model_wire(
     subject: &ModelTraceSubject,
     wire: &ModelCounterexampleWire,
     item: &OccurrenceKey,
-    letters: &dyn ModelLetters,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let package = source.package;
     let meter = source.limits.accounting.0;
+    poll_cancel(cancel)?;
     refuse_model_alphabet_for_a_task_item(names_task_product_item(package, item))?;
     let mut payload = wire.counterexample().clone();
     let undefined = wire.undefined_claim().is_some();
@@ -188,101 +189,114 @@ pub fn replay_model_wire(
     let system = if resolved_deadlock(&shell, clause.is_none()) {
         ModelSystem::new_over_read_identities(simulation)
     } else {
-        ModelSystem::new(simulation)
+        ModelSystem::new_with_cancel(simulation, cancel)
     }
     .map_err(ReplayRefusal::Admission)?;
+    system.cancel_plan_with(cancel);
+    poll_cancel(cancel)?;
     let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+    let letters = clause
+        .map(|clause| own_clause_letters(&system, clause, item))
+        .transpose()?;
     let formula = || {
-        evaluator_clause.as_ref().map(|clause| FormulaReplay {
-            clause,
-            letters,
-            meter,
-        })
+        evaluator_clause
+            .as_ref()
+            .zip(letters.as_ref())
+            .map(|(clause, letters)| FormulaReplay {
+                clause,
+                letters,
+                meter,
+            })
     };
-    let mut over = None;
-    if let Some(written) = wire.over_binding() {
-        let (Some(clause), true) = (clause, payload.over_binding.is_none()) else {
-            return Err(native("/over_binding"));
-        };
-        let over_type = &clause.over().1;
-        let ValueType::Reference(effective) = over_type else {
-            return Err(native("/over_binding"));
-        };
-        let instances = claim_instances_for_replay(&system, over_type)?;
-        let found = instances.as_slice().iter().find_map(|instance| {
-            let reference = system.written_reference(effective.clone(), instance).ok()?;
-            let typed = crate::outcome::binding_wire(Some(&reference)).ok()?;
-            (typed == *written).then(|| (instance.clone(), reference))
-        });
-        let (instance, reference) = found.ok_or_else(|| native("/over_binding"))?;
-        payload.over_binding = Some(instance);
-        over = Some(reference);
-    }
-    if undefined {
-        if subject.timed.is_some() {
-            return Err(native("/kind"));
+    let original = (|| -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        let mut over = None;
+        if let Some(written) = wire.over_binding() {
+            let (Some(clause), true) = (clause, payload.over_binding.is_none()) else {
+                return Err(native("/over_binding"));
+            };
+            let over_type = &clause.over().1;
+            let ValueType::Reference(effective) = over_type else {
+                return Err(native("/over_binding"));
+            };
+            let instances = claim_instances_for_replay(&system, over_type)?;
+            let found = instances.as_slice().iter().find_map(|instance| {
+                let reference = system.written_reference(effective.clone(), instance).ok()?;
+                let typed = crate::outcome::binding_wire(Some(&reference)).ok()?;
+                (typed == *written).then(|| (instance.clone(), reference))
+            });
+            let (instance, reference) = found.ok_or_else(|| native("/over_binding"))?;
+            payload.over_binding = Some(instance);
+            over = Some(reference);
         }
-        check_closure_stutters(&payload, subject.stutter_closure)?;
-        let formula = formula();
-        if let Some(formula) = &formula {
-            admitted_over(&system, formula.clause, payload.over_binding.as_ref())?;
-        }
-        let Some((positions, _)) =
-            replay_prefix(&system, &payload, &MODEL_STEPS).map_err(native_wire_refusal)?
-        else {
-            return Ok(source.result(no_value()));
-        };
-        if let Some(closure) = payload.closure_loop() {
-            close_closure_loop(&system, &positions, closure)?;
-        } else if let Some(lasso) = payload.lasso.as_ref() {
-            close_loop(&system, &positions, lasso.clone())?;
-        }
-        let reads = match &formula {
-            Some(formula) => match undefined_letter(&system, &payload, &positions, formula)? {
-                LetterRead::NoValue => return Ok(source.result(no_value())),
-                LetterRead::Read(first) => ItemReads::Authored(first),
-            },
-            None => ItemReads::Deadlock,
-        };
-        match first_undefined(&system, &system, &positions, &reads, None)? {
-            FirstUndefined::Found(found) => {
-                payload.kind = CounterexampleKind::UndefinedEvaluation(found);
+        if undefined {
+            if subject.timed.is_some() {
+                return Err(native("/kind"));
             }
-            FirstUndefined::Settled(settlement) => return Ok(source.result(settlement)),
-            FirstUndefined::None => {
-                return Ok(source.result(disagrees(Category::Success)));
+            check_closure_stutters(&payload, subject.stutter_closure)?;
+            let formula = formula();
+            if let Some(formula) = &formula {
+                admitted_over(&system, formula.clause, payload.over_binding.as_ref())?;
+            }
+            let Some((positions, _)) =
+                replay_prefix(&system, &payload, &MODEL_STEPS).map_err(native_wire_refusal)?
+            else {
+                return Ok(source.result(no_value()));
+            };
+            if let Some(closure) = payload.closure_loop() {
+                close_closure_loop(&system, &positions, closure)?;
+            } else if let Some(lasso) = payload.lasso.as_ref() {
+                close_loop(&system, &positions, lasso.clone())?;
+            }
+            let reads = match &formula {
+                Some(formula) => match undefined_letter(&system, &payload, &positions, formula)? {
+                    LetterRead::NoValue => return Ok(source.result(no_value())),
+                    LetterRead::Read(first) => ItemReads::Authored(first),
+                },
+                None => ItemReads::Deadlock,
+            };
+            match first_undefined(&system, &system, &positions, &reads, None)? {
+                FirstUndefined::Found(found) => {
+                    payload.kind = CounterexampleKind::UndefinedEvaluation(found);
+                }
+                FirstUndefined::Settled(settlement) => return Ok(source.result(settlement)),
+                FirstUndefined::None => {
+                    return Ok(source.result(disagrees(Category::Success)));
+                }
             }
         }
-    }
-    let written =
-        crate::temporal_wire(&payload, over.as_ref(), Some(item)).map_err(|_| native("/"))?;
-    if &written != wire.document() {
-        return Err(native(first_difference(wire.document(), &written)));
-    }
-    let (settlement, hints) = match &subject.timed {
-        Some(reading) => timed::settle(
-            &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
-            &payload,
-            formula(),
-            &reading.exploration,
-        )
-        .map_err(native_wire_refusal)?,
-        None => settle(&system, &payload, formula(), subject.stutter_closure)
+        let written =
+            crate::outcome::write_temporal(&payload, over.as_ref(), Some(item), &derive(&payload))
+                .map_err(|_| native("/"))?;
+        if &written != wire.document() {
+            return Err(native(first_difference(wire.document(), &written)));
+        }
+        let (settlement, hints) = match &subject.timed {
+            Some(reading) => timed::settle(
+                &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+                &payload,
+                formula(),
+                &reading.exploration,
+                cancel,
+            )
             .map_err(native_wire_refusal)?,
-    };
-    Ok(ModelTraceReplayResult {
-        settlement,
-        hints,
-        terminals: package.graph().terminal_keys(),
-    })
+            None => settle(&system, &payload, formula(), subject.stutter_closure)
+                .map_err(native_wire_refusal)?,
+        };
+        Ok(ModelTraceReplayResult {
+            settlement,
+            hints,
+            terminals: package.graph().terminal_keys(),
+        })
+    })();
+    finish_own_letters(letters.as_ref(), original)
 }
 
 /// What one protocol wire replay holds beside its system.
 struct WireRun<'r> {
     wire: &'r ProtocolCounterexampleWire,
     subject: &'r ProtocolTraceSubject,
-    clause: Option<&'r CheckedTemporalClause>,
-    letters: &'r dyn ModelLetters,
+    clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
+    inputs: FairnessInputs,
     meter: ScalarLimits,
     item: &'r OccurrenceKey,
     over: ObjectReference,
@@ -292,12 +306,13 @@ impl WireRun<'_> {
     fn settle<M: MemoryModel>(
         &self,
         system: &ProtocolSystem<'_, M>,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.establish(system)?;
         ProtocolReplay {
             payload: &payload,
+            inputs: self.inputs.clone(),
             clause: self.clause,
-            letters: self.letters,
+            claim: self.item,
             meter: self.meter,
         }
         .settle(system)
@@ -363,17 +378,21 @@ impl WireRun<'_> {
             crate::outcome::ProtocolWireKind::Deadlock => CounterexampleKind::Deadlock,
         };
         let fairness = match self.clause {
-            Some(clause) => system
-                .fairness_set_with_targets(clause.fairness(), clause.protocol_fairness())
-                .map_err(|error| match error {
-                    ProtocolFairnessError::UnknownOperation { name } => {
-                        refused(ModelTraceRefusal::UnknownFairnessOperation { name })
-                    }
-                    ProtocolFairnessError::UnknownProtocolTarget { .. } => {
-                        fault("s3-protocol-fairness-target-remains-resolved")
-                    }
-                    ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
-                })?,
+            Some(clause) => fairness_set(
+                system,
+                &self.inputs,
+                clause.evaluator_view().fairness(),
+                clause.evaluator_view().protocol_fairness(),
+            )
+            .map_err(|error| match error {
+                ProtocolFairnessError::UnknownOperation { name } => {
+                    refused(ModelTraceRefusal::UnknownFairnessOperation { name })
+                }
+                ProtocolFairnessError::UnknownProtocolTarget { .. } => {
+                    fault("s3-protocol-fairness-target-remains-resolved")
+                }
+                ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
+            })?,
             None => Vec::new(),
         };
         let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
@@ -425,8 +444,13 @@ impl WireRun<'_> {
                 .collect(),
             max_live_instances: wire.subject().max_live_instances,
         };
-        let written = crate::protocol_temporal_wire(&payload, &subject, Some(self.item))
-            .map_err(|_| native("/"))?;
+        let written = crate::outcome::write_protocol_temporal(
+            &payload,
+            &subject,
+            Some(self.item),
+            &derive(&payload),
+        )
+        .map_err(|_| native("/"))?;
         if &written != wire.document() {
             return Err(native(first_difference(wire.document(), &written)));
         }
@@ -456,7 +480,6 @@ pub fn replay_protocol_wire(
     subject: &ProtocolTraceSubject,
     wire: &ProtocolCounterexampleWire,
     item: &OccurrenceKey,
-    letters: &dyn ModelLetters,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let package = source.package;
     let meter = source.limits.accounting.0;
@@ -490,7 +513,6 @@ pub fn replay_protocol_wire(
         DerivedAnchors::Protocol(&subject.protocol),
         |_| Ok(()),
     )?;
-    let evaluator_clause = clause.map(|clause| clause.evaluator_view());
     let simulation = source.simulation(&subject.model);
     let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     admit_protocol_capacities(&model, &simulation, subject)?;
@@ -515,8 +537,8 @@ pub fn replay_protocol_wire(
     let run = WireRun {
         wire,
         subject,
-        clause: evaluator_clause.as_ref(),
-        letters,
+        clause,
+        inputs: FairnessInputs::of(&protocol_subject),
         meter,
         item,
         over,
@@ -543,5 +565,74 @@ pub fn replay_protocol_wire(
                 .with_max_live_instances(live_instances),
         )?,
     };
-    Ok(source.result(settlement))
+    Ok(settlement)
+}
+
+/// The checker's own derivation of the members a FR-364 document does not
+/// copy from its counterexample, from the payload it established over its own
+/// subject: `trace_position`, the written position of an undefined evaluation
+/// past the closure stutters the document drops, and the state a
+/// terminal-stutter step repeats. The writers only place these in the
+/// document. A native-wire subject is a model or a protocol, whose formula
+/// lasso is decided at its origin (position 0).
+fn derive<T: fsl_eval::simulation::SubjectTransition>(
+    payload: &TemporalCounterexample<T>,
+) -> crate::outcome::Derived<'_> {
+    let prefix = u64::try_from(payload.prefix.len()).ok();
+    crate::outcome::Derived {
+        terminal_state: payload.prefix.last().map(|last| &last.post_state),
+        trace_position: match (&payload.kind, payload.lasso.as_ref()) {
+            (CounterexampleKind::Deadlock | CounterexampleKind::TimeLock, _) => None,
+            (CounterexampleKind::Formula, Some(_)) => Some(0),
+            _ => prefix,
+        },
+        undefined_position: match &payload.kind {
+            CounterexampleKind::UndefinedEvaluation(found) => {
+                Some(written_position(payload, found.site.position))
+            }
+            _ => None,
+        },
+    }
+}
+
+/// The position of the lasso written without its closure stutters that the
+/// engine's product `position` names: each dropped closure step that precedes
+/// the position is one position fewer; the sole closure loop is written, so
+/// it drops nothing.
+fn written_position<T: fsl_eval::simulation::SubjectTransition>(
+    payload: &TemporalCounterexample<T>,
+    position: u64,
+) -> u64 {
+    let sole_loop = matches!(
+        (payload.closure_stutters.as_slice(), payload.lasso.as_ref()),
+        ([only], Some(lasso))
+            if only.site == StepSite::Loop(0)
+                && !lasso.terminal_stutter
+                && lasso.entry == payload.prefix.len()
+    );
+    if sole_loop {
+        return position;
+    }
+    let in_prefix = payload
+        .closure_stutters
+        .iter()
+        .filter(|step| matches!(step.site, StepSite::Prefix(_)))
+        .count();
+    let loop_start = payload
+        .lasso
+        .as_ref()
+        .map_or(0, |lasso| lasso.entry)
+        .saturating_add(in_prefix);
+    let dropped = payload
+        .closure_stutters
+        .iter()
+        .filter(|step| {
+            let product_step = match step.site {
+                StepSite::Prefix(index) => index,
+                StepSite::Loop(index) => loop_start.saturating_add(index),
+            };
+            u64::try_from(product_step).is_ok_and(|step| step < position)
+        })
+        .count();
+    position.saturating_sub(u64::try_from(dropped).unwrap_or(u64::MAX))
 }

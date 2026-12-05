@@ -111,6 +111,16 @@ impl ArenaNames {
         &self.finish
     }
 
+    /// Borrow the stored control-name entries, including their ambiguity marks.
+    pub fn control_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
+        &self.controls
+    }
+
+    /// Borrow the stored channel-name entries, including their ambiguity marks.
+    pub fn channel_members(&self) -> &BTreeMap<String, Option<CheckedNodeId>> {
+        &self.channels
+    }
+
     /// The clause: the holder of the safety obligations.
     #[must_use]
     pub fn clause(&self) -> &CheckedNodeId {

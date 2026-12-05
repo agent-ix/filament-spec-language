@@ -24,8 +24,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::task_product_certificate::{
-    claim_of, no_release, over_utilised, preempting, rejected, releasable, solo, tied, verdict,
-    world_for, Certificate,
+    accounted_verdict, claim_of, no_release, over_utilised, preempting, rejected, releasable, solo,
+    tied, verdict, world_for, Certificate,
 };
 use crate::timed_world::{document, world, World, DENSE, METER};
 use crate::zone_search::TIMED;
@@ -34,7 +34,7 @@ use crate::zone_search::TIMED;
 /// with an explicit work allowance above the default. FR-239 permits that
 /// positive bound; the published 100000 default remains unchanged and is
 /// tested separately.
-const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
+pub(crate) const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
 
 /// Fixed bounds a test states; every other row keeps its default.
 struct Stated(Vec<(Setting, u64)>);
@@ -530,13 +530,20 @@ fn engine_shape(graph: &SymbolicGraph) -> Shape {
     }
 }
 
-fn checker_shape(world: &World, claim: &str, scale: &filament_exact::Integer) -> Shape {
-    let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim).expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let quotient = fsl_replay::explore_task_product(&automaton, scale, 100_000_000, &Cancel::new())
-        .expect("the checker's quotient");
+fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape {
+    let (verdict, quotient) = accounted_verdict(
+        world,
+        claim,
+        certificate,
+        CertificateCheckLimits {
+            max_check_work: 100_000_000,
+            ..CertificateCheckLimits::default()
+        },
+        &Cancel::new(),
+    )
+    .expect("the actual independent check completes");
+    assert_eq!(verdict, ZoneCertificateVerdict::Accepted);
+    let quotient = quotient.expect("the accepted task-product check returns its actual graph");
     let at = |index: usize| {
         let vertex = &quotient.vertices[index];
         (vertex.key.as_bytes().to_vec(), zone_cells(&vertex.zone))
@@ -635,10 +642,9 @@ fn the_engine_quotient_equals_the_checker_quotient() {
         let world = set(name);
         let (graph, certificate) =
             engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
-        let scale = &certificate.scale;
         assert_eq!(
             engine_shape(&graph),
-            checker_shape(&world, claim, scale),
+            checker_shape(&world, claim, &certificate),
             "{claim}"
         );
     }
@@ -681,18 +687,33 @@ fn tampered(
     claim: &str,
     change: impl FnOnce(&mut Value),
 ) -> Result<ZoneCertificateVerdict, fsl_replay::ZoneCertificateRefusal<OccurrenceKey>> {
+    tampered_with_limits(world, claim, CertificateCheckLimits::default(), change)
+}
+
+fn tampered_with_limits(
+    world: &World,
+    claim: &str,
+    limits: CertificateCheckLimits,
+    change: impl FnOnce(&mut Value),
+) -> Result<ZoneCertificateVerdict, fsl_replay::ZoneCertificateRefusal<OccurrenceKey>> {
     let (_, certificate) = engine_graph(world, claim);
     let mut wire = certificate.to_wire(json!({})).expect("a wire");
     change(&mut wire);
     let (read, _) = ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation)
         .expect("the tampered wire still reads");
-    verdict(world, claim, &read, CertificateCheckLimits::default())
+    verdict(world, claim, &read, limits)
 }
 
 /// The rule `QFp`'s certificate is rejected with after `change` edits its
 /// wire.
 fn rule_after(change: impl FnOnce(&mut Value)) -> CertificateRule {
-    rejected(tampered(&preempting(), "QFp", change)).0
+    rejected(tampered_with_limits(
+        &preempting(),
+        "QFp",
+        super::task_product_certificate::correctness_limits(),
+        change,
+    ))
+    .0
 }
 
 /// An emitted certificate edited on the wire is rejected with the checker's

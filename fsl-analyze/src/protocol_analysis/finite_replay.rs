@@ -7,6 +7,7 @@
 //! step records. It builds no transition system of its own; the one
 //! `fsl-eval` protocol system steps the trace.
 
+use crate::analyze::NoLetters;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
@@ -41,7 +42,7 @@ use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wir
 
 use super::manifest::BACKEND_ID;
 use crate::analyze::{
-    derived_target, replay_protocol_over, AnalyzeItem, AnalyzeLimits, EngineReport, NoLetters,
+    derived_target, replay_protocol_over, AnalyzeItem, AnalyzeLimits, EngineReport,
     ProtocolReplayInputs, Refusal, ReplayShape, SourceProvision, SubjectBinding,
 };
 
@@ -1017,10 +1018,6 @@ impl Run<'_, '_> {
             ),
             None => None,
         };
-        let letters: &dyn ModelLetters = match &clause_letters {
-            Some(letters) => letters,
-            None => &NoLetters,
-        };
         let item = match (&clause_letters, clause) {
             (Some(letters), Some(node)) => ModelCheckItem::Clause {
                 clause: node.clause(),
@@ -1074,6 +1071,7 @@ impl Run<'_, '_> {
             }
         };
         let inputs = ProtocolReplayInputs {
+            reference_budget: crate::analyze::replay_budget(model.input()),
             package: self.package,
             binding: self.binding,
             limits: self.limits,
@@ -1092,7 +1090,7 @@ impl Run<'_, '_> {
             &ModelCheckLimits::default(),
             &certificate,
             cancel,
-            |payload| allocation.capture(replay_protocol_over(&inputs, shape, payload, letters)),
+            |payload| allocation.capture(replay_protocol_over(&inputs, shape, payload)),
         );
         if let Some(record) = allocation.take() {
             return Err(ReplayFault::Admission(Box::new(
@@ -1541,7 +1539,7 @@ impl<'a> PackageFiniteReplay<'a> {
                         self.supply,
                         &trace,
                         &envelope,
-                        letters,
+                        crate::analyze::replay_budget(model.input()),
                         self.limits.replay,
                     )
                 })())

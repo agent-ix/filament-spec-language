@@ -15,9 +15,12 @@ const MODEL_SOURCE: &[&str] = &[
     "fsl_replay::model_check::replay::replay_model_trace",
     "fsl_replay::model_check::replay::replay_model_trace_with_temporal_selections",
     "fsl_replay::model_check::replay::replay_checked_source_model_trace",
+    "fsl_replay::model_check::replay::replay_model_subject",
 ];
-const MODEL_PACKAGE: &[&str] =
-    &["fsl_replay::model_check::replay::replay_model_trace_from_package"];
+const MODEL_PACKAGE: &[&str] = &[
+    "fsl_replay::model_check::replay::replay_model_trace_from_package",
+    "fsl_replay::model_check::replay::replay_model_subject_from_package",
+];
 
 pub(super) const RULES: &[RouteRule] = &[
     RouteRule {

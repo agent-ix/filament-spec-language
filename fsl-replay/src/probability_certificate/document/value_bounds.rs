@@ -213,8 +213,12 @@ fn read_policy_hints(
             .to_owned();
         states.push(decode_key(&state, limits)?);
         let choice = require_member(row, &row_path, "choice")?;
-        TransitionIdentity::read_within(choice, filament_canonical::Limits::new(limits.bytes))
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        TransitionIdentity::read_within(
+            choice,
+            filament_canonical::Limits::new(limits.bytes),
+            false,
+        )
+        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         let choice =
             filament_canonical::to_vec(choice, filament_canonical::Limits::new(limits.bytes))
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -546,8 +550,7 @@ pub(super) fn unwrap(
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
+        })?;
     // An exact document is read by its own profile; only a bound is rewritten.
     let Some(side) = parsed
         .root()

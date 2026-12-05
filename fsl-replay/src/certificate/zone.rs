@@ -723,6 +723,51 @@ impl<W: Exact> Zone<W> {
         Ok(zone)
     }
 
+    /// A zone that stores `bounds` as given, `Some((c, strict))` or `None` for
+    /// `∞`, in this type's `2c` and `2c + 1` encoding. Nothing is derived: no
+    /// closure runs, so the matrix is canonical only when the caller supplied
+    /// it closed (see [`Self::is_canonical`]).
+    ///
+    /// # Errors
+    ///
+    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds.
+    pub fn from_stored_bounds(
+        dim: usize,
+        bounds: impl IntoIterator<Item = Option<(W, bool)>>,
+    ) -> Result<Self, ZoneError> {
+        let cells: Vec<Cell<W>> = bounds
+            .into_iter()
+            .map(|bound| {
+                bound.map(|(value, is_strict)| {
+                    if is_strict {
+                        strict(&value)
+                    } else {
+                        non_strict(&value)
+                    }
+                })
+            })
+            .collect();
+        if cells.len() != dim.saturating_mul(dim) {
+            return Err(ZoneError::MatrixShape {
+                cells: cells.len(),
+                dim,
+            });
+        }
+        Ok(Self { dim, cells })
+    }
+
+    /// Whether the stored matrix has `dim * dim` cells and is its own
+    /// shortest-path closure, as every zone made by this type's operations is.
+    /// A certificate checker refuses a node zone that is not.
+    pub fn is_canonical(&self) -> bool {
+        if self.cells.len() != self.dim.saturating_mul(self.dim) {
+            return false;
+        }
+        let mut closed = self.clone();
+        closed.close();
+        closed == *self
+    }
+
     /// The dimension: the clock count plus the reference clock.
     pub fn dim(&self) -> usize {
         self.dim

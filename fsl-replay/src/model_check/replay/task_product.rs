@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Claim settlement for a task-product counterexample.
+
+use std::num::NonZeroU64;
+
+use filament_semantic_value::catalog::Category;
+use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
+
+use super::{disagreement, ModelTraceSettlement, ModelTraceValue};
+use crate::{
+    replay_task_product_trace, CheckedSubject, TaskProductTraceReplayRefusal,
+    TaskProductTransition, TaskTransitionAction, TemporalCounterexample,
+};
+
+/// Replay a schedulability refutation from its checked claim and subject.
+/// An honest finite sequence alone supplies no refutation. A refutation
+/// requires exactly one missed deadline before the loop and a valid
+/// positive-time continuation, checked against the freshly rebuilt product.
+///
+/// # Errors
+/// Retains the sequence replay's native claim, admission, step-member,
+/// clock, state-key and loop refusals.
+#[implements("FR-1051-AC-16", "FR-249-AC-9", "FR-249-AC-11")]
+pub fn replay_task_product_counterexample(
+    subject: &CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    max_clocks: NonZeroU64,
+    payload: &TemporalCounterexample<TaskProductTransition>,
+) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
+    let Some(miss) = decisive_miss(payload) else {
+        return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+            Category::Success,
+        )));
+    };
+    replay_task_product_trace(subject, claim, max_clocks, payload)?;
+    Ok(ModelTraceSettlement::Reproduced {
+        value: ModelTraceValue::Truth(false),
+        trace_position: u64::try_from(miss).ok(),
+    })
+}
+
+#[implements("FR-249-AC-9", "FR-249-AC-11")]
+fn decisive_miss(payload: &TemporalCounterexample<TaskProductTransition>) -> Option<usize> {
+    let entry = payload.lasso.as_ref()?.entry;
+    let mut misses = payload
+        .prefix
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| {
+            matches!(
+                &step.transition,
+                TaskProductTransition::Task(identity)
+                    if identity.action == TaskTransitionAction::DeadlineMiss
+            )
+            .then_some(index)
+        });
+    let first = misses.next()?;
+    (first < entry && misses.next().is_none()).then_some(first)
+}

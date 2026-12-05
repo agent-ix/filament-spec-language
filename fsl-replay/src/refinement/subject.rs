@@ -27,6 +27,15 @@ use ix_trace_rs::implements;
 use crate::refinement::history::initial_history;
 use crate::refinement::map::{map_state, subject_models};
 
+/// Request-owned binding for the selected abstract protocol subject.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AbstractProtocolBinding {
+    /// The object bound to the protocol's checked `over` input.
+    pub over: ModelInstance,
+    /// The binding of the clause's symbolic capacities (FSpec FR-785).
+    pub capacities: Vec<CapacityBinding>,
+}
+
 /// The abstract subject's initial states (FSL FR-630 "Request item").
 #[derive(Clone, Debug)]
 pub enum AbstractInitial {
@@ -99,7 +108,7 @@ impl From<SubjectRefusal> for ProtocolSystemsRefusal {
 }
 
 /// The concrete and abstract systems of `refinement`.
-pub struct RefinementSystems<'a> {
+pub struct RefinementSystemsData<'a, P> {
     /// The system whose states a refinement explores and maps.
     pub concrete: ModelSystem<'a>,
     /// The system the mapped states are built in and judged by.
@@ -110,8 +119,12 @@ pub struct RefinementSystems<'a> {
     pub abstract_model: String,
     /// The admitted abstract protocol system when the abstract side is a
     /// protocol subject. Replay uses the same system that produced the run.
-    pub abstract_protocol: Option<super::protocol_system::AbstractProtocolSystem<'a>>,
+    pub abstract_protocol: Option<P>,
 }
+
+/// The checker's model and protocol subjects.
+pub type RefinementSystems<'a> =
+    RefinementSystemsData<'a, super::protocol_system::AbstractProtocolSystem<'a>>;
 
 /// Build both systems of `refinement`: the concrete one from `concrete`, the
 /// abstract one over `abstract_package` from `abstract_initial` and the

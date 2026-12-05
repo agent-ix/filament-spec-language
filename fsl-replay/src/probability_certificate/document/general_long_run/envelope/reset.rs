@@ -121,8 +121,19 @@ fn atom(bytes: &[u8], cx: &mut Context<'_>) -> Result<ProductAction, Probability
     if is_reset_choice(bytes) {
         return Ok(ProductAction::Reset);
     }
-    let action = ProductAction::parse(bytes)
-        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+    let action = match crate::ProbabilisticSchedulerChoice::from_bytes(
+        bytes,
+        cx.limits,
+        cx.cancel,
+        (cx.meter, cx.storage),
+    )
+    .map_err(|error| at_member(error, "policy"))?
+    {
+        crate::ProbabilisticSchedulerChoice::Deterministic(action) => action,
+        crate::ProbabilisticSchedulerChoice::Randomized(_) => {
+            return Err(ProbabilityDocumentError::MalformedMember("policy"));
+        }
+    };
     admit_action(&action, cx)?;
     Ok(action)
 }
@@ -238,6 +249,112 @@ pub(super) fn wire_policy(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn non_reset_actions_keep_the_original_canonical_work_and_storage_ledgers() {
+        let limits = crate::probability_certificate::document::tests::limits();
+        let cancel = Cancel::new();
+        let bytes = ProductAction::IdleDelay.to_bytes().unwrap();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 11;
+        let mut cx = Context {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+            reset_roots: Some(1),
+            reset_fair: true,
+        };
+        cx.work(7).unwrap();
+        for index in 1..=2 {
+            assert_eq!(atom(&bytes, &mut cx).unwrap(), ProductAction::IdleDelay);
+            assert_eq!(
+                cx.meter.consumed(filament_exact::LimitKind::WorkUnits),
+                7 + index * (bytes.len() as u64 + 1)
+            );
+            assert_eq!(*cx.storage, 11 + index * bytes.len() as u64);
+        }
+        let noncanonical = format!(" {}", std::str::from_utf8(&bytes).unwrap());
+        assert!(matches!(
+            atom(noncanonical.as_bytes(), &mut cx),
+            Err(ProbabilityDocumentError::MalformedMember("policy"))
+        ));
+    }
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-15", "FR-276-AC-7")]
+    #[test]
+    fn non_reset_actions_preserve_original_denials_and_cancellation_prefixes() {
+        let bytes = ProductAction::IdleDelay.to_bytes().unwrap();
+        for storage_denial in [false, true] {
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            if storage_denial {
+                limits.storage_bytes = 11 + bytes.len() as u64 - 1;
+            } else {
+                limits.accounting.work_units = 7 + bytes.len() as u64;
+            }
+            let cancel = Cancel::new();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 11;
+            let mut cx = Context {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+                reset_roots: Some(1),
+                reset_fair: true,
+            };
+            cx.work(7).unwrap();
+            let error = atom(&bytes, &mut cx).unwrap_err();
+            if storage_denial {
+                assert!(
+                    matches!(
+                        error,
+                        ProbabilityDocumentError::Limit {
+                            limit: ProbabilityDocumentLimit::StorageBytes,
+                            ..
+                        }
+                    ),
+                    "{error:?}"
+                );
+            } else {
+                assert!(
+                    matches!(error, ProbabilityDocumentError::Accounting(_)),
+                    "{error:?}"
+                );
+            }
+            assert_eq!(
+                cx.meter.consumed(filament_exact::LimitKind::WorkUnits),
+                7 + bytes.len() as u64 + u64::from(storage_denial)
+            );
+            assert_eq!(*cx.storage, 11);
+        }
+        for cause in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let limits = crate::probability_certificate::document::tests::limits();
+            let cancel = Cancel::new();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 11;
+            let mut cx = Context {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+                reset_roots: Some(1),
+                reset_fair: true,
+            };
+            cx.work(7).unwrap();
+            cancel.cancel(cause);
+            assert!(
+                matches!(atom(&bytes, &mut cx), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
+            );
+            assert_eq!(cx.meter.consumed(filament_exact::LimitKind::WorkUnits), 7);
+            assert_eq!(*cx.storage, 11);
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
 
     #[trace("FSpec-FR-412-AC-43", "FSpec-FR-725-AC-15")]
     #[test]

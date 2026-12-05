@@ -33,6 +33,7 @@ mod product;
 mod quotient;
 mod reduce;
 mod refine;
+pub(crate) mod refinement_kernel;
 mod relation;
 mod request;
 mod scc;
@@ -43,6 +44,7 @@ mod spill;
 mod state_graph;
 #[cfg(test)]
 mod state_key_index;
+mod zero_progress;
 
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
@@ -72,7 +74,7 @@ pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
-pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
+pub(crate) use hyper::{parameter_instances, ParameterRequest};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]

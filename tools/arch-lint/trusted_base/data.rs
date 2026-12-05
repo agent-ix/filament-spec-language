@@ -16,6 +16,7 @@ const CLASSES: Classes = Classes {
         "probability_certificate_wire.rs",
         "certificate.rs",
         "certificate/**",
+        "smt/independent_query/**",
         "hybrid_replay.rs",
         "hybrid_replay/**",
         "model_check/replay.rs",
@@ -26,7 +27,9 @@ const CLASSES: Classes = Classes {
         "model_check/graph_evidence_read.rs",
         "model_check/graph_hyper.rs",
         "model_check/hyper_replay.rs",
+        "model_check/hyper_replay/**",
         "model_check/finite_hyper_replay.rs",
+        "model_check/finite_hyper_replay/**",
         "refinement.rs",
         "refinement/**",
         "model_check/refinement_replay.rs",
@@ -34,6 +37,17 @@ const CLASSES: Classes = Classes {
         "contract_check/**",
     ],
     checker_items: &[
+        (
+            "hybrid/provider.rs",
+            "HybridPlanAnswer::check_exact_certificate",
+        ),
+        ("hybrid/provider.rs", "check_exact_hybrid_plan_certificate"),
+        ("hybrid/provider.rs", "exact_hybrid_plan_initial_state"),
+        ("hybrid/provider.rs", "certificate_refusal"),
+        ("hybrid/provider.rs", "point"),
+        ("hybrid/provider.rs", "mode_at_boundary"),
+        ("hybrid/provider.rs", "contains_unsupported_boundary_logic"),
+        ("hybrid/provider.rs", "comparison_at_boundary"),
         (
             "refinement_query.rs",
             "RefinementQueryRequest::check_smt_proof",
@@ -84,9 +98,11 @@ const CLASSES: Classes = Classes {
         "execute/operator_parity.rs",
         "execute/parity_identity.rs",
         "execute.rs",
+        "execute/scalar_site/walk.rs",
         "execute/scalar_site.rs",
         "execute/state_clause.rs",
         "execute/value_parity.rs",
+        "fault.rs",
         "hybrid/locus.rs",
         "hybrid/process_request.rs",
         "hybrid/provider.rs",
@@ -95,6 +111,7 @@ const CLASSES: Classes = Classes {
         "instance_records.rs",
         "lib.rs",
         "limits.rs",
+        "limits/statistical_limits.rs",
         "model_check/counterexample.rs",
         "model_check/digital_state_graph.rs",
         "model_check/existential_outcome.rs",
@@ -110,9 +127,11 @@ const CLASSES: Classes = Classes {
         "model_check/smt_query.rs",
         "model_check/state_graph.rs",
         "model_check/subject_identity.rs",
+        "model_check/trace_engine/**",
         "monitor_plan.rs",
         "not_digitisable.rs",
         "object_environment.rs",
+        "outcome/accounting.rs",
         "outcome/counterexample.rs",
         "outcome/hint.rs",
         "outcome.rs",
@@ -138,6 +157,7 @@ const CLASSES: Classes = Classes {
         "reference_budget.rs",
         "reference_codec/json.rs",
         "reference_codec/output.rs",
+        "reference_codec/refusal.rs",
         "reference_codec.rs",
         "reference_codec/values.rs",
         "refinement_query/handoff.rs",
@@ -151,8 +171,10 @@ const CLASSES: Classes = Classes {
         "result/wire.rs",
         "result/wire/value.rs",
         "scalar.rs",
+        "scalar/operator.rs",
         "shared_wire.rs",
         "shared_wire/bound.rs",
+        "shared_wire/bound/verdict.rs",
         "shared_wire/dbm.rs",
         "shared_wire/graph_evidence.rs",
         "shared_wire/rational.rs",
@@ -167,9 +189,13 @@ const CLASSES: Classes = Classes {
         "spine/clause/clause_state.rs",
         "spine/clause/clause_state/snapshot.rs",
         "spine/clause/correction.rs",
+        "spine/clause/checked_admission.rs",
+        "spine/clause/disposition_walk.rs",
         "spine/clause/late_data.rs",
         "spine/clause/ledger_wire.rs",
         "spine/clause/model_trace.rs",
+        "spine/clause/native_failure.rs",
+        "spine/clause/package_state.rs",
         "spine/clause/package_authentication.rs",
         "spine/clause/progress.rs",
         "spine/clause.rs",
@@ -191,6 +217,7 @@ const CLASSES: Classes = Classes {
         "spine/native_result/wire/extraction.rs",
         "spine/native_result/wire/locus.rs",
         "spine/native_result/temporal/model_read.rs",
+        "spine/native_result/temporal/native_owned.rs",
         "spine/native_result/temporal.rs",
         "spine/package_call.rs",
         "spine/protocol_premises.rs",
@@ -199,6 +226,7 @@ const CLASSES: Classes = Classes {
         "spine/query_proof.rs",
         "spine/filament_fences.rs",
         "spine/refinement.rs",
+        "spine/refusal_owned.rs",
         "spine/relationships.rs",
         "spine/request.rs",
         "spine.rs",
@@ -211,6 +239,7 @@ const CLASSES: Classes = Classes {
         "task_transition.rs",
         "timed.rs",
         "value_check.rs",
+        "value_check/domain_walk.rs",
         "witness/derivation.rs",
         "witness_entry_name.rs",
         "witness/frame.rs",
@@ -263,6 +292,7 @@ const fn whole(id: &'static str, modules: &'static [&'static str]) -> BaseRow {
         extent: Extent::WholeCrate,
         except: &[],
         recorded: &[],
+        type_items: &[],
     }
 }
 
@@ -278,6 +308,7 @@ const fn module(
         extent: Extent::Module,
         except,
         recorded: &[],
+        type_items: &[],
     }
 }
 
@@ -324,7 +355,7 @@ const BASE: &[BaseRow] = &[
         "B-4",
         &["filament_exact", "num_bigint", "num_integer", "num_traits"],
     ),
-    module("B-5", &["fsl_eval::simulation"], &["S-5", "S-10"]),
+    module("B-5", &["fsl_eval::simulation"], &["S-5"]),
     module("B-6", &["fsl_eval::simulation::model"], &["S-5", "S-8"]),
     module("B-7", &["fsl_eval::simulation::protocol"], &["S-9"]),
     module("B-8", &["fsl_eval::model_subject"], &[]),
@@ -335,6 +366,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::Recorded,
         except: &[],
         recorded: lists::B9,
+        type_items: lists::B9_NATIVE_STATE,
     },
     BaseRow {
         id: "B-10",
@@ -343,6 +375,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::DataItems,
         except: &[],
         recorded: lists::B10,
+        type_items: &[],
     },
     BaseRow {
         id: "B-11",
@@ -363,6 +396,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B11,
+        type_items: &[],
     },
     BaseRow {
         id: "B-12",
@@ -401,6 +435,7 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B12,
+        type_items: lists::B12_NATIVE_INTERFACE,
     },
 ];
 
@@ -427,22 +462,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-3",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::probabilistic", &["fsl_eval::probabilistic"]),
-            (
-                "fsl_eval::probabilistic::key",
-                &["fsl_eval::probabilistic::key"],
-            ),
-        ],
-    ),
-    row(
-        "S-4",
-        Rule::SharedSemantics,
-        &[("fsl_eval::fairness", &["fsl_eval::fairness"])],
-    ),
-    row(
         "S-5",
         Rule::SharedSemantics,
         &[
@@ -462,17 +481,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::temporal", &["fsl_eval::temporal"]),
             ("fsl_eval::value", &["fsl_eval::value"]),
-        ],
-    ),
-    row(
-        "S-7",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::smt", &["fsl_eval::smt"]),
-            (
-                "refinement_query.rs",
-                &["fsl-replay/src/refinement_query.rs"],
-            ),
         ],
     ),
     row(
@@ -511,160 +519,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-10",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::simulation", &[]),
-            ("progress.rs", &["fsl-eval/src/simulation/progress.rs"]),
-        ],
-    ),
-    row(
-        "S-11",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/digital_state_graph.rs",
-            &["fsl-replay/src/model_check/digital_state_graph.rs"],
-        )],
-    ),
-    row(
         "S-12",
         Rule::SharedSemantics,
         &[("product_action.rs", &["fsl-replay/src/product_action.rs"])],
     ),
     row(
-        "S-13",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/counterexample.rs",
-            &["fsl-replay/src/model_check/counterexample.rs"],
-        )],
-    ),
-    row(
-        "S-14",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/identity.rs",
-            &["fsl-replay/src/model_check/identity.rs"],
-        )],
-    ),
-    row(
-        "P-6",
-        Rule::ProducerCall,
-        &[
-            ("refinement/**", &["fsl-replay/src/refinement/**"]),
-            ("refinement.rs", &["fsl-replay/src/refinement.rs"]),
-        ],
-    ),
-    row(
-        "P-7",
-        Rule::ProducerCall,
-        &[(
-            "model_check/replay.rs",
-            &["fsl-replay/src/model_check/replay.rs"],
-        )],
-    ),
-    row(
-        "P-8",
-        Rule::ProducerCall,
-        &[(
-            "certificate/closed_form/task_set.rs",
-            &["fsl-replay/src/certificate/closed_form/task_set.rs"],
-        )],
-    ),
-    row(
-        "P-9",
-        Rule::ProducerCall,
-        &[
-            (
-                "certificate/task_product.rs",
-                &["fsl-replay/src/certificate/task_product.rs"],
-            ),
-            (
-                "certificate/task_product/**",
-                &["fsl-replay/src/certificate/task_product/**"],
-            ),
-        ],
-    ),
-    row(
-        "P-10",
-        Rule::ProducerCall,
-        &[(
-            "certificate/product.rs",
-            &["fsl-replay/src/certificate/product.rs"],
-        )],
-    ),
-    row(
         "P-11",
         Rule::ProducerCall,
         &[("hybrid_replay/**", &["fsl-replay/src/hybrid_replay/**"])],
-    ),
-    row(
-        "P-12",
-        Rule::ProducerCall,
-        &[("contract_check.rs", &["fsl-replay/src/contract_check.rs"])],
-    ),
-    row(
-        "P-13",
-        Rule::ProducerCall,
-        &[(
-            "certificate/zone.rs",
-            &["fsl-replay/src/certificate/zone.rs"],
-        )],
-    ),
-    row(
-        "P-14",
-        Rule::ProducerCall,
-        &[(
-            "certificate/zone_certificate/task_check.rs",
-            &["fsl-replay/src/certificate/zone_certificate/task_check.rs"],
-        )],
-    ),
-    row(
-        "O-2",
-        Rule::ProducerObject,
-        &[(
-            "model_check/replay.rs",
-            &["fsl-replay/src/model_check/replay.rs"],
-        )],
-    ),
-    row(
-        "O-3",
-        Rule::ProducerObject,
-        &[(
-            "outcome/counterexample.rs",
-            &["fsl-replay/src/outcome/counterexample.rs"],
-        )],
-    ),
-    row(
-        "O-4",
-        Rule::ProducerObject,
-        &[(
-            "model_check/refinement_replay.rs",
-            &["fsl-replay/src/model_check/refinement_replay.rs"],
-        )],
-    ),
-    row(
-        "O-5",
-        Rule::ProducerObject,
-        &[
-            (
-                "model_check/hyper_replay.rs",
-                &["fsl-replay/src/model_check/hyper_replay.rs"],
-            ),
-            (
-                "model_check/finite_hyper_replay.rs",
-                &["fsl-replay/src/model_check/finite_hyper_replay.rs"],
-            ),
-            (
-                "certificate/product.rs",
-                &["fsl-replay/src/certificate/product.rs"],
-            ),
-        ],
-    ),
-    row(
-        "O-6",
-        Rule::ProducerObject,
-        &[("contract_check.rs", &["fsl-replay/src/contract_check.rs"])],
     ),
 ];
 

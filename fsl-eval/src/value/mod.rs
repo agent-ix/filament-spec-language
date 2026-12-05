@@ -23,6 +23,11 @@ pub use expression::{
 pub(crate) use expression::{
     evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple,
 };
+pub use expression::{
+    ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
+    NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
+    UnsupportedConstruct,
+};
 
 /// FSpec FR-144 canonical key order of two map keys. Float keys use their
 /// membership identity's IEEE total order; integer and decimal keys use their

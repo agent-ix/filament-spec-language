@@ -11,8 +11,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_product_closure, settle_hyper_check, CertificateLocus, CertificateRule, Certification,
     HyperOutcome, HyperSubjectClosure, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureClause,
-    ProductClosureRequest, ProofBasis, RunStats, TerminalValue,
+    ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRequest,
+    ProofBasis, RunStats, TerminalValue,
 };
 use fsl_semantics::check::CheckedModelRelation;
 use fsl_semantics::model::intake::PackageInput;
@@ -95,18 +95,32 @@ impl Fixture {
         certificate
     }
 
+    fn checked_subject(&self) -> fsl_replay::CheckedProductSubject<'_> {
+        fsl_replay::CheckedProductSubject {
+            subjects: self
+                .subjects()
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("the subject retains its checked owner")
+                })
+                .collect(),
+            claim: self.package.graph().step_relations()[0]
+                .occurrence()
+                .expect("the authored relation occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        }
+    }
+
     fn check(
         &self,
         proof: &ProductClosureCertificate,
         limits: ModelCheckLimits,
     ) -> Result<ProductClosureCheck, fsl_replay::ProductClosureRefusal> {
-        let subjects = self.subjects();
         check_product_closure(
             &ProductClosureRequest {
-                package: &self.package,
-                clause: ProductClosureClause::Relation(&self.relation),
-                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+                subject: self.checked_subject(),
                 meter: UNLIMITED,
             },
             proof,
@@ -120,12 +134,8 @@ impl Fixture {
         proof: ProductClosureCertificate,
         limits: ModelCheckLimits,
     ) -> fsl_replay::HyperRecord {
-        let subjects = self.subjects();
         let request = ProductClosureRequest {
-            package: &self.package,
-            clause: ProductClosureClause::Relation(&self.relation),
-            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+            subject: self.checked_subject(),
             meter: UNLIMITED,
         };
         settle_hyper_check(
@@ -729,6 +739,7 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
 #[trace("FR-163-AC-12")]
 #[test]
 fn hp1_coalesced_results_and_typed_null_remain_distinct() {
+    let cancel = Cancel::new();
     let vault = Vault::Custom(
         "post Step using v on V::Vault::step { (result = 0 or result = 1) and self.l = 0 }\n",
     );
@@ -795,7 +806,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             max_depth: None,
             meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("result-sensitive engine run");
     let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
@@ -805,16 +816,16 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
         counterexample.traces[0].results.last(),
         counterexample.traces[1].results.last()
     );
-    let subjects = fixture.subjects();
-    let system = ModelSystem::for_alias(subjects[0].simulation.clone(), "V")
-        .expect("result-bearing replay system");
     let replay = fsl_replay::replay_model_relation_tuple(
-        &fsl_replay::ModelRelationReplay {
-            relation: &fixture.relation,
-            package: &fixture.package,
-            systems: vec![&system, &system],
+        &fsl_replay::HyperReplayRequest {
+            subject: fixture.checked_subject(),
+            instance: Vec::new(),
             meter: UNLIMITED,
-            cancel: &Cancel::new(),
+            max_witness_set: fsl_replay::DEFAULT_MAX_WITNESS_SET,
+            identity: Default::default(),
+            max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
+                .unwrap_or(u64::MAX),
+            cancel: &cancel,
         },
         &counterexample,
     )
@@ -956,13 +967,9 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
     }
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let subjects = fixture.subjects();
     let result = check_product_closure(
         &ProductClosureRequest {
-            package: &fixture.package,
-            clause: ProductClosureClause::Relation(&fixture.relation),
-            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+            subject: fixture.checked_subject(),
             meter: UNLIMITED,
         },
         &proof,
@@ -1039,18 +1046,12 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
 #[trace("FR-163-AC-10", "FR-184-AC-4")]
 #[test]
 fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
-    use fsl_eval::simulation::model::ModelRelationDescriptor;
     use fsl_replay::{check_model_relation_closure, ModelRelationClosureRequest};
 
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let proof = fixture.proof(ModelCheckLimits::default());
-    let relation = ModelRelationDescriptor::of_source(&fixture.package, &fixture.relation)
-        .expect("the package owns the checked relation");
-    let subjects = fixture.subjects();
     let request = ModelRelationClosureRequest {
-        relation: &relation,
-        evaluator: &fixture.package,
-        subjects: &subjects,
+        subject: fixture.checked_subject(),
         meter: UNLIMITED,
     };
     for allowance in [64, 63, 64] {

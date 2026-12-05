@@ -7,7 +7,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::Code;
@@ -22,18 +22,14 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::counter::{
-    document, document_with_ranged_parameter, subject, value, Letters, UNLIMITED,
+    document, document_with_ranged_parameter, subject, value, CONTRACT, UNLIMITED,
 };
 use crate::lasso_replay::{clause_identity, found, refusal, subject_of};
-use crate::liveness_support::{counter, is_zero, Fixture};
+use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
 use crate::model_settle_support::{envelope_at, request};
 
 const FORMULA: &str = "always eventually holds(c.value = 3)";
 const ZERO: &str = "always eventually holds(c.value = 0)";
-
-fn is_three(value: i64) -> Option<bool> {
-    Some(value == 3)
-}
 
 fn system(fixture: &Fixture) -> ModelSystem<'_> {
     ModelSystem::new(
@@ -130,7 +126,6 @@ fn closure_lasso(fixture: &Fixture, stem: Vec<ModelStep>, key: StateKey) -> Temp
 fn replay_entry(
     fixture: &Fixture,
     payload: TemporalCounterexample,
-    letters: &dyn ModelLetters,
     selected: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let (node, occurrence) = clause_identity(fixture);
@@ -147,9 +142,10 @@ fn replay_entry(
             ..subject_of(fixture)
         },
         &envelope_at(payload, node, occurrence),
-        letters,
+        None,
         &fixture.temporal_clock_selections,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -157,19 +153,25 @@ fn replay_entry(
 fn replay_reference_route(
     fixture: &Fixture,
     payload: TemporalCounterexample,
-    letters: &dyn ModelLetters,
     selected: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let (node_key, occurrence) = clause_identity(fixture);
-    let system = system(fixture);
-    replay_checked_source_model_trace(
+    let simulation = subject(
         &fixture.package,
-        &system,
-        &fixture.package.graph().temporal_clauses()[0],
-        &envelope_at(payload, node_key, occurrence),
-        letters,
+        &fixture.documents,
+        fixture.initial.clone(),
+        &fixture.keys,
         UNLIMITED,
+    )
+    .simulation;
+    let checked =
+        fsl_replay::checked_subject(&simulation, Vec::new()).expect("the checked source subject");
+    replay_checked_source_model_trace(
+        &checked,
+        &envelope_at(payload, node_key, occurrence),
         selected,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -177,12 +179,11 @@ fn replay_reference_route(
 fn both_routes(
     fixture: &Fixture,
     payload: &TemporalCounterexample,
-    letters: &dyn ModelLetters,
     selected: bool,
 ) -> [Result<ModelTraceReplayResult, ReplayRefusal>; 2] {
     [
-        replay_entry(fixture, payload.clone(), letters, selected),
-        replay_reference_route(fixture, payload.clone(), letters, selected),
+        replay_entry(fixture, payload.clone(), selected),
+        replay_reference_route(fixture, payload.clone(), selected),
     ]
 }
 
@@ -217,31 +218,25 @@ fn a_closure_lasso_reproduces_over_an_empty_and_a_non_empty_stem() {
     let (stem, key) = walk(&empty, &[]);
     assert!(stem.is_empty());
     let payload = closure_lasso(&empty, stem, key);
-    for result in both_routes(
-        &empty,
-        &payload,
-        &crate::counter::Letters { atom: is_three },
-        true,
-    ) {
+    for result in both_routes(&empty, &payload, true) {
         assert_eq!(reproduced_at(result), Some(0));
     }
 
     let stemmed = counter(document(false), "", ZERO);
     let (stem, key) = walk(&stemmed, &[("inc", 1)]);
     let payload = closure_lasso(&stemmed, stem, key);
-    for result in both_routes(&stemmed, &payload, &Letters { atom: is_zero }, true) {
+    for result in both_routes(&stemmed, &payload, true) {
         assert_eq!(reproduced_at(result), Some(0));
     }
 
-    for (fixture, payload, atom) in [
-        (&stemmed, payload, is_zero as fn(i64) -> Option<bool>),
+    for (fixture, payload) in [
+        (&stemmed, payload),
         (
             &empty,
             closure_lasso(&empty, Vec::new(), walk(&empty, &[]).1),
-            is_three,
         ),
     ] {
-        for result in both_routes(fixture, &payload, &Letters { atom }, false) {
+        for result in both_routes(fixture, &payload, false) {
             assert_eq!(
                 closure_refusal(result),
                 ("/loop/0/transition/type".to_owned(), ClosureRule::Alphabet)
@@ -261,12 +256,7 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     let (stem, key) = walk(&fixture, &[]);
     let payload = closure_lasso(&fixture, stem, key);
     assert_eq!(
-        reproduced_at(replay_entry(
-            &fixture,
-            payload.clone(),
-            &crate::counter::Letters { atom: is_three },
-            true,
-        )),
+        reproduced_at(replay_entry(&fixture, payload.clone(), true,)),
         Some(0)
     );
     let system = system(&fixture);
@@ -297,7 +287,6 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
 #[test]
 fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
     let fixture = counter(document(false), "", ZERO);
-    let letters = Letters { atom: is_zero };
     let (stem, key) = walk(&fixture, &[("inc", 1)]);
     let sole = closure_lasso(&fixture, stem.clone(), key.clone());
     let site = |site, delay| ClosureStutter {
@@ -411,7 +400,7 @@ fn a_misplaced_closure_step_refuses_at_its_pointer_in_the_normative_order() {
     ));
 
     for (name, payload, pointer, rule) in cases {
-        for result in both_routes(&fixture, &payload, &letters, true) {
+        for result in both_routes(&fixture, &payload, true) {
             assert_eq!(
                 closure_refusal(result),
                 (pointer.to_owned(), rule),
@@ -435,20 +424,19 @@ fn a_closure_lasso_is_fair_only_where_the_constraint_is_disabled() {
         "fair strong each M::Counter::inc;",
     ] {
         let fixture = counter(document_with_ranged_parameter(), fairness, ZERO);
-        let letters = Letters { atom: is_zero };
 
         // At value 3 `inc` is disabled, while `setTo` keeps the state
         // non-terminal.
         let (stem, key) = walk(&fixture, &[("inc", 1), ("inc", 2), ("inc", 3)]);
         let disabled = closure_lasso(&fixture, stem, key);
-        for result in both_routes(&fixture, &disabled, &letters, true) {
+        for result in both_routes(&fixture, &disabled, true) {
             assert_eq!(reproduced_at(result), Some(0), "{fairness}");
         }
 
         let (stem, key) = walk(&fixture, &[("inc", 1)]);
         let enabled = closure_lasso(&fixture, stem, key);
         let constraint = fixture.clauses[0].fairness()[0].clone();
-        for result in both_routes(&fixture, &enabled, &letters, true) {
+        for result in both_routes(&fixture, &enabled, true) {
             let Err(ReplayRefusal::UnfairLasso { constraint: named }) = result else {
                 panic!("{fairness}: expected an unfair lasso, got {result:?}");
             };
@@ -466,7 +454,7 @@ fn a_closure_lasso_is_fair_only_where_the_constraint_is_disabled() {
         .is_some_and(|lasso| lasso.terminal_stutter));
     assert!(payload.closure_stutters.is_empty());
     for selected in [false, true] {
-        for result in both_routes(&terminal, &payload, &Letters { atom: is_zero }, selected) {
+        for result in both_routes(&terminal, &payload, selected) {
             assert_eq!(reproduced_at(result), Some(0));
         }
     }
@@ -478,18 +466,11 @@ fn a_closure_lasso_is_fair_only_where_the_constraint_is_disabled() {
 #[trace("TC-523", "FR-128-AC-13")]
 #[test]
 fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
-    let fixture = counter(document(false), "", FORMULA);
+    let fixture = counter(document(false), "", "always eventually holds(c.value >= 0)");
     let (stem, key) = walk(&fixture, &[]);
     let payload = closure_lasso(&fixture, stem, key);
 
-    for result in both_routes(
-        &fixture,
-        &payload,
-        &Letters {
-            atom: |_| Some(true),
-        },
-        true,
-    ) {
+    for result in both_routes(&fixture, &payload, true) {
         let ModelTraceSettlement::Inconclusive(cause) = result.expect("replays").settlement else {
             panic!("a true claim disagrees with the refutation");
         };
@@ -498,7 +479,17 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
             "{cause:?}"
         );
     }
-    for result in both_routes(&fixture, &payload, &Letters { atom: |_| None }, true) {
+    let partial = fixture_in_mode(
+        document(false),
+        &format!("{CONTRACT}function remainder using v(x: Integer): Integer pure {{ 6 mod x }}\n"),
+        "",
+        "always eventually holds(remainder(c.value) >= 0)",
+        &[("c", 0)],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let (stem, key) = walk(&partial, &[]);
+    let partial_payload = closure_lasso(&partial, stem, key);
+    for result in both_routes(&partial, &partial_payload, true) {
         let ModelTraceSettlement::Inconclusive(cause) = result.expect("replays").settlement else {
             panic!("an undefined atom completes no value");
         };
@@ -510,16 +501,31 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
 
     // The item that offered the lasso settles `inconclusive` with the item
     // cause `ReplayParity`, carrying that disagreement.
-    let undefined = Letters { atom: |_| None };
+    let model = subject(
+        &partial.package,
+        &partial.documents,
+        partial.initial.clone(),
+        &partial.keys,
+        UNLIMITED,
+    );
+    let request = fsl_replay::CertificateRequest {
+        subject: fsl_replay::checked_subject(&model.simulation, Vec::new())
+            .expect("the partial source subject"),
+        temporal_clock_selections: &partial.temporal_clock_selections,
+        item: fsl_replay::CheckItem::Clause {
+            claim: &partial.claims[0],
+        },
+        smt_encoding: Default::default(),
+    };
     let settled = settle_model_check_over_stutter_closure(
         &ModelCheckOutcome::Violated {
-            counterexample: Box::new(payload.clone()),
+            counterexample: Box::new(partial_payload),
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
-        &fixture.certificate_request(&undefined, UNLIMITED),
+        &request,
         &Cancel::new(),
-        |found| replay_entry(&fixture, found.clone(), &undefined, true),
+        |found| replay_entry(&partial, found.clone(), true),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -535,6 +541,45 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     assert!(settled.counterexample.is_none());
 }
 
+/// Both native replay entries read the authored atom after re-executing a
+/// genuine stem, even when a supplied formula witness claims the opposite.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn model_and_checked_source_replay_rederive_the_authored_atom() {
+    for (formula, refuted) in [
+        ("always eventually holds(c.value >= 0)", false),
+        (ZERO, true),
+    ] {
+        let fixture = counter(document(false), "", formula);
+        let (stem, key) = walk(&fixture, &[("inc", 1)]);
+        assert_eq!(stem.len(), 1);
+        let payload = closure_lasso(&fixture, stem, key);
+        for replayed in both_routes(&fixture, &payload, true) {
+            let replayed = replayed.expect("the native clause and genuine stem admit");
+            if refuted {
+                assert!(
+                    matches!(
+                        replayed.settlement,
+                        ModelTraceSettlement::Reproduced {
+                            value: ModelTraceValue::Truth(false),
+                            ..
+                        }
+                    ),
+                    "{replayed:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        replayed.settlement,
+                        ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+                    ),
+                    "{replayed:?}"
+                );
+            }
+        }
+    }
+}
+
 /// FR-128-AC-13, FSpec FR-364 "Named limit": a constructed engine lasso with a
 /// closure stutter among its model steps is written without the stutter, and
 /// the written lasso, on which the stutter-sensitive clause is true, settles
@@ -546,11 +591,6 @@ fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
     let clause = "(always (holds(c.value = 1) implies not once[1,1] holds(c.value = 1))) \
                   and (always eventually holds(c.value = 2))";
     let fixture = counter(document_with_ranged_parameter(), "", clause);
-    let system = system(&fixture);
-    let letters = system
-        .clause_letters(&fixture.package.graph().temporal_clauses()[0])
-        .expect("the production letters, whose atoms differ, build");
-
     // Product walk: inc (to 1); then the loop closure at 1, inc (to 2),
     // setTo(1) (back to 1).
     let (steps, key) = walk(&fixture, &[("inc", 1), ("inc", 2), ("setTo", 1)]);
@@ -562,7 +602,7 @@ fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
     });
     assert!(engine.closure_loop().is_none());
 
-    let (pointer, rule) = closure_refusal(replay_entry(&fixture, engine.clone(), &letters, true));
+    let (pointer, rule) = closure_refusal(replay_entry(&fixture, engine.clone(), true));
     assert_eq!(
         (pointer.as_str(), rule),
         ("/loop/0/transition/type", ClosureRule::Placement)
@@ -581,7 +621,7 @@ fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
         .expect("the written lasso reads back");
     assert!(written.closure_stutters.is_empty());
     written.over_binding = engine.over_binding.clone();
-    for result in both_routes(&fixture, &written, &letters, true) {
+    for result in both_routes(&fixture, &written, true) {
         let ModelTraceSettlement::Inconclusive(cause) = result.expect("replays").settlement else {
             panic!("the written lasso is true, so it never reproduces");
         };

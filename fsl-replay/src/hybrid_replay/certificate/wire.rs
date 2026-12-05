@@ -95,27 +95,33 @@ impl From<CertificateRefusal> for crate::proof_result::PluginResultRefusal {
 /// A box as the wire writes it: one interval per key, the keys unchecked
 /// (`box-shape` examines them).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WireBox(pub(crate) Vec<(String, ExactInterval)>);
+pub struct WireBox(pub Vec<(String, ExactInterval)>);
 
 /// One step of a flowpipe or a witness.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WireStep {
+pub struct WireStep {
     /// The mode's position in the model.
-    pub(crate) mode: usize,
-    pub(crate) time: ExactInterval,
-    pub(crate) bx: WireBox,
-    pub(crate) apriori: WireBox,
-    pub(crate) step: Rational,
+    pub mode: usize,
+    /// The step's original time interval.
+    pub time: ExactInterval,
+    /// Its end-state enclosure in declared variable order.
+    pub bx: WireBox,
+    /// Its supplied a-priori enclosure for the Picard rule.
+    pub apriori: WireBox,
+    /// The exact integration step size.
+    pub step: Rational,
     /// `{dwell, transition}` of a flowpipe jump step.
-    pub(crate) from: Option<(usize, usize)>,
+    pub from: Option<(usize, usize)>,
 }
 
 /// The certificate's content by form.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Body {
+pub enum Body {
     /// One box per mode, in the model's mode order.
     Inductive(Vec<WireBox>),
+    /// The supplied flowpipe steps, including jump provenance.
     Flowpipe(Vec<WireStep>),
+    /// The supplied witness traces and their step order.
     Witness(Vec<Vec<WireStep>>),
 }
 
@@ -129,6 +135,11 @@ pub struct HybridCertificate {
 }
 
 impl HybridCertificate {
+    /// The stored native certificate body, without applying any rule.
+    pub const fn body(&self) -> &Body {
+        &self.body
+    }
+
     /// The certificate as the provider returned it (FR-621 `form`).
     pub const fn raw(&self) -> &Value {
         &self.raw

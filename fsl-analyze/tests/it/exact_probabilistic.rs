@@ -5327,7 +5327,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
         row["state"] = serde_json::json!(base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(serde_json::to_vec(&key).expect("canonical forged key")));
         sort_value_rows(&mut forged);
-        fsl_replay::reset_product_key_membership_checks();
+        fsl_replay::ProductKeyMembershipProbe::reset();
         let result = checked(&forged);
         assert!(
             matches!(
@@ -5342,7 +5342,7 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
             "{name} is not a member of the independently reconstructed formula product: {result:?}"
         );
         assert_eq!(
-            fsl_replay::product_key_membership_checks(),
+            fsl_replay::ProductKeyMembershipProbe::checks(),
             0,
             "{name} refuses before certificate membership"
         );

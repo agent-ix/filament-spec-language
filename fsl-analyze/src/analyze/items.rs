@@ -120,9 +120,10 @@ pub struct ModelItem<'a> {
     pub engines: EngineBounds,
 }
 
-/// The replay of an EN-1 counterexample (FR-128).
-pub type CounterexampleReplayFn<'a> =
-    dyn FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal> + 'a;
+/// The replay of an EN-1 counterexample with the invoking caller's original
+/// cancellation handle (FR-128).
+pub type CounterexampleReplayFn<'a> = dyn FnOnce(&TemporalCounterexample, &Cancel) -> Result<ModelTraceReplayResult, ReplayRefusal>
+    + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
 /// by `settle_model_check` (FR-127). It is `Supported(EN-1)` until the
@@ -210,6 +211,7 @@ pub(super) fn settle_model_item(
 }
 
 #[implements("FR-940-AC-61")]
+#[implements("FR-128-AC-20")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-621-AC-40")]
@@ -267,8 +269,9 @@ fn settle_model_item_inner(
     let report = (|| match checked {
         Ok((outcome, system)) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
-            let replay = |payload: &TemporalCounterexample| allocation.capture(replay(payload));
-            let record = if stutter_closure {
+            let replay =
+                |payload: &TemporalCounterexample| allocation.capture(replay(payload, cancel));
+            let mut record = if stutter_closure {
                 fsl_replay::settle_model_check_over_stutter_closure(
                     &outcome,
                     &limits,
@@ -733,6 +736,7 @@ fn temporal_wire_of(
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
+#[implements("FR-237-AC-17")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-621-AC-40")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
@@ -777,7 +781,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                         cancel,
                     )
                 },
-                |payload| allocation.capture(replay(payload)),
+                |payload| allocation.capture(replay(payload, cancel)),
             ) {
                 Ok(record) => record,
                 Err(refusal) => return EngineReport::Refused(zone_refusal(&refusal)),
@@ -1009,12 +1013,13 @@ fn join_terminals<'p>(
 /// recompiled package it replayed over declares other terminal states than
 /// `expected` (FR-411 "Deadlock-freedom verdict join"), so a refutation
 /// found under one declaration never settles the item under another.
+#[implements("FR-128-AC-20")]
 pub(super) fn joined_replay<'a>(
     replay: Box<CounterexampleReplayFn<'a>>,
     expected: TerminalKeys,
 ) -> Box<CounterexampleReplayFn<'a>> {
-    Box::new(move |payload| {
-        let replayed = replay(payload)?;
+    Box::new(move |payload, cancel| {
+        let replayed = replay(payload, cancel)?;
         match expected.mismatch(&replayed.terminals) {
             None => Ok(replayed),
             Some(mismatch) => Err(ReplayRefusal::ModelTrace(Box::new(

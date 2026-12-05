@@ -7,33 +7,33 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
 };
-use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    replay_model_relation_tuple, DisagreementCause, ModelCheckLimits, ModelRelationReplay,
-    ModelTraceSettlement, Verdict,
+    replay_model_relation_tuple, DisagreementCause, ModelCheckLimits, ModelTraceSettlement,
+    ModelTraceValue, Verdict,
 };
 use ix_trace_rs::trace;
 
-use super::{initial_world, package_and_relation, subjects, DETERMINISTIC};
+use super::{initial_world, package_and_relation, replay_request, subjects, DETERMINISTIC};
 use crate::counter::UNLIMITED;
 use crate::hyper_world::Vault;
 
-/// R-56: the Vault's `step` sets `l = i or l = 1 - i`; the relation `Any`
+/// R-56: the Vault's `step` sets `l = i or l = 1 - i`; the native relation `Det`
 /// (the body `true`) holds over every pair of its transitions.
 ///
 /// Hand derivation: `Det` (two steps from one state with one transition agree
 /// on their post-state) is false on this vault, since `step` with `i = 0`
 /// leaves `l = 0` or `l = 1`; EN-1 returns the two such transitions as a
 /// step tuple. That tuple is the honest refutation of `Det`. Offered as the
-/// refutation of `Any`, replay re-executes both traces (they are genuine),
-/// recomputes the body of `Any` over the two transitions, which is `true`,
+/// refutation of the same-named native `Det`, replay re-executes both traces,
+/// recomputes the native body over the two transitions, which is `true`,
 /// and does not reproduce a violation: the settlement is `Inconclusive` with
 /// the disagreement `Verdicts`, the proved verdict a violation and the
 /// replayed verdict a success (not the no-value disagreement), never
-/// `Reproduced`. Analysis of `Any` holds.
+/// `Reproduced`. Analysis of the native `Det` holds.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
+    let cancel = Cancel::new();
     let nondeterministic = "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let (false_package, false_relation, false_document) =
         package_and_relation(Vault::Custom(nondeterministic), DETERMINISTIC);
@@ -49,13 +49,26 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
             spill_memory_ceiling_bytes: None,
             meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the relation check is admitted") else {
         panic!("the false relation is refuted");
     };
 
-    let true_text = "relation Any using v over (x: V::Vault::step, y: V::Vault::step) { true }";
+    let foreign_subjects = subjects(&false_package, &packages, &snapshots, &initial);
+    assert!(matches!(
+        replay_model_relation_tuple(
+            &replay_request(&false_package, &foreign_subjects, &cancel),
+            &counterexample,
+        )
+        .expect("the honest foreign refutation replays"),
+        ModelTraceSettlement::Reproduced {
+            value: ModelTraceValue::Truth(false),
+            ..
+        }
+    ));
+
+    let true_text = "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { true }";
     let (package, relation, document) =
         package_and_relation(Vault::Custom(nondeterministic), true_text);
     let (packages, snapshots, initial) = initial_world(&document);
@@ -72,7 +85,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
                     spill_memory_ceiling_bytes: None,
                     meter: UNLIMITED,
                 },
-                &Cancel::new(),
+                &cancel,
             )
             .expect("the relation check is admitted"),
             ModelRelationOutcome::Holds { .. }
@@ -80,19 +93,8 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
         "the relation holds"
     );
     let subject_values = subjects(&package, &packages, &snapshots, &initial);
-    let subject = subject_values.first().expect("one alias subject");
-    let systems = [
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-        ModelSystem::new(subject.simulation.clone()).expect("a model system"),
-    ];
     let settlement = replay_model_relation_tuple(
-        &ModelRelationReplay {
-            relation: &relation,
-            package: &package,
-            systems: systems.iter().collect(),
-            meter: UNLIMITED,
-            cancel: &Cancel::new(),
-        },
+        &replay_request(&package, &subject_values, &cancel),
         &counterexample,
     )
     .expect("the step tuple replays");
