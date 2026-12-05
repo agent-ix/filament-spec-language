@@ -29,7 +29,8 @@ fn timer(n: &str) -> Value {
     json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":n}}}})
 }
 
-fn collection_source(carry: bool, divergent: bool) -> World {
+fn collection_source(carry: bool, divergent: bool, strict: bool) -> World {
+    let cmp = if strict { "<" } else { "<=" };
     let pulse_writes: &[&str] = match (carry, divergent) {
         (true, false) => &[],
         (true, true) => &["ts"],
@@ -67,9 +68,9 @@ fn collection_source(carry: bool, divergent: bool) -> World {
         "self.x > 0 ms"
     };
     let bound = if carry {
-        "forall(e in self.ts: e.x <= 1 ms)"
+        &format!("forall(e in self.ts: e.x {cmp} 1 ms)")
     } else {
-        "self.x <= 1 ms"
+        &format!("self.x {cmp} 1 ms")
     };
     let body = format!(
         "{}\
@@ -108,7 +109,7 @@ fn collection_source(carry: bool, divergent: bool) -> World {
 #[test]
 fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
     for divergent in [true, false] {
-        let world = collection_source(true, divergent);
+        let world = collection_source(true, divergent, false);
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("the carry source admits");
         assert!(timed.carries_clocks());
@@ -143,7 +144,7 @@ fn general_collection_carry_distinguishes_bounded_source_from_divergence() {
 #[test]
 fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
     for divergent in [true, false] {
-        let world = collection_source(false, divergent);
+        let world = collection_source(false, divergent, false);
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("the changing-live source admits");
         let origin = initial(&timed);
@@ -160,9 +161,19 @@ fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
     }
 }
 
-fn context_source(divergent: bool) -> World {
+fn context_source(divergent: bool, strict: bool) -> World {
+    context_source_with(divergent, strict, "")
+}
+
+/// `context_source` with `extra` declarations appended to the body.
+fn context_source_with(divergent: bool, strict: bool, extra: &str) -> World {
+    let cmp = if strict { "<" } else { "<=" };
     let mut package: Value = serde_json::from_slice(&timed_world::document(
-        &["x", "v"],
+        if extra.is_empty() {
+            &["x", "v"]
+        } else {
+            &["x", "v", "y"]
+        },
         &[("setup", &["phase", "v"]), ("pulse", &["x"])],
     ))
     .expect("clock package");
@@ -179,7 +190,8 @@ fn context_source(divergent: bool) -> World {
         post SetUp using v on M::Call::setup {{ self.phase = 1 and self.v = 0 ms and present(self.v) }}\n\
         pre Pulse using v on M::Call::pulse {{ self.phase = 1 and self.x = rational(1, 2) ms }}\n\
         post Pulsed using v on M::Call::pulse {{ {pulse}present(self.v) }}\n\
-        time invariant Bound when {{ true }} {{ self.x <= 1 ms }}\n\
+        time invariant Bound when {{ true }} {{ self.x {cmp} 1 ms }}\n\
+        {extra}\
         {}",
         timed_world::DENSE,
         source_claim(divergent),
@@ -199,7 +211,7 @@ fn context_source(divergent: bool) -> World {
 #[test]
 fn general_timed_context_distinguishes_bounded_source_from_divergence() {
     for divergent in [true, false] {
-        let world = context_source(divergent);
+        let world = context_source(divergent, false);
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("the timed-context source admits");
         let initial = timed
@@ -288,4 +300,49 @@ fn assert_concrete_continuation(timed: &TimedSystem<'_, '_>, start: &TimedState,
             .expect("x");
         assert_eq!(x_after.2, x_before.2.add(&duration));
     }
+}
+
+/// With the strict bound `x < 1 ms` and `pulse` only at 1/2, the unreset
+/// source clock still bounds every history, but a wait past the pulse window
+/// that approaches the strict bound is never a lock. Dropping those waits would
+/// leave the zero-time pulse cycle with no delay exit, read as a lock paying 0.
+/// The free source cannot model them, so the claim stops unavailable and never
+/// proves a fabricated 0. (With a pulse window that stays open to the bound,
+/// no wait is dropped and the bounded-elapsed value is unchanged.)
+#[trace("FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn a_strict_bound_non_divergent_source_never_proves_a_fabricated_zero() {
+    for world in [
+        collection_source(true, false, true),
+        context_source(false, true),
+    ] {
+        assert_free_race_source_unavailable(&world, "Source");
+    }
+}
+
+/// FR-204-AC-44: the strict bound `x < 1 ms` is only approached, but here the
+/// source has no dropped wait: `pulse` is enabled on every `x > 0 ms`, so no
+/// delay history ends at the bound without an operation and time is never stuck
+/// there. The source is complete, the value 0 is a real answer rather than a
+/// fabricated one, and producer and checker agree on it (FR-921-AC-33).
+#[trace("FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn a_strict_bound_source_whose_pulse_stays_enabled_to_the_bound_keeps_its_value() {
+    assert_source_value(&collection_source(false, false, true), false);
+}
+
+/// The strict-bound refusal reads the clock that binds the dead end. Here `x <= 1 ms`
+/// is closed and ends every wait, while `y < 5 ms` on a second clock is strict but far above any age
+/// the history reaches, so time is never stuck approaching it: the source is not
+/// refused and keeps its value 0, accepted by the checker (FR-204-AC-44,
+/// FR-921-AC-33).
+#[trace("FR-204-AC-44", "FR-921-AC-33")]
+#[test]
+fn a_far_strict_bound_on_another_clock_does_not_refuse_a_closed_source() {
+    let world = context_source_with(
+        false,
+        false,
+        "time invariant Far when { true } { self.y < 5 ms }\n",
+    );
+    assert_source_value(&world, false);
 }
