@@ -5236,6 +5236,7 @@ impl<'a> Lowering<'a> {
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65", "FSpec-FR-322-AC-659")]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,

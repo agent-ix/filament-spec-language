@@ -3561,6 +3561,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
     #[implements("FSpec-FR-144-AC-35")]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();

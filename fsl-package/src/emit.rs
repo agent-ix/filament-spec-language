@@ -3228,6 +3228,7 @@ fn operation_term(
 /// the point).
 #[implements("IR-FR-038-AC-644", "FR-105-AC-12")]
 #[implements("FR-212-AC-3")]
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
 fn member_value(
     ids: &StructuralIds,
     member: &Member,

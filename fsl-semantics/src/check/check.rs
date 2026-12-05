@@ -6497,6 +6497,7 @@ impl<'a> Typer<'a> {
     /// `e.f` over the typed record `e`.
     #[implements("FR-230-AC-67")]
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
     fn field(
         &mut self,
         operand: Node,
