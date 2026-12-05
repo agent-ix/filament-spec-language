@@ -7795,6 +7795,14 @@ impl PackageDeclarations {
                     .and_then(|clause| lowered.resolve_node_ref(&clause.key))
             })
             .collect();
+        let settled_temporal_keys: Option<Vec<filament_exact::NodeKey>> = lowered_temporal
+            .iter()
+            .map(|clause| {
+                clause
+                    .as_ref()
+                    .and_then(|clause| lowered.resolve_node_ref(&clause.key))
+            })
+            .collect();
         // FR-380: a population node's `Type` occurrences take their ordinals
         // in ascending source order, whichever writer recorded one first.
         occurrences.order_by(
@@ -8466,10 +8474,12 @@ impl PackageDeclarations {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(unlowered)?;
+        let settled_temporal_keys = settled_temporal_keys.ok_or_else(unlowered)?;
         let temporal_clauses = checked_temporal
             .into_iter()
             .zip(lowered_temporal)
-            .map(|((index, checked, conditions), lowered)| {
+            .zip(settled_temporal_keys)
+            .map(|(((index, checked, conditions), lowered), temporal_key)| {
                 let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
                 let unkeyable = || {
                     vec![SemanticCheckRefusal {
@@ -8480,7 +8490,7 @@ impl PackageDeclarations {
                     }]
                 };
                 let claim = occurrences
-                    .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                    .first_origin(&temporal_key, family::OccurrenceRole::Claim, |at| {
                         *at == location
                     })
                     .ok_or_else(unkeyable)?;
@@ -8517,7 +8527,7 @@ impl PackageDeclarations {
                         .collect::<Result<Vec<_>, _>>()
                         .and_then(|populations| {
                             claimed.requirements(
-                                claims::wire(lowered.key.clone()),
+                                claims::wire(temporal_key.clone()),
                                 &lowered
                                     .parameters
                                     .iter()
@@ -8549,7 +8559,7 @@ impl PackageDeclarations {
                         references::ModelReferences::new(objects.clone(), [], None),
                     );
                     match requirements.entry(OccurrenceKey::new(
-                        claims::wire(lowered.key.clone()),
+                        claims::wire(temporal_key.clone()),
                         claim.clone(),
                     )) {
                         std::collections::hash_map::Entry::Vacant(slot) => {
@@ -8560,7 +8570,7 @@ impl PackageDeclarations {
                 }
                 Ok(TemporalClauseNode {
                     clause: checked,
-                    identity: lowered.key,
+                    identity: temporal_key,
                     claim,
                     over: lowered.over,
                     formula_nodes: lowered.formula_nodes,

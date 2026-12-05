@@ -454,7 +454,7 @@ impl Lowering<'_> {
     }
 
     /// Record a temporal clause key for the protocols that require it.
-    pub(crate) fn record_temporal_key(&mut self, index: usize, key: NodeKey) {
+    pub(crate) fn record_temporal_key(&mut self, index: usize, key: NodeRef) {
         self.temporal_keys.insert(index, key);
     }
 
@@ -487,7 +487,7 @@ impl Lowering<'_> {
         &self,
         protocol: &ProtocolInput<'_>,
         location: &Location,
-    ) -> Result<Option<Vec<NodeKey>>, SemanticCheckRefusal> {
+    ) -> Result<Option<Vec<NodeRef>>, SemanticCheckRefusal> {
         let requirements = protocol.checked.requirements.iter();
         resolve_temporal_requirement_keys(
             requirements.map(|requirement| {
@@ -799,6 +799,7 @@ impl Lowering<'_> {
 
     /// The nodes of one protocol whose every part is written, and its
     /// `protocol_clause` node's key.
+    #[implements("FR-212-AC-3")]
     fn protocol_node(
         &mut self,
         protocol: &ProtocolInput<'_>,
@@ -1026,7 +1027,7 @@ impl Lowering<'_> {
                     ),
                     MemberTerm::binding(
                         "requirements",
-                        BindingValue::Group(GroupTerm::references(sorted(
+                        BindingValue::Group(GroupTerm::references_nodes(sorted(
                             requirements.iter().cloned(),
                         ))),
                     ),
@@ -2195,10 +2196,10 @@ impl Lowering<'_> {
 
 fn resolve_temporal_requirement_keys<'n>(
     requirements: impl IntoIterator<Item = (usize, &'n str)>,
-    temporal_keys: &BTreeMap<usize, NodeKey>,
+    temporal_keys: &BTreeMap<usize, NodeRef>,
     refused: &BTreeSet<usize>,
     location: &Location,
-) -> Result<Option<Vec<NodeKey>>, SemanticCheckRefusal> {
+) -> Result<Option<Vec<NodeRef>>, SemanticCheckRefusal> {
     let mut keys = Vec::new();
     let mut any_refused = false;
     for (requirement, name) in requirements {

@@ -1242,7 +1242,7 @@ pub(crate) struct Lowering<'a> {
     protocol_attempts: Vec<Vec<protocol::AttemptNodes>>,
     protocol_compensations: Vec<Vec<protocol::CompensationNodes>>,
     /// Temporal clause nodes keyed before a protocol that requires them.
-    temporal_keys: BTreeMap<usize, NodeKey>,
+    temporal_keys: BTreeMap<usize, NodeRef>,
     /// Temporal clauses whose lowering refused: the refusal is reported at
     /// the clause, so a protocol requiring one is left unkeyed without a
     /// second refusal of its own.

@@ -208,7 +208,7 @@ pub(super) struct FormulaInput<'a, 'c> {
 #[derive(Clone, Debug)]
 pub(crate) struct LoweredTemporalClause {
     /// The `temporal`/`temporal_clause` node: the clause's identity.
-    pub(crate) key: NodeKey,
+    pub(crate) key: super::NodeRef,
     /// The `over` parameter's `value`/`parameter` node.
     pub(crate) over: NodeKey,
     /// Every parameter node of the clause in the order of its parameters:
@@ -226,6 +226,7 @@ impl Lowering<'_> {
     /// with its `expression` occurrence at `location`. FR-337 mints a
     /// clause's fairness argument through it and FR-488 a quantifier's
     /// references, so a constraint both name is one node.
+    #[implements("FR-212-AC-3")]
     pub(super) fn fairness_node(
         &mut self,
         kind: filament_semantic_value::fairness::FairnessKind,
@@ -233,12 +234,12 @@ impl Lowering<'_> {
         target: FairnessTarget,
         boolean: &NodeKey,
         location: &Location,
-    ) -> Result<NodeKey, SemanticCheckRefusal> {
-        let key = self.insert(
+    ) -> Result<super::NodeRef, SemanticCheckRefusal> {
+        let key = self.insert_ref(
             location,
             NodeTag::Temporal,
             "fairness",
-            Some(boolean.clone()),
+            Some(boolean.clone().into()),
             None,
             BodyTerm::application(
                 Operator::TemporalFairness,
@@ -497,11 +498,11 @@ impl Lowering<'_> {
         // FSpec FR-370: over, clock, activation, captures, fairness and
         // formula, in that order. An `on origin` activation binds `kind`
         // only, and a clause with no capture binds the empty aggregate.
-        let key = self.insert(
+        let key = self.insert_ref(
             &claim,
             NodeTag::Temporal,
             "temporal_clause",
-            Some(boolean.clone()),
+            Some(boolean.clone().into()),
             None,
             BodyTerm::application(
                 Operator::Temporal,
@@ -515,13 +516,12 @@ impl Lowering<'_> {
                     MemberTerm::Leaf(clock),
                     MemberTerm::Group(GroupTerm::new(activation)),
                     MemberTerm::Group(GroupTerm::new(capture_terms)),
-                    MemberTerm::Group(GroupTerm::references(fairness)),
+                    MemberTerm::Group(GroupTerm::references_nodes(fairness)),
                     MemberTerm::reference(formula),
                 ],
             ),
         )?;
-        let claim_record =
-            self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, &claim)?;
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &claim)?;
         Ok(LoweredTemporalClause {
             key,
