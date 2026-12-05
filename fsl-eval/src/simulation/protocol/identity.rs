@@ -18,6 +18,9 @@ use super::memory::{MemoryChoice, MemoryStepId};
 use super::race::{AccessRecord, DataRace};
 use crate::simulation::model::encode::{reference_enc, Enc};
 
+/// The byte allowance of one step identity's canonical encoding.
+const IDENTITY_BYTES: u64 = 1 << 20;
+
 /// One step of a thread's path (FSpec FR-425): for a branch thread, the
 /// `parallel` that forked it, its branch label and the parallel instance's
 /// ordinal; for a compensation thread, its template and its ordinal
@@ -227,6 +230,16 @@ impl MessageOccurrence {
         }
     }
 
+    /// The identity's injective, length-framed canonical encoding (FSpec
+    /// FR-828 "Values at a position"): equal exactly when the occurrences are.
+    ///
+    /// # Errors
+    ///
+    /// The encoder's refusal, which an identity of bounded parts never meets.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
+        filament_canonical::to_vec(&self.enc(), filament_canonical::Limits::new(IDENTITY_BYTES))
+    }
+
     pub(crate) fn enc(&self) -> Enc {
         Enc::tagged(
             "message-occurrence",
@@ -261,6 +274,15 @@ impl DeliveryIdentity {
     /// The delivery index; the original is zero.
     pub fn index(&self) -> u64 {
         self.index
+    }
+
+    /// The delivery's canonical encoding: its message's and its index.
+    ///
+    /// # Errors
+    ///
+    /// As [`MessageOccurrence::canonical_bytes`].
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
+        filament_canonical::to_vec(&self.enc(), filament_canonical::Limits::new(IDENTITY_BYTES))
     }
 
     pub(crate) fn enc(&self) -> Enc {
@@ -314,6 +336,15 @@ impl BusinessEffectOccurrence {
     /// This effect node's occurrence ordinal on `path`.
     pub fn ordinal(&self) -> u64 {
         self.ordinal
+    }
+
+    /// The occurrence's canonical encoding.
+    ///
+    /// # Errors
+    ///
+    /// As [`MessageOccurrence::canonical_bytes`].
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
+        filament_canonical::to_vec(&self.enc(), filament_canonical::Limits::new(IDENTITY_BYTES))
     }
 
     #[implements("FR-1048-AC-2")]

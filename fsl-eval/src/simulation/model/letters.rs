@@ -1159,6 +1159,13 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             .map(|(reading, _)| reading)
     }
 
+    fn step_reads(&self) -> BTreeSet<fsl_semantics::source::StepReadTarget> {
+        match self.preparation.node {
+            ClauseSource::Source(node) => node.step_reads(),
+            ClauseSource::Package { .. } => BTreeSet::new(),
+        }
+    }
+
     #[implements("FR-337-AC-12")]
     fn captured_read(&self) -> Option<usize> {
         match self.preparation.node {

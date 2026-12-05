@@ -2445,6 +2445,13 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// The checked protocol `name`.
     fn protocol(&self, name: &str) -> Option<&CheckedProtocol>;
 
+    /// The declaration index of the protocol `name` among the unit's
+    /// protocols, the index a step identity read names it by (FSpec FR-828).
+    /// `None` where this route cannot say.
+    fn protocol_index(&self, _name: &str) -> Option<usize> {
+        None
+    }
+
     /// FR-940: the package-native protocol structure read through the
     /// admitted package view. This is available on the bytes route without
     /// rebuilding a source `CheckedProtocol`.
@@ -3327,6 +3334,13 @@ impl ModelEvaluator for CheckedPackage {
 
     fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
         self.graph().protocol(name)
+    }
+
+    fn protocol_index(&self, name: &str) -> Option<usize> {
+        self.graph()
+            .protocols()
+            .iter()
+            .position(|protocol| protocol.name == name)
     }
 
     fn protocol_node_keys(&self, name: &str) -> Option<&CheckedProtocolNodeKeys> {
