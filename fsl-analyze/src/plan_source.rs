@@ -58,7 +58,7 @@ fn plan_incomplete_stop(
         }
         Err(fsl_eval::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
             RuleStop::NativeConstruction(
-                fsl_eval::simulation::expansion::ExpansionStop::allocation(requested),
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
             )
         }
     }
