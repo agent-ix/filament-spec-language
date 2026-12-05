@@ -1225,7 +1225,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
 #[test]
 fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
     use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
     use fsl_replay::{check_protocol_closure, ProofCertificate, TemporalCertificateCheck};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -1275,19 +1275,25 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         ModelNormalizationLimits::default(),
     )
     .expect("the package model input is complete");
-    let mut package = chatter.subject();
-    package.model.simulation.input = input.input();
-    package.memory = ResolvedMemory::resolve_package(
-        &bare
-            .protocol_execution_named("Chatter")
-            .expect("the protocol selection reads")
-            .expect("Chatter is selected"),
-        &[],
-    )
-    .expect("the package fairness route resolves");
-    assert!(package.model.simulation.source_package().is_none());
+    let package_subject = || {
+        let mut package = chatter.subject();
+        package.model.simulation.input = input.input();
+        package.memory = ResolvedMemory::resolve_package(
+            &bare
+                .protocol_execution_named("Chatter")
+                .expect("the protocol selection reads")
+                .expect("Chatter is selected"),
+            &[],
+        )
+        .expect("the package fairness route resolves");
+        package
+    };
+    assert!(package_subject()
+        .model
+        .simulation
+        .source_package()
+        .is_none());
 
-    let item = chatter.item();
     let limits = ModelCheckLimits::default();
     let outcome = check_protocol(
         ProtocolCheckRequest {
@@ -1295,8 +1301,8 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: package.clone(),
-            item,
+            subject: package_subject(),
+            item: chatter.item(),
             constraint: None,
             max_depth: None,
             max_store_buffer: None,
@@ -1316,9 +1322,9 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         panic!("the fair eventually claim produces a closure proof: {outcome:?}");
     };
     let request = fsl_analyze::model_check::protocol_certificate_request(
-        package,
+        package_subject(),
         &[],
-        item,
+        chatter.item(),
         None,
         None,
         None,
