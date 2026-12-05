@@ -63,7 +63,7 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         return refinement::run(&workspace_root, operands);
     }
     if command == "qualify" {
-        return qualification::run_cli(operands);
+        return qualification::run(operands);
     }
     if command == "parity" {
         return parity::run(operands);

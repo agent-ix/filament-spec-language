@@ -26,7 +26,7 @@ pub mod specialized_test_fixture;
 #[path = "backend_agreement.rs"]
 pub mod backend_agreement;
 
-const USAGE: &str = "usage: cargo xtask qualify [--corpus <dir>] [--capability <id>]... [--limit <setting>=<value>]... [--require-inventory-coverage] [--text]";
+const USAGE: &str = "usage: cargo xtask qualify [--corpus <dir>] [--capability <id>]... [--limit <setting>=<value>]... [--text]";
 const CORPUS_FILE: &str = "complete-v1.json";
 const PUBLISHED_CORPUS_DIRECTORY: &str = "proposals/conformance-corpus-v1/fixtures";
 const SCHEMA_FILE: &str = "proposals/conformance-corpus-v1/schema.json";
@@ -37,7 +37,6 @@ enum QualificationOption {
     Corpus,
     Capability,
     Limit,
-    RequireInventoryCoverage,
 }
 
 impl QualificationOption {
@@ -47,7 +46,6 @@ impl QualificationOption {
             b"--corpus" => Some(Self::Corpus),
             b"--capability" => Some(Self::Capability),
             b"--limit" => Some(Self::Limit),
-            b"--require-inventory-coverage" => Some(Self::RequireInventoryCoverage),
             _ => None,
         }
     }
@@ -508,7 +506,7 @@ struct Report {
     counts: Counts,
     coverage: CoverageReport,
     capabilities: Vec<CapabilityReport>,
-    /// FR-352: every inventory capability with its executed vector counts.
+    /// Every inventory capability with its executed vector counts.
     inventory: Vec<InventoryRow>,
     /// FR-567: the parts the verdict covers, in the order they ran.
     parts: Vec<crate::qualify::PartReport>,
@@ -534,20 +532,6 @@ pub struct Execution {
 pub fn execute(operands: &[OsString]) -> Result<Execution> {
     let fspec = fspec_dir();
     execute_with_fspec(fspec.path(), operands)
-}
-
-/// Run `cargo xtask qualify` with the command line's own analysis host, so the
-/// published corpus runs without the Driver-hosted assembly.
-pub fn run_cli(operands: &[OsString]) -> Result<Outcome> {
-    let fspec = fspec_dir();
-    execute_with_host(
-        fspec.path(),
-        operands,
-        None,
-        None,
-        Some(&crate::qualify::FslHost),
-    )
-    .map(|execution| execution.outcome)
 }
 
 /// Execute against an explicitly selected FSpec checkout, without changing
@@ -665,8 +649,8 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let args = parse_args(operands)?;
     let limits = fsl_replay::CallerLimits::from_operands(args.limits.iter().map(String::as_str))
         .map_err(|error| Error::QualificationRefusal(error.to_string()))?;
-    // No `--corpus`: the corpus the standard publishes, read from the same
-    // pinned FSpec view as the schema.
+    // No `--corpus`: the corpus the standard publishes, from the same pinned
+    // FSpec view as the schema.
     let corpus_path = args
         .corpus
         .clone()
@@ -949,7 +933,6 @@ fn execute_prepared(
     let mut vector_outcomes = BTreeMap::<String, Vec<(String, VectorOutcome)>>::new();
     let mut vector_counts = BTreeMap::<String, BTreeMap<String, ClassVectorCounts>>::new();
     let mut outputs = BTreeMap::new();
-    let mut executed = Vec::new();
     for vector in &corpus.vectors {
         if !scope_ids.iter().any(|id| id == &vector.capability_id)
             || !vector
@@ -961,11 +944,6 @@ fn execute_prepared(
             continue;
         }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
-        executed.push((
-            vector.id.clone(),
-            vector.capability_id.clone(),
-            engine_unsupported(&report),
-        ));
         vector_counts
             .entry(vector.capability_id.clone())
             .or_insert_with(empty_vector_counts)
@@ -1025,30 +1003,19 @@ fn execute_prepared(
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
     let counts = count_outcomes(&capability_reports);
+    let inventory = inventory_rows(
+        filament_specification::V1_CAPABILITIES,
+        &corpus.coverage.primary,
+        &capability_reports,
+    );
     let corpus_failures: Vec<String> = capability_reports
         .iter()
         .filter(|capability| capability.outcome != CapabilityOutcome::Passed)
         .map(|capability| capability.capability_id.clone())
         .collect();
-    let inventory = inventory_rows(
-        filament_specification::V1_CAPABILITIES,
-        &corpus.vectors,
-        &capability_reports,
-    );
-    let mut gate_failures = required_row_failures(&executed);
-    if args.require_inventory_coverage {
-        gate_failures.extend(
-            inventory
-                .iter()
-                .filter(|row| !row.has_vector)
-                .map(|row| format!("inventory/{}/no-vector", row.capability_id)),
-        );
-    }
-    let mut corpus_failures = corpus_failures;
-    corpus_failures.extend(gate_failures.iter().cloned());
     let mut parts = vec![crate::qualify::PartReport {
         part: "corpus",
-        result: if counts.passed == scope_ids.len() && gate_failures.is_empty() {
+        result: if counts.passed == scope_ids.len() {
             crate::qualify::PartResult::Passed
         } else {
             crate::qualify::PartResult::Failed
@@ -1100,7 +1067,6 @@ fn execute_prepared(
 
 struct Args {
     corpus: Option<PathBuf>,
-    require_inventory_coverage: bool,
     capabilities: Vec<String>,
     limits: Vec<String>,
     text: bool,
@@ -1111,7 +1077,6 @@ fn parse_args(operands: &[OsString]) -> Result<Args> {
     let mut capabilities = Vec::new();
     let mut limits = Vec::new();
     let mut text = false;
-    let mut require_inventory_coverage = false;
     let mut index = 0;
     while index < operands.len() {
         let option = operands[index].to_str().ok_or(Error::Usage(USAGE))?;
@@ -1121,9 +1086,6 @@ fn parse_args(operands: &[OsString]) -> Result<Args> {
                 index += 1;
                 let value = operands.get(index).ok_or(Error::Usage(USAGE))?;
                 corpus = Some(PathBuf::from(value));
-            }
-            Some(QualificationOption::RequireInventoryCoverage) if !require_inventory_coverage => {
-                require_inventory_coverage = true;
             }
             Some(QualificationOption::Capability) => {
                 index += 1;
@@ -1151,7 +1113,6 @@ fn parse_args(operands: &[OsString]) -> Result<Args> {
     }
     Ok(Args {
         corpus,
-        require_inventory_coverage,
         capabilities,
         limits,
         text,
@@ -1574,15 +1535,7 @@ fn render_text(report: &Report) -> String {
             output.push_str(&format!("  {failure}\n"));
         }
     }
-    output.push_str(&format!(
-        "inventory: {} capabilities, {} without a vector\n",
-        report.inventory.len(),
-        report
-            .inventory
-            .iter()
-            .filter(|row| !row.has_vector)
-            .count()
-    ));
+    output.push_str(&format!("inventory: {} capabilities\n", report.inventory.len()));
     for row in &report.inventory {
         output.push_str(&format!(
             "inventory/{}: {} positive={} refusal={} result={}\n",
@@ -1619,49 +1572,7 @@ fn render_text(report: &Report) -> String {
     output
 }
 
-/// Whether the engine answered the vector with an `Unsupported::*` outcome,
-/// whether or not the vector records that refusal as its expected result.
-fn engine_unsupported(report: &VectorReport) -> bool {
-    report.outcome == VectorOutcome::Unsupported
-        || (report.outcome == VectorOutcome::Passed
-            && report
-                .actual
-                .get("code")
-                .and_then(Value::as_str)
-                .and_then(Code::from_code)
-                .is_some_and(|code| {
-                    matches!(
-                        code,
-                        Code::UnknownRequiredFeature | Code::UnsupportedProjection
-                    )
-                }))
-}
-
-/// Run the Required-row check over the published inventory and policy
-/// bindings, rendering each failure as a corpus-part failure line.
-#[implements("FR-351-AC-5")]
-fn required_row_failures(executed: &[(String, String, bool)]) -> Vec<String> {
-    let executed = executed
-        .iter()
-        .map(
-            |(vector_id, capability_id, engine_unsupported)| crate::qualify::ExecutedVector {
-                vector_id,
-                capability_id,
-                engine_unsupported: *engine_unsupported,
-            },
-        )
-        .collect::<Vec<_>>();
-    crate::qualify::check_required_rows(
-        filament_specification::V1_CAPABILITIES,
-        filament_specification::V1_CONFORMANCE_POLICY_BINDINGS,
-        &executed,
-    )
-    .iter()
-    .map(ToString::to_string)
-    .collect()
-}
-
-/// One inventory capability in the FR-352 coverage report.
+/// One inventory capability in the coverage report.
 #[derive(Debug, Serialize)]
 struct InventoryRow {
     capability_id: String,
@@ -1670,17 +1581,16 @@ struct InventoryRow {
     positive: usize,
     /// Refusal vectors executed in this run.
     refusal: usize,
-    /// The settled result, or `no-vector` when the corpus authors none.
+    /// The settled result; `missing-primary` when the corpus has no
+    /// `coverage.primary` row for the capability.
     result: String,
-    #[serde(skip)]
-    has_vector: bool,
 }
 
-/// Every inventory capability, ascending by id.
-#[implements("FR-352-AC-4")]
+/// Every inventory capability, ascending by id. This lists; the normative
+/// full-inventory gap and its failure are the policy model's, not this report's.
 fn inventory_rows(
     inventory: &[filament_specification::InventoryCapability<'_>],
-    vectors: &[Vector],
+    primary: &[Capability],
     capabilities: &[CapabilityReport],
 ) -> Vec<InventoryRow> {
     let mut rows = inventory
@@ -1694,7 +1604,7 @@ fn inventory_rows(
                     .and_then(|capability| capability.vector_counts.get(class))
                     .map_or(0, |counts| counts.executed)
             };
-            let has_vector = vectors.iter().any(|vector| vector.capability_id == row.id);
+            let has_primary = primary.iter().any(|cap| cap.capability_id == row.id);
             InventoryRow {
                 capability_id: row.id.to_owned(),
                 class: match row.class {
@@ -1704,11 +1614,10 @@ fn inventory_rows(
                 positive: executed("positive"),
                 refusal: executed("refusal"),
                 result: match settled {
-                    _ if !has_vector => "no-vector".to_owned(),
+                    _ if !has_primary => "missing-primary".to_owned(),
                     Some(capability) => format!("{:?}", capability.outcome).to_ascii_lowercase(),
                     None => "out-of-scope".to_owned(),
                 },
-                has_vector,
             }
         })
         .collect::<Vec<_>>();
