@@ -153,25 +153,34 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
 #[trace(
     "FR-964-AC-5",
     "FR-964-AC-6",
+    "FR-1064-AC-10",
+    "FSpec-FR-322-AC-667",
     "FSpec-FR-520-AC-20",
     "FSpec-FR-336-AC-1"
 )]
-fn the_checkout_empty_registry_vectors_use_the_public_analyze_request() {
+fn the_checkout_induction_and_empty_registry_vectors_use_public_requests() {
     let corpus = std::env::var_os("FSPEC_CORPUS_DIR").expect("explicit FSpec fixtures checkout");
     let fspec = xtask::published_fspec::directory("proposals/");
     let host = Host::default();
-    let report = qualify_with_host(fspec.path(), Path::new(&corpus), &["V1-TEMP-026"], &host);
+    let report = qualify_with_host(
+        fspec.path(),
+        Path::new(&corpus),
+        &["V1-EXPR-028", "V1-TEMP-026"],
+        &host,
+    );
     assert_eq!(
         host.analysis_calls.get(),
         2,
         "both authored vectors execute"
     );
-    assert_eq!(
-        capability_outcome(&report, "V1-TEMP-026"),
-        "passed",
-        "{}",
-        serde_json::to_string_pretty(&report).unwrap()
-    );
+    for capability in ["V1-EXPR-028", "V1-TEMP-026"] {
+        assert_eq!(
+            capability_outcome(&report, capability),
+            "passed",
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap()
+        );
+    }
 }
 
 fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &Host) -> Value {

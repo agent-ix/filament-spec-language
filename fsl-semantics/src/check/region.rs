@@ -614,6 +614,15 @@ impl FslCheckedGraph {
         )
     }
 
+    /// The authored induction declaration, preserving native embedding offsets.
+    #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
+    pub fn induction_declaration_region(
+        &self,
+        induction: &super::CheckedInduction,
+    ) -> Option<SourceRegion> {
+        region(&self.source, self.embedding.as_deref(), induction.span())
+    }
+
     /// The region of `refinement`'s authored step row `source` (its
     /// position among the authored rows, FSpec FR-375-AC-22).
     pub fn refinement_step_region(
