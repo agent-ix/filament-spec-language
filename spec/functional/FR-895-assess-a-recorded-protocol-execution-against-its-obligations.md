@@ -133,6 +133,11 @@ by that registration's compensation-attempt and recovery observations in
 observation order, followed by its selected commit observation when one was
 observed. It carries this evidence for every verdict. Replaying the same
 complete registration identity adds neither an entry nor a witness index.
+The first admitted effect remains first and the selected commit remains last
+even when their array indices precede or follow the middle segment differently;
+only the distinct attempt and recovery representatives in that middle segment
+are merged by numeric observation index. This presentation order SHALL NOT add
+causal edges to the independent `local_order` and correlation relation.
 
 For an entry with no violation shown, absence of its registration,
 forward-effect, compensation-effect or selected-commit input is `pending`
@@ -351,6 +356,8 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-48 | An untriggered forward effect is `pending` with `awaiting` while closure is open and `satisfied` without `awaiting` when closed. Missing registration, forward-effect, compensation-effect or selected-commit inputs on an open entry produce the corresponding ordered `awaiting` values; a closed entry has none. Missing recovery state remains pending or violated by FR-057-AC-4 and carries no `awaiting`. | Test |
 | FR-895-AC-49 | The three compensation ordering violations are reported in fixed order without repeats; any of them makes cause `misordered`. A commit other than the selected commit, or `commit never`, produces no after-commit violation. | Test |
 | FR-895-AC-50 | An attempt beyond the authored retry maximum publishes `retry-bound-exceeded` with cause `unexpected`, not `duplicated`; replaying an in-bound attempt key adds no violation, and an exact-bound registration is not violated. Batch and settled incremental assessment agree. | Test |
+| FR-895-AC-51 | Effect 0, failed attempt 1, successful recovery 2, successful retry 3, equal replay of attempt 1 at 4, equal replay of recovery 2 at 5 and selected commit 6 publish compensation witness `[0,1,2,3,6]`. Permuting the array to original positions `[6,2,3,0,1,4,5]` and remapping local order publishes `[3,1,2,4,0]` with unchanged causal verdict; effect remains first and selected commit last. | Test |
+| FR-895-AC-52 | An observed await or compensation attempt with no reading of its declared window clock publishes window witness `[]`, pending while open and violated/missing when closed. An evaluated in-range or out-of-range reading publishes that observation's index. An absent await observation also publishes `[]`; it never acquires another observation's index. | Test |
 
 ## Dependencies
 
