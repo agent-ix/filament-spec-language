@@ -5094,6 +5094,7 @@ fn checked_effective_id(
 /// Checked composite declarations whose nodes can be emitted. A plan's
 /// records belong to its isolated checking scope, alongside the unit's
 /// ordinary types, and need the same producer identity rows.
+#[implements("FSpec-FR-322-AC-480")]
 fn emission_composites(
     graph: &CheckedGraph,
 ) -> impl Iterator<Item = &filament_semantic_value::declaration::CompositeDeclaration> {

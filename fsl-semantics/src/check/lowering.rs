@@ -3217,6 +3217,7 @@ impl<'a> Lowering<'a> {
     /// Start `value_type`'s node: a type with no type inside it
     /// is built now; an `option`, a collection or a composite not yet built
     /// pushes its frame and descends into its first inner type.
+    #[implements("FSpec-FR-322-AC-480")]
     fn descend<'v>(
         &mut self,
         value_type: &'v ValueType,

@@ -4698,6 +4698,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
     Ok(())
 }
 
+#[implements("FSpec-FR-322-AC-480")]
 pub(super) fn stage_lower_remaining<'a>(
     cx: &mut Cx<'_>,
     lowering: &mut lowering::Lowering<'a>,

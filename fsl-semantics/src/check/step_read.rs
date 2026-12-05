@@ -96,6 +96,7 @@ pub(crate) fn identity_of_type(value_type: &ValueType) -> Option<StepIdentityKin
 }
 
 /// The kind whose identity type node `key` is.
+#[implements("FSpec-FR-828-AC-1")]
 pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
     let path = key.path();
     let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
