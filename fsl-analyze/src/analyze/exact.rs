@@ -8413,9 +8413,13 @@ mod threshold_tests {
             ))),
             subject,
         );
-        assert!(
-            matches!(allocation, EngineReport::Exact(report) if matches!(*report, ExactReport::ResourceExhausted))
-        );
+        assert!(matches!(
+            allocation,
+            EngineReport::Refused(Refusal::Allocation {
+                requested: 19,
+                location: None,
+            })
+        ));
     }
 
     /// New timed metadata members retain their native malformed-member locus
