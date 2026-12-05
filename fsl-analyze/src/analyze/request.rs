@@ -345,6 +345,10 @@ pub struct TemporalItem {
     pub item_kind: ItemKind,
     /// The abstract subject selected by a refinement item.
     pub abstract_subject: Option<fsl_route::request::AbstractSubject>,
+    /// The original admitted native selection of the abstract protocol.
+    pub abstract_protocol_selection: Option<super::document::ProtocolSelection>,
+    /// The same declaration-owned binding used by checking and replay.
+    pub abstract_protocol_binding: Option<fsl_replay::AbstractProtocolBinding>,
     /// A refinement item's abstract initial snapshots (FR-630); the
     /// concrete subject's when absent.
     pub abstract_initial: Option<Vec<fsl_semantics::model::observation::DocumentRef>>,
@@ -431,6 +435,8 @@ impl Default for TemporalItem {
             proof_bounds: Vec::new(),
             item_kind: ItemKind::Formula,
             abstract_subject: None,
+            abstract_protocol_selection: None,
+            abstract_protocol_binding: None,
             abstract_initial: None,
             fairness: Vec::new(),
             stutter_closure: None,

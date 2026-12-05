@@ -17,6 +17,81 @@ use serde::Serialize;
 
 use super::RoutedItems;
 
+impl super::AnalyzeExecution<'_> {
+    /// Read and settle one original effective composition with its retained owners.
+    ///
+    /// # Errors
+    /// Returns original typed declaration, request and planner refusals. No caller
+    /// premise supplies binding authority or replenishes native work allowances.
+    pub fn settle_composition(
+        &self,
+        request_index: u64,
+        bytes: &[u8],
+        limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::PlannerResult, Box<crate::command::RunError>> {
+        let fail = |refusal| {
+            Box::new(crate::command::RunError {
+                cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
+                sources: self.sources.clone(),
+            })
+        };
+        let mut dependencies = fsl_replay::planner::DependencyGraphs::new();
+        let graph_error =
+            |_| fail(fsl_analyze::analyze::document::CompositionSettlementRefusal::Selection);
+        match &self.inputs.package {
+            Package::Source(package) => {
+                for identity in package.dependencies().keys() {
+                    let emission = package.dependency_emission(identity).ok_or_else(|| {
+                        fail(
+                            fsl_analyze::analyze::document::CompositionSettlementRefusal::Selection,
+                        )
+                    })?;
+                    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+                        emission.package().bytes(),
+                    )
+                    .map_err(graph_error)?;
+                    dependencies.insert(identity.as_str().to_owned(), graph);
+                }
+                self.admitted
+                    .settle_composition_bound(
+                        request_index,
+                        package,
+                        &dependencies,
+                        bytes,
+                        limits,
+                        budget,
+                    )
+                    .map_err(fail)
+            }
+            Package::Admitted(_, original, artifacts, package) => {
+                dependencies.insert(
+                    package.package().name().to_owned(),
+                    fsl_semantics::check::wire_id::WireGraph::of_package_bytes(original)
+                        .map_err(graph_error)?,
+                );
+                for artifact in *artifacts {
+                    dependencies.insert(
+                        artifact.identity.clone(),
+                        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&artifact.bytes)
+                            .map_err(graph_error)?,
+                    );
+                }
+                self.admitted
+                    .settle_composition_bound_admitted(
+                        request_index,
+                        package,
+                        &dependencies,
+                        bytes,
+                        limits,
+                        budget,
+                    )
+                    .map_err(fail)
+            }
+        }
+    }
+}
+
 /// Why an admitted operation could not supply bounded canonical meaning.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeMeaningError {
@@ -46,6 +121,7 @@ pub(super) struct AnalyzeInputs<'a> {
     pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
     pub(super) certification: Option<CertificationPolicy>,
+    pub(super) effective_certification: CertificationPolicy,
     pub(super) selections: &'a [ItemSelection],
     pub(super) subject: &'a SubjectSelection,
     pub(super) invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
@@ -65,6 +141,10 @@ impl<'a> AnalyzeInputs<'a> {
             documents: &routed.documents,
             limits: routed.limits,
             certification: routed.certification,
+            effective_certification: super::certification_for_profile(
+                routed.certification,
+                package.graph().assurance_profile_selected(),
+            ),
             selections: routed.items.as_deref().unwrap_or_default(),
             subject: &routed.subject,
             invocation: routed.invocation.as_ref(),
@@ -74,11 +154,10 @@ impl<'a> AnalyzeInputs<'a> {
     }
 
     #[implements("FR-621-AC-34")]
-    pub(super) fn required(&self, index: u64) -> bool {
+    pub(super) fn required(&self, selected: &AnalyzeSelection<'_>, index: u64) -> bool {
         usize::try_from(index)
             .ok()
-            .and_then(|index| self.selections.get(index))
-            .and_then(|selection| selection.required)
+            .and_then(|index| selected.required(fsl_foundation::RequestIndex::new(index)))
             .unwrap_or(true)
     }
 
@@ -172,7 +251,6 @@ impl<'a> AnalyzeInputs<'a> {
             .selections
             .iter()
             .any(|selection| selection.simulation.is_some())
-            || (!self.selections.is_empty() && selected.requests().len() != self.selections.len())
         {
             return Err(AnalyzeMeaningError::Unavailable);
         }
@@ -251,8 +329,7 @@ impl<'a> AnalyzeInputs<'a> {
                 request["request_index"]
                     .as_u64()
                     .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|index| self.selections.get(index))
-                    .and_then(|selection| selection.required)
+                    .and_then(|index| selected.required(fsl_foundation::RequestIndex::new(index)))
                     .unwrap_or(true)
             })
             .collect();
@@ -315,7 +392,8 @@ impl<'a> AnalyzeInputs<'a> {
             requests: selected.requests(),
             settings,
             required,
-            require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
+            require_certified: self.effective_certification
+                == CertificationPolicy::RequireCertified,
             fingerprint,
             spill: self
                 .limits

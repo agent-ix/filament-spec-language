@@ -127,8 +127,8 @@ pub(crate) fn item_wire(
         "candidates": {"type": "set", "backends": ["verus"]},
         "options": {},
     });
-    if let (Some(kind), Some((key, assumptions))) = (item.item_kind(), key) {
-        let subject = subject_text(&key.subject, assumptions).expect("a subject");
+    if let (Some(kind), Some((key, _assumptions))) = (item.item_kind(), key) {
+        let subject = subject_text(&key.subject).expect("a subject");
         let mut temporal = json!({
             "subject": serde_json::from_str::<Value>(&subject).expect("a subject"),
             "item_kind": kind.to_wire(),
@@ -172,7 +172,7 @@ fn premise_key(premise: &ItemPremise, slots: &[CompositionSlot]) -> Value {
 /// The slot key of a component-guarantee slot as item-shaped members.
 pub(crate) fn guarantee_key_wire(key: &ComponentGuaranteeKey, slots: &[CompositionSlot]) -> Value {
     let assumptions = assumption_slot_indices(&key.peers, slots);
-    let subject = subject_text(&key.key.subject, &assumptions).expect("a subject");
+    let subject = subject_text(&key.key.subject).expect("a subject");
     let mut temporal = json!({
         "subject": serde_json::from_str::<Value>(&subject).expect("a subject"),
         "item_kind": "formula",
@@ -188,6 +188,8 @@ pub(crate) fn guarantee_key_wire(key: &ComponentGuaranteeKey, slots: &[Compositi
             "occurrence": {"role": "claim", "ordinal": key.key.ordinal},
         },
         "extent": {"classification": "unbounded"},
+        "component_package": key.key.claim.package(),
+        "assumptions": assumptions,
         "temporal": temporal,
     })
 }

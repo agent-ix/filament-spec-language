@@ -25,10 +25,12 @@
 
 pub mod accounting;
 mod counterexample;
+mod refinement_replay;
 pub(crate) use counterexample::{
     binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
     ProtocolWireKind,
 };
+pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
@@ -3816,6 +3818,22 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
         });
     }
 
+    if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            if let Some(replay) = item
+                .get("replay")
+                .filter(|replay| replay.get("status").is_some())
+            {
+                let _: RefinementReplayOutput =
+                    serde_json::from_value(replay.clone()).map_err(|source| {
+                        OutcomeReadError::Member {
+                            path: format!("/items/{index}/replay"),
+                            source,
+                        }
+                    })?;
+            }
+        }
+    }
     let mut document: OutcomeDocumentRead =
         serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
             path: error.path().to_string(),

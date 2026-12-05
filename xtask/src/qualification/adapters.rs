@@ -23,6 +23,7 @@ use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 mod decided_contracts;
 mod export;
 mod library_subjects;
+mod linked_protocol;
 mod native_analyze;
 mod native_monitor;
 mod native_run;

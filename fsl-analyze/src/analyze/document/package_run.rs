@@ -1186,6 +1186,10 @@ fn with_package_settlement<R>(
         })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let required = echoes
+        .iter()
+        .map(|(index, echo)| (*index, echo.required))
+        .collect();
     let claim_names = echoes
         .values()
         .map(|echo| echo.claim_name.clone())
@@ -1345,6 +1349,11 @@ fn with_package_settlement<R>(
         requests,
         claim_names,
         admitted_routes,
+        required,
+        Some((reference_budget, reference_identity)),
+        None,
+        Some(package),
+        certification,
         execute,
     )))
 }
@@ -2343,6 +2352,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         );
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
+        if let Err(member) = subject.bind_abstract_protocol(&mut form) {
+            return Ok(Resolution::Settled(super::invalid_member(
+                index, name, member,
+            )));
+        }
         form.pending_reductions.clone_from(&selection.reductions);
         let own_subject = self.own_subject(index, selection)?;
         let item = ClaimItem {

@@ -1291,6 +1291,9 @@ pub enum RunCause {
     /// An analyze run faulted while writing its document.
     #[error("the analyze run faulted")]
     AnalyzeFault,
+    /// The operation-owned contextual composition preserved its typed refusal.
+    #[error(transparent)]
+    AnalyzeComposition(Box<fsl_analyze::analyze::document::CompositionSettlementRefusal>),
     /// FSL FR-621 "Node ids in an item": the request's package, or a dependency
     /// an item is analyzed over, has no admitted emission, so the document's
     /// node ids cannot be held. The run stops with the limit or the reader's
@@ -1516,6 +1519,15 @@ impl RunCause {
             Self::AnalyzeRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
+            Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
+                    Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
+                }
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetPoisoned => {
+                    Code::RuntimeInvariant
+                }
+                _ => Code::InvalidRuntimeInput,
+            },
             Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
@@ -1963,6 +1975,7 @@ impl RunError {
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
             | RunCause::AnalyzeFault
+            | RunCause::AnalyzeComposition(_)
             | RunCause::MonitorFault
             | RunCause::MonitorCancelled
             | RunCause::ReplayRequest(_)
@@ -5390,8 +5403,7 @@ fn prepare_run_bytes_with_sources(
     // FR-100, FR-1039: a selected checked package runs from its own records,
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
-        let prepared =
-            package_run::prepare(
+        let prepared = package_run::prepare(
             directory,
             &request,
             package,

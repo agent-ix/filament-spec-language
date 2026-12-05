@@ -600,6 +600,10 @@ fn run_package_with<R>(
                 documents: &documents,
                 limits,
                 certification: certification_override,
+                effective_certification: certification_from_profile_selections(
+                    certification_override,
+                    &admitted.lock().profile_selections,
+                ),
                 selections: items.as_deref().unwrap_or_default(),
                 subject: &meaning_subject,
                 invocation: meaning_invocation.as_ref(),
@@ -2417,11 +2421,10 @@ fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) ->
     matches!(
         hyper.form(),
         Some(HyperForm::Universal | HyperForm::ProjectionAligned)
+    ) && matches!(
+        hyper.profile(),
+        TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
     )
-        && matches!(
-            hyper.profile(),
-            TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
-        )
 }
 
 /// A package-route refusal that only says the admitted forms do not cover the
@@ -3623,8 +3626,7 @@ fn package_loop_proofs_unreadable(
             .iter()
             .filter(|control| control.operation == ControlOperation::Repeat)
         {
-            let Some(CheckedTerm::Aggregate { members, .. }) =
-                member(&control.node.body, "proof")
+            let Some(CheckedTerm::Aggregate { members, .. }) = member(&control.node.body, "proof")
             else {
                 continue;
             };

@@ -23,6 +23,7 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "view"),
     (ConsumerType::Tool, "protocol-analysis"),
     (ConsumerType::Tool, "parse-cst"),
+    (ConsumerType::Tool, "linked-protocol"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -74,6 +75,9 @@ pub(super) fn execute(
             super::protocol_analysis::execute(inputs, overrides, analysis)
         }
         (ConsumerType::Tool, "parse-cst") => super::parse_cst::execute(inputs, limits.spine.source),
+        (ConsumerType::Tool, "linked-protocol") => {
+            super::linked_protocol::execute(inputs, overrides, limits)
+        }
         _ => return None,
     })
 }
