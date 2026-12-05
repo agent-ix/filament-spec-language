@@ -249,7 +249,8 @@ pub struct ProviderOptions {
 }
 
 /// The registry a provider-routing run starts from (FR-964).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum EngineSet {
     /// FSL's linked engines, `Engines::fsl()`: EN-1 and EN-6 advertise
     /// `temporal-satisfaction`, so an infinite-trace item has a candidate.

@@ -2272,7 +2272,8 @@ impl GenerateRequest {
         // FSpec FR-834: the analyze request's members (one list, shared)
         // plus `kani`.
         if let Some(key) = request.keys().find(|key| {
-            key.as_str() != "kani" && !super::wire::ANALYZE_REQUEST_MEMBERS.contains(&key.as_str())
+            key.as_str() != "kani"
+                && !super::wire::SHARED_ANALYZE_REQUEST_MEMBERS.contains(&key.as_str())
         }) {
             return Err(invalid(
                 &format!("/request/{key}"),
