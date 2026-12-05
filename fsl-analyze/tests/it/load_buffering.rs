@@ -293,7 +293,12 @@ fn a_repeat_body_runs_at_most_its_maximum() {
 
 /// The terminal record and JSON preserve the producer's exact warning
 /// identities; the shared reader enforces the closed warning shape.
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-31", "FSpec-FR-439-AC-9")]
+#[trace(
+    "FR-226-AC-6",
+    "FSpec-FR-331-AC-31",
+    "FSpec-FR-439-AC-9",
+    "FR-621-AC-37"
+)]
 #[test]
 fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     use fsl_foundation::{BackendId, RequestIndex};
@@ -521,7 +526,7 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
 
 /// Subject warnings survive disagreement while the primary evidence is
 /// re-settled by the existing cross-check table.
-#[trace("FR-226-AC-6", "FR-290-AC-16")]
+#[trace("FR-226-AC-6", "FR-290-AC-16", "FR-621-AC-37")]
 #[test]
 fn load_buffering_warnings_survive_cross_check_disagreement() {
     use fsl_foundation::{BackendId, RequestIndex};

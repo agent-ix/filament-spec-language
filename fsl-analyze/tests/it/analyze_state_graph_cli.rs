@@ -26,7 +26,7 @@ fn steps(path: &Value) -> usize {
 
 /// FR-628-AC-1: `possible (value = 3)` proves with a three-step witness path
 /// that replays, and `possible (value > 3)` refutes with a replayed trap.
-#[trace("TC-1588", "FR-628-AC-1")]
+#[trace("TC-1588", "FR-628-AC-1", "FR-621-AC-37")]
 #[test]
 fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
     let run = run(
@@ -48,7 +48,7 @@ fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
 
 /// FSpec FR-391-AC-2: a closed cyclic component with no target refutes
 /// `possible`, including under the request's explicit two-second deadline.
-#[trace("TC-1588", "FR-628-AC-1", "FSpec-FR-391-AC-2")]
+#[trace("TC-1588", "FR-628-AC-1", "FSpec-FR-391-AC-2", "FR-621-AC-37")]
 #[test]
 fn a_possible_claim_refutes_a_closed_cyclic_trap_under_its_deadline() {
     let run = analyze(&resetting_counter_request(
@@ -92,7 +92,7 @@ fn an_always_possible_claim_refutes_with_a_path_to_a_trap() {
 
 /// FR-628-AC-3: seeded witness sampling is reproducible, and the item echoes
 /// the sampling members it ran under.
-#[trace("TC-1588", "FR-628-AC-3")]
+#[trace("TC-1588", "FR-628-AC-3", "FR-621-AC-37")]
 #[test]
 fn sampled_witnesses_repeat_under_one_seed() {
     let items = json!([{"claim": "ReachThree", "temporal": {"witness_samples": 3, "seed": 7}}]);

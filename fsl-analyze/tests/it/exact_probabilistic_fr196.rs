@@ -397,7 +397,7 @@ fn conditional_workload_has_literal_three_fifths_value() {
 /// FR-196-AC-16: the every-scheduler reset process returns the unreachable
 /// post-a state to s0, admits Reset in the stay end component, and certifies
 /// the proper conditioned extrema 1/2 and 1.
-#[trace("TC-3060", "FR-196-AC-16")]
+#[trace("TC-3060", "FR-196-AC-16", "FR-201-AC-54")]
 #[test]
 fn reset_conditioned_extrema_are_proper_and_checker_verified() {
     let world = reset_conditioned_model();
