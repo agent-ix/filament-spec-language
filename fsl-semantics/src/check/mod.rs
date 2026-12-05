@@ -5640,7 +5640,11 @@ impl PackageDeclarations {
             &source,
             &package_name,
         );
-        scope.set_step_targets(&package_name, &checked_protocols);
+        let step_targets = step_read::StepReadTargets::of(
+            &package_name,
+            &checked_protocols,
+            |name| scope.protocol_named(name),
+        );
         let temporal_declarations = temporal_clause::TemporalDeclarations {
             scope: &scope,
             selections: &self_temporal_selections,
@@ -5705,6 +5709,7 @@ impl PackageDeclarations {
                     index,
                     &clause.form,
                     &condition_declarations,
+                    &step_targets,
                     &mut condition_cx.reborrow(&scope),
                 ) {
                     refusals.push(refusal);
@@ -5744,6 +5749,7 @@ impl PackageDeclarations {
                         &clause.form,
                         &checked,
                         &condition_declarations,
+                        &step_targets,
                         &mut condition_cx.reborrow(&scope),
                     ) {
                         Ok((conditions, used)) => {
