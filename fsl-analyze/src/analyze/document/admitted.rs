@@ -807,6 +807,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         AdmittedAnalyze {
             selection: self.selection,
             reference_budget: self.reference_budget,
+            cancel: self.cancel,
             source_owner: self.source_owner,
             admitted_owner: self.admitted_owner,
             certification: self.certification,

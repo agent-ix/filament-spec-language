@@ -256,6 +256,8 @@ pub(super) fn settle_composition(
     if declaration.rule.as_deref() != Some("assume-guarantee") {
         return Err(SettleRefusal::UnsupportedRule);
     }
+    request.account_buffer::<Parts>(declaration.supplies.len())?;
+    request.account_buffer::<DischargeEntry>(declaration.slots.len())?;
     let supplies = declaration
         .supplies
         .iter()
@@ -437,6 +439,8 @@ fn settle_fixed_point(
             ));
             break;
         }
+        request.account_buffer::<usize>(group.component_guarantees.len())?;
+        request.account_buffer::<FixedPointRoundRecord>(group.rounds.len())?;
         let mut group_record = FixedPointRecord {
             scc: group.scc,
             kind: if group.cyclic { "cyclic" } else { "acyclic" },
@@ -454,6 +458,9 @@ fn settle_fixed_point(
                 group_terminal = true;
                 break;
             }
+            request.account_buffer::<FixedPointResultRecord>(round.results.len())?;
+            request.account_buffer::<SlotOutcome>(round.results.len())?;
+            request.account_buffer::<ItemLabel>(round.results.len())?;
             let mut result_records = Vec::with_capacity(round.results.len());
             let mut outcomes = Vec::with_capacity(round.results.len());
             let mut labels = Vec::with_capacity(round.results.len());

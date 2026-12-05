@@ -365,6 +365,7 @@ pub(crate) fn settle_declared_under(
     result.value = value;
     result.cause = cause;
     result.certification = certification;
+    request.account_step("planner_settlement_finish")?;
     Ok(result)
 }
 
@@ -374,6 +375,7 @@ pub(crate) fn settle_declared(
     request: &SettlementRequest,
     budget: Budget,
 ) -> Result<PlannerResult, SettleRefusal> {
+    request.account_buffer::<SlotOutcome>(request.slots.len())?;
     if request.slots.len() != declaration.slots.len()
         || request.item.node != declaration.node
         || request.item.role != declaration.role

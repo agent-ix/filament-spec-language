@@ -231,7 +231,7 @@ pub struct ItemRef {
 /// One admitted `filament.planner-settlement/v1` request. Built only by
 /// [`read_settlement_request`]; its slots equal the derived slots in count,
 /// order, role and key.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SettlementRequest {
     pub(super) context: Option<super::accounting::Context>,
     /// The original admitted declaration, including its bound request settings.
@@ -386,6 +386,7 @@ impl SettlementRequest {
         if let Some((packages, slots, assumptions)) = &self.held_scope {
             let mut peers = assumptions.iter();
             for (slot, derived) in slots.iter().zip(&self.declaration.slots) {
+                self.account_step("planner_held_scope_check")?;
                 if derived.role != SlotRole::ComponentGuarantee {
                     continue;
                 }
@@ -411,6 +412,17 @@ impl SettlementRequest {
     pub(super) fn account_step(&self, form: &'static str) -> Result<(), super::SettleRefusal> {
         if let Some(context) = &self.context {
             context.charge(1, 0, form)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn account_buffer<T>(&self, count: usize) -> Result<(), super::SettleRefusal> {
+        if let Some(context) = &self.context {
+            context.charge(
+                count as u128,
+                (count as u128) * std::mem::size_of::<T>() as u128,
+                "planner_settlement_buffer",
+            )?;
         }
         Ok(())
     }
