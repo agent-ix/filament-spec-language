@@ -310,12 +310,14 @@ fn a_bare_identity_equality_refuses_bytes_and_another_identity_kind() {
             .expect("present option value")["node_id"]
             .clone()
     };
-    let message_value = value_of(&message);
     let position = nodes
         .iter()
         .position(|node| {
             node["body"]["operation"]["identity"] == "filament.op.step_identity.eq"
-                && node["body"]["arguments"][0]["target"] == message_value
+                && nodes.iter().any(|operand| {
+                    operand["node_id"] == node["body"]["arguments"][0]["target"]
+                        && operand["semantic_type"] == message
+                })
         })
         .expect("message equality");
     let graph = WireGraph::of_package_value(&original).expect("fixture graph");
