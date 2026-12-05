@@ -3636,6 +3636,7 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
 
 /// Read the item: a TP-1, TP-2 or TP-3 clause's translation, or the
 /// deadlock-freedom item's monitor of `always holds(not deadlocked)`.
+#[implements("FSpec-FR-828-AC-3")]
 fn prepare(
     item: ModelCheckItem<'_>,
     max_automaton_states: u64,
@@ -3723,7 +3724,7 @@ fn prepare(
     // swapping a read step with any other would change the letter sequence.
     // A claim that holds a step read therefore treats every step as visible,
     // which a `None` anchor-read set says.
-    let anchor_reads = if letters.step_reads().is_empty() {
+    let anchor_reads = if !has_step_reads(&letters.step_reads()) {
         protocol_anchor_reads(clause, &atoms)
     } else {
         None
