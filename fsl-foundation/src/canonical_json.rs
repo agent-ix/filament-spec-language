@@ -25,7 +25,7 @@ pub enum CanonicalJsonError {
     Serialize(#[from] serde_json::Error),
     /// The RFC 8785 encoder refused the JSON value.
     #[error("RFC 8785 encoding failed: {0}")]
-    Encode(#[from] quire_canonical::Error),
+    Encode(#[from] filament_canonical::Error),
 }
 
 /// Encode `value` as RFC 8785 canonical JSON.
@@ -58,9 +58,9 @@ pub fn encode<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Canoni
 #[implements("FR-286-AC-26", "FR-286-AC-32")]
 pub fn encode_value(json: &serde_json::Value) -> Result<Vec<u8>, CanonicalJsonError> {
     reject_unsafe_integer(json)?;
-    Ok(quire_canonical::to_vec(
+    Ok(filament_canonical::to_vec(
         json,
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )?)
 }
 

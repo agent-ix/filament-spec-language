@@ -1268,7 +1268,7 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     use fsl_semantics::check::wire_id::structural_id;
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).unwrap();
     let order = root
-        .model_step_order(quire_canonical::Limits::new(1 << 20))
+        .model_step_order(filament_canonical::Limits::new(1 << 20))
         .unwrap();
     let source = &root.checked_unit().package().graph().time_sources()[0];
     let expected = serde_json::json!({
@@ -1282,18 +1282,18 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     assert_eq!(actual, expected);
     let size = u64::try_from(order.bytes().len()).unwrap();
     assert_eq!(
-        root.model_step_order(quire_canonical::Limits::new(size))
+        root.model_step_order(filament_canonical::Limits::new(size))
             .unwrap(),
         order
     );
     let error = root
-        .model_step_order(quire_canonical::Limits::new(size - 1))
+        .model_step_order(filament_canonical::Limits::new(size - 1))
         .unwrap_err();
     assert_eq!(error.code, ModelStepOrderRefusalCode::Encoding);
-    let Some(quire_canonical::Error::Limit(limit)) = error.encoding else {
+    let Some(filament_canonical::Error::Limit(limit)) = error.encoding else {
         panic!("the original native canonical limit is retained");
     };
-    assert_eq!(limit.kind, quire_canonical::LimitKind::CanonicalBytes);
+    assert_eq!(limit.kind, filament_canonical::LimitKind::CanonicalBytes);
     assert_eq!(limit.bound, size - 1);
     assert_eq!(limit.required, size);
     let clone = order.clone();
@@ -1322,7 +1322,7 @@ fn model_step_order_retains_digital_operation_and_period_and_distinguishes_sourc
     for (index, unit) in units.iter().enumerate() {
         let root = root_of(unit, "C", &target()).unwrap();
         let order = root
-            .model_step_order(quire_canonical::Limits::new(1 << 20))
+            .model_step_order(filament_canonical::Limits::new(1 << 20))
             .unwrap();
         let source = &root.checked_unit().package().graph().time_sources()[0];
         let value: serde_json::Value = serde_json::from_slice(order.bytes()).unwrap();
@@ -1383,10 +1383,10 @@ fn source_aliases_are_not_model_step_order_authority() {
     );
     assert_eq!(
         first
-            .model_step_order(quire_canonical::Limits::new(1 << 20))
+            .model_step_order(filament_canonical::Limits::new(1 << 20))
             .unwrap(),
         second
-            .model_step_order(quire_canonical::Limits::new(1 << 20))
+            .model_step_order(filament_canonical::Limits::new(1 << 20))
             .unwrap()
     );
 }
@@ -1663,7 +1663,7 @@ fn reach_model_type(reached: ReachedModelType) {
     // association is the real observation owner's admitted value for the
     // root's own claim row. IR borrows both without decoding them.
     let order = root
-        .model_step_order(quire_canonical::Limits::new(1 << 20))
+        .model_step_order(filament_canonical::Limits::new(1 << 20))
         .expect("FSL admits the model-step order");
     let (progress, _subject) =
         crate::monitor_authority::observation::admitted(Some(vec![crate::monitor_authority::row(

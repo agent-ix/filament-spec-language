@@ -245,7 +245,7 @@ pub(super) fn with_settlement<R>(
             diagnostics,
             work,
         },
-        order: quire_canonical::Limits::new(input.order_bytes),
+        order: filament_canonical::Limits::new(input.order_bytes),
     };
     let [work, storage, read_storage] = input.budget;
     let mut budget = NativeJoinBudget::new(work, storage).with_read_storage_limit(read_storage);

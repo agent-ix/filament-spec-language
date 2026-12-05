@@ -300,9 +300,9 @@ impl HyperProduct<'_, '_> {
     /// The canonical encoding of `state`'s key: what orders an orbit.
     fn key_bytes(&self, state: &HyperState) -> Result<Vec<u8>, ExpansionStop> {
         let identity = IdentityLimits::default();
-        quire_canonical::to_vec(
+        filament_canonical::to_vec(
             &HyperKey::of(&self.joint.systems, state, Some(&self.automaton.borrow())),
-            quire_canonical::Limits::new(identity.input_bytes),
+            filament_canonical::Limits::new(identity.input_bytes),
         )
         .map_err(|error| {
             self.joint

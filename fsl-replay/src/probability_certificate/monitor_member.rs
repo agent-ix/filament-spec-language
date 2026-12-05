@@ -23,7 +23,7 @@ impl MonitorMember {
     }
 
     /// Move the value out, to be released by the caller (for a deep value,
-    /// with `quire_canonical::drop_value`).
+    /// with `filament_canonical::drop_value`).
     pub fn into_value(mut self) -> Value {
         std::mem::take(&mut self.0)
     }
@@ -55,7 +55,7 @@ impl std::fmt::Debug for MonitorMember {
 impl Drop for MonitorMember {
     #[implements("FR-356-AC-11")]
     fn drop(&mut self) {
-        quire_canonical::drop_value(std::mem::take(&mut self.0));
+        filament_canonical::drop_value(std::mem::take(&mut self.0));
     }
 }
 

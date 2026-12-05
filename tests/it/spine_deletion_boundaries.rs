@@ -33,7 +33,13 @@ fn mentions_symbol(source: &str, symbol: &str) -> bool {
 }
 
 fn assert_absent(root: &Path, forbidden: &[&str]) {
-    for path in rust_sources(root) {
+    let sources = rust_sources(root);
+    assert!(
+        !sources.is_empty(),
+        "no Rust source under {}: the file set is empty and the by-absence check is vacuous",
+        root.display()
+    );
+    for path in sources {
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         for symbol in forbidden {
@@ -326,4 +332,12 @@ fn the_zero_draft_front_end_is_absent() {
             );
         }
     }
+}
+
+/// A by-absence scan over a tree with no Rust source is vacuous and fails.
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_by_absence_scan_fails_on_an_empty_file_set() {
+    let empty = tempfile::tempdir().expect("an empty directory");
+    assert_absent(empty.path(), &["anything"]);
 }

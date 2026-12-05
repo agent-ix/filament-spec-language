@@ -9,8 +9,11 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
 
 use super::{closed_object, member, unique_object, RationalObject, WireDefect, WireDefectKind};
-use crate::statistical::{BoundComparison, ClaimForm, VerdictBound};
+use crate::statistical::{ClaimForm, VerdictBound};
 use ix_trace_rs::implements;
+use verdict::BoundComparison;
+
+pub(crate) mod verdict;
 
 /// The `type` of a claim bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -13,12 +13,12 @@
 
 use std::collections::BTreeMap;
 
+use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
 use filament_semantic_value::bound::TemporalUpper;
 use ix_trace_rs::implements;
-use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key::{ascending, canonical, decimal, decimal_wide, exactly, KeyRefusal, SubjectKind};
 use crate::simulation::model::encode::Enc;
@@ -452,7 +452,7 @@ fn path_enc(path: &[u64]) -> Enc {
 fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
-        let octets = quire_canonical::to_vec(&item, Limits::new(max_bytes))
+        let octets = filament_canonical::to_vec(&item, Limits::new(max_bytes))
             .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))?;
         keyed.push((octets, item));
     }
@@ -777,7 +777,7 @@ fn same_facts(
             return Err(KeyRefusal::Encoding);
         };
         members.remove(0);
-        quire_canonical::to_vec(&enc, Limits::new(max_bytes))
+        filament_canonical::to_vec(&enc, Limits::new(max_bytes))
             .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
     };
     Ok(facts(left)? == facts(right)?)

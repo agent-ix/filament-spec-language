@@ -53,6 +53,7 @@ mod forged_readings;
 // QSL-4021 W: Codegen differential is held until QSL-4148 restores the aligned Y edge.
 #[cfg(any())]
 mod smt_proof_settlement;
+mod smt_stop_status;
 mod tp3_each;
 
 const GUARDED: &str = "pre CanInc using v on M::Counter::inc { 6 mod (2 - self.value) >= 0 }\n\

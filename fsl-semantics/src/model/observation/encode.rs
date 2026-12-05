@@ -348,9 +348,9 @@ impl SnapshotValue {
 /// written in.
 fn canonical_bytes(value: &serde_json::Value) -> Result<Vec<u8>, AdmissionFailure> {
     let text = value.to_string().into_bytes();
-    let read = quire_canonical::read(&text, u64::MAX)
+    let read = filament_canonical::read(&text, u64::MAX)
         .map_err(|_| fault("collection-element-reads-back"))?;
-    quire_canonical::to_vec(&read, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(&read, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| fault("collection-element-has-a-canonical-form"))
 }
 

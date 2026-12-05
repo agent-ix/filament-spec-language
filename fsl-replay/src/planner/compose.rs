@@ -8,13 +8,14 @@
 //!
 //! The planner decides exactly one entailment, FR-489 "Implication": a
 //! supplied guarantee discharges a `rely` or `liveness-dependency` slot when
-//! its request item has the slot's peer subject and peer guarantee clause,
-//! its result is `proved` and every constraint of its fairness set is implied
-//! by a constraint the composition supplies. It never decides that a stronger
-//! or different clause discharges a premise, and a result that is not
-//! `proved` (an `inconclusive` one included) discharges nothing. It computes
-//! no fixed point: a composition whose dependency graph holds a cycle has no
-//! planner declaration.
+//! its request item has the slot's peer subject and clause, its claim
+//! occurrence matches the source-derived peer item key, its result is
+//! `proved`, and every constraint of its fairness set is implied by a
+//! constraint the composition supplies. It never decides that a stronger or
+//! different clause or occurrence discharges a premise, and a result that is
+//! not `proved` (an `inconclusive` one included) discharges nothing. It
+//! computes no fixed point: a composition whose dependency graph holds a cycle
+//! has no planner declaration.
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::selection::DefinitionRef;
@@ -765,8 +766,13 @@ impl Composition<'_> {
     /// Whether `entry` discharges the `rely` or `liveness-dependency` slot
     /// `derived` (FSpec FR-489 "Implication"). A result that is not `proved`
     /// discharges nothing.
+    #[implements("FR-530-AC-2")]
     fn discharges(&self, derived: &DerivedSlot, entry: &PremiseResult) -> bool {
-        let (Some(subject), Some(clause)) = (&derived.premise_subject, &derived.peer_clause) else {
+        let (Some(subject), Some(clause), Some(occurrence)) = (
+            &derived.premise_subject,
+            &derived.peer_clause,
+            &derived.peer_occurrence,
+        ) else {
             return false;
         };
         let Some(temporal) = &entry.item.key.temporal else {
@@ -778,6 +784,7 @@ impl Composition<'_> {
         ItemLabel::of(entry.record.value()) == ItemLabel::Proved
             && temporal.subject == *subject
             && entry.item.key.claim.node() == clause
+            && entry.item.key.claim == *occurrence
             && entry.item.key.kind == ClaimKind::TemporalSatisfaction
             && temporal.item_kind == TemporalItemKind::Formula
             && temporal.stutter_closure == (derived.role == SlotRole::LivenessDependency)

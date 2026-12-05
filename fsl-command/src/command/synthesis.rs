@@ -912,6 +912,7 @@ pub(super) fn run_bytes(
                 message: format!("stage_limit_exceeded at /request/synthesis: {limit}"),
                 limit,
                 pointer: None,
+                plan_request: true,
             };
         }
         refused(

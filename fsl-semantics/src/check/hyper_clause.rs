@@ -1030,7 +1030,11 @@ impl CheckedHyperClause {
             body,
             form: Some(hyper_form),
             copy_group,
-            claim: TemporalClaim::new(domains, true, true),
+            claim: TemporalClaim::new(
+                domains,
+                form.profile == TemporalProfile::InfiniteTrace,
+                true,
+            ),
             identity,
             atom_slots: form.atom_slots,
             atoms: BTreeMap::new(),

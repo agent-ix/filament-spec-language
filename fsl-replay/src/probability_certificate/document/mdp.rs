@@ -381,41 +381,41 @@ impl<'a, 'control> Context<'a, 'control> {
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 pub(super) fn member_shapes(
-    document: &quire_canonical::Document,
+    document: &filament_canonical::Document,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<(), ProbabilityDocumentError> {
     let root = document.root();
     let exact_kind = matches!(
         root.get("kind").map(|node| node.node()),
-        Some(quire_canonical::Node::String("exact"))
+        Some(filament_canonical::Node::String("exact"))
     );
     let allows_positive_infinity = exact_kind
         && matches!(
             root.get("objective")
                 .and_then(|objective| objective.get("profile"))
                 .map(|node| node.node()),
-            Some(quire_canonical::Node::String(CYCLIC_MDP_REWARD_PROFILE))
+            Some(filament_canonical::Node::String(CYCLIC_MDP_REWARD_PROFILE))
         );
     for member in ["values", "ranking"] {
-        let Some(quire_canonical::Node::Array(rows)) = root.get(member).map(|node| node.node())
+        let Some(filament_canonical::Node::Array(rows)) = root.get(member).map(|node| node.node())
         else {
             return Err(ProbabilityDocumentError::MalformedMember(member));
         };
         for row in rows {
             super::super::reward::visit(cancel, meter)?;
-            let shape = matches!(row.node(), quire_canonical::Node::Object(fields) if fields.clone().count() == 2)
+            let shape = matches!(row.node(), filament_canonical::Node::Object(fields) if fields.clone().count() == 2)
                 && row.get("state").is_some();
             let payload = if member == "values" {
                 row.get("value").is_some_and(|value| {
-                    let rational = matches!(value.node(), quire_canonical::Node::Object(fields) if fields.clone().count() == 2)
+                    let rational = matches!(value.node(), filament_canonical::Node::Object(fields) if fields.clone().count() == 2)
                         && value.get("numerator").is_some()
                         && value.get("denominator").is_some();
                     let positive_infinity = allows_positive_infinity
-                        && matches!(value.node(), quire_canonical::Node::Object(fields) if fields.clone().count() == 1)
+                        && matches!(value.node(), filament_canonical::Node::Object(fields) if fields.clone().count() == 1)
                         && matches!(
                             value.get("positive_infinity").map(|node| node.node()),
-                            Some(quire_canonical::Node::Bool(true))
+                            Some(filament_canonical::Node::Bool(true))
                         );
                     rational || positive_infinity
                 })
@@ -2213,7 +2213,7 @@ fn hinted_choices(
         }
         let hinted = crate::Schedule::read_transition(
             row.choice.as_bytes(),
-            quire_canonical::Limits::new(cx.limits.bytes),
+            filament_canonical::Limits::new(cx.limits.bytes),
         )
         .map_err(|_| malformed.clone())?;
         let schedules = schedules_at(system, captured, &key, cx)?;

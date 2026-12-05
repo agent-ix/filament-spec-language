@@ -19,6 +19,7 @@ use arch_lint::layering;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
+mod replay_split;
 mod trusted_base;
 
 use arch_lint::graph;
@@ -42,7 +43,8 @@ fn usage() -> Error {
          arch-lint fault-helpers --fsl <path> --base <revision>\n\
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
-         arch-lint recursion-scan --fsl <path>",
+         arch-lint recursion-scan --fsl <path>\n\
+         arch-lint replay-split --fsl <path> [--print-surface]",
     )
 }
 
@@ -330,6 +332,15 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 return Err(usage());
             }
             fault_helpers::run(&root, &base)
+        }
+        "replay-split" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            let print = take_bool(&mut args, "--print-surface");
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            replay_split::run(&root, print)
         }
         "recursion-scan" => {
             let mut args = args;

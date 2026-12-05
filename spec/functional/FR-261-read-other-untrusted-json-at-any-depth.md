@@ -21,7 +21,7 @@ relationships:
 ## Description
 
 Every FSL read of untrusted JSON that has no typed reader SHALL go through
-`quire-canonical`'s shared reader and its arena tree (FR-259), under the
+`filament-canonical`'s shared reader and its arena tree (FR-259), under the
 calling stage's input byte limit, and SHALL report the document on its
 content whatever its nesting (ADR-030 D-4.10). The site is the observation
 document reader (FR-106), under `observation.input_bytes`,
@@ -32,7 +32,7 @@ identity document to read: it is identified by its `LibraryName` alone
 ## Behavior
 
 1. **Shared reader.** The site SHALL read its document through
-   `quire-canonical`'s shared reader into its arena tree.
+   `filament-canonical`'s shared reader into its arena tree.
 2. **Malformed versus limit.** When the reader refuses the bytes as
    malformed, the site SHALL return its malformed-input refusal carrying the
    reader's byte offset; observation admission refuses those bytes as
@@ -64,7 +64,7 @@ identity document to read: it is identified by its `LibraryName` alone
 
 - [ADR-030](../decisions/ADR-030-arbitrary-nesting-depth-no-fixed-caps.md)
   D-4.10.
-- [FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+- [FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
   defines the shared reader FSL consumes.
 - [FR-106](FR-106-admit-snapshots-and-invocations.md) defines observation
   admission and its checks.

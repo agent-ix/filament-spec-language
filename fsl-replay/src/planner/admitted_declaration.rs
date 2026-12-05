@@ -196,6 +196,7 @@ mod admitted_declaration_tests {
             assert_eq!(actual.operation, expected.operation);
             assert_eq!(actual.premise_subject, expected.premise_subject);
             assert_eq!(actual.peer_clause, expected.peer_clause);
+            assert_eq!(actual.peer_occurrence, expected.peer_occurrence);
             assert_eq!(actual.source, expected.source);
         }
     }

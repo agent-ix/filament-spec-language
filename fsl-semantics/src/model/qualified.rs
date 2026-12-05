@@ -154,9 +154,7 @@ pub fn resolve_systems(
         .declarations()
         .iter()
         .find(|entry| {
-            entry.visible()
-                && *entry.original() == resolved.key
-                && entry.owner_effective_type() == owner
+            entry.visible() && *entry.original() == resolved.key && entry.has_owner(owner.as_ref())
         })
         .map(|entry| entry.effective_id())
         .ok_or_else(|| unresolved(name, 1, "the view holds no effective declaration for it"))?;

@@ -78,7 +78,8 @@ test asserts what its criterion states, the exact `message` string and
   example refuses at stage `envelope`, by FR-1047, or for an unknown,
   repeated or wrong-kind member. The run, compile, analyze, monitor and
   export examples refuse only at stage `file` naming a file the example
-  names, the evidence example settles `unimplemented-meaning`, and the
+  names, the evidence example binds and settles FR-1022's `unsupported` result
+  `tool-unavailable` on a host with no TLC tool, and the
   replay example refuses at stage `request`, exit 20, with the read
   refusal naming `entry.fsl`; with an empty `entry.fsl` beside it the entry
   is not refused `invalid-request` and not with a read refusal naming `entry.fsl`, and refuses by FR-098's recompile or

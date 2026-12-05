@@ -18,7 +18,7 @@ FR-286-AC-26, FR-286-AC-27.
 ## Test Procedure
 
 1. Re-encode each golden document (the `analyze`, `monitor` and `execute`
-   documents included) through `quire-canonical` and compare with its
+   documents included) through `filament-canonical` and compare with its
    bytes; read the member order of FR-286-AC-2's diagnostic and of an
    `unsupported_construct`/`declaration-form` diagnostic carrying
    `construct`, `declaration`, `profile` and `text`.

@@ -83,7 +83,7 @@ request member that would restate one of them (a `program`, `libraries`,
   recorded model selections.
 - `sources`: optional top-level caller source provisions, admitted only
   beside `package`, as "Caller source provisions" specifies below.
-- Exactly one run member: `call`, `clause`, `items`, `synthesis`,
+- Exactly one run member: `call`, `clause`, `items`, `synthesis`, `model_based_test`,
   `verification_plan` (with its `document`, FSpec FR-824), `export` or
   `tl_lowering`. `tl_lowering` is FR-931's member: an object with exactly the
   members `clause` (required), `correspondence` (optional) and
@@ -152,6 +152,21 @@ request echo carrying `package` where a source request carries `program`.
   cause `missing-file`, naming `/request/package/equality`, exit 20, and
   write no member outcome (the bytes-only `Equality(Missing)` refusal,
   FR-533). A package with no equality application runs from `{file}` alone.
+- A `clause` member over a package SHALL run a `clause`, a state-clause
+  selection with a snapshot path (`ClauseWithPath`), a
+  `function` claim and a temporal clause over a trace of record samples exactly as
+  the source route runs them: the same admission of the request's observation
+  documents against the package's model selections, the same evaluation of
+  the clause or function body, and the same report, its verdict, `basis`,
+  `witness`, `state_clause_counterexample` and `consequent_source_events`
+  included. A state clause is selected by its `claim_names` row, the model
+  world is the package's model world (FR-940), and a `{file}` selection
+  refuses as above. An empty or loop-less trace refuses as the source route
+  refuses it (`empty_trace`) with no source region, which a package does not carry; the package route SHALL NOT refuse it as unimplemented. A state clause that reads an operation the package holds no projection of (`reaches`) refuses `unknown_required_feature`/`unsupported-feature` naming the operation.
+- An `items` member over a package SHALL admit the package once for the whole
+  request and run each selection (`call`, `clause`, `function`)
+  as the same selection runs on its own over that package, in
+  selection order; its outcome SHALL equal the source route's items outcome.
 
 ### Caller source provisions
 
@@ -259,6 +274,23 @@ none falls back to source:
 | a recorded model selection has no matching `models` entry | `missing_import`/`missing-selection` | `/request/models`, naming the identity |
 | a `models` entry matches no recorded model selection | `invalid-request` | `/request/models/<i>`, naming its identity |
 | the member's target is absent from the package's name rows | the member's own refusal (FR-945, FR-850, FR-1037, FSpec FR-824) | the member's pointer |
+
+### Members a package cannot decide
+
+The package route's target is the source route's outcome for every member.
+Where the admitted package does not carry what a member reads, the run
+refuses typed instead of writing a different outcome: stage `request`,
+`unknown_required_feature`/`unsupported-feature`, exit 21, with a message
+that ends in the reason below. The package is admitted first, so a package
+that does not read refuses as "A package that cannot run" states.
+
+| Member | Locus | Reason | What the package does not carry |
+| --- | --- | --- | --- |
+| a state clause that reads the `reaches` model operation | `/request/clause/selection` | `filament.op.model.reaches` | a projection of that operation |
+| `clause` with a `frame` selection | `/request/clause/selection` | `frame-model-alias` | the alias `M` of `M::T::op`, a source declaration |
+| `model_based_test` | `/request/model_based_test` | `model-based-test-package-core` | a model system the tester can run over |
+| `verification_plan` | `/request/verification_plan` | `verification-plan-package-core` | the plan's claim, consumer and step reads |
+| `items` with a `value_invariants` selection | `/request/items/selections` | `value-invariants-type-invariant-rows` | the type-invariant rows the selection reads |
 
 ### The requirement items of a package call
 
@@ -379,6 +411,14 @@ reader refusal in the table.
 | FR-1039-AC-11 | A package call refusal and a refused source-native condition with a region locus render the same code, cause, fields and native source span as their source runs, with `file` equal to the caller-supplied authored path even when it differs from the compiler's path. An omitted or wrong native reference, a short source or a non-UTF-8-boundary endpoint gives the caller-source refusal in AC-10 at stage `call`, exit 20, with no rendered member outcome. Different valid formal metadata does not change native region matching or atom text. | Test |
 | FR-1039-AC-12 | A package TL lowering with absent `sources`, `[]` and valid caller sources produces the same canonical atom text from the package projections as FR-931 specifies. Caller sources neither change package evaluation nor supply libraries, imports or bindings; no adapter discovers handoff source bytes, compiles caller sources or authenticates caller labels against their bytes. | Test |
 | FR-1039-AC-13 | For `native-run/1` with `package` selected by `file`, a valid non-empty `libraries` selection refuses before any package, model or selected-library file is opened with outer code `invalid-request`, stage `request`, exit 20, and a message naming `libraries`; no member outcome is written. A present, valid `refinement_internals` member with the same package selection refuses the same way before any selected package or model file is opened, naming `refinement_internals`; malformed carrier decoding keeps its existing request rule. For each member independently, when the request also carries neither `call` nor FR-031's clause-run form, this package-member refusal takes precedence over FR-100-AC-25's no-call message. `libraries` absent or `[]` does not trigger this package-member refusal. | Test (TC-3019) |
+| FR-1039-AC-14 | the `Low` and `Origin` invariants over `Node` (a model unit with a rank field) compiled to a package with an FR-517 handoff and selected as `package` `{"directory": D}`, with the program source removed, run through the `clause` member as a `clause` selection and as a `clause` selection with an `anchor`, over a snapshot for the node keys `a`, `b` and `c`: each writes the report the source route writes for the same request (verdict, `basis`, `witness`, `state_clause_counterexample`, `consequent_source_events`, usage and exit), true and false verdicts both; the same request over `{"file": P}` refuses `invalid-request` with `details` `{"member": "clause", "requires": "directory"}`. | Test (TC-3019) |
+| FR-1039-AC-15 | A Boolean function of a unit compiled to a package, selected as `package` `{"directory": D}` with the program source removed, runs through the `clause` member as a `function` selection over a current snapshot with an object argument, and writes the report the source route writes for the same selection, for a true verdict, a false verdict and an undefined argument. | Test (TC-3019) |
+| FR-1039-AC-16 | An `items` request over a package whose `selections` hold a `call`, a `clause` and a `function` selection writes the `items` document the source route writes for the same selections, selection by selection and in selection order, with the source removed; the package is read once for the request. | Test (TC-3019) |
+| FR-1039-AC-17 | A `clause` run over a package of a `temporal` clause over a trace of record samples with no position, and of one over a lasso with no loop position, refuses as the source route refuses the same request (the FR-645 `empty_trace` and `empty_loop` trace refusals, exit 20; the target behaviour: a package holds no source, so its refusal carries the same code, cause, reason and pointer and names the clause but holds no source region), and does not refuse as "not implemented yet". | Test (TC-3019) |
+| FR-1039-AC-18 | A `clause` run over a package of a state clause whose body reads the `reaches` model operation, which the package carries no projection of, refuses `unknown_required_feature`/`unsupported-feature` (exit 21) at `/request/clause/selection`, with a message naming `filament.op.model.reaches`; the same request over the program source runs and settles. | Test (TC-3019) |
+| FR-1039-AC-19 | A `clause` run over a package of a `frame` selection writes the report the source route writes for the same selection. Where the package cannot resolve the operation (it records no alias `M`), the run refuses as "Members a package cannot decide" states, with reason `frame-model-alias` and the operation named in the message, after the package is admitted: a package that does not read refuses exit 20 as every run does, and the same request over the program source runs the frame. | Test (TC-3019) |
+| FR-1039-AC-20 | A `model_based_test` and a `verification_plan` run over a package write the outcome the source route writes. Where the package cannot decide the member, the run refuses as "Members a package cannot decide" states, with reasons `model-based-test-package-core` and `verification-plan-package-core`; the same `model_based_test` request over the program source is read by the tester, not refused as unsupported, and the same `verification_plan` request reaches the plan selection. | Test (TC-3019) |
+| FR-1039-AC-21 | An `items` request over a package whose selections hold a `value_invariants` selection writes the items document the source route writes. Where the package cannot decide it, the request refuses as "Members a package cannot decide" states, with reason `value-invariants-type-invariant-rows`; the same request over the program source runs and writes its items document. | Test (TC-3019) |
 
 ## Dependencies
 

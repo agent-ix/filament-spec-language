@@ -343,8 +343,9 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         .position(|node| node.node_id == record.node)
         .expect("the referenced value-validity node remains");
     rows.remove(f2_second_index);
-    let removed_bytes = quire_canonical::to_vec(&removed, quire_canonical::Limits::new(u64::MAX))
-        .expect("the mutated package is canonical");
+    let removed_bytes =
+        filament_canonical::to_vec(&removed, filament_canonical::Limits::new(u64::MAX))
+            .expect("the mutated package is canonical");
     let mut reader_evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in removed["lock"]["required_features"]
         .as_array()

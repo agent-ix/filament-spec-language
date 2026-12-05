@@ -272,8 +272,8 @@ fn mutate(seed: &[u8], mode: u8, payload: &[u8]) -> Vec<u8> {
 
 fn canonical(value: &serde_json::Value) -> Vec<u8> {
     let bytes = serde_json::to_vec(value).expect("JSON seed mutation");
-    let tree = quire_canonical::read(&bytes, 1_048_576).expect("bounded seed JSON");
-    quire_canonical::to_vec(
+    let tree = filament_canonical::read(&bytes, 1_048_576).expect("bounded seed JSON");
+    filament_canonical::to_vec(
         &tree,
         filament_semantic_value::semantic_node::IDENTITY_LIMITS,
     )

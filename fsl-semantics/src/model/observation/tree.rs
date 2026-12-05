@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The observation reader's view of a document read by `quire-canonical`'s
-//! shared reader (FR-261): `quire_canonical::NodeRef` with the accessors the
+//! The observation reader's view of a document read by `filament-canonical`'s
+//! shared reader (FR-261): `filament_canonical::NodeRef` with the accessors the
 //! document checks use, and the FR-106 value form read from it on an
 //! explicit heap stack.
 //!
@@ -10,16 +10,16 @@
 //! member is found by name alone. Nothing here recurses with the document's
 //! depth.
 
+use filament_canonical::{Node, NodeRef};
 use filament_exact::CollectionKind;
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 
 use super::{
     collection_kind_of_tag, NativeKind, NativeObject, RawNativeKind, RawNode, SelectedObject,
     SnapshotValue,
 };
 
-/// One value of a document read by `quire-canonical`.
+/// One value of a document read by `filament-canonical`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Json<'d>(NodeRef<'d>);
 

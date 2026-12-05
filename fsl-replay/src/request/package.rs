@@ -3,13 +3,13 @@
 
 use super::{PackageMemberCause, ReplayRequestRefusal};
 use crate::identity::SourceRefWire;
+use filament_canonical::{Document, Node, NodeRef, ReadError};
 use filament_contract_model::CheckedRefinementInternal;
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Document, Node, NodeRef, ReadError};
 
 /// A complete raw checked-package document, without an admission claim.
 ///
@@ -48,7 +48,7 @@ impl ReplayPackage {
     /// Read one complete raw JSON document under the caller's byte ceiling.
     /// This checks JSON syntax only, not the checked-package contract.
     pub fn read(bytes: &[u8], max_input_bytes: u64) -> Result<Self, ReadError> {
-        let full = quire_canonical::read(bytes, max_input_bytes)?;
+        let full = filament_canonical::read(bytes, max_input_bytes)?;
         let functions = Self::function_records(&full);
         let document = retained_members(&full, bytes.len())?;
         drop(full);
@@ -295,7 +295,7 @@ impl ReplayPackage {
                 // cannot match a genuine emitted function ID.
                 node_id: member(node, "node_id")
                     .map(|id| {
-                        quire_canonical::to_vec(&id, quire_canonical::Limits::new(u64::MAX))
+                        filament_canonical::to_vec(&id, filament_canonical::Limits::new(u64::MAX))
                             .unwrap_or_default()
                     })
                     .unwrap_or_else(|| b"null".to_vec()),
@@ -473,7 +473,7 @@ fn string<'document>(
 fn array<'document>(
     value: NodeRef<'document>,
     pointer: &str,
-) -> Result<quire_canonical::Items<'document>, ReplayRequestRefusal> {
+) -> Result<filament_canonical::Items<'document>, ReplayRequestRefusal> {
     match value.node() {
         Node::Array(values) => Ok(values),
         _ => Err(field_refusal(pointer, PackageMemberCause::WrongKind)),
@@ -661,7 +661,7 @@ fn retained_members(full: &Document, input_len: usize) -> Result<Document, ReadE
     };
     let root = full.root();
     if !matches!(root.node(), Node::Object(_)) {
-        return quire_canonical::read(b"null", u64::MAX);
+        return filament_canonical::read(b"null", u64::MAX);
     }
     let mut bytes = vec![b'{'];
     for key in ["contract_version", "lock", "name", "temporal_bindings"] {
@@ -673,12 +673,12 @@ fn retained_members(full: &Document, input_len: usize) -> Result<Document, ReadE
         }
         bytes.extend_from_slice(format!("\"{key}\":").as_bytes());
         bytes.extend(
-            quire_canonical::to_vec(&value, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(&value, filament_canonical::Limits::new(u64::MAX))
                 .map_err(allocation)?,
         );
     }
     bytes.push(b'}');
-    quire_canonical::read(&bytes, u64::MAX)
+    filament_canonical::read(&bytes, u64::MAX)
 }
 
 #[cfg(test)]

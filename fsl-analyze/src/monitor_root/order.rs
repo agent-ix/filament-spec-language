@@ -4,10 +4,10 @@
 // Preserve inline authority refusals without allocating on a budget-denial path.
 #![allow(clippy::result_large_err)]
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{NodeKey, Rational};
 use fsl_semantics::check::wire_id::structural_id;
 use fsl_semantics::check::{ModelTimeSource, TemporalClauseNode, TimeSourceKind};
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::PlanRoot;
 
@@ -277,11 +277,12 @@ impl PlanRoot {
         let value = order_value::<_, ModelStepOrderRefusal>(source, admitted_period, |key| {
             Ok(OriginalNode(key))
         })?;
-        let bytes =
-            quire_canonical::to_vec(&value, limits).map_err(|encoding| ModelStepOrderRefusal {
+        let bytes = filament_canonical::to_vec(&value, limits).map_err(|encoding| {
+            ModelStepOrderRefusal {
                 code: ModelStepOrderRefusalCode::Encoding,
                 encoding: Some(encoding),
-            })?;
+            }
+        })?;
         Ok(ModelStepOrder { bytes })
     }
 }

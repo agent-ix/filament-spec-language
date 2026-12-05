@@ -220,6 +220,29 @@ impl RowStore {
         effective_id_of(None, self.original(0, type_index))
     }
 
+    /// Whether the type at `type_index` is the effective type `owner`, read
+    /// without building an identity. A view's types are all roots.
+    pub(crate) fn type_is(&self, type_index: usize, owner: &EffectiveId) -> bool {
+        let [only] = owner.owner_chain() else {
+            return false;
+        };
+        let original = self.original(0, type_index);
+        only.package() == original.package && only.node() == original.node
+    }
+
+    /// The segment holding the members of the effective type `owner`, if the
+    /// view has that type.
+    pub(crate) fn member_segment(&self, owner: &EffectiveId) -> Option<usize> {
+        (0..self.type_count())
+            .find(|&index| self.type_is(index, owner))
+            .map(|index| index + 1)
+    }
+
+    /// How many rows `segment` holds.
+    pub(crate) fn segment_len(&self, segment: usize) -> usize {
+        self.segments.get(segment).map_or(0, |held| held.rows.len())
+    }
+
     /// The owning type's identity of a row of `segment`; `None` for a type.
     pub(crate) fn owner(&self, segment: usize) -> Option<EffectiveId> {
         segment.checked_sub(1).map(|owner| self.type_id(owner))
