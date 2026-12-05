@@ -248,12 +248,16 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
     pub(in crate::check) binders: Late<BTreeMap<claims::BinderSite, NodeKey>>,
     pub(in crate::check) checked_node_keys: Late<BTreeMap<usize, lowering::CheckedNodeKeys>>,
-    pub(in crate::check) dispatch_producer_decisions: Late<BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>>,
-    pub(in crate::check) equality_producer_data: Late<BTreeMap<(NodeKey, Location), ir::EqualityProducerData>>,
-    pub(in crate::check) equality_producer_identities: Late<BTreeMap<(NodeKey, Location), ir::EqualityProducerIdentity>>,
+    pub(in crate::check) dispatch_producer_decisions:
+        Late<BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>>,
+    pub(in crate::check) equality_producer_data:
+        Late<BTreeMap<(NodeKey, Location), ir::EqualityProducerData>>,
+    pub(in crate::check) equality_producer_identities:
+        Late<BTreeMap<(NodeKey, Location), ir::EqualityProducerIdentity>>,
     pub(in crate::check) identities: Late<Vec<Option<NodeKey>>>,
     pub(in crate::check) lowered_clause_keys: Late<Vec<NodeKey>>,
-    pub(in crate::check) lowered_protocol_members: Late<BTreeMap<String, lowering::AdmittedProtocolMembers>>,
+    pub(in crate::check) lowered_protocol_members:
+        Late<BTreeMap<String, lowering::AdmittedProtocolMembers>>,
     pub(in crate::check) model_correspondence: Late<identity::ModelCorrespondence>,
     pub(in crate::check) operation_frames: Late<Vec<CheckedOperationFrame>>,
     pub(in crate::check) parameter_spans: Late<BTreeMap<(NodeKey, filament_exact::Origin), Span>>,
