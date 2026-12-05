@@ -147,8 +147,9 @@ is its `items`: claims of the same compiled program decided over the
 program's behaviours, such as a clause monitored at run time that is also
 proved over its model. `monitor` SHALL settle them exactly as
 `analyze_with_providers` settles the items of the equivalent
-`native-analyze/1` request (below), over the registry `Engines::fsl()` and `providers`: route
-each item (FR-620), negotiate it with `negotiate`, settle the items
+`native-analyze/1` request (below), over the registry selected by
+`options.engine_set` (FR-964) together with `providers`: route each item
+(FR-620), negotiate it with `negotiate`, settle the items
 `Supported` on a linked engine in process, and send the items `Supported`
 on a provider through `fsl_analyze::provider::settle_items`, one FR-950
 `ProviderRequest` per backend whose `package` is the admitted bytes of this

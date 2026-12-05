@@ -691,6 +691,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::PopulationObjects { .. }
             | NodeKind::NamedPopulation { .. }
             | NodeKind::History { .. } => self.model(node),

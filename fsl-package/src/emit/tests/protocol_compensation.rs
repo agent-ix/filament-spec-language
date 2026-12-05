@@ -61,7 +61,7 @@ fn emitted_unit(
 }
 
 fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheckRefusal>> {
-    let graph = checked_graph(unit)?;
+    let (graph, owner) = checked_prepared(unit)?;
     let clock = filament_contract_model::ClockConfiguration::EventPosition {
         sequence_authority: "compensation-events".into(),
     };
@@ -109,12 +109,11 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                 )
             }),
     );
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("unit emits");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission =
+        super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
+            .expect("unit emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
@@ -135,16 +134,20 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
 }
 
 fn checked_graph(unit: &str) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
+    checked_prepared(unit).map(|(graph, _owner)| graph)
+}
+
+fn checked_prepared(
+    unit: &str,
+) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), Vec<SemanticCheckRefusal>> {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("fixture serializes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-    assemble_with_models(unit.as_bytes(), &packages)
-        .expect("unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
+    check_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
 }
 
 /// FR-892-AC-1 (TC-2525): one package may bind a compensation template, an
@@ -243,13 +246,14 @@ fn the_missing_clock_message_names_the_template() {
            match event Seen by R as (seen: Boolean) { true }; \
            then sequence Continued { } timeout sequence TimedOut { }\n",
     );
-    let graph = checked_graph(&unit).expect("the timed unit checks");
-    let refusal = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
-        &[],
-        crate::EmitLimits::fixture(),
-    )
-    .expect_err("a timed unit requires clock selections");
+    let (graph, owner) = checked_prepared(&unit).expect("the timed unit checks");
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the owner links");
+    let refusal = package
+        .original_source_operation()
+        .and_then(|mut operation| {
+            operation.emit_with_temporal_selections(&[], crate::EmitLimits::fixture())
+        })
+        .expect_err("a timed unit requires clock selections");
     assert!(matches!(
         refusal,
         crate::emit::EmitRefusal::MissingTemporalClockSelection { .. }
@@ -281,7 +285,7 @@ fn a_missing_await_clock_names_the_await() {
            match event Seen by R as (seen: Boolean) { true }; \
            then sequence Continued { } timeout sequence TimedOut { }\n",
     );
-    let graph = checked_graph(&unit).expect("the timed unit checks");
+    let (graph, owner) = checked_prepared(&unit).expect("the timed unit checks");
     let clock = filament_contract_model::ClockConfiguration::EventPosition {
         sequence_authority: "compensation-events".into(),
     };
@@ -318,12 +322,13 @@ fn a_missing_await_clock_names_the_await() {
                 )
             }),
     );
-    let refusal = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect_err("the await has no selected clock");
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the owner links");
+    let refusal = package
+        .original_source_operation()
+        .and_then(|mut operation| {
+            operation.emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+        })
+        .expect_err("the await has no selected clock");
     let message = refusal.to_string();
     assert!(message.contains("await Flow::Wait"), "{message}");
 }

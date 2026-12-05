@@ -55,6 +55,7 @@
 //! its replay. An `Undefined` counterexample of an `align skip` clause holds
 //! skipped steps, unmarked, and is refused as not yet implemented.
 
+use self::matcher::{has_existential_match, has_universal_match};
 use crate::certificate::automaton::translate_negation;
 use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
@@ -816,7 +817,7 @@ fn matched(
     counterexample: &HyperCounterexample,
     joint: usize,
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
-    if replay.clause.mu_universal().is_empty() {
+    if !replay.clause.has_universal_match() {
         return Ok(Some(MatchReading::Holds));
     }
     let labels: Vec<StepLabel<'_>> = (0..replay.clause.universals())
@@ -844,7 +845,7 @@ fn matched_existentially(
     counterexample: &HyperCounterexample,
     joint: usize,
 ) -> Option<MatchReading> {
-    if replay.clause.mu_existential().is_empty() {
+    if !replay.clause.has_existential_match() {
         return Some(MatchReading::Holds);
     }
     let labels: Vec<StepLabel<'_>> = (0..counterexample.traces.len())
@@ -1037,9 +1038,8 @@ fn witness_exhausted(
         body: evaluator_clause.formula(),
         profile: evaluator_clause.profile(),
         letters: replay.letters,
-        universal_match: (!evaluator_clause.mu_universal().is_empty()).then_some(replay.matcher),
-        existential_match: (!evaluator_clause.mu_existential().is_empty())
-            .then_some(replay.matcher),
+        universal_match: has_universal_match(evaluator_clause).then_some(replay.matcher),
+        existential_match: has_existential_match(evaluator_clause).then_some(replay.matcher),
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
@@ -1783,7 +1783,7 @@ fn projected(
                 }
             })
             .collect();
-        let reading = if replay.clause.mu_universal().is_empty() {
+        let reading = if !replay.clause.has_universal_match() {
             Some(MatchReading::Holds)
         } else {
             universal_reading(replay, &labels)

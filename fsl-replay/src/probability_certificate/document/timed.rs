@@ -265,7 +265,7 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let grid = grid_scale(&timed, claim, route, objective.scale)?;
-    let Some((bound, watch)) = bounded_event(claim, grid, window_subdivisions()) else {
+    let Some((bound, watch)) = bounded_event(claim, grid) else {
         // A deadline document for a time-window measure names the wrong form.
         if window::claim_measure(claim).is_some() {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -3145,37 +3145,6 @@ fn deadline_event(
     Some((bound.clone(), formula.condition(operand.index())?))
 }
 
-/// The live clocks, model and obligation clocks together, that the checker's
-/// window walk represents: its own capacity, as large as the default
-/// `exact_prob.max_clocks` (10) under which the producer admits a window
-/// state (FR-922). It is the checker's own limit, never read from the
-/// document or the producer's settings; a state above it is refused, never
-/// walked inexactly. This is a limitation, not a setting: when a request
-/// raises `exact_prob.max_clocks` above 10 the producer may build a window
-/// state the checker refuses, so the claim settles without a verdict.
-const WINDOW_CLOCKS: u64 = 10;
-
-/// The ticks per plain-LCD unit of the checker's own window walk (FR-922
-/// interim walk, FR-920: the grid is not stated in the document). The walk
-/// lowers every live fraction to its rank before each delay, so with `k`
-/// distinct classes, zero included, a single tick moves a clock off an
-/// integer without carrying another onto one only while `k` is below the
-/// ticks a unit; the walk refuses any undecided state with as many classes
-/// as the ticks a unit less one, and `WINDOW_CLOCKS` live clocks have at
-/// most `WINDOW_CLOCKS` classes.
-const fn window_subdivisions() -> u64 {
-    WINDOW_CLOCKS + 2
-}
-
-/// Whether the checker's window walk represents a state with `classes`
-/// distinct fractional parts on a grid of `subdivisions` ticks a unit: only
-/// below `subdivisions - 1`, which `WINDOW_CLOCKS` live clocks always are and
-/// `WINDOW_CLOCKS + 1` need not be (FR-922 interim walk).
-#[implements("FR-922-AC-10")]
-const fn window_walk_holds(subdivisions: u64, classes: usize) -> bool {
-    (classes as u64) < subdivisions.saturating_sub(1)
-}
-
 /// Whether `claim` is a bounded-window formula other than a plain deadline,
 /// which FR-196's window monitor reads (FR-204 "Form shapes").
 fn window_claim(claim: &CheckedProbabilisticClaim) -> bool {
@@ -3348,14 +3317,10 @@ fn plain_window(formula: &fsl_semantics::check::CheckedTemporalFormula) -> bool 
 }
 
 /// The checker's FR-196 window monitor for `claim`, when its formula is a
-/// bounded-window formula other than a plain one: spans in base units, the
-/// document `scale` being `subdivisions` ticks per base unit.
+/// bounded-window formula other than a plain one: spans in base units,
+/// `scale` being the ticks per base unit.
 #[implements("FR-204-AC-21")]
-fn window_event(
-    claim: &CheckedProbabilisticClaim,
-    scale: u64,
-    subdivisions: u64,
-) -> Option<(Bound, Watch<'_>)> {
+fn window_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound, Watch<'_>)> {
     let fsl_semantics::check::ProbForm::Probability {
         bound,
         event:
@@ -3368,25 +3333,24 @@ fn window_event(
     else {
         return None;
     };
-    if plain_window(formula) || subdivisions == 0 || !scale.is_multiple_of(subdivisions) {
+    if plain_window(formula) {
         return None;
     }
     let mut predicates = Vec::new();
     let written = window_written(
         formula,
         formula.formula().root().index(),
-        scale / subdivisions,
+        scale,
         &mut predicates,
     )?;
     let clause = residual::Clause::new(&written);
-    let horizon = clause.horizon().checked_add(1)?.checked_mul(subdivisions)?;
+    let horizon = clause.horizon().checked_add(1)?;
     Some((
         bound.clone(),
         Watch::Residual {
             clause,
             predicates,
             horizon,
-            subdivisions,
         },
     ))
 }
@@ -3395,12 +3359,8 @@ fn window_event(
 /// `eventually`, `always` or `until` from zero keeps the deadline monitor;
 /// every other bounded-window formula is read by the window monitor.
 #[implements("FR-204-AC-21")]
-fn bounded_event(
-    claim: &CheckedProbabilisticClaim,
-    scale: u64,
-    subdivisions: u64,
-) -> Option<(Bound, Watch<'_>)> {
-    if let Some(window) = window_event(claim, scale, subdivisions) {
+fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound, Watch<'_>)> {
+    if let Some(window) = window_event(claim, scale) {
         return Some(window);
     }
     // A bounded-window formula that is not plain has the window monitor or
@@ -3569,9 +3529,9 @@ enum Phase {
     Passed,
     /// One checked timed operator occurrence.
     Bounded(fsl_eval::probabilistic::TimedOperatorState),
-    /// FR-196's window residual, each obligation marked with its elapsed
-    /// time in grid ticks.
-    Residual(residual::Owed<u64>),
+    /// FR-196's window residual, each obligation marked with the exact age of
+    /// its clock in the model's time unit.
+    Residual(residual::Owed<residual::Age>),
     /// A time-window measure's window clock and monitor (FR-920).
     Window(Box<window::Keyed>),
 }
@@ -3704,13 +3664,12 @@ enum Watch<'a> {
         horizon: u64,
     },
     /// FR-196's window monitor: the checker's negation normal form, its
-    /// predicates by index, the horizon past which every residual is decided
-    /// and the ticks per base unit, both in ticks.
+    /// predicates by index and the horizon past which every residual is
+    /// decided, in ticks.
     Residual {
         clause: residual::Clause,
         predicates: Vec<&'a fsl_semantics::check::CheckedPredicate>,
         horizon: u64,
-        subdivisions: u64,
     },
     Elapsed(ElapsedWatch<'a>),
     /// A timed Steps measure; `Phase::Steps*` retains the discrete count.
@@ -3728,6 +3687,14 @@ enum Watch<'a> {
 }
 
 impl Watch<'_> {
+    /// The window monitor's negation normal form, when this is one.
+    fn clause(&self) -> Option<&residual::Clause> {
+        match self {
+            Self::Residual { clause, .. } => Some(clause),
+            _ => None,
+        }
+    }
+
     #[implements("FR-204-AC-21")]
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn start(&self) -> Phase {
@@ -3760,8 +3727,8 @@ impl Watch<'_> {
     /// The phase and the clock after a delay that reaches `state` with the
     /// clock at `elapsed`. A delay is not a predicate position (ADR-026
     /// TS-3), so a single operator's event reads nothing and only closes once
-    /// the clock is past its window, and a window residual advances its
-    /// obligation clocks one tick and expires those past their window. An
+    /// the clock is past its window. A window residual does not move here: it
+    /// ages with the clocks it is placed with. An
     /// elapsed measure's reading cannot change while no discrete step
     /// happens.
     #[allow(clippy::too_many_arguments)]
@@ -3791,17 +3758,10 @@ impl Watch<'_> {
             )),
             // A delay changes no discrete state, so no reading changes.
             Self::Source | Self::Until(_) | Self::Activation { .. } => Ok((previous, 0)),
-            Self::Residual {
-                clause,
-                subdivisions,
-                ..
-            } => match previous {
-                Phase::Residual(owed) => Ok((
-                    Phase::Residual(residual::grid_tick(clause, *subdivisions, &owed)),
-                    elapsed,
-                )),
-                _ => Err(ProbabilityDocumentError::Malformed),
-            },
+            // The window residual ages with the clocks it is placed with, which
+            // a bare phase does not hold: [`next_window_delay`] and
+            // [`window_state_after_delay`] move it.
+            Self::Residual { .. } => Err(ProbabilityDocumentError::Unsupported),
             Self::Steps(_) => {
                 let phase = match previous {
                     Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
@@ -3893,19 +3853,19 @@ impl Watch<'_> {
                 return Ok((Phase::Bounded(operator), elapsed));
             }
             Self::Residual {
-                clause,
-                predicates,
-                subdivisions,
-                ..
+                clause, predicates, ..
             } => {
                 let truths = read_truths(system, predicates, binding, state, cancel)?;
                 let truth = |index: usize| truths.get(index).copied().unwrap_or(false);
+                // A new obligation starts at age 0; the clocks it is placed with
+                // are read where a key or a delay needs the places.
+                let age = zero();
                 let owed = match previous {
                     Phase::Residual(owed) if owed.settled().is_some() => owed,
                     Phase::Residual(owed) => {
-                        residual::grid_read(clause, *subdivisions, &owed, &truth)
+                        residual::at_position(clause, &mut [], &owed, &truth, &age)
                     }
-                    _ => residual::grid_origin(clause, *subdivisions, &truth),
+                    _ => residual::at_origin(clause, &mut [], &truth, &age),
                 };
                 return Ok((Phase::Residual(owed), elapsed));
             }
@@ -4889,7 +4849,7 @@ fn enumerate_digital_deadline(
                     enabled = false;
                     break;
                 };
-                let clocks = quantized_clocks(timed_post, &caps, key_scale)?;
+                let clocks = reached_clocks(watch, timed_post, &caps, key_scale)?;
                 let post =
                     TimedState::new(timed_post.discrete().clone(), ClockValuation::new(clocks));
                 // A window measure weighs the step by its own reward.
@@ -5358,6 +5318,7 @@ fn enumerate_region_deadline(
     let first_key = region_key(
         system,
         timed,
+        watch.clause(),
         binding,
         &first,
         &caps,
@@ -5433,23 +5394,6 @@ fn enumerate_region_deadline(
                 limits,
             )?;
             continue;
-        }
-        // The grid walk represents a window state's region only while a new
-        // obligation can still take a fraction of its own (FR-922 interim):
-        // a pending state with as many fraction classes as the grid has
-        // ticks a unit, less one, is refused rather than walked inexactly.
-        if let (Watch::Residual { subdivisions, .. }, Phase::Residual(owed)) =
-            (watch, &current.phase)
-        {
-            if owed.settled().is_none() {
-                let model = clock_ticks(&current.timed, &caps, key_scale)?;
-                if !window_walk_holds(
-                    *subdivisions,
-                    residual::grid_classes(*subdivisions, &model, owed),
-                ) {
-                    return Err(ProbabilityDocumentError::Unsupported);
-                }
-            }
         }
         // A tail-entry state is decided: its value is the checker's own
         // table reading of the key (FR-196-AC-22), never a stated value.
@@ -5578,6 +5522,7 @@ fn enumerate_region_deadline(
                     region_key(
                         system,
                         timed,
+                        watch.clause(),
                         binding,
                         state,
                         &caps,
@@ -5829,7 +5774,7 @@ fn enumerate_region_deadline(
                     enabled = false;
                     break;
                 };
-                let clocks = quantized_clocks(timed_post, &caps, key_scale)?;
+                let clocks = reached_clocks(watch, timed_post, &caps, key_scale)?;
                 let post =
                     TimedState::new(timed_post.discrete().clone(), ClockValuation::new(clocks));
                 let (phase, elapsed) = watch.observe(
@@ -5852,6 +5797,7 @@ fn enumerate_region_deadline(
                 let target = region_key(
                     system,
                     timed,
+                    watch.clause(),
                     binding,
                     &reached_state,
                     &caps,
@@ -5916,6 +5862,7 @@ fn enumerate_region_deadline(
                 let entry_key = region_key(
                     system,
                     timed,
+                    watch.clause(),
                     binding,
                     &entry,
                     &caps,
@@ -5963,25 +5910,6 @@ fn enumerate_region_deadline(
     })
 }
 
-/// Each model clock of `state` as `(value, cap)` in grid ticks.
-fn clock_ticks(
-    state: &TimedState,
-    caps: &[u64],
-    scale: u64,
-) -> Result<Vec<(u64, u64)>, ProbabilityDocumentError> {
-    state
-        .clocks()
-        .values()
-        .iter()
-        .zip(caps)
-        .map(|(value, cap)| {
-            time_units(value, scale)
-                .map(|value| (value, *cap))
-                .ok_or(ProbabilityDocumentError::Unsupported)
-        })
-        .collect()
-}
-
 /// The checker's own value of a window monitor's tail-entry state `state`
 /// for the item's own optimization (FR-196 "Idle tail of a timed window
 /// monitor" items 2 to 6): the residual of the key, read with the model
@@ -6002,22 +5930,16 @@ fn window_tail_value(
 ) -> Result<residual::TailEnd, ProbabilityDocumentError> {
     let (
         Watch::Residual {
-            clause,
-            predicates,
-            subdivisions,
-            ..
+            clause, predicates, ..
         },
         Phase::Residual(owed),
     ) = (watch, &state.phase)
     else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    let model = clock_ticks(&state.timed, caps, scale)?;
-    let (places, placed) = residual::grid_key(*subdivisions, &model, owed);
-    let region_caps: Vec<u64> = caps
-        .iter()
-        .map(|cap| u64::div_ceil(*cap, *subdivisions))
-        .collect();
+    let (places, placed) =
+        residual::place(clause, state.timed.clocks().values(), caps, scale, owed)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
     let truths = read_truths(system, predicates, binding, state.timed.discrete(), cancel)?;
     let extremum = if maximise {
         residual::Extremum::Maximum
@@ -6026,7 +5948,7 @@ fn window_tail_value(
     };
     residual::idle_tail_value(
         clause,
-        &region_caps,
+        caps,
         &places,
         &residual::forget(&placed),
         &|index, _| truths.get(index).copied().unwrap_or(false),
@@ -6106,7 +6028,7 @@ fn region_scale_parts(
         }
     ) || elapsed::query(claim).is_some();
     let subdivisions = if window_claim(claim) {
-        Some(window_subdivisions())
+        Some(1)
     } else {
         u64::try_from(timed.places().len())
             .ok()
@@ -6259,7 +6181,7 @@ fn place_ticks(place: crate::ClockPlace, cap: u64, subdivisions: u64) -> u64 {
 
 /// The state after the delay to the time successor of `current`'s region
 /// (FR-922), keyed, or `None` when no delay is admissible or the region is its
-/// own successor. The window monitor keeps [`next_region_delay`]'s grid walk.
+/// own successor. The window monitor takes [`next_window_delay`].
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-922-AC-1")]
 fn next_symbolic_delay(
@@ -6335,6 +6257,7 @@ fn next_symbolic_delay(
     let key = region_key(
         system,
         timed,
+        watch.clause(),
         binding,
         &reached,
         caps,
@@ -6365,6 +6288,36 @@ fn quantized_clocks(
         .collect()
 }
 
+/// The clocks of a state a step reached, clipped at the caps: on the grid for
+/// every monitor but the window's, exact for the window's, whose clocks sit at
+/// any rational the region's representative gives them (FR-922-AC-10).
+fn reached_clocks(
+    watch: &Watch<'_>,
+    state: &TimedState,
+    caps: &[u64],
+    scale: u64,
+) -> Result<Vec<Rational>, ProbabilityDocumentError> {
+    if !matches!(watch, Watch::Residual { .. }) {
+        return quantized_clocks(state, caps, scale);
+    }
+    state
+        .clocks()
+        .values()
+        .iter()
+        .zip(caps)
+        .map(|(value, cap)| {
+            // Above its largest constant a clock is saturated whatever its
+            // value, and is kept at its cap.
+            let largest = rational_units(cap.saturating_sub(1), scale)?;
+            if *value > largest {
+                rational_units(*cap, scale)
+            } else {
+                Ok(value.clone())
+            }
+        })
+        .collect()
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
@@ -6374,6 +6327,7 @@ fn quantized_clocks(
 fn region_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
+    window: Option<&residual::Clause>,
     binding: Option<&filament_exact::ObjectReference>,
     state: &RegionState,
     caps: &[u64],
@@ -6403,12 +6357,7 @@ fn region_key(
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
     ]);
     let mut clocks = Vec::with_capacity(timed.places().len());
-    for ((place, value), cap) in timed
-        .places()
-        .iter()
-        .zip(state.timed.clocks().values())
-        .zip(caps)
-    {
+    for (place, cap) in timed.places().iter().zip(caps) {
         let field = timed
             .model()
             .clock(place.clock())
@@ -6429,8 +6378,7 @@ fn region_key(
         let receiver: JsonValue =
             serde_json::from_str(&receiver).map_err(|_| ProbabilityDocumentError::Malformed)?;
         let identity = json!([declaring, field.name(), receiver]);
-        let value = time_units(value, full_scale).ok_or(ProbabilityDocumentError::Unsupported)?;
-        clocks.push((identity, value, *cap));
+        clocks.push((identity, *cap));
     }
     // FR-920: an elapsed measure's `["measure",null,phase]`; its clock is
     // `null` before activation.
@@ -6444,11 +6392,15 @@ fn region_key(
     // FR-920 "Keys": a window key ranks the model clocks' fractions together
     // with its obligations' and carries no claim clock.
     if let Phase::Residual(owed) = &state.phase {
-        let ticks: Vec<(u64, u64)> = clocks
-            .iter()
-            .map(|(_, value, cap)| (*value, *cap))
-            .collect();
-        let (places, placed) = residual::grid_key(subdivisions, &ticks, owed);
+        let clause = window.ok_or(ProbabilityDocumentError::Malformed)?;
+        let (places, placed) = residual::place(
+            clause,
+            state.timed.clocks().values(),
+            caps,
+            base_scale,
+            owed,
+        )
+        .ok_or(ProbabilityDocumentError::Malformed)?;
         let (member, _) = residual::write_member(&placed);
         return crate::RegionKey {
             binding,
@@ -6458,7 +6410,7 @@ fn region_key(
             clocks: clocks
                 .into_iter()
                 .zip(places)
-                .map(|((identity, _, cap), place)| crate::RegionClock {
+                .map(|((identity, cap), place)| crate::RegionClock {
                     identity,
                     cap: cap.div_ceil(subdivisions),
                     place,
@@ -6503,7 +6455,7 @@ fn region_key(
         clocks: clocks
             .into_iter()
             .zip(model_places)
-            .map(|((identity, _, cap), place)| crate::RegionClock {
+            .map(|((identity, cap), place)| crate::RegionClock {
                 identity,
                 cap: cap.div_ceil(subdivisions),
                 place: *place,
@@ -7271,6 +7223,7 @@ fn region_given_race(
             region_key(
                 system,
                 timed,
+                watch.clause(),
                 binding,
                 state,
                 caps,
@@ -7298,6 +7251,9 @@ fn region_state_after_delay(
     ticks: u64,
     cancel: &Cancel,
 ) -> Result<Option<RegionState>, ProbabilityDocumentError> {
+    if matches!(watch, Watch::Residual { .. }) {
+        return window_state_after_delay(timed, watch, current, caps, scale, ticks, cancel);
+    }
     let delta = rational_units(1, scale)?;
     let mut state = current.clone();
     for _ in 0..ticks {
@@ -7921,7 +7877,7 @@ fn digital_fire_chain(
                 };
                 let post = TimedState::new(
                     timed_post.discrete().clone(),
-                    ClockValuation::new(quantized_clocks(timed_post, caps, scale)?),
+                    ClockValuation::new(reached_clocks(watch, timed_post, caps, scale)?),
                 );
                 let (phase, elapsed) = watch.fire(
                     system,
@@ -8967,88 +8923,9 @@ fn digital_state_after_delay(
     Ok(Some(state))
 }
 
-/// Move a window state's representative's live fractions as low as their order
-/// allows (FR-922): the model clocks below their caps and the residual's
-/// obligation clocks, in one order. The region key is unchanged, and the walk to
-/// the time successor then never carries a clock off an integer and another onto
-/// one in the same unit.
-///
-/// Part of the window monitor's walk over a finer grid, not the symbolic region
-/// MDP of ADR-038 RL-3 (QSL-4210).
-#[implements("FR-922-AC-4")]
-fn lower_fractions(
-    current: &RegionState,
-    caps: &[u64],
-    subdivisions: u64,
-    scale: u64,
-) -> Result<RegionState, ProbabilityDocumentError> {
-    let marks = match &current.phase {
-        Phase::Residual(owed) => residual::marks(owed),
-        _ => Vec::new(),
-    };
-    let mut units = Vec::with_capacity(caps.len() + 1 + marks.len());
-    for value in current.timed.clocks().values() {
-        units.push(time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported)?);
-    }
-    let mut live: Vec<bool> = units
-        .iter()
-        .zip(caps)
-        .map(|(value, cap)| value < cap)
-        .collect();
-    units.extend(&marks);
-    live.extend(marks.iter().map(|_| true));
-    // A window key carries no claim clock.
-    units.push(current.elapsed);
-    live.push(false);
-
-    // Visit the fractions upwards, giving each one in use the next free slot.
-    let mut lowered = units.clone();
-    let mut slots = BTreeMap::new();
-    let mut slot = 0;
-    for fraction in 1..subdivisions {
-        let mut used = false;
-        for ((value, live), target) in units.iter().zip(&live).zip(&mut lowered) {
-            if *live && value % subdivisions == fraction {
-                if !used {
-                    slot += 1;
-                    used = true;
-                    slots.insert(fraction, slot);
-                }
-                *target = value - fraction + slot;
-            }
-        }
-    }
-
-    let elapsed = lowered.pop().ok_or(ProbabilityDocumentError::Malformed)?;
-    lowered.truncate(caps.len());
-    let phase = match &current.phase {
-        Phase::Residual(owed) => Phase::Residual(residual::remark(owed, &|mark| {
-            let fraction = mark % subdivisions;
-            slots
-                .get(&fraction)
-                .map_or(mark, |slot| mark - fraction + slot)
-        })),
-        other => other.clone(),
-    };
-    let clocks = lowered
-        .into_iter()
-        .map(|value| rational_units(value, scale))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(RegionState {
-        timed: TimedState::new(
-            current.timed.discrete().clone(),
-            ClockValuation::new(clocks),
-        ),
-        elapsed,
-        phase,
-        tail: current.tail,
-        tied: Vec::new(),
-    })
-}
-
 /// The delay to the next region of a state, keyed: the symbolic time successor
-/// for every monitor but the window's, whose obligation clocks keep this walk
-/// over a finer grid (QSL-4210).
+/// of the model clocks, and for the window monitor of the model clocks and
+/// the obligation clocks together (FR-922).
 #[allow(
     clippy::too_many_arguments,
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
@@ -9067,8 +8944,8 @@ fn next_region_delay(
     deadline: u64,
     cancel: &Cancel,
 ) -> Result<Option<(ProbabilityProductKey, RegionState)>, ProbabilityDocumentError> {
-    if !matches!(watch, Watch::Residual { .. }) {
-        return next_symbolic_delay(
+    if matches!(watch, Watch::Residual { .. }) {
+        return next_window_delay(
             system,
             timed,
             watch,
@@ -9082,9 +8959,10 @@ fn next_region_delay(
             cancel,
         );
     }
-    let current_key = region_key(
+    next_symbolic_delay(
         system,
         timed,
+        watch,
         binding,
         current,
         caps,
@@ -9092,73 +8970,122 @@ fn next_region_delay(
         subdivisions,
         scale,
         deadline,
-    )?;
-    let delta = rational_units(1, scale)?;
-    let limit = caps
-        .iter()
-        .max()
-        .copied()
-        .unwrap_or(0)
-        .saturating_add(1)
-        .saturating_mul(subdivisions)
-        .saturating_add(2);
-    let mut steps = 0_u64;
-    let mut state = lower_fractions(current, caps, subdivisions, scale)?;
-    while state.elapsed <= deadline {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
-        }
-        let Some(delayed) = timed
-            .delay(&state.timed, &delta)
+        cancel,
+    )
+}
+
+/// The state after the delay to the time successor of a window state's joint
+/// region of model and obligation clocks, keyed, or `None` when no delay is
+/// admissible or the region is its own successor (FR-922-AC-10). The
+/// successor's representative gives every clock its exact value, one more
+/// part a unit than the region has fraction classes, so no grid bounds the
+/// classes.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-922-AC-10")]
+fn next_window_delay(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    current: &RegionState,
+    caps: &[u64],
+    base_scale: u64,
+    subdivisions: u64,
+    scale: u64,
+    deadline: u64,
+    cancel: &Cancel,
+) -> Result<Option<(ProbabilityProductKey, RegionState)>, ProbabilityDocumentError> {
+    poll(cancel)?;
+    // `TimedSystem::delay` admits no delay under a tick source; the region
+    // route is dense time only.
+    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
+        || timed
+            .is_urgent(current.timed.discrete())
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        else {
-            return Ok(None);
-        };
-        let elapsed = state
-            .elapsed
-            .saturating_add(1)
-            .min(deadline.saturating_add(1));
-        let clocks = quantized_clocks(&delayed, caps, scale)?;
-        let delayed = TimedState::new(delayed.discrete().clone(), ClockValuation::new(clocks));
-        let (phase, elapsed) = watch.delay(
-            system,
-            binding,
-            delayed.discrete(),
-            state.phase.clone(),
-            elapsed,
-            deadline,
-            cancel,
-        )?;
-        let reached = RegionState {
-            timed: delayed,
-            elapsed,
-            phase,
-            tail: current.tail,
-            tied: Vec::new(),
-        };
-        let key = region_key(
-            system,
-            timed,
-            binding,
-            &reached,
-            caps,
-            base_scale,
-            subdivisions,
-            scale,
-            deadline,
-        )?;
-        if key != current_key {
-            return Ok(Some((key, reached)));
-        }
-        // An inactive measure does not advance, so once every clock is past its
-        // cap no further region is reachable by waiting.
-        steps += 1;
-        if reached.phase == Phase::Inactive && steps > limit {
-            return Ok(None);
-        }
-        state = reached;
+    {
+        return Ok(None);
     }
-    Ok(None)
+    let (Watch::Residual { clause, .. }, Phase::Residual(owed)) = (watch, &current.phase) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let (places, placed) =
+        residual::place(clause, current.timed.clocks().values(), caps, scale, owed)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+    let (next_places, next_owed) = residual::after_delay(clause, caps, &places, &placed)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if next_places == places && next_owed == placed {
+        return Ok(None);
+    }
+    let (clocks, aged) = residual::lift(&next_places, caps, scale, &next_owed)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let moved = TimedState::new(
+        current.timed.discrete().clone(),
+        ClockValuation::new(clocks),
+    );
+    if timed
+        .broken_invariant(&moved)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let reached = RegionState {
+        timed: moved,
+        elapsed: current.elapsed,
+        phase: Phase::Residual(aged),
+        tail: current.tail,
+        tied: Vec::new(),
+    };
+    let key = region_key(
+        system,
+        timed,
+        watch.clause(),
+        binding,
+        &reached,
+        caps,
+        base_scale,
+        subdivisions,
+        scale,
+        deadline,
+    )?;
+    Ok(Some((key, reached)))
+}
+
+/// The window state after a delay of `units` plain-LCD units: every clock and
+/// obligation ages by the same exact amount and the obligations past their
+/// window expire. A delay is not a position, so nothing is read in it.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-922-AC-10")]
+fn window_state_after_delay(
+    timed: &TimedSystem<'_, '_>,
+    watch: &Watch<'_>,
+    current: &RegionState,
+    caps: &[u64],
+    scale: u64,
+    units: u64,
+    cancel: &Cancel,
+) -> Result<Option<RegionState>, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let (Watch::Residual { clause, .. }, Phase::Residual(owed)) = (watch, &current.phase) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let delta = rational_units(units, scale)?;
+    let Some(delayed) = timed
+        .delay(&current.timed, &delta)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+    else {
+        return Ok(None);
+    };
+    let clocks = reached_clocks(watch, &delayed, caps, scale)?;
+    let (_, placed) = residual::place(clause, &clocks, caps, scale, &residual::aged(owed, &delta))
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    Ok(Some(RegionState {
+        timed: TimedState::new(delayed.discrete().clone(), ClockValuation::new(clocks)),
+        elapsed: current.elapsed,
+        phase: Phase::Residual(placed),
+        tail: DigitalTail::Running,
+        tied: Vec::new(),
+    }))
 }
 
 fn admit_region_state(
@@ -9383,8 +9310,9 @@ fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
 }
 
 /// The integer grid the checker walks: the document's `scale` refined by the
-/// checker's own region subdivisions for a plain deadline form or a window
-/// form on the region route (FR-920), the document's scale otherwise.
+/// checker's own region subdivisions for a plain deadline form on the region
+/// route (FR-920), the document's scale otherwise; a window form keeps the
+/// document's scale and the exact ages of its clocks (FR-922).
 fn grid_scale(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -9393,11 +9321,6 @@ fn grid_scale(
 ) -> Result<u64, ProbabilityDocumentError> {
     if route != TimedProbabilityRoute::Region {
         return Ok(document_scale);
-    }
-    if window_claim(claim) {
-        return document_scale
-            .checked_mul(window_subdivisions())
-            .ok_or(ProbabilityDocumentError::Unsupported);
     }
     if !plain_deadline_form(claim) {
         return Ok(document_scale);
@@ -9641,7 +9564,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     let grid = grid_scale(&timed, claim, route, scale).map_err(from_document)?;
     let timed_watch = deadline_event(claim)
         .map(|(bound, predicate)| (bound, Watch::Deadline(predicate)))
-        .or_else(|| bounded_event(claim, grid, window_subdivisions()));
+        .or_else(|| bounded_event(claim, grid));
     let Some((bound, watch)) = timed_watch else {
         return Err(unsupported());
     };
@@ -10331,8 +10254,7 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
                 .and_then(|scale| grid_scale(&timed, claim, route, scale))
                 .ok()
                 .is_some_and(|grid| {
-                    deadline_event(claim).is_some()
-                        || bounded_event(claim, grid, window_subdivisions()).is_some()
+                    deadline_event(claim).is_some() || bounded_event(claim, grid).is_some()
                 })
         })
 }
@@ -10896,28 +10818,5 @@ mod deep_chain_tests {
             .expect("the thread starts")
             .join()
             .expect("the walk does not overflow the stack");
-    }
-}
-
-#[cfg(test)]
-mod window_walk_capacity_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    /// The walk's own capacity, `WINDOW_CLOCKS` live clocks with distinct
-    /// fractions, is represented; one clock more is refused (the caller
-    /// returns `Unsupported`), whatever the producer's `max_clocks` admitted.
-    #[trace("TC-2491", "FR-922-AC-10")]
-    #[test]
-    fn a_state_with_more_live_clocks_than_the_window_walk_holds_is_refused() {
-        let ticks = window_subdivisions();
-        let owed = residual::Owed::<u64>::Met;
-        let live =
-            |count: u64| -> Vec<(u64, u64)> { (1..=count).map(|tick| (tick, 100)).collect() };
-        let classes = |count: u64| residual::grid_classes(ticks, &live(count), &owed);
-        assert_eq!(classes(WINDOW_CLOCKS), 10);
-        assert!(window_walk_holds(ticks, classes(WINDOW_CLOCKS)));
-        assert_eq!(classes(WINDOW_CLOCKS + 1), 11);
-        assert!(!window_walk_holds(ticks, classes(WINDOW_CLOCKS + 1)));
     }
 }

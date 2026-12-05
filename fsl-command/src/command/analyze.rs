@@ -16,7 +16,7 @@ use fsl_analyze::analyze::document::{
     SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
-use fsl_analyze::provider::ProviderOptions;
+use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
@@ -747,6 +747,7 @@ fn package_input_refusal(
 
 /// A selected clause is distinct from an absent claim name, including when
 /// its checked form reaches a stage limit.
+#[implements("FR-940-AC-6")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::check::PackageClauseRefusal,
@@ -957,6 +958,7 @@ mod package_intake_tests {
             populations: Vec::new(),
             fairness: Vec::new(),
             formula: vec![fsl_semantics::check::PackageFormulaNode::Constant(true)],
+            temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
         assert!(
@@ -1597,10 +1599,12 @@ pub fn analyze_with_limits(
 /// [`analyze`] with the caller's started process providers (FR-635 "One rule
 /// for every provider-routing entry"): each an [`Engine::external`] engine
 /// over its `Process` descriptor and the handle its items are sent over.
-/// They register beside `Engines::fsl()` before any item is negotiated, so
-/// an item reaches one only by negotiation. An empty `providers` is
-/// [`analyze`]. `options` carries the run's FSpec FR-462 limits, which every
-/// provider request carries (FR-964).
+/// Before negotiation, the providers register in the starting registry
+/// selected by `options.engine_set` (FR-964). The default [`EngineSet::Linked`]
+/// starts with `Engines::fsl()`, so default options and no providers give
+/// the same registry as [`analyze`]. [`EngineSet::Empty`] starts with no
+/// preloaded engine. Every provider request carries the run's FSpec FR-462
+/// limits from `options`.
 ///
 /// # Errors
 ///
@@ -1881,12 +1885,17 @@ pub(super) fn apply_certification_override(
     caller.or(request)
 }
 
-/// FSL's engines with the caller's process providers registered beside them,
-/// under the run's provider `options`.
+/// The run's registry: the engines `options.engine_set` selects with the
+/// caller's providers registered beside them, under the run's provider
+/// `options`.
+#[implements("FR-964-AC-3")]
+#[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
-    let mut engines = Engines::fsl()
-        .map_err(|_| RunCause::AnalyzeFault)?
-        .under(*options);
+    let linked = match options.engine_set {
+        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Empty => Engines::default(),
+    };
+    let mut engines = linked.under(*options);
     for provider in providers {
         engines.with(provider).map_err(|duplicate| {
             invalid(
@@ -2077,11 +2086,11 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
-/// Whether `items` select only relation, refinement and universal hyper claims
-/// of `package` and name nothing the admitted package route reads differently:
-/// the families whose admitted forms qualify the program route for the
-/// package settlement (FR-940-AC-65).
-fn selects_only_relation_refinement_and_hyper(
+/// Whether `items` select only relation, refinement, universal hyper and exact
+/// probabilistic claims of `package` and name nothing the admitted package
+/// route reads differently: the families whose admitted forms qualify the
+/// program route for the package settlement (FR-940-AC-65).
+fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
 ) -> bool {
@@ -2105,7 +2114,8 @@ fn selects_only_relation_refinement_and_hyper(
                 || graph
                     .hyper_clauses()
                     .iter()
-                    .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper));
+                    .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper))
+                || admitted_exact_probability(graph, claim, item);
             // FSpec FR-368: an `abstract_subject` naming another package is the
             // source settlement's invalid request; the admitted route does not
             // check it yet.
@@ -2121,7 +2131,8 @@ fn selects_only_relation_refinement_and_hyper(
                 });
             names_family
                 && abstract_agrees
-                && item.probabilistic.is_none()
+                && (item.probabilistic.is_none()
+                    || graph.probabilistic_model().claim(claim).is_some())
                 && item.hybrid.is_none()
                 && item.reductions.is_none()
                 && item.correspondence.is_none()
@@ -2136,12 +2147,57 @@ fn selects_only_relation_refinement_and_hyper(
         })
 }
 
+/// Whether `item` names the probabilistic claim `claim` of `graph` and asks for
+/// exact evidence, the one default both routes share: the source settlement
+/// decides a claim with no stated evidence exactly only when the claim admits
+/// no other evidence, so only such a claim (or an explicit `exact`) reaches the
+/// admitted package route, whose probabilistic item is exact. Statistical
+/// evidence, another kind, a temporal selection and an option with no backend
+/// keep the source settlement.
+#[implements("FR-940-AC-65")]
+fn admitted_exact_probability(
+    graph: &fsl_semantics::check::FslCheckedGraph,
+    claim: &str,
+    item: &ItemSelection,
+) -> bool {
+    let Some(checked) = graph.probabilistic_model().claim(claim) else {
+        return false;
+    };
+    let exact = match item
+        .probabilistic
+        .as_ref()
+        .and_then(|member| member.get("evidence"))
+    {
+        Some(evidence) => evidence.as_str() == Some("exact"),
+        None => checked.exact_only(),
+    };
+    // An option is sent only to the backend the item names (FR-967): the source
+    // settlement refuses an option with no backend, which the package route
+    // would run past.
+    let options_routed = item.backend.is_some()
+        || item
+            .options
+            .as_ref()
+            .is_none_or(std::collections::BTreeMap::is_empty);
+    exact
+        && options_routed
+        && item.temporal.is_none()
+        && item
+            .kind
+            .as_deref()
+            .is_none_or(|kind| kind == "probabilistic-satisfaction")
+}
+
 /// Whether `hyper` is the universal infinite-trace form the admitted package
-/// route settles: its other forms and profiles settle `unsupported` there where
-/// the source settlement runs them.
+/// route settles, aligned on a projection (`align skip`) or not and with or
+/// without a `match` block: its other forms and profiles settle `unsupported`
+/// there where the source settlement runs them.
 fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
     use fsl_semantics::check::{HyperForm, TemporalProfile};
-    matches!(hyper.form(), Some(HyperForm::Universal))
+    matches!(
+        hyper.form(),
+        Some(HyperForm::Universal | HyperForm::ProjectionAligned)
+    )
         && matches!(
             hyper.profile(),
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
@@ -2279,7 +2335,7 @@ fn with_settled_items<'u, R>(
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
-        if selects_only_relation_refinement_and_hyper(package, routed.items.as_deref()) {
+        if selects_only_admitted_families(package, routed.items.as_deref()) {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
                 settle_over_admitted_package(
                     package, packages, selections, catalog, routed, settle, &mut visit,

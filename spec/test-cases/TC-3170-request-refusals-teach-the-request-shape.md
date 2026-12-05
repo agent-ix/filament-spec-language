@@ -38,7 +38,9 @@ test asserts what its criterion states, the exact `message` string and
    its entry (the monitor example through `monitor` with an empty record
    stream; for the replay example, again with an empty `entry.fsl` written
    beside `request.json`); then, for each top-level member of its `request`, write the
-   example without that member and call the entry again.
+   example without that member and call the entry again (for the replay
+   example's `invocation`, with an empty `entry.fsl` beside it, expect the
+   request reader's `missing-member` at `/replay/invocation`).
 5. Call `run_with_providers` over the monitor example with `records`
    absent, as in step 1's empty monitor request, to confirm the
    monitor-run reading lists `/request/records`.

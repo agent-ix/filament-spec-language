@@ -4,57 +4,19 @@
 //! applies and the nodes a function's body reaches; it encodes nothing and
 //! computes no digest.
 
-use std::borrow::Borrow;
-
 use filament_exact::NodeKey;
-use fsl_semantics::check::{
-    ApplicationTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, SemanticGraph, SemanticNode,
-};
+use fsl_semantics::check::{ApplicationTerm, LeafTerm, LiteralValue, MemberTerm, SemanticNode};
 
 use filament_semantic_value::catalog::InternalFault;
 
 use super::operator_parity::ScalarIdentityMismatch;
 use super::ReplayRefusal;
-use crate::scalar::{OperandIdentity, ScalarOperand, ScalarOperation, ScalarOperator};
+use crate::scalar::{OperandIdentity, ScalarOperand, ScalarOperation};
 use filament_semantic_value::declaration::EqualityOperator;
 
-/// Whether `target` is `function`'s node or one its body reaches. The walk
-/// follows every node a body names through its leaves, and stops at another
-/// function's node: a call to another function is not that function's body.
-pub(crate) fn in_body(
-    graph: &SemanticGraph,
-    function: &NodeKey,
-    target: impl Borrow<NodeKey>,
-) -> bool {
-    let target = target.borrow();
-    let mut seen = std::collections::BTreeSet::from([function.clone()]);
-    let mut pending = vec![function.clone()];
-    while let Some(key) = pending.pop() {
-        if &key == target {
-            return true;
-        }
-        let Some(node) = graph.node(key.clone()) else {
-            continue;
-        };
-        if &key != function && node.node_tag() == NodeTag::Function {
-            continue;
-        }
-        for referenced in node.body().leaves().into_iter().filter_map(LeafTerm::key) {
-            if seen.insert(referenced.clone()) {
-                pending.push(referenced);
-            }
-        }
-    }
-    false
-}
+pub(crate) mod walk;
 
-/// Whether `node` is an application of `operator`: its body's operation
-/// identity is the operator's catalog identity.
-pub(crate) fn applies(node: &SemanticNode, operator: ScalarOperator) -> bool {
-    node.body()
-        .application_term()
-        .is_some_and(|term| term.operation.identity() == operator.catalog_identity())
-}
+pub(crate) use walk::{applies, in_body};
 
 /// [`check_operands`] over `node`'s own body, as the refusal the replay
 /// settles.

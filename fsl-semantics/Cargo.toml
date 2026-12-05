@@ -24,7 +24,7 @@ allocation-counter-tests = ["dep:allocation-counter"]
 # `tests/it/family_outcome_layering.rs`
 # (`no_shipped_dependency_enables_test_support`) refuses any normal or build
 # dependency that does.
-test-support = []
+test-support = ["fsl-forms/test-support"]
 
 # ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; the FCD crates are named by
 # `model::intake` alone. The root crate's `tests/it/family_outcome_layering.rs`
@@ -66,7 +66,7 @@ fsl-cst = { path = "../fsl-cst" }
 # normalization takes per declaration (FR-083).
 filament-specification = { workspace = true }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2ad74523309f1d4b0dc4d174be9953636f5a23c3" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "745d57477e04fc77aad49f4ff01151b1d9716ef4" }
 # `tests/it/{ieee_profiles,quantities}.rs` build expected big-integer values.
 num-bigint = "0.4.8"
 num-traits = "0.2.19"

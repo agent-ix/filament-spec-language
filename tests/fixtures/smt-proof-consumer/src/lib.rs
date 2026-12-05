@@ -12,8 +12,8 @@ pub fn settle(
     outcome: &SmtProofOutcome,
     limits: &CertificateCheckLimits,
     cancel: &Cancel,
-) -> TerminalValue {
+) -> Option<TerminalValue> {
     let _: SmtProofBasis = outcome.basis;
     let _: Option<&SmtProofCertificate> = outcome.certificate.as_ref();
-    settle_smt_proof(request, outcome, limits, cancel)
+    settle_smt_proof(request, outcome, limits, cancel).ok()
 }

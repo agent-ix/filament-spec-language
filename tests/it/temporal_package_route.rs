@@ -459,7 +459,7 @@ fn emit(
     clocks: &[(String, ClockConfiguration)],
     packages: fsl_semantics::model::intake::PackageInput,
 ) -> Built {
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         unit.package(),
         &selections(&unit, clocks),
         EmitLimits::fixture(),
@@ -1625,7 +1625,7 @@ pub(super) fn same_named_clauses() -> Built {
             )
         })
         .collect();
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         unit.package(),
         &selections,
         EmitLimits::fixture(),

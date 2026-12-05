@@ -22,7 +22,8 @@ mod bare;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_state_clause_with_types;
 pub(crate) use bare::{
-    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
+    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_holds_for_use_with_types,
+    evaluate_model_holds_with_types, evaluate_model_relation_tuple,
 };
 mod causes;
 pub use causes::{
@@ -4723,3 +4724,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
+mod quantifier_stop_tests;

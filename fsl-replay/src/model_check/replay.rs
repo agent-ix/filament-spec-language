@@ -53,11 +53,10 @@ use fsl_eval::simulation::model::{
     ReferenceBudget, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    Capacities, CapacityRefusal, CarriedComponent, MemoryModel,
-    PackageProtocolProgram, ProtocolFairness, ProtocolFairnessError, ProtocolLoopProofKind,
-    ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory,
-    Sc, SendRecord, StepKind, SubjectMemory,
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
+    CapacityRefusal, CarriedComponent, MemoryModel, PackageProtocolProgram, ProtocolFairness,
+    ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
+    ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, SendRecord, StepKind, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem, SubjectTransition,
@@ -1391,8 +1390,8 @@ mod host_allocation_admission_tests {
 /// built from its model-check input and the envelope's clause is its package
 /// form, read by its `clause_node` (FR-128). An untimed authored clause and a
 /// package-level freedom item over a model subject are replayed, and so is an
-/// `invariant` state clause from its package row (FR-951); a timed reading has
-/// no package form here yet and is refused, never replayed from source.
+/// `invariant` state clause from its package row (FR-951). Authored timed
+/// clauses use the same timed replay as the source route.
 ///
 /// # Errors
 ///
@@ -1454,6 +1453,7 @@ pub fn replay_model_subject_from_package(
     )
 }
 
+#[implements("FR-940-AC-6", "FR-850-AC-2")]
 fn replay_model_trace_from_package_with_target(
     wire: ReplayRequestWire,
     model_subject_target: Option<ModelSubjectTarget>,
@@ -1541,19 +1541,36 @@ fn replay_model_trace_from_package_with_target(
             &bare,
             envelope.occurrence_key(),
         )?)?;
+        // A timed model-class clause is read only under the original ledger that
+        // admitted the package: the caller's own ledger when it supplies one,
+        // else the one this replay admitted the package under.
         let mut input = fsl_eval::simulation::model::PackageModelInput::of(
             &bare,
             &packages,
             limits.spine.model,
         )
         .map_err(|_| fault("package-route-input"))?;
-        if let Some((budget, identity)) = reference_budget {
-            input = input.with_reference_budget(budget, identity);
-        }
-        if subject.timed.is_some() {
+        input = match reference_budget {
+            Some((budget, identity)) => input.with_reference_budget(budget, identity),
+            None => input.with_reference_budget(
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ),
+        };
+        let payload = envelope.family_payload();
+        let (for_deadlock, for_race) = derived_items(payload);
+        let invariant_row = input
+            .state_clauses()
+            .iter()
+            .find(|entry| entry.invariant && entry.identity == *envelope.clause_node());
+        if subject.timed.is_some()
+            && (invariant_row.is_some()
+                || for_deadlock
+                || for_race
+                || matches!(payload.kind, CounterexampleKind::TimeLock))
+        {
             return Err(fault("package-route-replays-no-timed-reading-yet"));
         }
-        let payload = envelope.family_payload();
         let documents = request.byte_provision().snapshots();
         let meter = request.accounting_limits();
         let admission = ModelSimulationRequest {
@@ -1568,10 +1585,6 @@ fn replay_model_trace_from_package_with_target(
             meter,
             emit: limits.spine.package.emit(),
         };
-        let invariant_row = input
-            .state_clauses()
-            .iter()
-            .find(|entry| entry.invariant && entry.identity == *envelope.clause_node());
         if let Some(entry) = invariant_row {
             let system = ModelSystem::new_with_cancel(admission, cancel)
                 .map_err(ReplayRefusal::Admission)?;
@@ -1595,7 +1608,6 @@ fn replay_model_trace_from_package_with_target(
                 terminals: input.input().terminal_keys(),
             });
         }
-        let (for_deadlock, for_race) = derived_items(payload);
         let system = if for_deadlock {
             ModelSystem::new_over_read_identities(admission)
         } else {
@@ -1667,16 +1679,21 @@ fn replay_model_trace_from_package_with_target(
         }
         admit_replay_fairness(&payload.fairness, clause.fairness())?;
         let letters = own_clause_letters(&system, &native_clause, envelope.occurrence_key())?;
-        let original = settle(
-            &system,
-            payload,
-            Some(FormulaReplay {
-                clause: &clause,
-                letters: &letters,
-                meter,
-            }),
-            subject.stutter_closure,
-        )
+        let formula = Some(FormulaReplay {
+            clause: &clause,
+            letters: &letters,
+            meter,
+        });
+        let original = match &subject.timed {
+            Some(reading) => timed::settle(
+                &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+                payload,
+                formula,
+                &reading.exploration,
+                cancel,
+            ),
+            None => settle(&system, payload, formula, subject.stutter_closure),
+        }
         .map(|(settlement, hints)| ModelTraceReplayResult {
             settlement,
             hints,
@@ -2652,16 +2669,16 @@ impl ProtocolReplay<'_> {
                 clause.fairness(),
                 clause.protocol_fairness(),
             )
-                .map_err(|error| match error {
-                    ProtocolFairnessError::UnknownOperation { name } => {
-                        refused(ModelTraceRefusal::UnknownFairnessOperation { name })
-                    }
-                    ProtocolFairnessError::UnknownProtocolTarget { name } => {
-                        let _ = name;
-                        fault("s3-protocol-fairness-target-remains-resolved")
-                    }
-                    ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
-                })?,
+            .map_err(|error| match error {
+                ProtocolFairnessError::UnknownOperation { name } => {
+                    refused(ModelTraceRefusal::UnknownFairnessOperation { name })
+                }
+                ProtocolFairnessError::UnknownProtocolTarget { name } => {
+                    let _ = name;
+                    fault("s3-protocol-fairness-target-remains-resolved")
+                }
+                ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
+            })?,
             None => Vec::new(),
         };
         send_records_in_place(payload)?;

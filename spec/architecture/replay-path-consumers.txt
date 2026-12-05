@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# QSL-4182: every file outside `fsl-replay/src` that names `fsl-replay` by path,
+# crate name or `fsl_replay::` symbol path in a manifest, scanner, guard test or
+# policy, so a move of a module cannot leave one behind. `arch-lint replay-split`
+# fails when a line here is missing or no longer names the crate. PR B updates
+# each entry in the commit that moves its target.
+Cargo.toml
+fsl-analyze/Cargo.toml
+fsl-analyze/tests/it/false_claim_corpus.rs
+fsl-analyze/tests/it/false_claim_routes.rs
+fsl-analyze/tests/it/hybrid_reference.rs
+fsl-analyze/tests/it/ue6_routes.rs
+fsl-bench/Cargo.toml
+fsl-command/Cargo.toml
+fsl-command/src/command/generate/claim_route_tests.rs
+fsl-conformance/Cargo.toml
+fsl-conformance/tests/it/catalog_coverage.rs
+fsl-conformance/tests/it/main.rs
+fsl-hybrid-reference/Cargo.toml
+fsl-inspect/Cargo.toml
+fsl-package/src/emit/tests.rs
+fsl-replay/Cargo.toml
+fsl-semantics/src/model/observation.rs
+fsl-semantics/tests/it/state_clauses.rs
+Makefile
+spec/architecture/layering.toml
+tests/fixtures/checked-closure-consumer/Cargo.toml
+tests/fixtures/facade-contract-consumer/Cargo.toml
+tests/fixtures/hyper-query-consumer/Cargo.toml
+tests/fixtures/smt-proof-consumer/Cargo.toml
+tests/it/effect_boundary.rs
+tests/it/family_outcome_layering.rs
+tests/it/formatter_identity.rs
+tests/it/name_resolution_confinement.rs
+tests/it/one_world_guard.rs
+tests/it/request_surface_s1_16.rs
+tests/it/retired_mapped_extraction.rs
+tests/it/spine_deletion_boundaries.rs
+tests/it/standard_pin.rs
+tools/arch-lint/api_surface.rs
+tools/arch-lint/fault_helpers.rs
+tools/arch-lint/graph.rs
+tools/arch-lint/main.rs
+tools/arch-lint/metadata.rs
+tools/arch-lint/qualified_core.rs
+tools/arch-lint/recursion-scan-allowlist.json
+tools/arch-lint/tests/seeded_core_violations.rs
+tools/arch-lint/trusted_base/data.rs
+tools/arch-lint/trusted_base/data/entries.rs
+tools/arch-lint/trusted_base/data/lists.rs
+tools/arch-lint/trusted_base/data/rules.rs
+tools/arch-lint/trusted_base/tests.rs
+tools/arch-lint/trusted_base/tests/route_rules.rs
+tools/fsl-hybrid-test-provider/Cargo.toml
+tools/fsl-probability-check/Cargo.toml
+xtask/Cargo.toml
+xtask/limit-literals.allow
+xtask/src/canonical_types.rs
+xtask/src/checked_input.rs
+xtask/src/ci_feature_lane_tests.rs
+xtask/src/merge_gate_recipe.rs
+xtask/src/proofs_tests.rs
+xtask/src/seam_probe.rs
+xtask/src/string_edge.rs
+xtask/src/typestate_scan.rs

@@ -343,9 +343,11 @@ impl<'a> Model<'a, '_> {
                     population.as_ref(),
                 )?))
             }
-            NodeKind::ProtocolReference { .. } => Err(Halt::Family(FamilyResult::Refused(
-                Box::new(ProtocolReferenceUnsupported),
-            ))),
+            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
+                Err(Halt::Family(FamilyResult::Refused(Box::new(
+                    ProtocolReferenceUnsupported,
+                ))))
+            }
             _ => Err(invariant("evaluation-apply-node-invalid")),
         }
     }

@@ -15,6 +15,18 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::model::{verdict, ClauseOutcome, Verdict};
 use ix_trace_rs::implements;
 
+/// Whether `clause` has a `match` conjunct that reads universal variables
+/// only, source-checked or read from a package.
+pub(crate) fn has_universal_match(clause: &CheckedHyperClause) -> bool {
+    !clause.mu_universal().is_empty() || !clause.package_steps().mu_universal().is_empty()
+}
+
+/// Whether `clause` has a `match` conjunct that reads an existential
+/// variable, source-checked or read from a package.
+pub(crate) fn has_existential_match(clause: &CheckedHyperClause) -> bool {
+    !clause.mu_existential().is_empty() || !clause.package_steps().mu_existential().is_empty()
+}
+
 pub(crate) struct MatchReader<'r, 'p> {
     package: &'r SubjectPackage<'p>,
     clause: &'r CheckedHyperClause,
@@ -41,9 +53,13 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         labels: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, MatchIncomplete> {
-        let (conjuncts, expected) = match part {
+        // A clause holds its conjuncts either source-checked or read from a
+        // package, never both: each is evaluated by its own index.
+        let steps = self.clause.package_steps();
+        let (checked, packaged, expected) = match part {
             MatchPart::Universal => (
                 self.clause.mu_universal(),
+                steps.mu_universal(),
                 self.clause
                     .quantifiers()
                     .iter()
@@ -52,9 +68,15 @@ impl<'r, 'p> MatchReader<'r, 'p> {
             ),
             MatchPart::Existential => (
                 self.clause.mu_existential(),
+                steps.mu_existential(),
                 self.clause.quantifiers().len(),
             ),
         };
+        let conjuncts: Vec<&[String]> = checked
+            .iter()
+            .map(|predicate| predicate.variables())
+            .chain(packaged.iter().map(|predicate| predicate.variables()))
+            .collect();
         let ended: Vec<_> = self
             .clause
             .quantifiers()
@@ -63,14 +85,14 @@ impl<'r, 'p> MatchReader<'r, 'p> {
             .filter(|(_, label)| matches!(label, StepLabel::Ended))
             .map(|(q, _)| q.variable())
             .collect();
-        for (conjunct, predicate) in conjuncts.iter().enumerate() {
-            if predicate
-                .variables()
+        for (conjunct, variables) in conjuncts.iter().enumerate() {
+            if variables
                 .iter()
                 .any(|variable| ended.contains(&variable.as_str()))
             {
                 continue;
             }
+            let predicate = checked.get(conjunct);
             // The package evaluator refuses this capability before inspecting
             // labels or spending the expression meter.
             let arguments = if matches!(self.package, SubjectPackage::Package(_)) {
@@ -82,6 +104,12 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                         "step-predicate-reads-one-label-per-trace",
                     )));
                 }
+                let Some(predicate) = predicate else {
+                    return Ok(MatchReading::Fault(InternalFault::new(
+                        "S6a",
+                        "step-predicate-conjunct-in-range",
+                    )));
+                };
                 let mut arguments = Vec::with_capacity(predicate.slots().len());
                 for read in predicate.slots() {
                     let trace = match read {
@@ -136,7 +164,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
             };
             match verdict(
                 &evaluation.outcome,
-                Some(predicate.condition().0.root().location()),
+                predicate.map(|predicate| predicate.condition().0.root().location()),
             ) {
                 Verdict::True => {}
                 Verdict::False => return Ok(MatchReading::Fails),

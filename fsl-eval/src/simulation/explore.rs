@@ -108,6 +108,22 @@ pub trait TransitionSystem {
         crate::simulation::key::canonical_state_key(&self.key(state), identity)
     }
 
+    /// The bytes identifying `state` in a checked-item search's visited set.
+    /// A system whose states carry identities the checked item may not read
+    /// quotients them here; the state itself, [`Self::key`] and every reported
+    /// or replayed key stay concrete. By default this is
+    /// [`Self::encoded_state_key`].
+    ///
+    /// # Errors
+    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    fn visited_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<StateKey, EncodingRefusal> {
+        self.encoded_state_key(state, identity)
+    }
+
     /// Canonical transition-order bytes under the caller's byte bound.
     ///
     /// # Errors

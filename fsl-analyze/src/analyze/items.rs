@@ -316,7 +316,7 @@ fn settle_model_item_inner(
             });
             let output = match (system.as_ref(), record.counterexample.as_ref()) {
                 (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
-                    let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
+                    let wire = match temporal_wire_of(system, found, over.as_ref(), claim) {
                         Ok(wire) => wire,
                         Err(error) => {
                             return EngineReport::Refused(counterexample_wire_refusal(error))
@@ -702,6 +702,37 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
     )
 }
 
+/// The wire of a retained counterexample. A terminal-stutter loop that no step
+/// precedes repeats the behaviour's initial state, which the engine kept only
+/// as an index, so it is read from the same system.
+fn temporal_wire_of(
+    system: &ModelSystem<'_>,
+    found: &fsl_replay::TemporalCounterexample,
+    over: Option<&ObjectReference>,
+    claim: Option<&OccurrenceKey>,
+) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
+    use fsl_eval::simulation::TransitionSystem;
+    let initial = found
+        .prefix
+        .is_empty()
+        .then_some(found.lasso.as_ref())
+        .flatten()
+        .filter(|lasso| lasso.terminal_stutter)
+        .and_then(|_| {
+            let (_, identity) = system.input().reference_budget()?;
+            let state = system
+                .try_initial()
+                .ok()?
+                .into_iter()
+                .nth(found.initial_state)?;
+            system.encoded_state_key(&state, identity).ok()
+        });
+    match initial {
+        Some(initial) => fsl_replay::temporal_wire_from_initial(found, over, claim, &initial),
+        None => fsl_replay::temporal_wire(found, over, claim),
+    }
+}
+
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
@@ -766,7 +797,8 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                 .and_then(|(instance, clause)| bound_over(subject.system(), clause, instance));
             let output = match record.counterexample.as_ref() {
                 Some(found) if subject.system().input().reference_budget().is_some() => {
-                    let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
+                    let wire = match temporal_wire_of(subject.system(), found, over.as_ref(), claim)
+                    {
                         Ok(wire) => wire,
                         Err(error) => {
                             return EngineReport::Refused(counterexample_wire_refusal(error))

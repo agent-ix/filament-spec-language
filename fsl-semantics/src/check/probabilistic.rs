@@ -37,8 +37,9 @@ mod node_key;
 pub use claim::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
-    Confidence, Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm, ProbForm, ProbScheduler, ReachTarget, Weighting,
+    Confidence, Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation,
+    PackageGuard, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbForm,
+    ProbScheduler, ReachTarget, Weighting,
 };
 pub(crate) use model::{check, precondition_reads, site_spans, ProbabilisticInput, Unresolved};
 pub use model::{

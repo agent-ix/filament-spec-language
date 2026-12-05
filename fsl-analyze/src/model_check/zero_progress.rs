@@ -166,6 +166,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
         self,
         system: &S,
         authored: &[FairnessConstraint],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
         cancel: &Cancel,
     ) -> Result<Option<FairLoop<S::TransitionId>>, ZeroProgressError> {
         if self.edges.is_empty() {
@@ -195,10 +196,15 @@ impl<S: SubjectSystem> ZeroProgress<S> {
         }
         let numbers = &self.numbers;
         let constraints = system
-            .clause_constraints(authored, &self.transitions, &|transition| {
-                let key = system.transition_key(transition)?;
-                Ok(numbers.get(&key).map(|number| identity(*number)))
-            })
+            .clause_constraints(
+                authored,
+                authored_targets,
+                &self.transitions,
+                &|transition| {
+                    let key = system.transition_key(transition)?;
+                    Ok(numbers.get(&key).map(|number| identity(*number)))
+                },
+            )
             .map_err(|error| match error {
                 ConstraintError::Encoding(refusal) => ZeroProgressError::Encoding(refusal),
                 ConstraintError::UnknownOperation { name } => {

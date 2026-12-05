@@ -51,7 +51,7 @@ fn request(ws: &Workspace, body: &str, protocol: &str, roles: &[&str]) -> std::p
         &crate::fill::unit_text(body),
         &crate::fill::document(),
         &documents.snapshots.into_values().collect::<Vec<_>>(),
-        json!({"subject": {"protocol": {"protocol": protocol,
+        json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": protocol,
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
             "roles": roles}},
             "items": [{"claim": protocol, "kind": "temporal-satisfaction",

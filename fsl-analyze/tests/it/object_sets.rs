@@ -420,7 +420,7 @@ impl Case {
             unit,
             &self.model(),
             &[self.snapshot("s0", &self.held()), self.universe_snapshot()],
-            json!({"items": items, "subject": {
+            json!({"invocation": crate::analyze_cli_support::function_invocation(), "items": items, "subject": {
                 "initial_states": initial,
                 "universes": [{"authority": "test", "identity": "u0"}],
                 "proof_bounds": []}}),
@@ -1936,7 +1936,7 @@ fn finite_replay_refuses_conflicting_identity() {
             case.universe_snapshot(),
             trace.to_string().into_bytes(),
         ],
-        json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+        json!({"invocation": crate::analyze_cli_support::function_invocation(), "items": [{"claim": "Flow", "kind": "finite-replay",
             "trace": {"authority": "test", "identity": "t0"}}],
             "subject": {
                 "initial_states": [{"authority": "test", "identity": "s0"}],

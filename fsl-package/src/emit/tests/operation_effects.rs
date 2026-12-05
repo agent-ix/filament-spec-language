@@ -793,6 +793,7 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
             false,
             None,
             probe,
+            None,
         )
     };
     let mut spend = Spend::default();

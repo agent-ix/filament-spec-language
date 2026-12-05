@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hyper product closure evidence and independent core checking (FR-163).
 
+use crate::model_check::hyper_replay::matcher::{has_existential_match, has_universal_match};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ScalarLimits};
@@ -895,7 +896,7 @@ impl<'r, 's> Product<'r, 's> {
                         BodySense::Negated
                     },
                     letters,
-                    matcher: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
+                    matcher: has_universal_match(evaluator_clause).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
                     meter,
                     cancel,
@@ -918,9 +919,8 @@ impl<'r, 's> Product<'r, 's> {
                     })
                     .count(),
                 letters,
-                universal_match: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
-                existential_match: (!evaluator_clause.mu_existential().is_empty())
-                    .then_some(matcher),
+                universal_match: has_universal_match(evaluator_clause).then_some(matcher),
+                existential_match: has_existential_match(evaluator_clause).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
                 meter,
@@ -934,7 +934,7 @@ impl<'r, 's> Product<'r, 's> {
                 profile: evaluator_clause.profile(),
                 align_skip: evaluator_clause.align_skip(),
                 letters,
-                matcher: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
+                matcher: has_universal_match(evaluator_clause).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter,
                 cancel,

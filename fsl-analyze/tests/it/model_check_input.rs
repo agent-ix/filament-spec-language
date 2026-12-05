@@ -1861,6 +1861,8 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             world.snapshots.iter(),
             &world.unit,
         );
+        wire.invocation = None;
+        wire.source_invocation = None;
         wire.replay_target = fsl_replay::RequestTargetWire::default();
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();

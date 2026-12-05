@@ -621,7 +621,7 @@ IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
+.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base arch-lint-replay-split
 
 arch-lint-layering:
 	cargo run --jobs 4 --locked -p arch-lint -- layering --fsl .
@@ -653,6 +653,15 @@ arch-lint-qualified-core:
 # Needs only this repository, so it is part of `ci:`.
 arch-lint-trusted-base:
 	cargo run --locked -p arch-lint -- trusted-base --fsl .
+
+# QSL-4182: the planned split of `fsl-replay` into crates. The module graph
+# must not rise above the ratchet in spec/architecture/replay-split.toml, the
+# root surface must equal spec/architecture/replay-root-surface.txt, and the
+# path consumers listed in spec/architecture/replay-path-consumers.txt must
+# still name the crate. Needs only this repository. Run by hand; it is not in
+# CI_CHECKS or `arch-lint` until the split lands (QSL-4182 PR B).
+arch-lint-replay-split:
+	cargo run --locked -p arch-lint -- replay-split --fsl .
 
 # Inventory unclassified recursion and stale exceptions against FR-356.
 .PHONY: recursion-scan

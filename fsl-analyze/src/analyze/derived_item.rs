@@ -206,7 +206,7 @@ fn replay_derived(
     payload: &TemporalCounterexample,
 ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
     super::clause_item::poll_replay_cancel(inputs.cancel)?;
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = crate::provider::emit_selected(
         inputs.package,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,

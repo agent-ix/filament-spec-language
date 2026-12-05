@@ -563,11 +563,11 @@ fn emit_monitor_plan(
                 ordinal: 0,
             };
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: id.clone(),
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
                 regions: clause_region.clone(),
-                temporal_intervals: None,
             });
             nodes.push(CheckedSemanticNodeV2 {
                 owner_model: None,
@@ -723,11 +723,11 @@ fn emit_monitor_plan(
     dependencies.sort();
     dependencies.dedup();
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: root_id.clone(),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
         regions: clause_region,
-        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,
@@ -1393,7 +1393,7 @@ pub(super) fn finish(
     changes: &[(CheckedNodeId, CheckedNodeId)],
     graph: PlanGraph,
     limits: crate::checked::EmitLimits,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
 ) -> Result<Emission, EmitRefusal> {
     let PlanGraph {
         mut nodes,

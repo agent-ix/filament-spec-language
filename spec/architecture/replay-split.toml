@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# QSL-4182: the planned split of `fsl-replay` into crates, checked by
+# `arch-lint replay-split` (make arch-lint-replay-split).
+#
+# Each path is a module path under `fsl-replay/src`; the longest matching
+# prefix owns a module or item path. A reference from shipped code in one
+# crate to another is upward when the target's rank is higher and sideways
+# when the ranks are equal. Both are violations; `[ratchet]` is the count
+# reached so far and may only fall; `items_upward` and `items_sideways` count
+# distinct crossing items, each classified in `replay-split-items.toml`.
+# Ranks, bottom to top (SR-002 of QSL-4182): envelopes (0); spine (1);
+# certificate checker (2); engine (3); clause runner, result settlement and
+# planner (4). The engine calls the checker (CE-7: the producer hands its run
+# to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
+# submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
+# `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
+# spine; the spine protocol modules by the engine.
+
+version = 1
+
+[ratchet]
+upward = 91
+sideways = 0
+scc_modules = 36
+items_upward = 207
+items_sideways = 0
+
+[[crates]]
+name = "envelopes"
+rank = 0
+paths = [
+    "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
+    "limits", "outcome", "proof_result", "reference_budget", "result",
+    "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
+    "witness", "witness_entry_name",
+    "exact_probabilistic", "product_action", "reference_codec", "refinement_query",
+    "task_transition", "timed",
+    "model_check::counterexample", "model_check::existential_outcome",
+    "model_check::hyper_counterexample", "model_check::hyper_outcome",
+    "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
+    "model_check::limits", "model_check::outcome", "model_check::state_graph",
+    "model_check::subject_identity", "statistical::claim",
+]
+
+[[crates]]
+name = "spine"
+rank = 1
+paths = [
+    "admitted", "application", "backends", "build_inventory", "call_replay_context",
+    "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
+    "object_environment", "replay_model_input", "request", "scalar::operator",
+    "source_inventory", "spine", "spine_eval_api", "written_operation",
+]
+
+[[crates]]
+name = "engine"
+rank = 3
+paths = [
+    "composite", "contract_check", "execute", "instance_records",
+    "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
+    "refinement", "scalar", "statistical", "value_check",
+    "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
+    "spine::native_result::protocol",
+]
+
+[[crates]]
+name = "certificate"
+rank = 2
+paths = [
+    "certificate", "hybrid", "hybrid_replay", "probability_certificate",
+    "probability_certificate_wire",
+]
+
+[[crates]]
+name = "clause"
+rank = 4
+paths = ["clause_evaluation", "spine::clause"]
+
+[[crates]]
+name = "settle"
+rank = 4
+paths = [
+    "model_check::existential_settle", "model_check::graph_settle",
+    "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
+    "model_check::step_safety", "model_check::step_settle",
+    "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
+    "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
+    "result::wire",
+]
+
+[[crates]]
+name = "planner"
+rank = 4
+paths = ["planner"]

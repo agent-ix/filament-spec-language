@@ -1157,7 +1157,6 @@ fn component_checker_accepts_proof_under(fairness: &str) {
 /// QSL-4214: an authored branch target, `fair weak whole Chatter::Both::s`.
 #[trace("FR-212-AC-3")]
 #[test]
-#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
 fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
     component_checker_accepts_proof_under("fair weak whole Chatter::Both::s;");
 }
@@ -1165,9 +1164,80 @@ fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
 /// QSL-4214: an authored attempt-node target, `fair weak each Chatter::Done`.
 #[trace("FR-212-AC-3")]
 #[test]
-#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
 fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
     component_checker_accepts_proof_under("fair weak each Chatter::Done;");
+}
+
+/// FR-212-AC-3: the package route admits a protocol root target that closes
+/// the required-temporal reference cycle, and keeps fork, join and finish in
+/// the root fairness class.
+#[trace("FR-212-AC-3")]
+#[test]
+fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
+    let body = contracts("self.v = 0")
+        + &eventually_with("fair weak whole Chatter;")
+        + &protocol(
+            "Chatter",
+            &format!("{CHANNEL} requires temporal Eventually; terminal any;"),
+            &chatter_run(),
+            "d",
+        );
+    let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
+    let selections = tcb_01_event_position_selection(&chatter.checked);
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &chatter.checked,
+        &selections,
+        EmitLimits::fixture(),
+    )
+    .expect("the root fairness target emits through the package route");
+    let wire: Value =
+        fsl_semantics::check::wire_id::resolved_package_value(emitted.package().bytes())
+            .expect("wire JSON");
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    let root = nodes
+        .iter()
+        .find(|node| node["semantic_form"] == "protocol_clause")
+        .expect("protocol root clause");
+    let fairness = nodes
+        .iter()
+        .find(|node| {
+            node["semantic_form"] == "fairness"
+                && node["body"]["operation"]["member"]["target"]["kind"] == "protocol_root"
+        })
+        .expect("root fairness node");
+    assert_eq!(
+        fairness["body"]["operation"]["member"]["target"]["node"], root["node_id"],
+        "the authored root target resolves to the requiring protocol's clause"
+    );
+
+    let root_fairness = chatter
+        .fairness()
+        .into_iter()
+        .find(|member| matches!(member.target(), ProtocolTarget::Root))
+        .expect("checked root fairness member");
+    let subject = chatter.subject();
+    let system = sc_system(&subject);
+    let mut class = BTreeSet::new();
+    for state in reachable(&system) {
+        for (transition, _) in &state.steps {
+            if root_fairness.class_of(transition) == Some(ProtocolClass::Whole) {
+                class.insert((
+                    transition.kind(),
+                    transition.node().unwrap_or_default().to_owned(),
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        class,
+        BTreeSet::from([
+            (StepKind::Fork, "Both".to_owned()),
+            (StepKind::Join, "Both".to_owned()),
+            (StepKind::Finish, "Done".to_owned()),
+        ])
+    );
 }
 
 /// QSL-4214 part A, source route: `clause_constraints` resolves the clause's
