@@ -2361,6 +2361,8 @@ where
     /// A missing accounting continuation has no terminal payoff. A physical
     /// lock additionally requires an empty ORIGINAL race inventory and the
     /// original timed owner's terminal proof, before checking this endpoint.
+    /// Without any operation the flow only approaches a strict invariant bound,
+    /// which is no attained endpoint (FR-204-AC-44).
     #[implements("FR-204-AC-44", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
     fn physical_lock(&mut self, at: usize) -> Result<bool, Error> {
         let GeneralLongRunControl::Free { ready, .. } = &self.source.positions[at].control else {
@@ -2380,7 +2382,8 @@ where
         if !matches!(
             self.timed.terminal_class(&original)?,
             fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-        ) || !self.timed.delay_bound_attained(&original)?
+        ) || (self.timed.system().operations().is_empty()
+            && !self.timed.delay_bound_attained(&original)?)
         {
             return Ok(false);
         }

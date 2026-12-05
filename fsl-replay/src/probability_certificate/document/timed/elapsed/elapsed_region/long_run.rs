@@ -1178,10 +1178,10 @@ impl SourceGraph {
         if !matches!(
             terminal?,
             fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-        )
-            || !timed
+        ) || (timed.system().operations().is_empty()
+            && !timed
                 .delay_bound_attained(&point)
-                .map_err(reset_long_run::timed_stop)?
+                .map_err(reset_long_run::timed_stop)?)
         {
             return Ok(false);
         }
