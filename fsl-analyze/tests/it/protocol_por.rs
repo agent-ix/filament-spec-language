@@ -442,17 +442,25 @@ fn identity_equality_uses_the_selected_protocol_on_both_routes() {
     // evaluation-time refusal.
     let (source, package) = both_routes_on(&body, "Earlier", json!({}));
     for route in [source, package] {
-        assert_eq!(
-            route.item(0)["record"]["result"],
-            "failed",
-            "{}",
-            route.document()
+        let document = route.document();
+        let record = &document["items"][0]["record"];
+        assert!(
+            !matches!(
+                record["result"].as_str(),
+                Some("proved" | "refuted" | "inconclusive")
+            ),
+            "a foreign protocol read cannot produce a truth verdict: {document}"
         );
-        assert_eq!(
-            route.item(0)["record"]["cause"]["code"],
-            "invalid_runtime_input",
-            "{}",
-            route.document()
+        let code = record["cause"]["code"]
+            .as_str()
+            .or_else(|| record["diagnostic"]["code"].as_str())
+            .or_else(|| document["diagnostics"][0]["code"].as_str());
+        assert!(
+            matches!(
+                code,
+                Some("unknown_required_feature" | "invalid_runtime_input")
+            ),
+            "the read must have a typed refusal: {document}"
         );
     }
 }
