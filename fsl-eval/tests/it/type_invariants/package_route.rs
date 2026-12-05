@@ -159,6 +159,9 @@ fn package_walk(
     )
     .map_err(|failure| match failure {
         fsl_eval::value::BareValueInvariantFailure::Call(failure) => failure,
+        fsl_eval::value::BareValueInvariantFailure::TypeInvariantsUnavailable => {
+            panic!("the fixture package carries an invariant table")
+        }
         fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
             panic!("an unbounded ledger funds the table read: {failure}")
         }
