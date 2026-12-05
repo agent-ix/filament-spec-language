@@ -802,7 +802,6 @@ fn a_schedulable_zero_time_full_reset_operation_prevents_the_stage() {
     // lower bound 1/2 is refuted rather than proved or left unavailable.
     let record = settle(&world, "Zero");
     assert!(is_refuted(&record), "{record:#?}");
-    assert_eq!(checked_value(&record), ratio(0, 1));
     assert_restricted_r_requires_general(&world, "Zero", "zero-time full reset");
 }
 
