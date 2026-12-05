@@ -2729,9 +2729,11 @@ fn charge_case(clause: &str) -> Case {
 
 /// FR-205-AC-17: every expression root of a clause reports the step reads it
 /// holds. Each clause below reads the `Paid` effect in exactly one root (a
-/// capture, a `holds` condition, an activation guard, a window aggregate), so
+/// capture, a `holds` condition, an activation guard), so
 /// the expected set is the one `Paid` node for each and a walk that drops that
-/// root reports none.
+/// root reports none. A window aggregate has no row: the checker refuses an
+/// aggregate atom over a model or protocol subject (`AggregateModelSubject`),
+/// so no clause that can read a protocol step carries one.
 #[trace("TC-650", "FR-205-AC-17")]
 #[test]
 fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
@@ -2757,13 +2759,6 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
             format!(
                 "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" \
                  on each (t: M::Cell) when ({read}) {{ always holds(k.v = 0) }}\n"
-            ),
-        ),
-        (
-            "window aggregate",
-            format!(
-                "temporal Claim using tb over (k: M::Cell) clock \"model-steps\" on origin \
-                 {{ fraction holds({read}) over past[0, 2] min_count 1 >= rational(1, 2) }}\n"
             ),
         ),
     ];
