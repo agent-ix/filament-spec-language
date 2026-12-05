@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recorded compensation attempt evidence shared by result writers and readers.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// One distinct compensation attempt's original observation and FR-236 label.
@@ -19,11 +20,13 @@ pub struct ConformanceAttemptOutcomeOutput {
 
 impl ConformanceAttemptOutcomeOutput {
     /// Whether a spelling belongs to the closed FR-236 attempt outcome set.
+    #[implements("FR-990-AC-18")]
     pub fn is_valid_outcome(outcome: &str) -> bool {
         matches!(outcome, "successful" | "failed" | "timed-out" | "pending")
     }
 }
 
+#[implements("FR-990-AC-18")]
 fn serialize_outcome<S: Serializer>(outcome: &str, serializer: S) -> Result<S::Ok, S::Error> {
     if !ConformanceAttemptOutcomeOutput::is_valid_outcome(outcome) {
         return Err(serde::ser::Error::custom("invalid FR-236 attempt outcome"));
@@ -31,6 +34,7 @@ fn serialize_outcome<S: Serializer>(outcome: &str, serializer: S) -> Result<S::O
     serializer.serialize_str(outcome)
 }
 
+#[implements("FR-990-AC-18")]
 fn deserialize_outcome<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let outcome = String::deserialize(deserializer)?;
     if !ConformanceAttemptOutcomeOutput::is_valid_outcome(&outcome) {
