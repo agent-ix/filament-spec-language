@@ -2318,10 +2318,6 @@ impl<'p> BarePackage<'p> {
         let mut formula = Vec::with_capacity(uses.len());
         for (position, entry) in uses.iter().enumerate() {
             work.visit()?;
-            let pending = |fact| BareClauseRefusal::Pending {
-                fact,
-                node: entry.node.clone(),
-            };
             let interval = match &entry.interval {
                 None => None,
                 Some(interval) => {
@@ -2534,5 +2530,46 @@ impl BarePackage<'_> {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::checked_interval;
+    use crate::{CheckedIntervalEnd, CheckedOperationInterval, CheckedOperationRational};
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+
+    fn rational(numerator: u64, denominator: u64) -> CheckedOperationRational {
+        CheckedOperationRational {
+            numerator: Integer::from(numerator),
+            denominator: Integer::from(denominator),
+        }
+    }
+
+    /// An interval `checked_interval` cannot convert yields no interval, which
+    /// both clause routes report as `malformed()`; the routes themselves
+    /// cannot be handed such an interval through a public API, because the
+    /// checked package reader rejects it first.
+    #[trace("FR-531-AC-72", "FR-531-AC-69")]
+    #[test]
+    fn checked_interval_refuses_what_it_cannot_convert() {
+        let inverted = CheckedOperationInterval::Integer {
+            lower: Integer::from(5_u64),
+            upper: Some(Integer::from(2_u64)),
+        };
+        assert!(checked_interval(&inverted).is_none());
+        let zero_denominator = CheckedOperationInterval::Timed {
+            lower: rational(1, 0),
+            upper: None,
+            lower_end: CheckedIntervalEnd::Closed,
+            upper_end: CheckedIntervalEnd::Closed,
+        };
+        assert!(checked_interval(&zero_denominator).is_none());
+        let valid = CheckedOperationInterval::Integer {
+            lower: Integer::from(1_u64),
+            upper: None,
+        };
+        assert!(checked_interval(&valid).is_some());
     }
 }

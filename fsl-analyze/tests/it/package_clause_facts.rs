@@ -924,7 +924,6 @@ fn duration_trace(through: u64, watermark: u64, missing: &[u64]) -> Value {
     "FR-194-AC-16",
     "FR-194-AC-17",
     "FR-531-AC-81",
-    "FR-531-AC-82",
     "FR-531-AC-83",
     "FR-940-AC-73",
     "FR-850-AC-2"
@@ -1022,6 +1021,17 @@ fn duration_parity(cases: &[(&str, &str, Value, Option<i32>)]) {
                     document.contains("\"kind\":\"pending-window\"")
                         && document.contains("\"deadline\":300000")
                         && run.document()["axes"]["truth"] == "pending",
+                    "{route} {name}: {document}"
+                );
+            }
+        }
+        if name == "missing-valuation" {
+            // FR-531-AC-83: missing-valuation at position 18, never `invalid-value`.
+            for (route, run) in [("source", &source), ("package", &package)] {
+                let document = run.document().to_string();
+                assert!(
+                    document.contains("\"kind\":\"missing-valuation\",\"position\":18")
+                        && !document.contains("invalid-value"),
                     "{route} {name}: {document}"
                 );
             }
