@@ -53,9 +53,9 @@ use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
     CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
     FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    MemberTerm, NodeRef, NodeTag, OperationContractReferenceResolver, OperationLaw, Operator,
+    Owner, ScheduleClaim, SchedulingPolicy, SemanticNode, SuppliesEntry, TemporalProfile,
+    TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -113,10 +113,32 @@ impl EmitProbe for NoopEmitProbe {
 #[allow(missing_docs)]
 pub enum S4Phase {
     PreLockGraphTemporal,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockSelection,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockWireNodes,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockTimedAssembly,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockTimedRekey,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockModelRows,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockClaimsProfiles,
     Lock,
     Inspection,
     Index,
     ProducerTemporalClaimTerm,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerIdentityMap,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerTemporalRows,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerClaimNames,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerEqualityRows,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerCheckedTermData,
     SourceRequirementOperand,
     FinalEncode,
     RetainedPostEncode,
@@ -4328,6 +4350,7 @@ fn enum_member_node_ids(
     ))
 }
 
+#[implements("FR-495-AC-24")]
 fn equality_fact_witness_rows(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -4340,6 +4363,7 @@ fn equality_fact_witness_rows(
         .map(|node| (node.key(), node))
         .collect::<HashMap<_, _>>();
     let mut witnesses = Vec::new();
+    let mut wire_nodes_by_id = None;
     for row in rows {
         let mut add = |key: &NodeKey,
                        fact: EqualityFactWitness,
@@ -4355,10 +4379,14 @@ fn equality_fact_witness_rows(
                     application: row.application().clone(),
                 });
             };
-            let Some(wire_node) = wire_nodes
-                .iter()
-                .find(|node| node.node_id == structural_node)
-            else {
+            let indexed = wire_nodes_by_id.get_or_insert_with(|| {
+                let mut indexed = BTreeMap::new();
+                for node in wire_nodes {
+                    indexed.entry(&node.node_id).or_insert(node);
+                }
+                indexed
+            });
+            let Some(wire_node) = indexed.get(&structural_node) else {
                 if key.package() != row.application().package() {
                     return Ok(());
                 }
@@ -5254,9 +5282,13 @@ struct ClockUnionResetProjection {
     use_regions: Vec<CheckedSourceRegion>,
 }
 
-#[implements("FR-940-AC-29")]
+type TimedModelsBySource<'a> =
+    BTreeMap<(String, NodeKey), Vec<&'a fsl_semantics::check::TimedModel>>;
+
+#[implements("FR-940-AC-29", "FR-480-AC-22")]
 fn project_clock_union_resets(
     graph: &CheckedGraph,
+    timed_models_by_source: &TimedModelsBySource<'_>,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     order: &[&Candidate<'_>],
@@ -5264,7 +5296,11 @@ fn project_clock_union_resets(
 ) -> Result<ClockUnionResetProjection, EmitRefusal> {
     let mut reset_regions = BTreeSet::new();
     for source in graph.time_sources() {
-        for timed in timed_models_of(graph, source) {
+        let timed_models = timed_models_by_source
+            .get(&(source.model.clone(), source.model_node.clone()))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        for timed in timed_models {
             let Some(clauses) = timed.clause_nodes() else {
                 continue;
             };
@@ -7865,9 +7901,10 @@ fn replace_term_data_node(
 
 /// Rewrite checked-term node ids by structural-key lookup, visiting the
 /// sidecar once regardless of the number of timed substitutions.
+#[implements("FSpec-FR-322-AC-120")]
 fn replace_term_data_nodes_by_key(
     data: &mut filament_contract_model::CheckedTermDataV2,
-    changes: &BTreeMap<CheckedNodeId, (usize, CheckedNodeId)>,
+    changes: &NodeReplacements<'_>,
 ) {
     map_term_data_node_ids(data, |id| {
         if let Some(replacement) = mapped_node_id(id, changes) {
@@ -7980,10 +8017,9 @@ fn rekey_timed_model_nodes(
             CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
         }) {
             node.dependencies = body_reference_targets(&node.body);
-            let old = node.node_id.clone();
             let new = timed_model_node_id(ids, &mut keys, node)?;
-            if new != old {
-                changes.push((old, new));
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
             }
         }
         if changes.is_empty() {
@@ -8008,7 +8044,7 @@ fn rekey_timed_model_nodes(
 /// it. FR-322 "Operand index segments": a node whose own path holds a renamed
 /// node as an operand is renamed with it, so every operand stays a node of the
 /// graph.
-#[implements("FR-531-AC-68")]
+#[implements("FR-531-AC-68", "FSpec-FR-322-AC-120")]
 fn apply_renames(
     keys: &mut StructuralKeys,
     mut changes: Vec<(CheckedNodeId, CheckedNodeId)>,
@@ -8033,15 +8069,14 @@ fn apply_renames(
             .map(|(index, (old, _))| (old.clone(), index))
             .collect();
         for node in nodes.iter() {
-            let mut rekeyed = seed_map
+            let candidate = seed_map
                 .get(&node.node_id)
-                .map(|(_, replacement)| replacement)
-                .unwrap_or(&node.node_id)
-                .clone();
-            if let Some(replacement) = with_keyed_operands(&rekeyed, &previous_map) {
-                rekeyed = replacement;
-            }
-            if rekeyed != node.node_id {
+                .map(|(_, replacement)| *replacement)
+                .unwrap_or(&node.node_id);
+            let replacement = with_keyed_operands(candidate, &previous_map);
+            let rekeyed = replacement.as_ref().unwrap_or(candidate);
+            if rekeyed != &node.node_id {
+                let rekeyed = replacement.unwrap_or_else(|| candidate.clone());
                 match change_positions.get(&node.node_id).copied() {
                     Some(index) => changes[index].1 = rekeyed,
                     None => {
@@ -8212,27 +8247,25 @@ fn producer_node_ids_after_timed_rekey(
     Ok(producer_ids)
 }
 
-/// Index old node ids once so graph references use ordered lookup rather
-/// than a scan over all substitutions.
-fn keyed_node_replacements(
-    changes: &[(CheckedNodeId, CheckedNodeId)],
-) -> BTreeMap<CheckedNodeId, (usize, CheckedNodeId)> {
+type NodeReplacements<'a> = BTreeMap<&'a CheckedNodeId, (usize, &'a CheckedNodeId)>;
+
+/// Index an immutable replacement snapshot, retaining the last duplicate old ID.
+#[implements("FSpec-FR-322-AC-120")]
+fn keyed_node_replacements(changes: &[(CheckedNodeId, CheckedNodeId)]) -> NodeReplacements<'_> {
     changes
         .iter()
         .enumerate()
-        .map(|(index, (old, new))| (old.clone(), (index, new.clone())))
+        .map(|(index, (old, new))| (old, (index, new)))
         .collect()
 }
 
 /// Resolve one exact node-id replacement chain by checked node id.
-fn mapped_node_id(
-    id: &CheckedNodeId,
-    changes: &BTreeMap<CheckedNodeId, (usize, CheckedNodeId)>,
-) -> Option<CheckedNodeId> {
-    let mut current = id.clone();
+#[implements("FSpec-FR-322-AC-120")]
+fn mapped_node_id(id: &CheckedNodeId, changes: &NodeReplacements<'_>) -> Option<CheckedNodeId> {
+    let mut current = id;
     let mut next_index = 0;
     for _ in 0..=changes.len() {
-        let Some((index, replacement)) = changes.get(&current) else {
+        let Some((index, replacement)) = changes.get(current) else {
             break;
         };
         // The prior implementation visited replacements once in their
@@ -8240,35 +8273,41 @@ fn mapped_node_id(
         if *index < next_index {
             break;
         }
-        current = replacement.clone();
+        current = replacement;
         next_index = *index + 1;
     }
-    (current != *id).then_some(current)
+    (current != id).then(|| current.clone())
 }
 
 /// Replace each direct operand using keyed substitutions, or `None` when the
 /// id holds no changed operand.
+#[implements("FSpec-FR-322-AC-120")]
 fn with_keyed_operands(
     id: &CheckedNodeId,
-    changes: &BTreeMap<CheckedNodeId, (usize, CheckedNodeId)>,
+    changes: &NodeReplacements<'_>,
 ) -> Option<CheckedNodeId> {
     use filament_contract_model::CheckedNodePathSegment as Segment;
-    let mut changed = false;
-    let path = id
-        .path
-        .iter()
-        .map(|segment| match segment {
-            Segment::Node(operand) => match mapped_node_id(operand, changes) {
-                Some(replacement) => {
-                    changed = true;
-                    Segment::Node(std::sync::Arc::new(replacement))
-                }
-                None => segment.clone(),
-            },
-            other => other.clone(),
-        })
-        .collect();
-    changed.then(|| CheckedNodeId {
+    let mut path: Option<Vec<Segment>> = None;
+    for (at, segment) in id.path.iter().enumerate() {
+        let replacement = match segment {
+            Segment::Node(operand) => mapped_node_id(operand, changes),
+            Segment::Name(_)
+            | Segment::Index(_)
+            | Segment::Operand(_)
+            | Segment::Dependency { .. } => None,
+        };
+        if let Some(replacement) = replacement {
+            let path = path.get_or_insert_with(|| {
+                let mut path = Vec::with_capacity(id.path.len());
+                path.extend_from_slice(&id.path[..at]);
+                path
+            });
+            path.push(Segment::Node(std::sync::Arc::new(replacement)));
+        } else if let Some(path) = &mut path {
+            path.push(segment.clone());
+        }
+    }
+    path.map(|path| CheckedNodeId {
         package: id.package.clone(),
         path,
         ordinal: id.ordinal,
@@ -8512,31 +8551,43 @@ fn map_embedded_body_to_original(
 /// Type references discovered while emitting a declaration do not create
 /// additional occurrences on that declaration node.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-322-AC-485")]
 fn normalize_model_declaration_occurrences(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(), EmitRefusal> {
     let mut root_regions = BTreeMap::new();
-    for root in nodes.iter().filter(|node| {
-        node.node_tag.as_ref() == CheckedNodeTag::Model.as_wire()
-            && node.semantic_form.as_ref() == "model_root"
-            && matches!(
-                node.owner.as_ref(),
-                Some(CheckedNodeOwner::ModelRoot { .. })
-            )
-    }) {
+    let mut roots = nodes
+        .iter()
+        .filter(|node| {
+            node.node_tag.as_ref() == CheckedNodeTag::Model.as_wire()
+                && node.semantic_form.as_ref() == "model_root"
+                && matches!(
+                    node.owner.as_ref(),
+                    Some(CheckedNodeOwner::ModelRoot { .. })
+                )
+        })
+        .peekable();
+    let mut generated_entries = BTreeMap::new();
+    if roots.peek().is_some() {
+        for entry in source_map
+            .iter()
+            .filter(|entry| entry.role == CheckedOccurrenceRole::Generated && entry.ordinal == 0)
+        {
+            generated_entries
+                .entry(&entry.node_id)
+                .and_modify(|(_, duplicate)| *duplicate = true)
+                .or_insert((entry, false));
+        }
+    }
+    for root in roots {
         let Some(CheckedNodeOwner::ModelRoot { identity }) = root.owner.as_ref() else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
-        let mut entries = source_map.iter().filter(|entry| {
-            entry.node_id == root.node_id
-                && entry.role == CheckedOccurrenceRole::Generated
-                && entry.ordinal == 0
-        });
-        let Some(entry) = entries.next() else {
+        let Some((entry, duplicate)) = generated_entries.get(&root.node_id) else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
-        if entries.next().is_some()
+        if *duplicate
             || root_regions
                 .insert(identity.to_string(), entry.regions.clone())
                 .is_some()
@@ -8544,7 +8595,10 @@ fn normalize_model_declaration_occurrences(
             return Err(EmitRefusal::SourceMapInvariant);
         }
     }
+    drop(generated_entries);
 
+    let mut updates: Vec<ModelOccurrenceUpdate<'_>> = Vec::new();
+    let mut update_positions = BTreeMap::new();
     for node in nodes.iter_mut().filter(|node| {
         matches!(node.node_tag.as_ref(), "model" | "relation")
             && matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. }))
@@ -8552,39 +8606,68 @@ fn normalize_model_declaration_occurrences(
         let Some(CheckedNodeOwner::Model { identity, .. }) = node.owner.as_ref() else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
-        let regions = root_regions
-            .get(identity.as_ref())
-            .cloned()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let Some(regions) = root_regions.get(identity.as_ref()).cloned() else {
+            apply_model_occurrence_updates(source_map, &mut updates, &update_positions);
+            return Err(EmitRefusal::SourceMapInvariant);
+        };
         node.occurrences = vec![CheckedOccurrence {
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
         }];
-        let mut inserted = false;
-        source_map.retain_mut(|entry| {
-            if entry.node_id != node.node_id {
-                return true;
-            }
-            if inserted {
-                return false;
-            }
-            entry.role = CheckedOccurrenceRole::Generated;
-            entry.ordinal = 0;
-            entry.regions.clone_from(&regions);
-            inserted = true;
-            true
-        });
-        if !inserted {
-            source_map.push(CheckedSourceMapEntry {
-                temporal_intervals: None,
-                node_id: node.node_id.clone(),
-                role: CheckedOccurrenceRole::Generated,
-                ordinal: 0,
-                regions,
+        let position = *update_positions.entry(&node.node_id).or_insert_with(|| {
+            let position = updates.len();
+            updates.push(ModelOccurrenceUpdate {
+                node_id: &node.node_id,
+                regions: Vec::new(),
+                inserted: false,
             });
-        }
+            position
+        });
+        updates[position].regions = regions;
     }
+    apply_model_occurrence_updates(source_map, &mut updates, &update_positions);
     Ok(())
+}
+
+struct ModelOccurrenceUpdate<'a> {
+    node_id: &'a CheckedNodeId,
+    regions: Vec<CheckedSourceRegion>,
+    inserted: bool,
+}
+
+/// Keep the first original row and append missing rows in node encounter order.
+#[implements("FSpec-FR-322-AC-485")]
+fn apply_model_occurrence_updates(
+    source_map: &mut Vec<CheckedSourceMapEntry>,
+    updates: &mut [ModelOccurrenceUpdate<'_>],
+    positions: &BTreeMap<&CheckedNodeId, usize>,
+) {
+    if updates.is_empty() {
+        return;
+    }
+    source_map.retain_mut(|entry| {
+        let Some(&position) = positions.get(&entry.node_id) else {
+            return true;
+        };
+        let update = &mut updates[position];
+        if update.inserted {
+            return false;
+        }
+        entry.role = CheckedOccurrenceRole::Generated;
+        entry.ordinal = 0;
+        entry.regions.clone_from(&update.regions);
+        update.inserted = true;
+        true
+    });
+    for update in updates.iter_mut().filter(|update| !update.inserted) {
+        source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
+            node_id: update.node_id.clone(),
+            role: CheckedOccurrenceRole::Generated,
+            ordinal: 0,
+            regions: std::mem::take(&mut update.regions),
+        });
+    }
 }
 
 /// The `model_root` node for one selection row, under the key the check
@@ -8643,6 +8726,7 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// The checked timed models `source` times. Two units may bind one model
 /// alias to two packages (FR-480 "Selections and imports"), so a time
 /// source names its models through the model node, never the alias.
+#[cfg(test)]
 pub(crate) fn timed_models_of<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
@@ -8651,6 +8735,16 @@ pub(crate) fn timed_models_of<'g>(
         .timed_models()
         .iter()
         .filter(move |timed| timed.is_timed_by(source))
+}
+
+/// Each source reaches this counter once, in the time-source vector's order.
+#[implements("FR-480-AC-22")]
+fn next_timed_root_ordinal<'a>(ordinals: &mut BTreeMap<&'a str, usize>, alias: &'a str) -> usize {
+    let next = ordinals.entry(alias).or_default();
+    let ordinal = *next;
+    // A count is bounded by the enclosing source Vec's length.
+    *next += 1;
+    ordinal
 }
 
 /// Emit a complete admitted package using typed timed models for its timed
@@ -9502,7 +9596,13 @@ pub(crate) fn emitted_document_nodes(
     "FR-531-AC-68",
     "NFR-141-AC-29"
 )]
-#[implements("FR-530-AC-11")]
+#[implements(
+    "FR-530-AC-11",
+    "FR-230-AC-32",
+    "FR-254-AC-14",
+    "FR-480-AC-22",
+    "FSpec-FR-825-AC-3"
+)]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -9533,6 +9633,8 @@ fn emit_package_nodes(
         &mut local_budget
     };
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockSelection));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
     let denied = || {
@@ -9547,10 +9649,7 @@ fn emit_package_nodes(
     }
     let graph = package.graph();
     let source_keys = source_declaration_key_rewrites(graph)?;
-    let mut timed_models_by_source: BTreeMap<
-        (String, NodeKey),
-        Vec<&fsl_semantics::check::TimedModel>,
-    > = BTreeMap::new();
+    let mut timed_models_by_source: TimedModelsBySource<'_> = BTreeMap::new();
     for timed in graph.timed_models() {
         timed_models_by_source
             .entry((timed.model().to_owned(), timed.model_node().clone()))
@@ -9587,13 +9686,14 @@ fn emit_package_nodes(
         &declared_forms,
         &interned,
     )?;
+    let operation_references = graph.operation_contract_reference_resolver();
     let OmissionPlan {
         selected_dimension_packages,
         causes: omitted_causes,
         keys: omitted_keys,
         dropped,
         mut omitted,
-    } = plan_omissions(ids, package, &candidates, decodes)?;
+    } = plan_omissions(ids, package, &candidates, decodes, &operation_references)?;
     let kept: Vec<&Candidate<'_>> = candidates
         .values()
         .enumerate()
@@ -9604,6 +9704,10 @@ fn emit_package_nodes(
         return Err(EmitRefusal::NothingToEmit { omitted });
     }
     let order = graph_order(&kept);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockSelection));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockWireNodes));
     let emitted_keys: HashSet<NodeKey> =
         kept.iter().map(|candidate| candidate.key.clone()).collect();
     let selected_row_drafts = SelectedRowDrafts::of(ids, graph, &emitted_keys);
@@ -9627,11 +9731,21 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
-    let clock_union_reset_projection =
-        project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
+    let clock_union_reset_projection = project_clock_union_resets(
+        graph,
+        &timed_models_by_source,
+        &mut nodes,
+        &source_map,
+        &order,
+        &mut use_budget,
+    )?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockWireNodes));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockTimedAssembly));
     let EmittedRefinements {
         refinements: emitted_refinements,
         ids: emitted_refinement_ids,
@@ -9647,6 +9761,7 @@ fn emit_package_nodes(
     )?;
     let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     if !graph.time_sources().is_empty() {
+        let mut known_nominals = BTreeSet::new();
         let mut existing_node_ids: BTreeSet<CheckedNodeId> =
             nodes.iter().map(|node| node.node_id.clone()).collect();
         let mut clock_place_nodes: BTreeMap<
@@ -9669,6 +9784,7 @@ fn emit_package_nodes(
             fsl_semantics::check::builtin_rational_type_key(graph.package_name())
                 .map_err(encoding)?,
         );
+        let mut root_ordinals = BTreeMap::new();
         for (index, source) in graph.time_sources().iter().enumerate() {
             let source_timed_models = timed_models_by_source
                 .get(&(source.model.clone(), source.model_node.clone()))
@@ -9687,10 +9803,7 @@ fn emit_package_nodes(
             // model: the roots share one declared name, so the ordinal among
             // the sources of that alias tells them apart. The first (and, with
             // one package, the only) root keeps ordinal 0.
-            let root_ordinal = graph.time_sources()[..index]
-                .iter()
-                .filter(|earlier| earlier.model == source.model)
-                .count() as u64;
+            let root_ordinal = next_timed_root_ordinal(&mut root_ordinals, &source.model) as u64;
             let root_id = fsl_semantics::check::structural_node_key(
                 graph.package_name(),
                 vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
@@ -9898,7 +10011,7 @@ fn emit_package_nodes(
                     &mut regions_of,
                 )?;
             }
-            if let Some(timed) = timed_models_of(graph, source).next() {
+            if let Some(timed) = source_timed_models.first().copied() {
                 list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
             }
             if !model.clock_places.is_empty() {
@@ -9920,6 +10033,7 @@ fn emit_package_nodes(
                     &source_region,
                     &mut nodes,
                     &mut source_map,
+                    &mut known_nominals,
                 )?;
             }
             for node in model
@@ -9957,6 +10071,9 @@ fn emit_package_nodes(
                 nodes.push(node);
             }
         }
+        drop(known_nominals);
+        #[cfg(any(test, feature = "test-support"))]
+        probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockTimedRekey));
         timed_substitutions.extend(emit_time_source_models(
             ids,
             graph,
@@ -9965,12 +10082,15 @@ fn emit_package_nodes(
             &mut source_map,
             &mut use_budget,
         )?);
+        #[cfg(any(test, feature = "test-support"))]
+        probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockTimedRekey));
         #[cfg(test)]
         probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     }
     // FSpec FR-370: a `duration` window typed by a model-owned time unit
     // names that unit's nodes, which S3 does not lower; each is written once,
     // located at the clause that names it.
+    let mut duration_nominals = BTreeSet::new();
     for temporal in graph.temporal_clauses() {
         let mut model_nodes = temporal.clause().duration_window_model_nodes().peekable();
         if model_nodes.peek().is_none() {
@@ -9983,9 +10103,22 @@ fn emit_package_nodes(
             .region(location)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         for nominal in model_nodes {
-            write_time_nominal(ids, graph, nominal, &region, &mut nodes, &mut source_map)?;
+            write_time_nominal(
+                ids,
+                graph,
+                nominal,
+                &region,
+                &mut nodes,
+                &mut source_map,
+                &mut duration_nominals,
+            )?;
         }
     }
+    drop(duration_nominals);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockTimedAssembly));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockModelRows));
     append_model_roots(
         ids,
         graph
@@ -10013,6 +10146,10 @@ fn emit_package_nodes(
         &mut nodes,
         &mut source_map,
     )?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockModelRows));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockClaimsProfiles));
     let mut schedulability_claim_rows = append_schedulability_claims(
         ids,
         graph,
@@ -10033,6 +10170,7 @@ fn emit_package_nodes(
     let value_validity = value_validity_requirements::append(
         ids,
         graph,
+        &operation_references,
         &mut nodes,
         &mut source_map,
         &value_validity_region,
@@ -10051,6 +10189,10 @@ fn emit_package_nodes(
     let (edition, definition_selections) =
         catalog_selections(graph.header_layers(), &laws, graph.extension_selections());
     let root = DefinitionRole::Root.identity();
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::PreLockClaimsProfiles,
+    ));
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
     let lock = CheckedPackageLockV2 {
@@ -10128,8 +10270,14 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::ProducerTemporalClaimTerm,
     ));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerIdentityMap));
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerIdentityMap));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerTemporalRows));
     let temporal_rows = temporal_binding_rows(
         graph,
         &emitted_node_ids,
@@ -10150,6 +10298,10 @@ fn emit_package_nodes(
     } = temporal_rows?;
     meter.charge(&temporal_bindings)?;
     meter.charge(&temporal_clause_names)?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerTemporalRows));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerClaimNames));
     let claim_names = claim_name_rows(
         graph,
         ids,
@@ -10159,6 +10311,10 @@ fn emit_package_nodes(
         &source_map,
     )?;
     meter.charge(&claim_names)?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerClaimNames));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerEqualityRows));
     let mut equality_producer_identity_rows = equality_producer_emission_rows_excluding(
         graph,
         &producer_node_ids,
@@ -10172,6 +10328,12 @@ fn emit_package_nodes(
         &nodes,
         &equality_producer_identity_rows,
     )?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerEqualityRows));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(
+        S4Phase::ProducerCheckedTermData,
+    ));
     let omitted_use_keys = if has_consuming_roots && !dropped.is_empty() {
         original_omitted_use_keys(&candidates, &dropped, &mut use_budget)?
     } else {
@@ -10217,6 +10379,10 @@ fn emit_package_nodes(
     }
     let (use_work, use_storage) = use_budget.consumed();
     probe.use_location_spend(use_work, use_storage);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::ProducerCheckedTermData,
+    ));
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::ProducerTemporalClaimTerm,
     ));
@@ -10264,6 +10430,7 @@ fn emit_package_nodes(
     let requirement_rows = value_validity_requirements::rows(
         ids,
         graph,
+        &operation_references,
         &producer_node_ids,
         &value_validity,
         &relation_rows,
@@ -10338,6 +10505,7 @@ fn emit_package_nodes(
     // working set is allocated, so the two never coexist.
     drop((
         order,
+        operation_references,
         kept,
         emitted_keys,
         dropped,
@@ -10395,6 +10563,8 @@ fn emit_package_nodes(
     // or for the identity-row selection when the acquisition selected
     // exact rows; otherwise they are dropped here, before the package is
     // returned and remembered.
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedDisposition));
     let document = match document_node_graph {
         Some(graph) => document_nodes(graph, probe)?,
         None => Vec::new(),
@@ -10698,6 +10868,7 @@ struct TimedGraphParts<'a> {
     nodes: &'a mut Vec<CheckedSemanticNodeV2>,
     source_map: &'a mut Vec<CheckedSourceMapEntry>,
     existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
+    known_nominals: &'a mut BTreeSet<CheckedNodeId>,
 }
 
 /// FSpec FR-322 "Timed-model nodes": writes every time source's timed model,
@@ -10712,6 +10883,7 @@ fn emit_time_source_models(
     use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut timed_substitutions = Vec::new();
+    let mut known_nominals = BTreeSet::new();
     let mut existing_node_ids: BTreeSet<CheckedNodeId> =
         nodes.iter().map(|node| node.node_id.clone()).collect();
     let mut clock_place_nodes: BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>> =
@@ -10746,6 +10918,7 @@ fn emit_time_source_models(
                 nodes: &mut *nodes,
                 source_map: &mut *source_map,
                 existing_node_ids: &mut existing_node_ids,
+                known_nominals: &mut known_nominals,
             },
         )?;
     }
@@ -10785,6 +10958,7 @@ fn write_time_source(
         nodes,
         source_map,
         existing_node_ids,
+        known_nominals,
     } = parts;
     let source_timed_models = timed_models_by_source
         .get(&(source.model.clone(), source.model_node.clone()))
@@ -11029,7 +11203,15 @@ fn write_time_source(
         model.literal_types.integer = Some(integer_type);
     }
     for nominal in &source.nominal_nodes {
-        write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
+        write_time_nominal(
+            ids,
+            graph,
+            nominal,
+            &source_region,
+            nodes,
+            source_map,
+            known_nominals,
+        )?;
     }
     for node in model
         .write_nodes()
@@ -11295,11 +11477,12 @@ struct OmissionPlan<'p> {
 
 /// Decides the omissions among `candidates` and refuses a stale protocol
 /// reference to a dropped candidate.
-fn plan_omissions<'p>(
+fn plan_omissions<'p, 'g>(
     ids: &StructuralIds,
     package: &'p CheckedPackage,
     candidates: &Candidates<'_>,
     decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
+    operation_references: &OperationContractReferenceResolver<'g>,
 ) -> Result<OmissionPlan<'p>, EmitRefusal> {
     let graph = package.graph();
     // Nodes the emitter writes beside the graph's own: each model root, and
@@ -11336,7 +11519,7 @@ fn plan_omissions<'p>(
         decodes,
         &external,
         &selected_models,
-        &|| value_validity_requirements::record_names(graph),
+        &|| value_validity_requirements::record_names(graph, operation_references),
     )?;
     let causes: HashMap<NodeKey, OmissionCause> = omitted
         .iter()
@@ -12724,6 +12907,8 @@ pub fn clock_configuration_invalid_field(
 /// names, unless the graph already holds it: a source node located at its
 /// declaration, a model-owned node with an empty body, no declaration and a
 /// `generated` occurrence at `generated` (FR-322 "Model-owned members").
+/// `known_nominals` holds positive results only within one append-only phase.
+#[implements("FSpec-FR-322-AC-1", "FSpec-FR-322-AC-105")]
 fn write_time_nominal(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -12731,9 +12916,14 @@ fn write_time_nominal(
     generated: &SourceRegion,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
+    known_nominals: &mut BTreeSet<CheckedNodeId>,
 ) -> Result<(), EmitRefusal> {
     let id = node_id(ids, &nominal.key);
+    if known_nominals.contains(&id) {
+        return Ok(());
+    }
     if nodes.iter().any(|node| node.node_id == id) {
+        known_nominals.insert(id);
         return Ok(());
     }
     let declaration = nominal.declaration().map(|segments| CheckedDeclaration {
@@ -12845,6 +13035,7 @@ fn write_time_nominal(
         owner: Some(owner),
         body,
     });
+    known_nominals.insert(id);
     Ok(())
 }
 
@@ -13132,12 +13323,17 @@ fn claim_name_rows(
     Ok(rows)
 }
 
+type SourceOccurrenceIndex<'a> =
+    BTreeMap<(&'a CheckedNodeId, &'a CheckedOccurrenceRole, u64), &'a CheckedSourceMapEntry>;
+
 /// A name row's `declaration_region` (FSpec FR-322 "Clause declaration
 /// regions"): the whole declaration's span, under the source of the
 /// occurrence's own `source_map` region.
-fn declaration_region(
+#[implements("FSpec-FR-322-AC-460")]
+fn declaration_region<'a>(
     graph: &CheckedGraph,
-    source_map: &[CheckedSourceMapEntry],
+    source_map: &'a [CheckedSourceMapEntry],
+    index: &mut Option<SourceOccurrenceIndex<'a>>,
     declaration: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     span: fsl_foundation::Span,
@@ -13151,13 +13347,17 @@ fn declaration_region(
             end: mapped.end(),
         });
     }
-    let source = source_map
-        .iter()
-        .find(|entry| {
-            entry.node_id == *declaration
-                && entry.role == occurrence.role
-                && entry.ordinal == occurrence.ordinal
-        })
+    let entries = index.get_or_insert_with(|| {
+        let mut entries = BTreeMap::new();
+        for entry in source_map {
+            entries
+                .entry((&entry.node_id, &entry.role, entry.ordinal))
+                .or_insert(entry);
+        }
+        entries
+    });
+    let source = entries
+        .get(&(declaration, &occurrence.role, occurrence.ordinal))
         .and_then(|entry| entry.regions.first())
         .map(|region| region.source.clone())
         .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -13184,7 +13384,7 @@ struct WrittenTemporalRows {
     refs: Vec<TemporalClauseRef>,
 }
 
-#[implements("FR-640-AC-15", "FR-621-AC-31")]
+#[implements("FR-640-AC-15", "FR-621-AC-31", "FSpec-FR-322-AC-460")]
 fn temporal_binding_rows(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -13219,6 +13419,7 @@ fn temporal_binding_rows(
         }
     }
 
+    let mut source_occurrences = None;
     let mut rows = Vec::new();
     let mut keyed = TemporalBindingRows::default();
     let mut keyed_names = Vec::new();
@@ -13248,6 +13449,7 @@ fn temporal_binding_rows(
                 declaration_region: declaration_region(
                     graph,
                     source_map,
+                    &mut source_occurrences,
                     &declaration,
                     &claim_occurrence(temporal.claim().ordinal()),
                     clause.span(),
@@ -13668,6 +13870,7 @@ fn temporal_binding_rows(
                 declaration_region: declaration_region(
                     graph,
                     source_map,
+                    &mut source_occurrences,
                     &declaration,
                     &claim_occurrence(site.claim.ordinal()),
                     site.span,

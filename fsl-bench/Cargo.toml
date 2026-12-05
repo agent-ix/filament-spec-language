@@ -54,6 +54,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 [features]
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe"]
+emission-probe = ["fsl-package/test-support"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 grammar-generator = ["fsl-cst/grammar-generator"]
 

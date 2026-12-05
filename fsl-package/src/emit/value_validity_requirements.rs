@@ -13,7 +13,9 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::{Capability, NodeTag, RequirementRecord};
+use fsl_semantics::check::{
+    Capability, NodeTag, OperationContractReferenceResolver, RequirementRecord,
+};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -92,8 +94,10 @@ impl GuardRows {
 
 /// The names of one record, its guards as plain names when `guards` is `None`
 /// and as a row of the shared `guards` otherwise.
+#[implements("FSpec-FR-825-AC-3")]
 fn record_names_of(
     graph: &CheckedGraph,
+    operation_references: &OperationContractReferenceResolver<'_>,
     claim: &OccurrenceKey,
     source: &RequirementRecord,
     guards: Option<&mut GuardRows>,
@@ -140,8 +144,8 @@ fn record_names_of(
         );
     } else if source.requirements().kind() == Capability::OperationContract {
         names.push(source.result_bound().node());
-        let references = graph
-            .item_operation_contract_references(claim)
+        let references = operation_references
+            .resolve(claim)
             .ok_or(EmitRefusal::SourceMapInvariant)?
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
         names.extend(references.operation);
@@ -163,8 +167,10 @@ fn record_names_of(
 
 /// What each requirement record of `graph` names, in requirement-map order,
 /// with the guard chains the records share.
+#[implements("FSpec-FR-825-AC-3")]
 pub(super) fn record_names(
     graph: &CheckedGraph,
+    operation_references: &OperationContractReferenceResolver<'_>,
 ) -> Result<(Vec<RecordNames>, GuardRows), EmitRefusal> {
     let mut guards = GuardRows::default();
     // A relation-owned `operation-contract` record is never written (FSpec
@@ -176,7 +182,15 @@ pub(super) fn record_names(
             !(source.requirements().kind() == Capability::OperationContract
                 && relation_owned(graph, claim))
         })
-        .map(|(claim, source)| record_names_of(graph, claim, source, Some(&mut guards)))
+        .map(|(claim, source)| {
+            record_names_of(
+                graph,
+                operation_references,
+                claim,
+                source,
+                Some(&mut guards),
+            )
+        })
         .collect::<Result<_, _>>()?;
     Ok((records, guards))
 }
@@ -185,8 +199,10 @@ pub(super) fn record_names(
 /// closure omits the owner of a `value-validity` record, or the claim node of
 /// any other record, that names an omitted node, so this is an invariant
 /// check: a record is never dropped while its owner or claim is written.
+#[implements("FSpec-FR-825-AC-3")]
 fn names_an_omitted_node(
     graph: &CheckedGraph,
+    operation_references: &OperationContractReferenceResolver<'_>,
     claim: &OccurrenceKey,
     source: &RequirementRecord,
     omitted: &Omitted,
@@ -194,7 +210,7 @@ fn names_an_omitted_node(
     if omitted.is_empty() {
         return Ok(false);
     }
-    let names = record_names_of(graph, claim, source, None)?;
+    let names = record_names_of(graph, operation_references, claim, source, None)?;
     Ok(std::iter::once(&names.claim)
         .chain(&names.owner)
         .chain(&names.names)
@@ -331,10 +347,11 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
     .map_err(encoding)
 }
 
-struct OperationContractAppend<'a> {
+struct OperationContractAppend<'a, 'g> {
     renamed: &'a [(NodeKey, NodeKey)],
     ids: &'a StructuralIds,
     graph: &'a CheckedGraph,
+    operation_references: &'a OperationContractReferenceResolver<'g>,
     claim: &'a OccurrenceKey,
     source: &'a RequirementRecord,
     nodes: &'a mut Vec<CheckedSemanticNodeV2>,
@@ -352,11 +369,12 @@ struct OperationContractAppend<'a> {
 }
 
 #[implements("FSpec-FR-825-AC-3")]
-fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), EmitRefusal> {
+fn append_operation_contract(input: OperationContractAppend<'_, '_>) -> Result<(), EmitRefusal> {
     let OperationContractAppend {
         renamed,
         ids,
         graph,
+        operation_references,
         claim,
         source,
         nodes,
@@ -377,8 +395,8 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
             kind: source.requirements().kind().to_wire(),
             shape: "claim-occurrence",
         })?;
-    let references = graph
-        .item_operation_contract_references(claim)
+    let references = operation_references
+        .resolve(claim)
         .ok_or(EmitRefusal::SourceMapInvariant)?
         .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let operation_key = references.operation;
@@ -426,7 +444,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         });
         return Ok(());
     }
-    if names_an_omitted_node(graph, claim, source, omitted)? {
+    if names_an_omitted_node(graph, operation_references, claim, source, omitted)? {
         return Err(EmitRefusal::SourceMapInvariant);
     }
 
@@ -583,10 +601,11 @@ fn relation_owned(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
     })
 }
 
-#[implements("FSpec-FR-825-AC-3")]
+#[implements("FSpec-FR-825-AC-1", "FSpec-FR-825-AC-3")]
 pub(super) fn append(
     ids: &StructuralIds,
     graph: &CheckedGraph,
+    operation_references: &OperationContractReferenceResolver<'_>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     regions: &impl Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
@@ -672,6 +691,7 @@ pub(super) fn append(
                 renamed,
                 ids,
                 graph,
+                operation_references,
                 claim,
                 source,
                 nodes,
@@ -719,7 +739,9 @@ pub(super) fn append(
                 None => Err(EmitRefusal::SourceMapInvariant),
             }
         };
-        if !owner_omitted && names_an_omitted_node(graph, claim, source, omitted)? {
+        if !owner_omitted
+            && names_an_omitted_node(graph, operation_references, claim, source, omitted)?
+        {
             return Err(EmitRefusal::SourceMapInvariant);
         }
         let application = node_id(ids, claim.node());
@@ -902,10 +924,11 @@ pub(super) fn append(
     })
 }
 
-#[implements("FSpec-FR-825-AC-3")]
+#[implements("FSpec-FR-825-AC-1", "FSpec-FR-825-AC-3")]
 pub(super) fn rows(
     ids: &StructuralIds,
     graph: &CheckedGraph,
+    operation_references: &OperationContractReferenceResolver<'_>,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     appended: &Appended,
     existing: &[RequirementItemRow],
@@ -943,7 +966,7 @@ pub(super) fn rows(
         // and any other record none when its claim node is; the omission
         // closure leaves no other written record naming an omitted node.
         if !omitted.is_empty() {
-            let names = record_names_of(graph, claim, source, None)?;
+            let names = record_names_of(graph, operation_references, claim, source, None)?;
             let dropped = names
                 .owner
                 .as_ref()
@@ -953,7 +976,7 @@ pub(super) fn rows(
             if dropped {
                 continue;
             }
-            if names_an_omitted_node(graph, claim, source, omitted)? {
+            if names_an_omitted_node(graph, operation_references, claim, source, omitted)? {
                 return Err(EmitRefusal::SourceMapInvariant);
             }
         }

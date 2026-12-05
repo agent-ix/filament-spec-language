@@ -49,6 +49,17 @@ impl EmitterProbeStats {
                     let (_, started) = self.starts.remove(at);
                     let elapsed = started.elapsed().as_micros();
                     let target = match phase {
+                        P::PreLockSelection
+                        | P::PreLockWireNodes
+                        | P::PreLockTimedAssembly
+                        | P::PreLockTimedRekey
+                        | P::PreLockModelRows
+                        | P::PreLockClaimsProfiles
+                        | P::ProducerIdentityMap
+                        | P::ProducerTemporalRows
+                        | P::ProducerClaimNames
+                        | P::ProducerEqualityRows
+                        | P::ProducerCheckedTermData => return,
                         P::PreLockGraphTemporal => &mut self.phases.pre_lock_graph_temporal_us,
                         P::Lock => &mut self.phases.lock_us,
                         P::Inspection => &mut self.phases.inspection_us,

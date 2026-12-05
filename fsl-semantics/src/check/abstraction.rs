@@ -21,10 +21,11 @@
 use super::PackageTable;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use filament_exact::{Identifier, NodeKey};
+use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -43,6 +44,10 @@ use super::FslCheckedGraph;
 use crate::model::key::{object_type_node_key, population_node_key};
 use crate::model::operation::OperationLookup;
 use filament_checked::key::DeclarationKey;
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+#[path = "operation_contract_resolver_tests.rs"]
+mod resolver_tests;
 
 /// A Rust path: a lexical key (FSpec FR-450 `rust-path`).
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -141,6 +146,146 @@ pub struct CheckedOperationPopulation {
     pub ordinal: usize,
     /// The authored maximum, absent when the population is unbounded.
     pub maximum: Option<u64>,
+}
+
+/// Emission-scoped operation-contract references over one immutable graph.
+/// Tables borrow canonical identities and are built only when a requested
+/// item actually needs that category of reference. Construction does not
+/// validate unrequested declarations or allocate lookup tables.
+pub struct OperationContractReferenceResolver<'g> {
+    graph: &'g FslCheckedGraph,
+    objects: OnceCell<BTreeMap<&'g EffectiveId, Option<&'g NodeKey>>>,
+    populations: OnceCell<BTreeMap<&'g EffectiveId, &'g NodeKey>>,
+    operations: OnceCell<BTreeMap<(&'g EffectiveId, &'g str), &'g NodeKey>>,
+}
+
+impl<'g> OperationContractReferenceResolver<'g> {
+    #[implements("FSpec-FR-825-AC-3")]
+    fn new(graph: &'g FslCheckedGraph) -> Self {
+        Self {
+            graph,
+            objects: OnceCell::new(),
+            populations: OnceCell::new(),
+            operations: OnceCell::new(),
+        }
+    }
+
+    #[implements("FSpec-FR-825-AC-3")]
+    fn object(&self, identity: &EffectiveId) -> Option<&NodeKey> {
+        self.objects
+            .get_or_init(|| {
+                let mut objects = BTreeMap::new();
+                for (declaration, identity) in self
+                    .graph
+                    .object_types
+                    .iter()
+                    .chain(self.graph.owner_types.iter())
+                {
+                    objects
+                        .entry(identity)
+                        .or_insert_with(|| self.graph.object_nodes.get(declaration));
+                }
+                objects
+            })
+            .get(identity)
+            .copied()
+            .flatten()
+    }
+
+    #[implements("FSpec-FR-825-AC-3")]
+    fn population(&self, identity: &EffectiveId) -> Option<&NodeKey> {
+        self.populations
+            .get_or_init(|| {
+                let mut populations = BTreeMap::new();
+                for (declaration, identity) in &self.graph.object_types {
+                    if let Some(node) = self.graph.object_nodes.get(declaration) {
+                        populations.entry(identity).or_insert(node);
+                    }
+                }
+                populations
+            })
+            .get(identity)
+            .copied()
+    }
+
+    #[implements("FSpec-FR-825-AC-3")]
+    fn operation(&self, declaring: &EffectiveId, name: &str) -> Option<&NodeKey> {
+        self.operations
+            .get_or_init(|| {
+                let mut operations = BTreeMap::new();
+                for frame in &self.graph.operation_frames {
+                    operations
+                        .entry((
+                            &frame.operation.declaring,
+                            frame.operation.declaration.name(),
+                        ))
+                        .or_insert(&frame.anchor);
+                }
+                operations
+            })
+            .get(&(declaring, name))
+            .copied()
+    }
+
+    /// Resolve one requested item's references, preserving object, operation,
+    /// then population refusal order and canonical result ordering.
+    #[implements("FSpec-FR-825-AC-3")]
+    pub fn resolve(
+        &self,
+        item: &OccurrenceKey,
+    ) -> Option<Result<CheckedOperationContractReferences, InternalFault>> {
+        let record = self.graph.requirements.get(item)?;
+        Some((|| {
+            let references = record.references();
+            let fault = |invariant| {
+                InternalFault::new("check.item-operation-contract-references", invariant)
+            };
+            let mut model_objects = references
+                .objects
+                .iter()
+                .map(|identity| {
+                    self.object(identity)
+                        .cloned()
+                        .ok_or_else(|| fault("referenced-object-has-a-model-node"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            model_objects.sort();
+            let operation = references
+                .operation
+                .as_ref()
+                .map(|(declaring, name)| {
+                    self.operation(declaring, name)
+                        .cloned()
+                        .ok_or_else(|| fault("referenced-operation-has-an-operation-anchor"))
+                })
+                .transpose()?;
+            let mut populations = references
+                .populations
+                .iter()
+                .map(|population| {
+                    let member_type =
+                        self.population(&population.object)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault("referenced-population-member-type-has-a-model-node")
+                            })?;
+                    Ok(CheckedOperationPopulation {
+                        member_type,
+                        ordinal: population.ordinal,
+                        maximum: population.maximum,
+                    })
+                })
+                .collect::<Result<Vec<_>, InternalFault>>()?;
+            populations.sort_by(|left, right| {
+                (&left.member_type, left.ordinal).cmp(&(&right.member_type, right.ordinal))
+            });
+            Ok(CheckedOperationContractReferences {
+                operation,
+                model_objects,
+                populations,
+            })
+        })())
+    }
 }
 
 /// The key of one binding. Keys order by element kind (object type,
@@ -1123,80 +1268,19 @@ impl FslCheckedGraph {
     }
 
     /// The model nodes named by a checked operation-contract requirement.
+    #[implements("FSpec-FR-825-AC-3")]
     pub fn item_operation_contract_references(
         &self,
         item: &OccurrenceKey,
     ) -> Option<Result<CheckedOperationContractReferences, InternalFault>> {
-        let record = self.requirements.get(item)?;
-        Some((|| {
-            let references = record.references();
-            let fault = |invariant| {
-                InternalFault::new("check.item-operation-contract-references", invariant)
-            };
+        self.operation_contract_reference_resolver().resolve(item)
+    }
 
-            let mut model_objects = references
-                .objects
-                .iter()
-                .map(|identity| {
-                    self.object_types
-                        .iter()
-                        .chain(self.owner_types.iter())
-                        .find_map(|(declaration, known)| (known == identity).then_some(declaration))
-                        .and_then(|declaration| self.object_nodes.get(declaration))
-                        .cloned()
-                        .ok_or_else(|| fault("referenced-object-has-a-model-node"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            model_objects.sort();
-
-            let operation = references
-                .operation
-                .as_ref()
-                .map(|(declaring, name)| {
-                    self.operation_frames
-                        .iter()
-                        .find(|frame| {
-                            &frame.operation.declaring == declaring
-                                && frame.operation.declaration.name() == name
-                        })
-                        .map(|frame| frame.anchor.clone())
-                        .ok_or_else(|| fault("referenced-operation-has-an-operation-anchor"))
-                })
-                .transpose()?;
-
-            let mut populations = references
-                .populations
-                .iter()
-                .map(|population| {
-                    let member_type = self
-                        .object_types
-                        .iter()
-                        .find_map(|(declaration, known)| {
-                            (known == &population.object)
-                                .then(|| self.object_nodes.get(declaration))
-                                .flatten()
-                        })
-                        .cloned()
-                        .ok_or_else(|| {
-                            fault("referenced-population-member-type-has-a-model-node")
-                        })?;
-                    Ok(CheckedOperationPopulation {
-                        member_type,
-                        ordinal: population.ordinal,
-                        maximum: population.maximum,
-                    })
-                })
-                .collect::<Result<Vec<_>, InternalFault>>()?;
-            populations.sort_by(|left, right| {
-                (&left.member_type, left.ordinal).cmp(&(&right.member_type, right.ordinal))
-            });
-
-            Ok(CheckedOperationContractReferences {
-                operation,
-                model_objects,
-                populations,
-            })
-        })())
+    /// Borrow this immutable graph for repeated operation-contract lookups.
+    /// No lookup table is allocated until a requested reference needs it.
+    #[implements("FSpec-FR-825-AC-3")]
+    pub fn operation_contract_reference_resolver(&self) -> OperationContractReferenceResolver<'_> {
+        OperationContractReferenceResolver::new(self)
     }
 }
 

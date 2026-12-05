@@ -662,8 +662,12 @@ fn omission_names_share_one_guard_row_per_edge_at_1000_levels() {
                     &fsl_semantics::check::test_support::ZeroRewardEvaluator,
                 )
                 .expect("the nested guards check");
-            let (records, guards) = crate::emit::value_validity_requirements::record_names(&graph)
-                .expect("the record names read");
+            let operation_references = graph.operation_contract_reference_resolver();
+            let (records, guards) = crate::emit::value_validity_requirements::record_names(
+                &graph,
+                &operation_references,
+            )
+            .expect("the record names read");
             let names: usize = records.iter().map(|record| record.names.len()).sum();
             assert_eq!(records.len(), 2_000);
             assert_eq!(guards.rows.len(), 999, "one row per nested guard edge");

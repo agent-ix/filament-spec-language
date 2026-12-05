@@ -3,6 +3,7 @@
 
 use super::*;
 use filament_contract_model::{CheckedUseLocationRoot, CheckedUseLocationSlot};
+use std::collections::BTreeMap;
 
 const PUNCTUAL: &str = "[2 ms, 2 ms]";
 
@@ -204,8 +205,16 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                 .unwrap()
                 .emit_checked(crate::EmitLimits::fixture())
                 .unwrap();
-            let admitted = crate::admit_checked_package(emission.package().bytes(), &fixture.documents,
-                crate::V2ReadLimits::fixture())
+            let documents = fixture
+                .documents
+                .iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect::<BTreeMap<_, _>>();
+            let admitted = crate::package_admission::admit_checked_package(
+                emission.package().bytes(),
+                &documents,
+                crate::V2ReadLimits::fixture(),
+            )
                 .unwrap();
             let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
             let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
@@ -344,9 +353,14 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     let graph_only = CheckedPackage::link(fixture.package.graph().clone());
     let plain = crate::emit_checked(&graph_only, crate::EmitLimits::fixture())
         .expect("a plain-linked package emits without an owner");
-    let admitted = crate::admit_checked_package(
+    let documents = fixture
+        .documents
+        .iter()
+        .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+        .collect::<BTreeMap<_, _>>();
+    let admitted = crate::package_admission::admit_checked_package(
         plain.package().bytes(),
-        &fixture.documents,
+        &documents,
         crate::V2ReadLimits::fixture(),
     )
     .unwrap();
