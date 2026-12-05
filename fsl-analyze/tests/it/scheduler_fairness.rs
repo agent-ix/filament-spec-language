@@ -1330,6 +1330,10 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         .expect("the package declares the authored temporal clause")
         .occurrence()
         .clone();
+    assert!(
+        input.temporal_clause_with_source(&claim, u64::MAX).is_ok(),
+        "the package input resolves its emitted claim occurrence"
+    );
     let request = fsl_analyze::model_check::protocol_certificate_request(
         package_subject(),
         &[],
