@@ -1381,9 +1381,17 @@ mod persisted_analyze {
                 &Cancel::new(),
                 |execution| {
                     let (reader, compute) = execution.into_parts();
-                    reader
+                    let bytes = reader
                         .encode(&compute.execute().expect("real original result"), LIMITS)
-                        .expect("original content is persistable")
+                        .expect("original content is persistable");
+                    reader.read(&bytes, LIMITS).expect("same actual owner reads valid accounting");
+                    for member in ["request_index", "surprise"] {
+                        let mut changed: Value = serde_json::from_slice(&bytes).unwrap();
+                        changed["outcome"]["items"][0]["record"]["accounting"][member] = json!(42);
+                        assert!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS).is_err(),
+                            "invalid nested accounting {member} is refused before provider execution");
+                    }
+                    bytes
                 },
             )
             .expect("original source/package admission");
