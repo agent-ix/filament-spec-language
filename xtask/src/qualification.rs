@@ -402,7 +402,7 @@ struct CapabilityReport {
     vector_counts: BTreeMap<String, ClassVectorCounts>,
 }
 
-/// FR-350-AC-48: a required vector class the capability lacks.
+/// FSpec-FR-311-AC-5 / FSpec-FR-336-AC-18 / FR-350-AC-48: a required vector class the capability lacks.
 #[derive(Debug, Serialize)]
 struct RequiredVectorGap {
     capability: String,
@@ -1439,7 +1439,7 @@ fn settle_vector(expected: &Expected, actual: &Value) -> VectorOutcome {
 /// Report each required class for which the corpus authors no vector for the
 /// capability, whether or not any selected subject executes it. The gap is
 /// reported apart from the per-class counts.
-#[implements("FR-350-AC-48")]
+#[implements("FSpec-FR-311-AC-5", "FSpec-FR-311-AC-6", "FSpec-FR-336-AC-18", "FR-350-AC-48")]
 fn required_vector_gaps(vectors: &[Vector], capability_id: &str) -> Vec<RequiredVectorGap> {
     REQUIRED_VECTOR_CLASSES
         .into_iter()

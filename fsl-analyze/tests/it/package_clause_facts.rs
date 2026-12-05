@@ -293,7 +293,7 @@ fn package_run_with_reversed_lock(ws: &Workspace, path: &std::path::Path) -> Run
 /// `Other` the event-position definition in one package. The source-free
 /// package route returns the same complete items and exit as the source route
 /// in either declaration order and either lock order.
-#[trace("FR-531-AC-79", "FR-640-AC-16")]
+#[trace("FR-531-AC-79", "FSpec-FR-640-AC-16", "FSpec-FR-322-AC-661")]
 #[test]
 fn mixed_long_run_profiles_pair_the_source_and_package_routes() {
     const UNIT: &str =
