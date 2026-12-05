@@ -438,8 +438,8 @@ fn identity_equality_uses_the_selected_protocol_on_both_routes() {
         }
     }
     // A shared constant protocol index must not make a different protocol's
-    // read observe this subject's steps. This checks the lazy refusal only;
-    // the separate pre-run refusal requirement remains with QSL-4240.
+    // read observe this subject's steps. These assertions check the
+    // evaluation-time refusal.
     let (source, package) = both_routes_on(&body, "Earlier", json!({}));
     for route in [source, package] {
         assert_eq!(
