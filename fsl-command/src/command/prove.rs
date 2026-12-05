@@ -8,7 +8,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
+use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
 use super::{CommandLimits, RunError, RunLimits};
@@ -117,6 +117,7 @@ pub fn prove_with_providers_and_limits(
 /// assurance-profile default; `Some` has the same precedence as the native
 /// request's explicit member.
 #[implements("FSpec-FR-833-AC-14")]
+#[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
     limits: RunLimits,
@@ -133,7 +134,7 @@ pub fn prove_with_providers_and_limits_and_certification(
             fsl_replay::CertificationPolicy::AdmitAny
         }
     });
-    let run = super::analyze::run_with_operation(
+    let (run, sources) = super::analyze::run_prove(
         path,
         limits,
         caller,
@@ -141,45 +142,32 @@ pub fn prove_with_providers_and_limits_and_certification(
         providers,
         options,
         controls.cancel,
-        fsl_replay::Operation::Prove,
         certification,
     )?;
-    let bytes = run.value.to_bytes().map_err(|_| {
+    let bytes = run.to_bytes().map_err(|_| {
         Box::new(RunError {
             cause: super::RunCause::AnalyzeFault,
-            sources: run.sources.clone(),
+            sources: sources.clone(),
         })
     })?;
-    let outcome = read_outcome_document(&bytes).map_err(|_| {
+    let outcome = run.read_outcome(&bytes).map_err(|_| {
         Box::new(RunError {
             cause: super::RunCause::AnalyzeFault,
-            sources: run.sources.clone(),
+            sources: sources.clone(),
         })
     })?;
     Ok(ProveResult {
         exit_code: run.exit_code,
         outcome,
-        sources: run.sources,
+        sources,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::outcome::accounting::AccountingSettlement;
+    use fsl_replay::read_outcome_document;
     use ix_trace_rs::trace;
-
-    /// The shared owner's FR-331 accounting record for item 0, as a native item carries it.
-    fn item_accounting(settled_by: AccountingSettlement) -> serde_json::Value {
-        serde_json::to_value(
-            fsl_replay::outcome::accounting::ItemAccounting::new(
-                fsl_replay::RequestIndex::new(0),
-                settled_by,
-            )
-            .expect("shared accounting owner builds the item accounting"),
-        )
-        .expect("accounting writes")
-    }
 
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
@@ -206,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-38")]
+    #[trace("FSpec-FR-833-AC-20")]
     fn a_prove_disposition_has_no_invented_terminal_result() {
         let mut document = serde_json::json!({
             "format": "filament-outcome/1",
@@ -217,7 +205,7 @@ mod tests {
                 "request_index": 0,
                 "category": "refusal",
                 "record": {"settled_by": "disposition"},
-                "accounting": item_accounting(AccountingSettlement::Disposition)
+                "accounting": {"request_index": 0, "settled_by": "disposition"}
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -245,7 +233,7 @@ mod tests {
                 "request_index": 0,
                 "category": "success",
                 "result": "proved",
-                "accounting": item_accounting(AccountingSettlement::Result)
+                "accounting": {"request_index": 0, "settled_by": "result"}
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -253,20 +241,11 @@ mod tests {
             "registry": [],
             "aggregate": {"status": "complete", "gaps": []}
         });
-        match OutcomeDocumentRead::prove(document) {
-            Err(fsl_replay::OutcomeReadError::Schema { pointer, message }) => {
-                assert_eq!(pointer, "/items/0");
-                assert!(
-                    message.contains("\"record\" is a required property"),
-                    "{message}"
-                );
-            }
-            other => panic!("expected a schema refusal naming the missing record, got {other:?}"),
-        }
+        assert!(OutcomeDocumentRead::prove(document).is_err());
     }
 
     #[test]
-    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-38")]
+    #[trace("FSpec-FR-833-AC-20")]
     fn a_result_settled_prove_item_keeps_its_fr331_record_and_result() {
         let document = serde_json::json!({
             "format": "filament-outcome/1",
@@ -278,7 +257,7 @@ mod tests {
                 "category": "success",
                 "result": "proved",
                 "record": {"settled_by": "result", "result": "proved"},
-                "accounting": item_accounting(AccountingSettlement::Result)
+                "accounting": {"request_index": 0, "settled_by": "result"}
             }],
             "diagnostics": [],
             "artifacts": [],

@@ -53,7 +53,7 @@ pub enum AtomReading {
 }
 
 /// Why a letter cannot give a reading: the run stops, with no truth value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum LetterStop {
     /// The original native allocation outcome, including its available checked point.
     NativeConstruction(crate::simulation::model::ClauseOutcome),

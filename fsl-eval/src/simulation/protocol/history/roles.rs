@@ -194,7 +194,7 @@ pub(super) fn extend(
                     extended = true;
                 }
             }
-            let predicate = match role.lifetime {
+            let predicate = match &role.lifetime {
                 Lifetime::Until(predicate) => predicate,
                 Lifetime::Workflow | Lifetime::Scope => continue,
             };
@@ -237,7 +237,7 @@ pub(super) fn extend(
                     &frame,
                 )?;
                 driver::push_ready(&mut frame, Binding::Produced(selected), 16, native.owner)?;
-                if !native.boolean_at(Some(predicate), None, &frame, producers)? {
+                if !native.stage_boolean(predicate, &frame, producers)? {
                     continue;
                 }
                 candidates.charge().map_err(NativeStop::Expansion)?;

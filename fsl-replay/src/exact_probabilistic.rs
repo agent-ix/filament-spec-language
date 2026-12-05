@@ -38,7 +38,7 @@ impl From<fsl_eval::automaton::QualifiedBoundedError> for crate::ProbabilityWitn
 }
 
 /// The build result's settlement-relevant cause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ExactProbBuildIssue {
     /// An exact-product budget stopped exploration.
     Limit {
@@ -82,23 +82,13 @@ pub enum ExactProbBuildIssue {
 
 /// One settled EN-5 build issue. It is always non-refuted: a counterexample
 /// can settle only after FR-202 replays its evidence.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ExactProbBuildRecord {
     value: TerminalValue,
     diagnostic: Option<CatalogCode>,
     region: Option<RegionCause>,
     backend_transition: Option<crate::ReferenceOutput>,
 }
-
-impl PartialEq for ExactProbBuildRecord {
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
-            && self.diagnostic == other.diagnostic
-            && self.region == other.region
-    }
-}
-
-impl Eq for ExactProbBuildRecord {}
 
 impl ExactProbBuildRecord {
     /// Retain the backend spelling prepared before the original runtime ended.
@@ -154,7 +144,7 @@ impl ExactProbBuildRecord {
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
 pub fn settle_exact_prob_build_issue(
-    issue: &ExactProbBuildIssue,
+    issue: ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
 ) -> Result<ExactProbBuildRecord, ClauseOutcome> {
     let incomplete = |limit, value| ExactProbBuildRecord {
@@ -183,7 +173,7 @@ pub fn settle_exact_prob_build_issue(
                 location: None,
             })
         }
-        ExactProbBuildIssue::Limit { limit, value } => incomplete(*limit, *value),
+        ExactProbBuildIssue::Limit { limit, value } => incomplete(limit, value),
         ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
             diagnostic: None,
@@ -191,15 +181,15 @@ pub fn settle_exact_prob_build_issue(
             backend_transition: None,
         },
         ExactProbBuildIssue::Cancelled(source) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source: *source }),
+            value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
             diagnostic: None,
             region: None,
             backend_transition: None,
         },
         ExactProbBuildIssue::PrecisionBudget { lower, upper } => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-                lower: Box::new(crate::proof_result::ExactRational::new(lower.clone())),
-                upper: Box::new(crate::proof_result::ExactRational::new(upper.clone())),
+                lower: Box::new(crate::proof_result::ExactRational::new(lower)),
+                upper: Box::new(crate::proof_result::ExactRational::new(upper)),
             }),
             diagnostic: None,
             region: None,
@@ -231,17 +221,17 @@ pub fn settle_exact_prob_build_issue(
         },
         ExactProbBuildIssue::Predicate(outcome) => predicate(outcome, incomplete, failed)?,
         ExactProbBuildIssue::BrokenInvariant => failed(BROKEN),
-        ExactProbBuildIssue::Failed(diagnostic) => failed(*diagnostic),
+        ExactProbBuildIssue::Failed(diagnostic) => failed(diagnostic),
         // The missing required region MDP is incomplete, not a digital value
         // or an unsupported route.
         ExactProbBuildIssue::RegionNotBuilt(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
             diagnostic: None,
-            region: Some(*cause),
+            region: Some(cause),
             backend_transition: None,
         },
         ExactProbBuildIssue::Unsupported(cause) => ExactProbBuildRecord {
-            value: TerminalValue::Unsupported(cause.clone()),
+            value: TerminalValue::Unsupported(cause),
             diagnostic: None,
             region: None,
             backend_transition: None,
@@ -252,17 +242,17 @@ pub fn settle_exact_prob_build_issue(
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
 fn predicate(
-    outcome: &ClauseOutcome,
+    outcome: ClauseOutcome,
     incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
     failed: impl Fn(CatalogCode) -> ExactProbBuildRecord,
 ) -> Result<ExactProbBuildRecord, ClauseOutcome> {
     Ok(match outcome {
-        outcome @ ClauseOutcome::Allocation { .. } => return Err(outcome.clone()),
+        outcome @ ClauseOutcome::Allocation { .. } => return Err(outcome),
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
             (Some(code), Some(cause)) => failed(CatalogCode::new(code, cause)),
             _ => failed(BROKEN),
         },
-        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
+        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(code),
         ClauseOutcome::Incomplete(value) => incomplete(
             ModelCheckLimit::EvaluationMeter {
                 counter: value.limit_kind,
@@ -271,7 +261,7 @@ fn predicate(
         ),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
-                cause.clone(),
+                cause,
             ))),
             diagnostic: None,
             region: None,
@@ -348,7 +338,7 @@ mod tests {
             cause.post_state_examples = examples;
             let unsupported = UnavailabilityCause::NotMarkov(Box::new(cause.clone()));
             let settled = settle_exact_prob_build_issue(
-                &ExactProbBuildIssue::NotMarkov(Box::new(cause)),
+                ExactProbBuildIssue::NotMarkov(Box::new(cause)),
                 SubjectLimits {
                     expansion: ExpansionLimits { max_candidates: 64 },
                     meter: &meter,
@@ -548,7 +538,7 @@ mod tests {
         ];
 
         for (issue, expected, diagnostic) in cases {
-            let record = settle_exact_prob_build_issue(&issue, subject)
+            let record = settle_exact_prob_build_issue(issue, subject)
                 .expect("the fixture native construction succeeds");
             assert_eq!(record.value(), &expected);
             assert_eq!(record.diagnostic(), diagnostic);
@@ -610,7 +600,7 @@ mod tests {
 
         for (cause, wire_name) in cases {
             let record = settle_exact_prob_build_issue(
-                &ExactProbBuildIssue::Unsupported(cause.clone()),
+                ExactProbBuildIssue::Unsupported(cause.clone()),
                 subject,
             )
             .expect("the fixture native construction succeeds");

@@ -192,7 +192,10 @@ mod tests {
             Some(RuntimeValuePath {
                 observation: observation.clone(),
                 subject: ValuePathSubject::Invocation {
-                    invocation: observation,
+                    invocation:
+                        filament_semantic_value::value_path::InvocationIdentity::Observation(
+                            observation,
+                        ),
                     binding: InvocationBinding::Receiver,
                 },
                 steps: Vec::new(),

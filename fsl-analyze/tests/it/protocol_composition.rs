@@ -765,7 +765,7 @@ fn kernel_replay_items_without(
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
-            invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
+            invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
                 authority: "test".to_owned(),
                 identity: "analyze".to_owned(),
                 revision_namespace: "test".to_owned(),

@@ -1441,8 +1441,10 @@ mod family_incomplete_settlement_tests {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
-            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
             occurrence_index: Some(2),
+            value_path: None,
+            source: None,
         };
         let row = Row::of_check(
             Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
@@ -1525,7 +1527,7 @@ mod diagnostic_handoff_tests {
         let _counting = caller.count_charges();
         let snapshot = VerdictCancellation::capture(&caller);
         record.verdict_cancellation = Some(snapshot);
-        let limits = quire_canonical::Limits::new(1024);
+        let limits = filament_canonical::Limits::new(1024);
         let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
             .expect("canonical native transition");
         let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)

@@ -100,7 +100,7 @@ pub struct ModelInstance {
 
 /// Why [`ModelLetters::atom`] gives no reading: the check reaches no truth
 /// value for the position (QSL-1039).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum AtomStop {
     /// The operation canonical identity byte allowance or allocator stopped observation.
     Encoding(crate::simulation::EncodingRefusal),

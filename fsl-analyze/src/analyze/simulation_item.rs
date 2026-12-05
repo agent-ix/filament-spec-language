@@ -190,6 +190,8 @@ pub(crate) enum SimulationFault {
     Binding(AdmissionFailure),
     /// The original reference owner or output policy refused conversion.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// A family incomplete result reached output before its funded field projection.
+    IncompleteProjectionPending,
     /// An internal invariant broke.
     Fault,
 }
@@ -630,13 +632,22 @@ fn clause_cause(outcome: &ClauseOutcome) -> Result<Value, SimulationFault> {
             json!({"code": code.code(), "kind": code.cause()})
         }
         ClauseOutcome::Incomplete(incomplete) => meter_cause(incomplete),
-        ClauseOutcome::FamilyIncomplete(cause) => json!({
-            "kind": "family-semantic-incomplete",
-            "code": cause.code,
-            "cause": cause.cause,
-            "fields": cause.fields,
-            "occurrence_index": cause.occurrence_index,
-        }),
+        ClauseOutcome::FamilyIncomplete(cause) => {
+            let fields = cause
+                .projected_fields()
+                .map_err(|_| SimulationFault::IncompleteProjectionPending)?
+                .map(|fields| fields.iter().collect::<std::collections::BTreeMap<_, _>>());
+            json!({
+                "kind": "family-semantic-incomplete",
+                "code": cause.code,
+                "cause": cause.cause,
+                "fields": fields,
+                "occurrence_index": cause.occurrence_index,
+                "value_path": cause.source_value_path()
+                    .map(fsl_replay::runtime_value_path_json)
+                    .transpose()?,
+            })
+        }
         ClauseOutcome::NotBoolean => json!({"kind": "not-boolean"}),
     })
 }

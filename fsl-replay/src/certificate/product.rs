@@ -164,7 +164,7 @@ pub enum ProductClosure {
 }
 
 /// An independent product certificate check, with HP-1 tuple stop detail.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProductClosureCheck {
     /// Every required check passed.
     Accepted,
@@ -310,7 +310,7 @@ pub(crate) fn complete_package_hyper_scope(
 }
 
 /// A malformed original input or an invariant failure while reconstructing.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ProductClosureRefusal {
     /// The original native construction failed physically during reconstruction.
     #[error("native construction failed: {0:?}")]

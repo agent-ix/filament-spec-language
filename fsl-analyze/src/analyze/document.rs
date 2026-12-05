@@ -4727,7 +4727,7 @@ pub struct AnalyzeRun<'a> {
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
     /// Caller-selected function invocation identity for generated replay.
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// The items as the caller stated them, in request order: the run
     /// refuses an item that states a limit the caller also set (FR-255
     /// "Caller limits and item limits"). Empty states no item members.
@@ -4936,12 +4936,37 @@ pub struct SettledRun {
     pub category: Category,
     /// The most severe item's FR-285 exit code; 0 with no item.
     pub exit_code: u8,
+    replay: fsl_replay::ReplayLimits,
+    diagnostic_grant: Option<fsl_foundation::budget::DiagnosticGrant>,
+    diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
 }
 
 impl SettledRun {
     /// The canonical RFC 8785 bytes of the FR-621 document.
     pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
         fsl_foundation::canonical_json::encode(&self.document)
+    }
+
+    /// Strict-read this run's outcome bytes under its original replay limits.
+    ///
+    /// # Errors
+    /// Preserves the outcome reader's canonical, schema and diagnostic refusals.
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
+    pub fn read_outcome(
+        &self,
+        bytes: &[u8],
+    ) -> Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError> {
+        match self.diagnostic_grant.as_ref() {
+            Some(grant) => fsl_replay::read_outcome_document_with_diagnostics(
+                bytes,
+                self.replay,
+                &fsl_replay::DiagnosticReadContext {
+                    grant: Some(grant),
+                    items: &self.diagnostic_items,
+                },
+            ),
+            None => fsl_replay::outcome::read_outcome_document_bounded(bytes, self.replay),
+        }
     }
 }
 
@@ -5592,6 +5617,7 @@ fn with_settlement<'a, R>(
                 write_run(
                     SettledParts {
                         records: outcome.records,
+                        diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
                         details: outcome.details,
                         item_diagnostics: outcome.item_diagnostics,
@@ -5605,6 +5631,7 @@ fn with_settlement<'a, R>(
                     &simulated,
                     engines,
                     operation,
+                    &limits,
                 )
             });
             visit(
@@ -6021,6 +6048,7 @@ fn negotiated_routes(
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
     records: Vec<TerminalRecord>,
+    diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
     details: Vec<super::ItemDetail>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
@@ -6049,6 +6077,7 @@ fn write_run(
     simulated: &[(Value, Category)],
     engines: &Engines,
     operation: fsl_replay::Operation,
+    limits: &AnalyzeLimits,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
@@ -6277,12 +6306,25 @@ fn write_run(
             ),
     )
     .unwrap_or(0);
-    if operation == fsl_replay::Operation::Prove {
-        document = fsl_replay::OutcomeDocumentRead::prove(document)
-            .map_err(|_| AnalyzeDocumentError::Fault)?
-            .as_json();
+    let mut diagnostic_items = outcome.diagnostic_items;
+    if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
+        // These items settled before native dispatch. They own no diagnostic stream.
+        diagnostic_items.extend(settled.values().map(|(_, record)| {
+            fsl_replay::DiagnosticItemContext {
+                request_index: record.request_index(),
+                applicable: false,
+                disposition_settled: record.settled_by_disposition(),
+            }
+        }));
+        // A graph refusal replaces the record with its final disposition.
+        for item in &mut diagnostic_items {
+            if unavailable.contains(&item.request_index) {
+                item.applicable = false;
+                item.disposition_settled = true;
+            }
+        }
     }
-    Ok(SettledRun {
+    let mut run = SettledRun {
         records,
         counterexamples,
         items,
@@ -6290,7 +6332,18 @@ fn write_run(
         document,
         category,
         exit_code,
-    })
+        replay: limits.replay,
+        diagnostic_grant: limits.diagnostics,
+        diagnostic_items,
+    };
+    if operation == fsl_replay::Operation::Prove {
+        let bytes = run.to_bytes().map_err(|_| AnalyzeDocumentError::Fault)?;
+        run.document = run
+            .read_outcome(&bytes)
+            .map_err(|_| AnalyzeDocumentError::Fault)?
+            .as_json();
+    }
+    Ok(run)
 }
 
 /// FR-833's prove result item exposes a result-settled terminal label at the
@@ -6957,6 +7010,68 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
     Ok(Value::Object(item))
 }
 
+/// Put the fixture's actual terminal and prepared item through the canonical
+/// item writer so the test can supply its original diagnostic read context.
+///
+/// # Errors
+/// Returns the original item writer or outcome encoding refusal.
+#[cfg(feature = "test-support")]
+pub fn test_support_prove_item(
+    record: &TerminalRecord,
+    item: &fsl_replay::OutcomeItem,
+) -> Result<Vec<u8>, AnalyzeDocumentError> {
+    let disposed = record.settled_by_disposition();
+    let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let entry = item_document(
+        serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
+        ItemMembers {
+            accounting,
+            claim_name: None,
+            request: None,
+            identity: None,
+            target: None,
+            detail: None,
+            scoped: false,
+            axes: OutcomeAxes::of_record(record.value(), disposed),
+            producer: record
+                .producer(None)
+                .map(|backend| backend.as_str().to_owned()),
+            disposed,
+            smt_cross_check_disagreement: None,
+        },
+    )?;
+    let mut items = [entry];
+    project_prove_results(&mut items)?;
+    let mut document = serde_json::to_value(
+        fsl_replay::OutcomeDocument::new(
+            fsl_replay::Operation::Prove,
+            Some(fsl_replay::OutcomeStage::S6c),
+            record.value().category(),
+        )
+        .with_empty_lifecycle_members(),
+    )
+    .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let gaps = if matches!(
+        record.value(),
+        TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+    ) {
+        Vec::new()
+    } else {
+        vec![json!({
+            "request_index": record.request_index().get(),
+            "reason": "not-proved",
+            "result": items[0]["record"]["result"].as_str().unwrap_or("invalid-request"),
+        })]
+    };
+    document["aggregate"] = json!({
+        "status": if gaps.is_empty() { "complete" } else { "incomplete" },
+        "gaps": gaps,
+    });
+    document["items"] = Value::Array(Vec::from(items));
+    fsl_foundation::canonical_json::encode(&document).map_err(|_| AnalyzeDocumentError::Fault)
+}
+
 #[cfg(test)]
 mod unlisted_rejection_route_tests {
     use super::*;
@@ -6976,6 +7091,7 @@ mod unlisted_rejection_route_tests {
         write_run(
             SettledParts {
                 records: vec![record],
+                diagnostic_items: Vec::new(),
                 counterexamples: Vec::new(),
                 details: Vec::new(),
                 item_diagnostics: BTreeMap::new(),
@@ -6989,6 +7105,7 @@ mod unlisted_rejection_route_tests {
             &[],
             &Engines::default(),
             operation,
+            &AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded),
         )
     }
 

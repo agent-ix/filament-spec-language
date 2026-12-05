@@ -312,18 +312,20 @@ function f using v(x: Integer): Integer pure { x }\n";
                     parameter: site.site.parameters[0].1.clone(),
                     value: fsl_replay::WitnessValue::Integer(1),
                 }]),
-                invocation: Some(fsl_replay::InvocationDocumentRef {
+                invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
                     authority: "test".to_owned(),
                     identity: "ix://test/invocation".to_owned(),
                     revision_namespace: "test-revisions".to_owned(),
                     revision: "test-revision-1".to_owned(),
                 }),
-                source_invocation: Some(fsl_replay::InvocationDocumentRef {
-                    authority: "test".to_owned(),
-                    identity: "ix://test/invocation".to_owned(),
-                    revision_namespace: "test-revisions".to_owned(),
-                    revision: "test-revision-1".to_owned(),
-                }),
+                source_invocation: Some(
+                    filament_semantic_value::value_path::InvocationDocumentRef {
+                        authority: "test".to_owned(),
+                        identity: "ix://test/invocation".to_owned(),
+                        revision_namespace: "test-revisions".to_owned(),
+                        revision: "test-revision-1".to_owned(),
+                    },
+                ),
                 obligation_identity: site.site.obligation_identity().clone(),
                 backend: "kani-backend-1".to_owned(),
                 state_environment: fsl_replay::StateEnvironment::new(vec![]),

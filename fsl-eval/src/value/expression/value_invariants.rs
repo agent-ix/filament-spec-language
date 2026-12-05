@@ -14,6 +14,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Incomplete, Meter, ObjectReference, Outcome, Presence, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::value_path::InvocationIdentity;
 use fsl_package::{BarePackage, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -146,7 +147,7 @@ fn collect<'a>(
     let binding = |observation: &Observation, binding: InvocationBinding| RuntimeValuePath {
         observation: observation_identity(&observation.identity),
         subject: ValuePathSubject::Invocation {
-            invocation: invocation.clone(),
+            invocation: InvocationIdentity::Observation(invocation.clone()),
             binding,
         },
         steps: Vec::new(),
@@ -228,7 +229,7 @@ fn collect_selection<'a>(
     let binding = |observation: &Observation, binding: InvocationBinding| RuntimeValuePath {
         observation: observation_identity(&observation.identity),
         subject: ValuePathSubject::Invocation {
-            invocation: invocation.clone(),
+            invocation: InvocationIdentity::Observation(invocation.clone()),
             binding,
         },
         steps: Vec::new(),

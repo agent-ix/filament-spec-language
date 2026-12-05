@@ -118,7 +118,7 @@ struct Run<'r, 'a> {
     node: &'a TemporalClauseNode,
     model: &'r str,
     form: &'r TemporalItem,
-    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 #[implements("FR-1051-AC-4")]

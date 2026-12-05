@@ -35,7 +35,7 @@ pub struct InsufficientDataEvaluation {
 }
 
 /// The settlement of a clause on one trace (FR-327 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum TemporalOutcome {
     /// `Completed(true)`: every activation evaluated true. Evidence for this
     /// trace only (`tested`), never `proved` (ADR-014 section 8).
@@ -86,7 +86,7 @@ impl TemporalOutcome {
 }
 
 /// Why a trace cannot be read at all.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum TemporalRefusal {
     /// Native construction failed before the requested reading completed.
     #[error("native construction failed: {0:?} ")]

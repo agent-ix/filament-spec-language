@@ -16,12 +16,9 @@ use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 
 /// How one clause evaluation decided.
-pub enum Verdict {
-    /// The evaluated clause returned Boolean true.
+pub(crate) enum Verdict {
     True,
-    /// The evaluated clause returned Boolean false.
     False,
-    /// The original non-Boolean, partial or incomplete outcome.
     Undecided(ClauseOutcome),
 }
 
@@ -29,11 +26,9 @@ pub enum Verdict {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only variant
 /// (FR-063), so the two real arms are tested in turn.
-#[implements("FR-090-AC-27")]
-pub fn verdict(
+pub(crate) fn verdict(
     outcome: &FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-    meter: &mut filament_exact::Meter,
 ) -> Verdict {
     if let FamilyOutcome::Evaluated(kernel) = outcome {
         return match kernel {
@@ -58,7 +53,7 @@ pub fn verdict(
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
             FamilyResult::Incomplete(cause) => {
-                ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, location.cloned())
+                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
             }
         });
     }
@@ -226,7 +221,6 @@ fn visit_invariants(
             let verdict = verdict(
                 &evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
-                &mut walk.meter(),
             );
             if let Verdict::Undecided(outcome) = &verdict {
                 if let Some(stop) = outcome.allocation_stop() {
@@ -425,20 +419,15 @@ pub(super) fn operation_conjunction<
             continue;
         }
         let evaluator_clause = clause.evaluator_view();
-        let mut meter = walk.meter();
         let evaluation = crate::value::evaluate_operation_contract(
             package,
             &evaluator_clause,
             observations,
-            &mut meter,
+            &mut walk.meter(),
         )
         .map_err(|_| stop(BROKEN))?;
         let name = || format!("{:?} {:?}", clause.operation(), clause.member());
-        match verdict(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        ) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => {}
             Verdict::False => {
                 if !matches!(combined, Conjunction::False(_)) {
@@ -500,7 +489,7 @@ pub(super) fn conjunction(
         .zip(&observations)
         .map(|(info, observations)| (info.qualified.clone(), observations))
         .collect();
-    let mut evaluation = walk
+    let evaluation = walk
         .system
         .evaluator()
         .evaluate_clause_set(&set, walk.system.types, &mut || {
@@ -515,12 +504,11 @@ pub(super) fn conjunction(
         ClauseSetOutcome::Incomplete => {
             let counter = evaluation
                 .results
-                .iter_mut()
+                .iter()
                 .find_map(|entry| {
                     match verdict(
                         &entry.evaluation.evaluation.outcome,
                         entry.evaluation.evaluation.location.as_ref(),
-                        &mut entry.meter,
                     ) {
                         Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
                             Some(incomplete.limit_kind)
@@ -533,32 +521,32 @@ pub(super) fn conjunction(
         }
         ClauseSetOutcome::True => Ok(Conjunction::True),
         ClauseSetOutcome::False => {
-            for entry in &mut evaluation.results {
-                if matches!(
-                    verdict(
-                        &entry.evaluation.evaluation.outcome,
-                        entry.evaluation.evaluation.location.as_ref(),
-                        &mut entry.meter
-                    ),
-                    Verdict::False
-                ) {
-                    let name = clauses
-                        .iter()
-                        .find(|info| info.qualified == entry.name)
-                        .map(|info| info.name.clone())
-                        .ok_or_else(|| stop(BROKEN))?;
-                    return Ok(Conjunction::False(name));
-                }
-            }
-            Err(stop(BROKEN))
+            let entry = evaluation
+                .results
+                .iter()
+                .find(|entry| {
+                    matches!(
+                        verdict(
+                            &entry.evaluation.evaluation.outcome,
+                            entry.evaluation.evaluation.location.as_ref()
+                        ),
+                        Verdict::False
+                    )
+                })
+                .ok_or_else(|| stop(BROKEN))?;
+            let name = clauses
+                .iter()
+                .find(|info| info.qualified == entry.name)
+                .map(|info| info.name.clone())
+                .ok_or_else(|| stop(BROKEN))?;
+            Ok(Conjunction::False(name))
         }
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
-            for entry in &mut evaluation.results {
+            for entry in &evaluation.results {
                 if let Verdict::Undecided(outcome) = verdict(
                     &entry.evaluation.evaluation.outcome,
                     entry.evaluation.evaluation.location.as_ref(),
-                    &mut entry.meter,
                 ) {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);

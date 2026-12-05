@@ -7,7 +7,6 @@ use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ProtocolNodeId};
 
 use super::admission::{Admission, ProjectionStop};
-use super::bindings::Binding;
 use super::control::{Action, Control};
 use super::driver::{
     self, Configuration, Parallel, ParallelIndex, Status, Stop, Thread, ThreadIndex, Trace,

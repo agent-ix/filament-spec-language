@@ -721,16 +721,16 @@ impl ModelSystem<'_> {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let mut meter = Meter::new(self.meter);
         let evaluation = self
             .evaluator()
-            .evaluate_refinement_row(row, &observed.0.environment, bindings, &mut meter)
+            .evaluate_refinement_row(
+                row,
+                &observed.0.environment,
+                bindings,
+                &mut Meter::new(self.meter),
+            )
             .map_err(|_| stop(BROKEN))?;
-        reading(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        )
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Read an admitted package mapping expression against this system's
@@ -745,20 +745,15 @@ impl ModelSystem<'_> {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let mut meter = Meter::new(self.meter);
         let evaluation = crate::value::evaluate_bare_refinement_row(
             world,
             expression,
             observed.environment(),
             bindings,
-            &mut meter,
+            &mut Meter::new(self.meter),
         )
         .map_err(|_| stop(BROKEN))?;
-        reading(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        )
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// The synthesized observation of `state`, built once for every row read
@@ -810,21 +805,16 @@ impl ModelSystem<'_> {
         (pre, post): (&StateObservation, &StateObservation),
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let mut meter = Meter::new(self.meter);
         let evaluation = self
             .evaluator()
             .evaluate_history_update(
                 row,
                 (&pre.0.environment, &post.0.environment),
                 bindings,
-                &mut meter,
+                &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        )
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-181's typed canonical bytes of `value`, which key a history value
@@ -925,7 +915,7 @@ impl ModelSystem<'_> {
     /// The fields of the object type `type_key`, in its effective attribute
     /// order; `None` when this system's model does not declare the type.
     pub fn fields_of(&self, type_key: &DeclarationKey) -> Option<&[StateField]> {
-        self.fields.get(type_key).map(Vec::as_slice)
+        self.fields.get(type_key).map(|fields| fields.as_slice())
     }
 
     /// The declaration key of the type of `reference`, when this system's
@@ -939,11 +929,9 @@ impl ModelSystem<'_> {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only
 /// variant (FR-063), so the two real arms are tested in turn.
-#[implements("FR-090-AC-27")]
 fn reading(
     outcome: &FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-    meter: &mut Meter,
 ) -> Result<RowReading, ExpansionStop> {
     if let FamilyOutcome::Evaluated(kernel) = outcome {
         return Ok(match kernel {
@@ -968,18 +956,7 @@ fn reading(
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
             }
             FamilyResult::Incomplete(cause) => RowReading::Undetermined(
-                match crate::semantic_incomplete::snapshot(cause.as_ref(), meter) {
-                    Ok(snapshot) => ClauseOutcome::FamilyIncomplete(snapshot),
-                    Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
-                        ClauseOutcome::Incomplete(incomplete)
-                    }
-                    Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
-                        ClauseOutcome::Allocation {
-                            requested,
-                            location: location.cloned(),
-                        }
-                    }
-                },
+                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
             ),
         });
     }
@@ -1135,66 +1112,5 @@ impl ModelSystem<'_> {
             }
         }
         Ok(completed)
-    }
-}
-
-#[cfg(test)]
-mod projection_tests {
-    use super::*;
-    use filament_exact::{LimitKind, ScalarLimits};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
-    use filament_semantic_value::catalog::CatalogCode;
-    use filament_semantic_value::incomplete::IncompleteCoded;
-    use ix_trace_rs::trace;
-
-    #[derive(Debug)]
-    struct FieldCause;
-
-    impl IncompleteCoded for FieldCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
-
-    fn incomplete_outcome() -> FamilyOutcome<Value> {
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(FieldCause)))
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn refinement_row_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let result = reading(&incomplete_outcome(), None, &mut meter).expect("row is read");
-        let RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(snapshot)) = result else {
-            panic!("funded refinement projection preserves its fields");
-        };
-        assert_eq!(
-            snapshot.fields,
-            Some([("member".to_owned(), "sender".to_owned())].into())
-        );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn refinement_row_projection_exhaustion_stays_typed() {
-        let mut meter = Meter::new(ScalarLimits {
-            projection_bytes: 0,
-            ..crate::test_support::scalar_limits()
-        });
-        let result = reading(&incomplete_outcome(), None, &mut meter).expect("row is read");
-        let RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete)) = result else {
-            panic!("projection exhaustion remains typed through refinement");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
-        assert_eq!(incomplete.limit, 0);
     }
 }

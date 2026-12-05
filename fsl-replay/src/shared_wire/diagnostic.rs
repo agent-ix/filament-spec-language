@@ -3,11 +3,13 @@
 
 use ix_trace_rs::implements;
 
+use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{
     BudgetStop, DiagnosticBudget, DiagnosticCause, DiagnosticGrant, DiagnosticMeasurement,
-    DiagnosticUsage, DiagnosticWarningStream, DiagnosticWireError,
+    DiagnosticProjectionError as FoundationProjectionError, DiagnosticUsage,
+    DiagnosticWarningStream, DiagnosticWireError,
 };
 use fsl_foundation::diagnostic::LoadBufferingWarning;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -163,7 +165,36 @@ impl DiagnosticWhere {
         point: &OccurrenceKey,
         owner: &DiagnosticBudget,
     ) -> Result<Self, DiagnosticProjectionError> {
-        if fsl_package::occurrence_role(point.origin().role().as_str()).is_none() {
+        Self::encode_occurrence(point.node(), point.origin(), owner)
+    }
+
+    /// Encode the actual borrowed node and origin supplied by native preparation.
+    ///
+    /// # Errors
+    /// Preserves the original charge denial or an admitted allocation failure.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    pub fn from_native_parts(
+        node: &NodeKey,
+        origin: &Origin,
+        owner: &DiagnosticBudget,
+    ) -> Result<Self, FoundationProjectionError> {
+        Self::encode_occurrence(node, origin, owner).map_err(|error| match error {
+            DiagnosticProjectionError::OccurrenceRole => FoundationProjectionError::OccurrenceRole,
+            DiagnosticProjectionError::Budget(stop) => FoundationProjectionError::Budget(stop),
+            DiagnosticProjectionError::Allocation { requested } => {
+                FoundationProjectionError::Allocation { requested }
+            }
+            DiagnosticProjectionError::Wire(error) => FoundationProjectionError::Wire(error),
+        })
+    }
+
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn encode_occurrence(
+        node: &NodeKey,
+        origin: &Origin,
+        owner: &DiagnosticBudget,
+    ) -> Result<Self, DiagnosticProjectionError> {
+        if fsl_package::occurrence_role(origin.role().as_str()).is_none() {
             return Err(DiagnosticProjectionError::OccurrenceRole);
         }
         struct Admission<'a> {
@@ -188,15 +219,14 @@ impl DiagnosticWhere {
                 DiagnosticProjectionError::Allocation { requested }
             }
         }
-        let node_bytes =
-            super::measure_diagnostic_node(point.node(), &mut Admission { owner, stack: 0 })?;
-        let role_bytes = u64::try_from(point.origin().role().as_str().len()).unwrap_or(u64::MAX);
+        let node_bytes = super::measure_diagnostic_node(node, &mut Admission { owner, stack: 0 })?;
+        let role_bytes = u64::try_from(origin.role().as_str().len()).unwrap_or(u64::MAX);
         owner.retain(role_bytes)?;
         let payload_bytes = node_bytes
             .saturating_add(u128::from(role_bytes))
             .saturating_add(u128::try_from(std::mem::size_of::<WireLocus>()).unwrap_or(u128::MAX));
         Ok(Self {
-            locus: WireLocus::of(point),
+            locus: WireLocus::of_parts(node, origin),
             payload_bytes: Some(payload_bytes),
         })
     }

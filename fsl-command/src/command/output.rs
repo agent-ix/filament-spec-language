@@ -1194,7 +1194,9 @@ fn spine_run_document(
 ) -> super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let lifecycle = fsl_replay::OutcomeDocument::from_call(&outcome);
+    let lifecycle = fsl_replay::OutcomeDocument::from_call(&outcome).map_err(|error| {
+        RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
+    })?;
     // FR-963: the run's category is the most severe of the call's and
     // every settled item's, the call's on a tie.
     let category = settled.as_ref().map_or(call_category, |settled| {
@@ -1275,12 +1277,33 @@ fn spine_run_document(
                 setting,
             }
         }
-        CallOutcome::FamilyIncomplete(cause) => types::SpineOutcome::FamilyIncomplete {
-            code: cause.code.clone(),
-            cause: cause.cause.clone(),
-            fields: cause.fields.clone(),
-            occurrence_index: cause.occurrence_index,
-        },
+        CallOutcome::FamilyIncomplete(cause) => {
+            let fields = cause
+                .projected_fields()
+                .map_err(|state| {
+                    RunCause::ClauseOutput(
+                        fsl_replay::spine::NativeRunResultError::IncompleteProjection(state),
+                    )
+                })?
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
+                        .collect()
+                });
+            let value_path = cause
+                .source_value_path()
+                .map(fsl_replay::runtime_value_path_json)
+                .transpose()
+                .map_err(fsl_replay::spine::NativeRunResultError::Witness)?;
+            types::SpineOutcome::FamilyIncomplete {
+                code: cause.code.clone(),
+                cause: cause.cause.clone(),
+                fields,
+                occurrence_index: cause.occurrence_index,
+                value_path,
+            }
+        }
         CallOutcome::RelationshipIncomplete(reasons) => types::SpineOutcome::IncompleteReasons {
             reasons: reasons.clone(),
         },
@@ -1755,11 +1778,10 @@ mod tests {
             fsl_foundation::semantic_incomplete::SemanticIncomplete {
                 code: "unavailable_observation".to_owned(),
                 cause: "missing-required-valuation".to_owned(),
-                fields: Some(std::collections::BTreeMap::from([(
-                    "dynamic-key".to_owned(),
-                    "field-value".to_owned(),
-                )])),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                 occurrence_index: Some(2),
+                value_path: None,
+                source: None,
             },
         ));
         assert_eq!(

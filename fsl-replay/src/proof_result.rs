@@ -708,7 +708,7 @@ impl SettlementBasis {
 }
 
 /// FR-331's reason a run has no completed result.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Debug)]
 pub enum IncompleteCause {
     /// A family-specific semantic cause reported an incomplete result.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
@@ -785,9 +785,11 @@ impl IncompleteCause {
                 .code
                 .len()
                 .saturating_add(cause.cause.len())
-                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
-                    fields.iter().fold(0usize, |bytes, (key, value)| {
-                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
+                    fields.map_or(0, |fields| {
+                        fields.iter().fold(0usize, |bytes, (key, value)| {
+                            bytes.saturating_add(key.len()).saturating_add(value.len())
+                        })
                     })
                 })),
             Self::TimedOut
@@ -1734,7 +1736,7 @@ pub enum DeclineCode {
 /// them apart without inspecting anything but this value.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum TerminalValue {
     /// A proof carrying its strength and exactly one certification.
     /// A zero-check `Checks` basis is vacuous (category `inconclusive`);
@@ -3910,25 +3912,55 @@ mod tests {
     #[trace("FR-069-AC-4")]
     #[test]
     fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
+        use filament_semantic_value::catalog::projection::{
+            incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        };
+        use filament_semantic_value::incomplete::IncompleteCoded;
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+        use std::convert::Infallible;
 
-        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
+        #[derive(Debug)]
+        struct Cause;
+
+        impl IncompleteCoded for Cause {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "semantic_incomplete",
+                    "missing-value",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut FieldFormatter<'_>,
+            ) -> Result<Option<()>, ProjectionFailure> {
+                output.text("field", "Aλ")?;
+                Ok(Some(()))
+            }
+        }
+
+        let fields = incomplete_fields_with_funding(&Cause, &mut |_| Ok::<(), Infallible>(()))
+            .expect("test owner admits projection")
+            .expect("cause provides fields");
+
+        let terminal = |fields| {
             TerminalRecord::incomplete(
                 RequestIndex::new(0),
                 BackendId::new("kani-backend-1"),
                 IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
-                    fields,
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                        fields,
+                    ),
                     occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
                 })),
             )
         };
         let bare = source(vec![terminal(None)]);
-        let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
-            "field".to_owned(),
-            "Aλ".to_owned(),
-        )])))]);
+        let result = source(vec![terminal(Some(fields))]);
         let measured = measured_encoded_bytes(&result);
         let expected_field_bytes = "field".len() + "Aλ".len();
         assert_eq!(
@@ -4726,7 +4758,9 @@ mod tests {
     fn retained_witness_path_cannot_bypass_envelope_bound() {
         use filament_exact::{Origin, Role, Value};
         use filament_semantic_value::provenance::OccurrenceKey;
-        use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
+        use filament_semantic_value::value_path::{
+            RuntimeValuePath, ValuePathStep, ValuePathSubject,
+        };
 
         let occurrence = OccurrenceKey::new(
             crate::fixture_node(7),
@@ -4740,7 +4774,7 @@ mod tests {
             deciding_element: crate::DecidingElement::Value(Value::Boolean(false)),
             index: Some(0),
             value_path: RuntimeValuePath {
-                observation: fsl_foundation::witness::ObservationIdentity {
+                observation: filament_semantic_value::value_path::ObservationIdentity {
                     authority: "source".to_owned(),
                     identity: "item".to_owned(),
                 },
@@ -4832,7 +4866,9 @@ mod tests {
     fn retained_field_growth_increases_measured_size() {
         use filament_exact::{Integer, Origin, Role, Value};
         use filament_semantic_value::provenance::OccurrenceKey;
-        use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
+        use filament_semantic_value::value_path::{
+            RuntimeValuePath, ValuePathStep, ValuePathSubject,
+        };
 
         fn replay_source(replay: ReplayResult) -> BackendProviderSource {
             source(vec![TerminalRecord::new(
@@ -4869,7 +4905,7 @@ mod tests {
                 ))),
                 index: Some(0),
                 value_path: RuntimeValuePath {
-                    observation: fsl_foundation::witness::ObservationIdentity {
+                    observation: filament_semantic_value::value_path::ObservationIdentity {
                         authority: "a".to_owned(),
                         identity: "i".to_owned(),
                     },
@@ -5529,7 +5565,7 @@ mod diagnostic_transport_tests {
 
         for has_backend in [false, true] {
             // Supplied evidence tests this owning handoff, not producer authority.
-            let limits = quire_canonical::Limits::new(1024);
+            let limits = filament_canonical::Limits::new(1024);
             let load =
                 ModelTransition::new(r#""Cell::load""#.into(), None, vec![], limits).unwrap();
             let store =

@@ -82,7 +82,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     // These are supplied transport inputs, prepared before the denial. This
     // control does not claim that H validated this pair or that its production
     // cost was zero. Each actual native transition is created by its owner.
-    let limits = quire_canonical::Limits::new(1024);
+    let limits = filament_canonical::Limits::new(1024);
     let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
         .expect("canonical supplied native load");
     let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
@@ -286,7 +286,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
             >(Some(previous_stream()))
         })
         .expect("outcome's previous diagnostic is prepared before production");
-    let limits = quire_canonical::Limits::new(1024);
+    let limits = filament_canonical::Limits::new(1024);
     let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
         .expect("canonical supplied transport load");
     let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)

@@ -141,7 +141,7 @@ impl PluginReplayContext {
         let documents: Vec<Vec<u8>> = models
             .packages()
             .values()
-            .map(|document| document.to_json_bytes())
+            .map(|bytes| bytes.as_ref().clone())
             .collect();
         let byte_provision = sources
             .collect::<BTreeMap<_, _>>()

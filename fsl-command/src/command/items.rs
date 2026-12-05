@@ -977,7 +977,7 @@ fn value_invariant_items(
                 .map(|result| {
                     Ok(json!({
                         "invariant": {"package": result.clause.package, "node": result.clause.node},
-                        "path": fsl_replay::runtime_value_path_json(&result.path),
+                        "path": fsl_replay::runtime_value_path_json(&result.path)?,
                         "result": item_document(
                             &fsl_replay::spine::ItemRunOutcome::Settled(result.holds()),
                             &outcome.admission_usage,

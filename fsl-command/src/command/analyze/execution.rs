@@ -48,7 +48,7 @@ pub(super) struct AnalyzeInputs<'a> {
     pub(super) certification: Option<CertificationPolicy>,
     pub(super) selections: &'a [ItemSelection],
     pub(super) subject: &'a SubjectSelection,
-    pub(super) invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
+    pub(super) invocation: Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
     pub(super) provider_options: &'a ProviderOptions,
     pub(super) frontend_deadline_ms: Option<u64>,
 }

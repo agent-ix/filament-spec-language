@@ -74,7 +74,7 @@ impl ModelKeyBudget for FailPhysical<'_, '_> {
 #[test]
 fn original_history_admission_retains_native_allocation_before_late_cancellation() {
     for cancel_after_failure in [false, true] {
-        let document = quire_canonical::read(b"true", 4).expect("native finite input document");
+        let document = filament_canonical::read(b"true", 4).expect("native finite input document");
         let request = Cancel::new();
         let _counting = request.count_charges();
         let owner = DiagnosticBudget::new(100_000, LIMITS, &request);
@@ -108,7 +108,7 @@ fn original_history_admission_retains_native_allocation_before_late_cancellation
 #[trace("FR-226-AC-13")]
 #[test]
 fn original_history_admission_uses_logical_output_length_and_exact_owner_bound() {
-    let document = quire_canonical::read(b"true", 4).expect("native finite input document");
+    let document = filament_canonical::read(b"true", 4).expect("native finite input document");
     for bound in [0, 3, 4, 5] {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(bound, LIMITS, &request);

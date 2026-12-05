@@ -348,7 +348,7 @@ fn declared_place(table: &ClockDeclarationTable) -> String {
         template: template.clone(),
         indices: Vec::new(),
     }
-    .encode(quire_canonical::Limits::new(1 << 16))
+    .encode(filament_canonical::Limits::new(1 << 16))
     .expect("the actual template's transport identity")
 }
 

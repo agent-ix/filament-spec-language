@@ -271,13 +271,7 @@ impl Access for Funded<'_, '_, '_> {
                     budget.work(1).map_err(|_| ModelKeyError::Denied)?;
                     budget.reserve(256).map_err(|_| ModelKeyError::Denied)?;
                     budget.reserve(8).map_err(|_| ModelKeyError::Denied)?;
-                    let ValueType::Option(payload) = ValueType::option(field.value_type.clone())
-                    else {
-                        return Err(ModelKeyExpansionError::Expansion(super::super::walk::stop(
-                            super::super::BROKEN,
-                        )));
-                    };
-                    Ok(payload)
+                    Ok(std::sync::Arc::new(field.value_type.clone()))
                 })?;
                 Ok(ValueType::Option(payload))
             } else {
@@ -299,7 +293,13 @@ impl Access for Funded<'_, '_, '_> {
         references: &[ObjectReference],
     ) -> Result<Option<Domain>, Self::Error> {
         let clocks = system
-            .clock_reference_values_with_constructor(value_type, None, self.construct, None)?
+            .clock_reference_values_with_constructor(
+                value_type,
+                None,
+                self.construct,
+                system.identity_limits(),
+                None,
+            )?
             .ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
         let fund = |bytes, work| super::super::walk::fund_reference_origins(system, bytes, work);
         let input = super::super::domain::ReferenceDomains::unattributed_with_funding(

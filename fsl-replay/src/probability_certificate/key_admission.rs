@@ -6,7 +6,13 @@ use filament_exact::{
     Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
     ReservationDenied,
 };
+use filament_semantic_value::model_transition::TransitionCause;
+use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::setting::Setting;
+use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
 use ix_trace_rs::implements;
 
 /// A cumulative storage count taken from one admission view.
@@ -119,17 +125,53 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         super::ModelKeyScope::new(identity, self, cancel).read(bytes)
     }
 
-    /// Resolve an owner denial using the exact cause retained by this scope.
+    /// Resolve a key refusal, using the original caller cause on admission denial.
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
+        use ReferenceOriginProjectionError as OriginError;
+
+        let allocation = |requested| {
+            ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
+        };
+        let input_bytes = |bound, required| {
+            ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Limit(LimitExceeded::new(
+                Setting::IdentityInputBytes,
+                bound,
+                u128::from(required),
+            )))
+        };
         match error {
-            ModelKeyError::Denied => self
+            ModelKeyError::Denied | ModelKeyError::Origins(OriginError::Denied) => self
                 .stopped
                 .take()
                 .unwrap_or(ProbabilityDocumentError::KeyDenied),
             ModelKeyError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
             ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
             ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
-            ModelKeyError::SizeOverflow => ProbabilityDocumentError::KeySizeOverflow,
+            ModelKeyError::SizeOverflow | ModelKeyError::Origins(OriginError::SizeOverflow) => {
+                ProbabilityDocumentError::KeySizeOverflow
+            }
+            ModelKeyError::Origins(OriginError::Allocation { requested }) => allocation(requested),
+            ModelKeyError::Origins(OriginError::Unavailable { .. }) => {
+                ProbabilityDocumentError::Graph(super::ExactProbabilityGraphError::ExpansionRefused)
+            }
+            ModelKeyError::Origins(OriginError::InvalidPrefix { .. }) => {
+                ProbabilityDocumentError::Build(Box::new(
+                    crate::ExactProbBuildIssue::BrokenInvariant,
+                ))
+            }
+            ModelKeyError::Transition(error) => match *error.cause() {
+                TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => {
+                    ProbabilityDocumentError::Malformed
+                }
+                TransitionCause::InputBytes { bound, required } => input_bytes(bound, required),
+                TransitionCause::Allocation { requested } => allocation(requested),
+            },
+            ModelKeyError::TransitionIdentity(error) => match error {
+                IdentityRefusal::NonCanonical => ProbabilityDocumentError::Malformed,
+                IdentityRefusal::InputBytes { bound, required } => input_bytes(bound, required),
+                IdentityRefusal::Allocation { requested } => allocation(requested),
+            },
         }
     }
 

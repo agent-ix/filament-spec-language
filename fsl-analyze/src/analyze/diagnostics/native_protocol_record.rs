@@ -169,8 +169,8 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
                 system,
                 identity,
                 session,
-                DiagnosticWhere::from_native_parts,
-                DiagnosticStreamReservation::new,
+                &mut DiagnosticWhere::from_native_parts,
+                &mut DiagnosticStreamReservation::new,
             );
             (Some(stream), output)
         } else {

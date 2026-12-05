@@ -970,7 +970,7 @@ struct Run<'a, 'b> {
     provision: &'a SourceProvision,
     protocol: &'a CheckedProtocol,
     subject: &'b ReplaySubject<'a, 'b>,
-    invocation: Option<&'b fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<&'b filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl Run<'_, '_> {
@@ -1342,7 +1342,7 @@ pub(crate) struct PackageFiniteReplay<'a> {
     /// Admitted dependency, identity and equality artifacts for byte-only replay.
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,
     /// Explicit caller identity copied to a derived function-target replay.
-    pub(crate) invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> PackageFiniteReplay<'a> {

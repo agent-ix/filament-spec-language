@@ -135,12 +135,11 @@ pub use expression::{
     BareSourceOperationEvaluationFailure, BareValueInvariantFailure, BinderCharges, ChargeAmounts,
     CheckedPackageEvaluation, ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation,
     ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders,
-    InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge, OperationLedger,
-    PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation,
-    ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath, Separation,
-    SeparationStep, StopReport, SuppliedValue, TemporalUseFailure, TruncatedOperationLedger,
-    ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult, ValuePathStep,
-    ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    InvalidQualifiedName, OperationCharge, OperationLedger, PackageClosure, PackageTask,
+    ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
+    ProtocolSupply, QualifiedName, Separation, SeparationStep, StopReport, SuppliedValue,
+    TemporalUseFailure, TruncatedOperationLedger, ValueInvariantEvaluation, ValueInvariantOutcome,
+    ValueInvariantResult, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

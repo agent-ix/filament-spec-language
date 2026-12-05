@@ -189,10 +189,9 @@ struct Retained<'w, 's, 'a> {
 
 impl<'w, 's, 'a> Retained<'w, 's, 'a> {
     fn funded(walk: &'w super::super::walk::Walk<'s, 'a>) -> Self {
-        Self {
-            walk: Some(walk),
-            ..Self::default()
-        }
+        let mut retained = Self::default();
+        retained.walk = Some(walk);
+        retained
     }
 
     fn reserve_node(&mut self) -> Result<(), ExpansionStop> {

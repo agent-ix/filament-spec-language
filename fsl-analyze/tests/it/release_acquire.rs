@@ -1664,7 +1664,8 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
             let root = model
                 .generated_initial()
                 .next()
-                .expect("the actual supplied native observation");
+                .expect("the actual supplied native observation")
+                .expect("the original native observation constructs a state");
             let (_, before) =
                 SubjectSystem::state_key(&model, &root).expect("the original native key");
             let types = model.input().types;

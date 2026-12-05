@@ -9,7 +9,8 @@ mod hyper;
 use std::collections::BTreeMap;
 
 use filament_exact::{LimitKind, Meter, ScalarLimits, Value};
-use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders, ObservationIdentity};
+use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

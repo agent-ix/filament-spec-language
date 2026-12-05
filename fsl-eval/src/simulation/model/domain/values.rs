@@ -230,10 +230,10 @@ impl Values<'_> {
         use fsl_semantics::model::clock_reference::identity::IdentityError;
         match error {
             IdentityError::Preparation(never) => match never {},
-            IdentityError::Canonical(quire_canonical::Error::ReservationDenied { .. }) => {
+            IdentityError::Canonical(filament_canonical::Error::ReservationDenied { .. }) => {
                 self.fail(ModelKeyError::Denied)
             }
-            IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => {
+            IdentityError::Canonical(filament_canonical::Error::Allocation { requested }) => {
                 self.fail(EncodingRefusal::Allocation { requested }.into())
             }
             IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {

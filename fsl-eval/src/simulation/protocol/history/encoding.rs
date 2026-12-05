@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use std::fmt::Write as _;
 
-use quire_canonical::{Encode, Error, Sink, Writer};
+use filament_canonical::{Encode, Error, Sink, Writer};
 
 use super::admission::{Admission, ProjectionStop};
 use super::driver;
@@ -232,6 +232,7 @@ fn decimal(
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::Limits;
     use filament_exact::{
         admit_text, Cancel, CancelCause, Decimal, Integer, JsonObject, LimitKind, OptionValue,
         Outcome, ScalarLimits, TextPayload, TextProfile, TextProvenance, TextType, Value,
@@ -242,7 +243,6 @@ mod tests {
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
     use fsl_foundation::Setting;
     use ix_trace_rs::trace;
-    use quire_canonical::Limits;
 
     use super::*;
     use crate::simulation::model::encode::{value_enc, Enc, Typing};
@@ -303,7 +303,8 @@ mod tests {
                 ("payload", value_enc(value, typing)),
             ],
         );
-        quire_canonical::to_vec(&enc, Limits::new(1_000_000)).expect("original queue-entry recipe")
+        filament_canonical::to_vec(&enc, Limits::new(1_000_000))
+            .expect("original queue-entry recipe")
     }
 
     /// Actual native Text production and supplied native numeric/option

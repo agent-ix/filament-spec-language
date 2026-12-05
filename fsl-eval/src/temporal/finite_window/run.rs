@@ -221,7 +221,7 @@ pub(super) enum Entry {
 }
 
 /// What ended the activations early, if anything did.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) enum Tail {
     Done,
     GuardUndefined(UndefinedEvaluation),

@@ -20,10 +20,11 @@ use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{
-    CheckedPackageEvaluation, ClauseSetOutcome, InvocationBinding, ObservationIdentity,
-    QualifiedName, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
+    ValuePathSubject,
 };
+use fsl_eval::value::{CheckedPackageEvaluation, ClauseSetOutcome, QualifiedName};
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
@@ -1083,10 +1084,10 @@ fn tc235_m15_lifecycle_invariant_keeps_receiver_context() {
                 identity: "q1".to_owned(),
             },
             subject: ValuePathSubject::Invocation {
-                invocation: ObservationIdentity {
+                invocation: InvocationIdentity::Observation(ObservationIdentity {
                     authority: "test".to_owned(),
                     identity: "i1".to_owned(),
-                },
+                }),
                 binding: InvocationBinding::Receiver,
             },
             steps: Vec::new(),
@@ -1861,7 +1862,7 @@ fn invocation_path(
     RuntimeValuePath {
         observation: identity_of(label),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of("i1"),
+            invocation: InvocationIdentity::Observation(identity_of("i1")),
             binding,
         },
         steps,

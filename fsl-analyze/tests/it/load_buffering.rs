@@ -379,57 +379,98 @@ fn thread_case(body: &str) -> Case {
     case
 }
 
-fn assert_source_and_package_shapes(
-    case: &Case,
-    model_name: MemoryModelName,
-    expected: &[(&str, &str)],
-) {
-    use filament_exact::{Value, ValueType};
-    use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-    use fsl_eval::simulation::protocol::{
-        classify_package_accesses, load_buffering_shapes, package_load_buffering_shapes,
-        Capacities, LoadBufferingShape, PackageProtocolProgram,
+fn completed_shapes(
+    terminal: fsl_replay::TerminalRecord,
+    grant: &fsl_foundation::budget::DiagnosticGrant,
+    applicable: bool,
+) -> std::collections::BTreeSet<fsl_eval::simulation::protocol::LoadBufferingShape> {
+    use fsl_eval::simulation::protocol::LoadBufferingShape;
+    use fsl_foundation::budget::DiagnosticWarningStream;
+    use fsl_replay::{
+        BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, OutcomeItem,
+        ReplayLimits, RequestIndex,
     };
+    let facts = [DiagnosticItemContext {
+        request_index: RequestIndex::new(0),
+        applicable,
+        disposition_settled: false,
+    }];
+    let context = DiagnosticReadContext {
+        grant: Some(grant),
+        items: &facts,
+    };
+    let shapes = if applicable {
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("the real producer's stream reaches the original terminal");
+        let DiagnosticWarningStream::Complete { warnings, .. } = stream.native() else {
+            panic!("the actual Source/Bare native frontier must be Complete");
+        };
+        // Comparison copies run outside production, after its real stream is
+        // owned by the terminal; these are not producer completion evidence.
+        warnings
+            .iter()
+            .map(|warning| match warning {
+                RecordWarning::LoadBufferingShape { load, store } => LoadBufferingShape {
+                    load: load.clone(),
+                    store: store.clone(),
+                },
+            })
+            .collect()
+    } else {
+        // The finalizer already asserted the real non-RA H Complete/no-pair
+        // result. Its inapplicable public field stays absent, as on the route.
+        assert!(terminal.load_buffering_diagnostics().is_none());
+        std::collections::BTreeSet::new()
+    };
+    let bytes = fsl_analyze::analyze::document::test_support_prove_item(
+        &terminal,
+        &OutcomeItem::from_terminal(&terminal),
+    )
+    .expect("the actual produced terminal writes");
+    let read = fsl_replay::read_outcome_document_with_diagnostics(
+        &bytes,
+        ReplayLimits::default(),
+        &context,
+    )
+    .expect("the real contextual strict outcome reader accepts the produced record");
+    assert_eq!(read.items().len(), 1);
+    let expected = terminal
+        .load_buffering_diagnostics()
+        .map(|stream| serde_json::to_value(stream).expect("the original Complete codec"));
+    assert_eq!(
+        read.items()[0]["record"].get("load_buffering_diagnostics"),
+        expected.as_ref()
+    );
+    let provider = BackendProviderSource {
+        backend_identity: "en-1".to_owned(),
+        items: vec![terminal],
+    };
+    let read = fsl_replay::read_backend_provider_envelope_with_diagnostics(
+        &provider,
+        ReplayLimits::default(),
+        &context,
+    )
+    .expect("the real contextual strict backend reader accepts the produced terminal");
+    assert_eq!(read.len(), 1);
+    let actual = read[0]
+        .record()
+        .load_buffering_diagnostics()
+        .map(|stream| serde_json::to_value(stream).expect("the same admitted codec"));
+    assert_eq!(actual, expected);
+    shapes
+}
+
+/// The SAME original strict Bare intake, identity/equality supply and model
+/// input stay alive around each caller. No Source fallback or second intake.
+fn with_strict_package_input<Output>(
+    case: &Case,
+    run: impl FnOnce(&fsl_eval::simulation::model::PackageModelInput<'_>) -> Output,
+) -> Output {
+    use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-
-    let selected = selection(model_name);
-    let subject = case.subject(&selected);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("source model");
-    let protocol = case.checked().graph().protocol("SB").expect("SB");
-    let source = load_buffering_shapes(
-        &model,
-        protocol,
-        &subject.memory,
-        &subject.over,
-        &subject.capacities,
-    )
-    .expect("source warning pre-check");
-    let accesses = case.accesses(&selected);
-    let transition = |node: &str| {
-        let attempt = accesses
-            .attempt(&format!("Both/t/T/{node}"))
-            .expect("named branch attempt");
-        let [instance] = attempt.instances.as_slice() else {
-            panic!("one receiver and argument vector for {node}");
-        };
-        instance.transition.clone()
-    };
-    let expected = expected
-        .iter()
-        .map(|(load, store)| LoadBufferingShape {
-            load: transition(load),
-            store: transition(store),
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        source
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>(),
-        expected
-    );
-
-    let emission = fsl_package::emit_checked_for_fixture(case.checked(), EmitLimits::fixture())
+    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
         .expect("fixture package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -459,34 +500,88 @@ fn assert_source_and_package_shapes(
         ModelNormalizationLimits::default(),
     )
     .expect("package model input");
-    let mut package_subject = case.subject(&selected);
-    package_subject.model.simulation.input = input.input();
-    assert!(package_subject.model.simulation.source_package().is_none());
-    let package_input = input.input();
-    let program = PackageProtocolProgram::new(&package_input, "SB", &selected)
-        .expect("package protocol program");
-    let model = ModelSystem::new(package_subject.model.simulation.clone()).expect("package model");
-    let ValueType::Reference(object_type) = &program.over_type else {
-        panic!("the fixture has a reference over input");
+    run(&input)
+}
+
+fn assert_source_and_package_shapes(
+    case: &Case,
+    model_name: MemoryModelName,
+    expected: &[(&str, &str)],
+) {
+    use filament_exact::{Value, ValueType};
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::protocol::{
+        classify_package_accesses, Capacities, LoadBufferingShape, PackageProtocolProgram,
+        ResolvedMemory,
     };
-    let over = Value::Reference(
-        model
-            .written_reference(object_type.clone(), &subject.over)
-            .expect("over reference"),
-    );
-    let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
-        .expect("package capacities");
-    let package_accesses = classify_package_accesses(&model, &program, &over, false, &capacities)
-        .expect("package enabled classification");
-    assert_eq!(package_accesses.shared(), accesses.shared());
-    let package = package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
-        .expect("package warning pre-check");
+
+    let selected = selection(model_name);
+    let subject = case.subject(&selected);
+    let (source, source_grant, source_applicable) =
+        case.diagnostic_terminal(|| case.subject(&selected));
+    let accesses = case.accesses(&selected);
+    let transition = |node: &str| {
+        let attempt = accesses
+            .attempt(&format!("Both/t/T/{node}"))
+            .expect("named branch attempt");
+        let [instance] = attempt.instances.as_slice() else {
+            panic!("one receiver and argument vector for {node}");
+        };
+        instance.transition.clone()
+    };
+    let expected = expected
+        .iter()
+        .map(|(load, store)| LoadBufferingShape {
+            load: transition(load),
+            store: transition(store),
+        })
+        .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
-        package
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>(),
+        completed_shapes(source, &source_grant, source_applicable),
         expected
     );
+
+    with_strict_package_input(case, |input| {
+        let mut package_subject = case.subject(&selected);
+        package_subject.model.simulation.input = input.input();
+        assert!(package_subject.model.simulation.source_package().is_none());
+        let package_input = input.input();
+        let program = PackageProtocolProgram::new(&package_input, "SB", &selected)
+            .expect("package protocol program");
+        let model =
+            ModelSystem::new(package_subject.model.simulation.clone()).expect("package model");
+        let ValueType::Reference(object_type) = &program.over_type else {
+            panic!("the fixture has a reference over input");
+        };
+        let over = Value::Reference(
+            model
+                .written_reference(object_type.clone(), &subject.over)
+                .expect("over reference"),
+        );
+        let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
+            .expect("package capacities");
+        let package_accesses =
+            classify_package_accesses(&model, &program, &over, false, &capacities)
+                .expect("package enabled classification");
+        assert_eq!(package_accesses.shared(), accesses.shared());
+        let (package, package_grant, package_applicable) = case.diagnostic_terminal(|| {
+            let mut subject = case.subject(&selected);
+            subject.model.simulation.input = input.input();
+            let definition = subject
+                .model
+                .simulation
+                .input
+                .protocol_definition("SB")
+                .expect("the original strict Bare protocol definition");
+            subject.memory = ResolvedMemory::resolve_definition(&definition, &selected)
+                .expect("the actual package memory selection");
+            subject
+        });
+        assert_eq!(
+            completed_shapes(package, &package_grant, package_applicable),
+            expected
+        );
+    });
 }
 
 /// Nested branch threads start their own pending-load paths, while the
@@ -740,7 +835,6 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
                 value_occurrences: cap,
                 work_units: cap,
                 result_units: cap,
-                projection_bytes: cap,
             },
             max_candidates: cap,
         };
@@ -752,8 +846,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             cap.to_string()
         );
         let scalars = document["scalar_limits"].as_object().unwrap();
-        assert_eq!(scalars.len(), 11);
-        assert_eq!(scalars["projection_bytes"], cap.to_string());
+        assert_eq!(scalars.len(), 10);
         assert!(scalars.values().all(|value| value == &cap.to_string()));
         assert_eq!(
             serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),
@@ -789,4 +882,1089 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
         assert!(!usage_schema.is_valid(&malformed));
         assert!(serde_json::from_value::<DiagnosticUsage>(malformed).is_err());
     }
+}
+
+fn rmw_unit(body: &str) -> String {
+    let rules = "pre RmwX using v on M::Cell::both { self.id = 0 }\n\
+        pre RmwY using v on M::Cell::both { self.id = 1 }\n\
+        pre RmwZ using v on M::Cell::both { self.id = 2 }\n\
+        post Keep using v on M::Cell::both { self.v = pre(self.v) and self.w = 1 }\n\
+        post Write using v on M::Cell::both { self.v != pre(self.v) and self.w = 1 }\n\
+        post Either using v on M::Cell::both { (self.v = pre(self.v) or self.v - pre(self.v) = 1) and self.w = 1 }\n";
+    let run = format!(
+        "parallel Both {{ branch t sequence T {{ {body} }} \
+         branch s sequence S {{ {} {} {} }} }} join all [t, s];",
+        store("BackingSx", "X"),
+        store("BackingSy", "Y"),
+        store("BackingSz", "Z"),
+    );
+    contracts() + rules + &protocol("SB", &run) + NO_BOTH_ZERO
+}
+
+fn rmw(node: &str, cell: &str, ordering: &str, post: &str) -> String {
+    attempt(
+        node,
+        "w",
+        "Cell::both",
+        ordering,
+        &format!("Rmw{cell}, {post}"),
+    )
+}
+
+/// Effective no-write applications use read ordering, with local changes
+/// excluded from the shared-write decision, on both input routes.
+#[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
+#[test]
+fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
+    for ordering in ["relaxed", "release", "", "acquire", "acq_rel", "seq_cst"] {
+        let acquires = matches!(ordering, "acquire" | "acq_rel" | "seq_cst");
+        let body = format!("{} {}", rmw("F", "X", ordering, "Keep"), store("Sy", "Y"));
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let expected = if acquires {
+            &[][..]
+        } else {
+            &[("F", "Sy")][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+
+        let body = format!(
+            "{} {} {}",
+            load("Lx", "X", "relaxed"),
+            rmw("F", "Z", ordering, "Keep"),
+            store("Sy", "Y")
+        );
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let expected = if acquires {
+            &[][..]
+        } else {
+            &[("Lx", "Sy"), ("F", "Sy")][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+}
+
+/// Actual writing RMWs retain atomic execution; they are neither warning
+/// endpoints nor the warning's acquire-load barrier.
+#[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
+#[test]
+fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
+    use filament_checked::model::protocol::AccessClass;
+    use fsl_eval::simulation::protocol::InstanceAccess;
+
+    let lx = load("Lx", "X", "relaxed");
+    let sy = store("Sy", "Y");
+    let no_shapes: &[(&str, &str)] = &[];
+    let cases = [
+        (
+            format!("{} {sy}", rmw("W", "X", "relaxed", "Write")),
+            "W",
+            no_shapes,
+        ),
+        (
+            format!("{lx} {}", rmw("W", "Y", "relaxed", "Write")),
+            "W",
+            no_shapes,
+        ),
+        (
+            format!("{lx} {} {sy}", rmw("W", "Z", "acquire", "Write")),
+            "W",
+            &[("Lx", "Sy")],
+        ),
+        (
+            format!("{} {sy}", rmw("R", "X", "relaxed", "Either")),
+            "R",
+            &[("R", "Sy")],
+        ),
+        (
+            format!("{lx} {} {sy}", rmw("R", "Z", "acquire", "Either")),
+            "R",
+            &[("Lx", "Sy")],
+        ),
+        (
+            format!("{} {}", rmw("F", "X", "relaxed", "Keep"), store("Sx", "X")),
+            "F",
+            no_shapes,
+        ),
+    ];
+    for (body, node, expected) in cases {
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let accesses = case.accesses(&selection(Ra));
+        let attempt = accesses
+            .attempt(&format!("Both/t/T/{node}"))
+            .expect("the RMW fixture attempt");
+        let [instance] = attempt.instances.as_slice() else {
+            panic!("one selected RMW receiver");
+        };
+        assert!(
+            matches!(
+                &instance.access,
+                InstanceAccess::Access {
+                    class: AccessClass::Rmw,
+                    ..
+                }
+            ),
+            "{node} has a read/write footprint before its application effects"
+        );
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+    let body = format!("{} {sy}", rmw("F", "X", "relaxed", "Keep"));
+    let case = Case::with_three_cells(&rmw_unit(&body));
+    for model in [Sc, Tso] {
+        assert_source_and_package_shapes(&case, model, &[]);
+    }
+}
+
+/// A local post-state change does not make the unchanged shared RMW a
+/// write: the real RA execution records a read and allocates no message.
+#[trace("FR-226-AC-4", "FR-229-AC-3", "FSpec-FR-435-AC-5")]
+#[test]
+fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() {
+    use filament_semantic_value::protocol::AccessOrdering;
+    use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
+    use fsl_eval::simulation::TransitionSystem;
+
+    let body = format!("{} {}", rmw("F", "X", "acq_rel", "Keep"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&rmw_unit(&body));
+    let system = case
+        .system(&selection(Ra), RaMemory::default())
+        .expect("RA system");
+    let initial = system.try_initial().expect("initial states").remove(0);
+    let forked = system
+        .successors(&initial)
+        .expect("fork expansion")
+        .successors
+        .into_iter()
+        .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
+        .expect("the outer fork");
+    let (step, after) = system
+        .successors(&forked)
+        .expect("application expansion")
+        .successors
+        .into_iter()
+        .find(|(step, _)| {
+            step.node() == Some("Both/t/T/F")
+                && step.memory_choice().and_then(|choice| choice.read_depth) == Some(0)
+        })
+        .expect("the no-write RMW is enabled");
+    assert_eq!(crate::litmus::field(forked.model(), "cells", "x", "v"), 0);
+    assert_eq!(crate::litmus::field(after.model(), "cells", "x", "v"), 0);
+    assert_eq!(crate::litmus::field(forked.model(), "cells", "x", "w"), 0);
+    assert_eq!(crate::litmus::field(after.model(), "cells", "x", "w"), 1);
+    let choice = step.memory_choice().expect("a real memory choice");
+    assert_eq!((choice.read_depth, choice.slot_depth), (Some(0), None));
+    let access = step.access().expect("the effective access");
+    assert!(access.reads);
+    assert!(!access.writes);
+    assert_eq!(access.ordering, Some(AccessOrdering::Acquire));
+    let accesses = case.accesses(&selection(Ra));
+    let cell = accesses.cell(&access.location).expect("the shared x cell");
+    assert_eq!(forked.memory().values(cell).len(), 1);
+    assert_eq!(after.memory().values(cell).len(), 1);
+    assert_source_and_package_shapes(&case, Ra, &[]);
+}
+
+/// A writer's reserved potential backing is not enabled sharing evidence.
+#[trace("FR-226-AC-4", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
+#[test]
+fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
+    use fsl_eval::simulation::model::Cell;
+    use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
+    use fsl_eval::simulation::TransitionSystem;
+
+    let run = format!(
+        "parallel Both {{ branch t sequence T {{ {} {} }} \
+         branch s sequence S {{ {} }} }} join all [t, s];",
+        load("Lx", "X", "relaxed"),
+        store("Sy", "Y"),
+        attempt("Disabled", "w", "Cell::set", "relaxed", "Never, StoreOne"),
+    );
+    let unit = contracts()
+        + "pre Never using v on M::Cell::set { false }\n"
+        + &protocol("SB", &run)
+        + NO_BOTH_ZERO;
+    let case = Case::with_three_cells(&unit);
+    let selected = selection(Ra);
+    assert!(case.accesses(&selected).shared().is_empty());
+    let system = case
+        .system(&selected, RaMemory::default())
+        .expect("potential backing builds");
+    let initial = system.try_initial().expect("initial states").remove(0);
+    let forked = system
+        .successors(&initial)
+        .expect("fork expansion")
+        .successors
+        .into_iter()
+        .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
+        .expect("the outer fork");
+    for key in ["x", "y"] {
+        let cell = Cell {
+            population: crate::litmus::key("cells"),
+            key: key.to_owned(),
+            field: crate::litmus::key("Cell/v"),
+            name: "v".to_owned(),
+        };
+        assert_eq!(
+            forked.memory().values(&cell).len(),
+            1,
+            "{key} has reserved potential backing"
+        );
+    }
+    assert_source_and_package_shapes(&case, Ra, &[]);
+}
+
+/// True operation preconditions do not enable an application rejected by
+/// its attempt predicate, on either input route.
+#[trace("FR-220-AC-11", "FR-226-AC-4")]
+#[test]
+fn load_buffering_attempt_constraints_decide_enabled_sharing() {
+    for admitted in [true, false] {
+        let writer = |node, cell| {
+            store(node, cell).replace("{ true }", if admitted { "{ true }" } else { "{ false }" })
+        };
+        let run = format!(
+            "parallel Both {{ branch t sequence T {{ {} {} }} \
+             branch s sequence S {{ {} {} }} }} join all [t, s];",
+            load("Lx", "X", "relaxed"),
+            store("Sy", "Y"),
+            writer("OtherSx", "X"),
+            writer("OtherSy", "Y"),
+        );
+        let source = contracts() + &protocol("SB", &run) + NO_BOTH_ZERO;
+        let case = Case::with_three_cells(&source);
+        let accesses = case.accesses(&selection(Ra));
+        assert_eq!(accesses.shared().is_empty(), !admitted);
+        for node in ["Both/s/S/OtherSx", "Both/s/S/OtherSy"] {
+            assert_eq!(
+                accesses.attempt(node).unwrap().instances.is_empty(),
+                !admitted
+            );
+        }
+        let expected = if admitted {
+            &[("Lx", "Sy")][..]
+        } else {
+            &[][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+}
+
+/// A rejected real no-write acquire application cannot clear a pending
+/// load; the over reference is supplied through its declared population.
+#[trace("FR-220-AC-11", "FR-226-AC-4")]
+#[test]
+fn load_buffering_rejects_acquire_applications_before_their_effects() {
+    use filament_checked::model::protocol::AccessClass;
+    use fsl_eval::simulation::protocol::InstanceAccess;
+
+    for admitted in [true, false] {
+        let predicate = if admitted {
+            "{ k.r2 = 3 }"
+        } else {
+            "{ k.r2 = 0 }"
+        };
+        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
+        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let accesses = case.accesses(&selection(Ra));
+        let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
+        if admitted {
+            let [instance] = instances.as_slice() else {
+                panic!("one real RMW receiver");
+            };
+            assert!(matches!(
+                &instance.access,
+                InstanceAccess::Access {
+                    class: AccessClass::Rmw,
+                    ..
+                }
+            ));
+        } else {
+            assert!(instances.is_empty());
+        }
+        let expected = if admitted {
+            &[][..]
+        } else {
+            &[("Lx", "Sy")][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+}
+
+/// Actual Analyze settlement retains its native incomplete field inline even
+/// after the model/system owner drops; its main verdict and outcome were ready
+/// before H. This is a real produced stream, not a supplied codec fixture.
+#[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-82")]
+#[test]
+fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_late_cancel() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
+    use fsl_foundation::budget::{BudgetStop, DiagnosticGrant};
+
+    let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&unit(&body));
+    let selected = selection(Ra);
+    let execute = |retained_bytes: u64| {
+        let certificate = fsl_analyze::model_check::protocol_certificate_request(
+            case.subject(&selected),
+            case.temporal_clock_selections(),
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("actual original protocol certificate identity");
+        let cancel = Cancel::new();
+        let grant = DiagnosticGrant {
+            retained_bytes,
+            scalar_limits: filament_exact::ScalarLimits {
+                integer_bits: 1_048_576,
+                decimal_digits: 1_048_576,
+                scale_expansion: 1_048_576,
+                text_input_bytes: 16_777_216,
+                text_scalars: 16_777_216,
+                normalized_scalars: 16_777_216,
+                unit_edges: 1_048_576,
+                value_occurrences: 16_777_216,
+                work_units: 1_000_000_000,
+                result_units: 16_777_216,
+            },
+            max_candidates: 1_000_000,
+        };
+        let owner = grant.budget(&cancel);
+        let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+        let (record, outcome, previous, output) = case.scoped_diagnostic_record(
+            case.subject(&selected),
+            certificate,
+            &cancel,
+            &diagnostics,
+        );
+        assert!(previous.is_none());
+        assert!(
+            matches!(outcome, Some(Ok(_))),
+            "main outcome is prepared before H"
+        );
+        let terminal = record
+            .terminal_holder()
+            .expect("actual supported native terminal");
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("actual RA native stream");
+        if retained_bytes == 0 {
+            assert!(!stream.is_complete());
+            assert!(matches!(stream.budget_stop(), Some(BudgetStop::Limit(_))));
+            assert!(stream.warnings().is_empty());
+            assert!(stream.point().is_none());
+            assert_eq!(stream.usage().retained_bytes, 0);
+            assert!(!stream.has_later_preparation_stop());
+            assert!(
+                output.is_none(),
+                "cached/setup stop precedes output reservation"
+            );
+        } else {
+            assert!(stream.is_complete());
+            assert_eq!(
+                stream.warnings().len(),
+                1,
+                "same actually enabled load/store shape"
+            );
+        }
+        owner.cancel(CancelCause::Requested);
+        if retained_bytes == 0 {
+            assert!(
+                matches!(stream.budget_stop(), Some(BudgetStop::Limit(_))),
+                "later cancellation cannot replace original retained native limit"
+            );
+        }
+        assert_eq!(
+            cancel.tripped(),
+            None,
+            "diagnostic cancellation has no main-verdict authority"
+        );
+        // The operational owner/system drop while original native record and
+        // pre-H outcome remain. No new native Box/point/cause was projected.
+        drop(diagnostics);
+        drop(owner);
+        (record, outcome)
+    };
+    let (zero, zero_outcome) = execute(0);
+    let (complete, complete_outcome) = execute(268_435_456);
+    assert_eq!(zero.terminal_holder(), complete.terminal_holder(), "existing terminal main/evidence/identity equality is unchanged and deliberately independent of diagnostic field");
+    assert_eq!(
+        zero_outcome, complete_outcome,
+        "same original pre-H outcome fields; no native-cause equality or serialization is invented"
+    );
+    assert!(!zero
+        .terminal_holder()
+        .unwrap()
+        .load_buffering_diagnostics()
+        .unwrap()
+        .is_complete());
+}
+
+/// Real scoped Analyze settlement produces the native Incomplete field. Its
+/// original fixed budget stop moves through all three existing result owners
+/// and the contextual strict readers after diagnostic owners have dropped.
+#[trace(
+    "FR-226-AC-13",
+    "FR-226-AC-16",
+    "FSpec-FR-331-AC-80",
+    "FSpec-FR-331-AC-81",
+    "FSpec-FR-331-AC-82"
+)]
+#[test]
+fn scoped_native_incomplete_reaches_recorded_terminal_and_prepared_outcome_without_replacement() {
+    let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&unit(&body));
+    let selected = selection(Ra);
+    assert_scoped_native_incomplete(&case, || case.subject(&selected));
+    with_strict_package_input(&case, |input| {
+        assert_scoped_native_incomplete(&case, || {
+            let mut subject = case.subject(&selected);
+            subject.model.simulation.input = input.input();
+            assert!(subject.model.simulation.source_package().is_none());
+            let definition = subject
+                .model
+                .simulation
+                .input
+                .protocol_definition("SB")
+                .expect("the original strict Bare protocol definition");
+            subject.memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                &definition,
+                &selected,
+            )
+            .expect("the actual strict Bare memory selection");
+            subject
+        });
+    });
+}
+
+/// Same actual native finalizer, holder moves and readers for each original
+/// Source/Bare subject. Only the original subject constructor is lent here.
+fn assert_scoped_native_incomplete<'scope>(
+    case: &'scope Case,
+    mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+) {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
+    use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
+    use fsl_replay::{
+        BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, ReplayLimits,
+        RequestIndex,
+    };
+
+    let certificate = fsl_analyze::model_check::protocol_certificate_request(
+        subject(),
+        case.temporal_clock_selections(),
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("actual original request/certificate identity");
+    let cancel = Cancel::new();
+    let _polls = cancel.count_charges();
+    let grant = native_stream_test_grant(0);
+    let owner = grant.budget(&cancel);
+    let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+    let (record, outcome, previous, output) =
+        case.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+    let settled_charges = cancel.charges();
+    assert!(previous.is_none(), "no legacy collector ran");
+    assert!(
+        output.is_none(),
+        "the original first stop precedes output reservation"
+    );
+    let prepared = outcome
+        .expect("actual supported main outcome")
+        .expect("main spelling completes before diagnostic H");
+    let main = serde_json::to_value(&prepared).expect("original prepared main fields");
+    let raw = record
+        .terminal_holder()
+        .expect("actual native terminal")
+        .load_buffering_diagnostics()
+        .expect("actual RA produced diagnostic field");
+    assert!(!raw.is_complete());
+    assert!(matches!(raw.budget_stop(), Some(BudgetStop::Limit(limit))
+        if limit.configured_bound() == 0 && limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes));
+    assert!(raw.warnings().is_empty());
+    assert!(raw.point().is_none());
+    let usage = raw.usage();
+    assert_eq!(usage.retained_bytes, 0);
+    owner.cancel(CancelCause::Requested);
+    drop(diagnostics);
+    drop(owner);
+
+    assert!(record
+        .protocol_check
+        .as_ref()
+        .expect("actual original EN-1 model record")
+        .load_buffering_diagnostics
+        .is_none());
+    let native = fsl_analyze::analyze::try_project_native_protocol_record((
+        record,
+        Some(Ok(prepared)),
+        previous,
+        output,
+    ))
+    .unwrap_or_else(|_| panic!("actual original retained-byte stop has its preserving codec"));
+    let (record, outcome, previous, output) =
+        fsl_analyze::analyze::try_record_native_protocol_record(native)
+            .unwrap_or_else(|_| panic!("actual fixed empty stop uses original inline storage"));
+    assert!(previous.is_none());
+    assert!(output.is_none(), "no new reservation or token reuse");
+    let prepared = outcome
+        .expect("same original main outcome")
+        .expect("same original main spelling");
+    let recorded = record
+        .terminal_holder()
+        .expect("same actual terminal")
+        .load_buffering_diagnostics()
+        .expect("real recorded Incomplete field");
+    let DiagnosticWarningStream::Incomplete {
+        warnings,
+        cause,
+        usage: actual,
+    } = recorded.native()
+    else {
+        panic!("original diagnostic denial cannot become Complete");
+    };
+    assert!(warnings.is_empty());
+    assert_eq!(*actual, usage);
+    assert!(
+        cause.is_fixed_storage(),
+        "original zero-grant inline policy"
+    );
+    assert!(
+        matches!(cause.native_stop(), Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
+        if limit.configured_bound() == 0 && limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes)
+    );
+    let model_record = record
+        .protocol_check
+        .as_ref()
+        .expect("same actual EN-1 model record");
+    assert_eq!(
+        model_record.load_buffering_diagnostics.as_ref(),
+        Some(recorded)
+    );
+    let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+        panic!("the actual scoped checker settled a terminal");
+    };
+    let expected = serde_json::to_value(
+        terminal
+            .load_buffering_diagnostics()
+            .expect("original produced Incomplete field reaches actual terminal"),
+    )
+    .expect("the original Recorded stream writer");
+    let facts = [DiagnosticItemContext {
+        request_index: RequestIndex::new(0),
+        applicable: true,
+        disposition_settled: false,
+    }];
+    let context = DiagnosticReadContext {
+        grant: Some(&grant),
+        items: &facts,
+    };
+    let mut provider = BackendProviderSource {
+        backend_identity: "en-1".to_owned(),
+        items: vec![terminal],
+    };
+    let read = fsl_replay::read_backend_provider_envelope_with_diagnostics(
+        &provider,
+        ReplayLimits::default(),
+        &context,
+    )
+    .expect("actual contextual backend reader accepts original produced Incomplete");
+    assert_eq!(read.len(), 1);
+    assert_eq!(
+        serde_json::to_value(read[0].record().load_buffering_diagnostics().unwrap()).unwrap(),
+        expected
+    );
+    let terminal = provider.items.pop().expect("same owned original terminal");
+    let (terminal, item, previous) = terminal.move_load_buffering_diagnostics_to_outcome(prepared);
+    assert!(previous.is_none());
+    assert!(
+        terminal.load_buffering_diagnostics().is_none(),
+        "one move, no native cause clone"
+    );
+    let mut actual_main = serde_json::to_value(&item).expect("actual original outcome writer");
+    let moved = actual_main
+        .as_object_mut()
+        .expect("actual item object")
+        .remove("load_buffering_diagnostics")
+        .expect("same produced stream moved to outcome");
+    assert_eq!(moved, expected);
+    assert_eq!(
+        actual_main, main,
+        "every independent main verdict/evidence/identity field stays unchanged"
+    );
+    let bytes = fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item)
+        .expect("actual produced outcome writes");
+    assert!(
+        fsl_replay::read_outcome_document(&bytes).is_err(),
+        "contextless read cannot admit diagnostic grant authority"
+    );
+    let read = fsl_replay::read_outcome_document_with_diagnostics(
+        &bytes,
+        ReplayLimits::default(),
+        &context,
+    )
+    .expect("actual contextual strict outcome reader accepts original Incomplete");
+    assert_eq!(read.items().len(), 1);
+    assert_eq!(
+        read.items()[0]["record"].get("load_buffering_diagnostics"),
+        Some(&expected)
+    );
+    assert_eq!(
+        cancel.charges(),
+        settled_charges,
+        "consuming projection never polls the independently settled verdict"
+    );
+    assert_eq!(cancel.tripped(), None);
+}
+
+/// The unchanged explicit test request policy, shared by the two actual runs.
+fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::DiagnosticGrant {
+    use fsl_foundation::budget::DiagnosticGrant;
+    DiagnosticGrant {
+        retained_bytes,
+        scalar_limits: filament_exact::ScalarLimits {
+            integer_bits: 1_048_576,
+            decimal_digits: 1_048_576,
+            scale_expansion: 1_048_576,
+            text_input_bytes: 16_777_216,
+            text_scalars: 16_777_216,
+            normalized_scalars: 16_777_216,
+            unit_edges: 1_048_576,
+            value_occurrences: 16_777_216,
+            work_units: 1_000_000_000,
+            result_units: 16_777_216,
+        },
+        max_candidates: 1_000_000,
+    }
+}
+
+#[trace(
+    "FR-226-AC-13",
+    "FR-226-AC-16",
+    "FSpec-FR-331-AC-79",
+    "FSpec-FR-331-AC-80"
+)]
+#[test]
+fn scoped_native_storage_refusal_keeps_actual_prefix_and_unused_token_for_one_consuming_retry() {
+    let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&unit(&body));
+    let selected = selection(Ra);
+    assert_scoped_native_storage_token(&case, || case.subject(&selected));
+    with_strict_package_input(&case, |input| {
+        assert_scoped_native_storage_token(&case, || {
+            let mut subject = case.subject(&selected);
+            subject.model.simulation.input = input.input();
+            assert!(subject.model.simulation.source_package().is_none());
+            let definition = subject
+                .model
+                .simulation
+                .input
+                .protocol_definition("SB")
+                .expect("actual admitted package protocol");
+            subject.memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                &definition,
+                &selected,
+            )
+            .expect("original strict Bare memory selection");
+            subject
+        });
+    });
+}
+
+fn assert_scoped_native_storage_token<'scope>(
+    case: &'scope Case,
+    mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+) {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
+    use fsl_foundation::budget::DiagnosticWarningStream;
+    let certificate = fsl_analyze::model_check::protocol_certificate_request(
+        subject(),
+        case.temporal_clock_selections(),
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("actual source/package certificate request");
+    let cancel = Cancel::new();
+    let _polls = cancel.count_charges();
+    let grant = native_stream_test_grant(268_435_456);
+    let owner = grant.budget(&cancel);
+    let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+    let (record, outcome, previous, mut output) =
+        case.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+    assert!(previous.is_none());
+    let original = record
+        .terminal_holder()
+        .expect("actual native terminal")
+        .load_buffering_diagnostics()
+        .expect("actual RA native stream");
+    assert!(
+        original.is_complete(),
+        "true native frontier, not a supplied completion"
+    );
+    assert_eq!(
+        original.warnings().len(),
+        1,
+        "same actually enabled load/store pair"
+    );
+    let usage = original.usage();
+    // Comparison copies occur AFTER real production and are never treated as
+    // producer completion or funded copy evidence, just as in completed_shapes.
+    let endpoints = original.warnings().to_vec();
+    let settled_charges = cancel.charges();
+    // Deliberate adverse CALLER withholding of the real unused token. This is
+    // not a claim that this successful actual producer omitted its reservation.
+    let withheld = output.take();
+    assert!(withheld.is_some());
+    owner.cancel(CancelCause::Deadline);
+    drop(diagnostics);
+    drop(owner);
+    let native = fsl_analyze::analyze::try_project_native_protocol_record((
+        record, outcome, previous, output,
+    ))
+    .unwrap_or_else(|_| panic!("true completed native cause phase moves without work"));
+    let mut refused = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
+        Err(original) => original,
+        Ok(_) => panic!("a nonempty actual native stream cannot get free shared storage"),
+    };
+    assert!(refused.3.is_none());
+    let original = refused
+        .0
+        .terminal_holder()
+        .expect("same original native terminal")
+        .load_buffering_diagnostics()
+        .expect("same native stream survives storage refusal");
+    let DiagnosticWarningStream::Complete {
+        warnings,
+        usage: actual,
+    } = original
+    else {
+        panic!("storage refusal cannot replace the original native completion");
+    };
+    assert_eq!(warnings, &endpoints);
+    assert_eq!(*actual, usage);
+    assert_eq!(cancel.charges(), settled_charges);
+    // Restore ONLY that same still-unused original token, by MOVE. No new
+    // reservation/allowance/VM is invoked and no consumed token can be reused.
+    refused.3 = withheld;
+    let (record, outcome, previous, output) =
+        fsl_analyze::analyze::try_record_native_protocol_record(refused)
+            .unwrap_or_else(|_| panic!("same original reservation finishes once"));
+    assert!(previous.is_none());
+    assert!(output.is_none(), "the original token was consumed once");
+    assert!(matches!(outcome, Some(Ok(_))));
+    let recorded = record
+        .terminal_holder()
+        .expect("same recorded terminal")
+        .load_buffering_diagnostics()
+        .expect("actual original output owner");
+    let DiagnosticWarningStream::Complete {
+        warnings,
+        usage: actual,
+    } = recorded.native()
+    else {
+        panic!("same genuine native completion, no replacement stop");
+    };
+    assert_eq!(warnings, &endpoints);
+    assert_eq!(*actual, usage);
+    assert_eq!(
+        record
+            .protocol_check
+            .as_ref()
+            .unwrap()
+            .load_buffering_diagnostics
+            .as_ref(),
+        Some(recorded)
+    );
+    assert_eq!(cancel.charges(), settled_charges);
+    assert_eq!(cancel.tripped(), None);
+}
+
+/// A genuine early work denial has no output token. Its original Accounting
+/// record remains native Incomplete when the original inline policy refuses it.
+#[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+#[test]
+fn scoped_native_early_accounting_without_token_keeps_original_incomplete_and_main_record() {
+    let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&unit(&body));
+    let selected = selection(Ra);
+    assert_scoped_native_accounting_storage(&case, || case.subject(&selected));
+    with_strict_package_input(&case, |input| {
+        assert_scoped_native_accounting_storage(&case, || {
+            let mut subject = case.subject(&selected);
+            subject.model.simulation.input = input.input();
+            assert!(subject.model.simulation.source_package().is_none());
+            let definition = subject
+                .model
+                .simulation
+                .input
+                .protocol_definition("SB")
+                .expect("actual admitted package protocol");
+            subject.memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                &definition,
+                &selected,
+            )
+            .expect("same original strict Bare memory selection");
+            subject
+        });
+    });
+}
+
+fn assert_scoped_native_accounting_storage<'scope>(
+    case: &'scope Case,
+    mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+) {
+    use filament_exact::{Cancel, CancelCause, LimitKind};
+    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
+    use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
+    let certificate = fsl_analyze::model_check::protocol_certificate_request(
+        subject(),
+        case.temporal_clock_selections(),
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("actual original certificate request");
+    let cancel = Cancel::new();
+    let _polls = cancel.count_charges();
+    let mut grant = native_stream_test_grant(268_435_456);
+    grant.scalar_limits.work_units = 0;
+    let owner = grant.budget(&cancel);
+    let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+    let (record, outcome, previous, output) =
+        case.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+    assert!(previous.is_none());
+    assert!(
+        output.is_none(),
+        "the original work stop precedes reservation"
+    );
+    let before_main = serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap())
+        .expect("actual independently prepared main outcome");
+    let original = record
+        .terminal_holder()
+        .expect("actual native terminal")
+        .load_buffering_diagnostics()
+        .expect("actual native RA field");
+    let Some(BudgetStop::Accounting(accounting)) = original.budget_stop() else {
+        panic!("actual first diagnostic work denial owns its Accounting record");
+    };
+    assert_eq!(accounting.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(accounting.limit, 0);
+    assert_eq!(accounting.consumed, 0);
+    assert!(!accounting.next_charge.is_negative());
+    assert!(!accounting.next_charge.is_zero());
+    let original_point = accounting.charge_point;
+    assert!(original.warnings().is_empty());
+    assert!(original.point().is_none());
+    let usage = original.usage();
+    assert_eq!(usage.work_units, 0);
+    let settled_charges = cancel.charges();
+    owner.cancel(CancelCause::Requested);
+    drop(diagnostics);
+    drop(owner);
+    let native = fsl_analyze::analyze::try_project_native_protocol_record((
+        record, outcome, previous, output,
+    ))
+    .unwrap_or_else(|_| panic!("original nonnegative Accounting record projects by move"));
+    let native = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
+        Err(original) => original,
+        Ok(_) => {
+            panic!("Accounting must not be treated as universally fixed, allocation-free data")
+        }
+    };
+    assert!(native.2.is_none());
+    assert!(
+        native.3.is_none(),
+        "no new grant, reservation or output token"
+    );
+    assert!(native
+        .0
+        .protocol_check
+        .as_ref()
+        .unwrap()
+        .load_buffering_diagnostics
+        .is_none());
+    let original = native
+        .0
+        .terminal_holder()
+        .expect("same retained native terminal")
+        .load_buffering_diagnostics()
+        .expect("same canonical native stream on storage refusal");
+    let DiagnosticWarningStream::Incomplete {
+        cause,
+        warnings,
+        usage: actual,
+    } = original
+    else {
+        panic!("original early work denial remains native Incomplete");
+    };
+    assert!(warnings.is_empty());
+    assert_eq!(*actual, usage);
+    assert!(
+        !cause.is_fixed_storage(),
+        "actual original owner policy for Accounting"
+    );
+    let Some(DiagnosticStop::Budget(BudgetStop::Accounting(accounting))) = cause.native_stop()
+    else {
+        panic!("same original typed Accounting cause, not a later storage/cancellation cause");
+    };
+    assert_eq!(accounting.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(accounting.limit, 0);
+    assert_eq!(accounting.consumed, 0);
+    assert_eq!(accounting.charge_point, original_point);
+    assert!(!accounting.next_charge.is_negative());
+    assert!(!accounting.next_charge.is_zero());
+    assert_eq!(
+        serde_json::to_value(native.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
+        before_main
+    );
+    assert_eq!(cancel.charges(), settled_charges);
+    assert_eq!(cancel.tripped(), None);
+}
+
+/// Source-only: the original strict Reader has no protocol-reference body arm.
+/// The same native reference expression is already reached by native_points_tests;
+/// this control reaches it through the actual scoped constructor/finalizer/H.
+#[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+#[test]
+fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_error() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
+    use fsl_foundation::diagnostic::DiagnosticEvaluation;
+
+    let body = format!(
+        "{} {} check Refusing using v {{ refers() }};",
+        load("Lx", "X", "relaxed"),
+        store("Sy", "Y")
+    );
+    let source = unit(&body)
+        + "function refers using v(): Boolean pure { protocol Named }\n"
+        + &protocol("Named", "sequence N { check Ready using v { true }; }");
+    let mut case = Case::protocol_profiled(&source, &crate::weak_memory_support::NoBothZero);
+    case.documents = crate::litmus::Documents::with_cells(&["x", "y", "z"]);
+    let selected = selection(Ra);
+    let certificate = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject(&selected),
+        case.temporal_clock_selections(),
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("actual original Source/certificate subject");
+    let cancel = Cancel::new();
+    let _polls = cancel.count_charges();
+    let grant = native_stream_test_grant(268_435_456);
+    let owner = grant.budget(&cancel);
+    let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+    let (record, outcome, previous, output) =
+        case.scoped_diagnostic_record(case.subject(&selected), certificate, &cancel, &diagnostics);
+    assert!(previous.is_none());
+    let main = serde_json::to_value(
+        outcome
+            .as_ref()
+            .expect("original main outcome")
+            .as_ref()
+            .expect("actual original main spelling precedes H"),
+    )
+    .expect("original independent outcome writer");
+    let original = record
+        .terminal_holder()
+        .expect("actual original Source terminal")
+        .load_buffering_diagnostics()
+        .expect("actual produced native RA stream");
+    assert!(!original.is_complete());
+    let Some(DiagnosticEvaluation::FamilyRefused {
+        cause,
+        location: Some(_),
+        ..
+    }) = original.native_evaluation()
+    else {
+        panic!("the actually reached value protocol reference owns its original native refusal");
+    };
+    assert_eq!(cause.catalog_code().code(), "unknown_required_feature");
+    assert_eq!(cause.catalog_code().cause(), "unsupported-feature");
+    assert!(
+        original.has_family_projection_failure(),
+        "actual foreign owner has no controlled hook"
+    );
+    assert!(original.wire_projection_error().is_none());
+    assert!(
+        original.budget_stop().is_none(),
+        "the semantic native refusal remains first"
+    );
+    assert!(
+        original.point().is_some(),
+        "actual final native selector and pre-H Where column"
+    );
+    // These comparison copies/serialization occur after native production;
+    // none is claimed as producer funding, projection or completion evidence.
+    let prefix = original.warnings().to_vec();
+    let point =
+        serde_json::to_value(original.point().unwrap()).expect("actual prepared point writer");
+    let usage = original.usage();
+    let had_output = output.is_some();
+    let settled_charges = cancel.charges();
+    owner.cancel(CancelCause::Deadline);
+    drop(diagnostics);
+    drop(owner);
+    drop(case);
+    let original = match fsl_analyze::analyze::try_project_native_protocol_record((
+        record, outcome, previous, output,
+    )) {
+        Err(original) => original,
+        Ok(_) => {
+            panic!("opaque unavailable projection cannot publish a fabricated projected cause")
+        }
+    };
+    assert!(original.2.is_none());
+    assert_eq!(
+        original.3.is_some(),
+        had_output,
+        "same unused output token, no conversion/reservation"
+    );
+    let stream = original
+        .0
+        .terminal_holder()
+        .expect("same native terminal")
+        .load_buffering_diagnostics()
+        .expect("same raw native field");
+    let Some(DiagnosticEvaluation::FamilyRefused {
+        cause,
+        location: Some(_),
+        ..
+    }) = stream.native_evaluation()
+    else {
+        panic!("same original boxed native cause after full owner drop and late cancellation");
+    };
+    assert_eq!(cause.catalog_code().code(), "unknown_required_feature");
+    assert_eq!(cause.catalog_code().cause(), "unsupported-feature");
+    assert!(stream.has_family_projection_failure());
+    assert!(stream.wire_projection_error().is_none());
+    assert!(stream.budget_stop().is_none());
+    assert_eq!(stream.warnings(), prefix.as_slice());
+    assert_eq!(
+        serde_json::to_value(stream.point().unwrap()).unwrap(),
+        point
+    );
+    assert_eq!(stream.usage(), usage);
+    assert_eq!(
+        serde_json::to_value(original.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
+        main
+    );
+    assert_eq!(cancel.charges(), settled_charges);
+    assert_eq!(cancel.tripped(), None);
 }

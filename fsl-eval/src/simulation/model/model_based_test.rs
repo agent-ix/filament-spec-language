@@ -4482,7 +4482,7 @@ fn partition_field_key(
         ) else {
             continue;
         };
-        for field in fields {
+        for field in fields.iter() {
             let attribute = attributes
                 .iter()
                 .find(|attribute| attribute.field().name() == field.name)?;

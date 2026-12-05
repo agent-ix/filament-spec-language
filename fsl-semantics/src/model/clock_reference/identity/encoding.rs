@@ -5,8 +5,8 @@ use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::IntegerDecimalBudget;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::{check_bytes, IdentityError, Indices, Path, PlaceIdentity};
 
@@ -20,7 +20,7 @@ pub(super) trait EncodingBudget {
     fn capacity(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied>;
     fn native_request(
         &mut self,
-        request: quire_canonical::ReservationRequest,
+        request: filament_canonical::ReservationRequest,
     ) -> Result<(), filament_exact::ReservationDenied>;
 }
 
@@ -36,10 +36,10 @@ impl<B: IntegerDecimalBudget + ?Sized> EncodingBudget for B {
     }
     fn native_request(
         &mut self,
-        request: quire_canonical::ReservationRequest,
+        request: filament_canonical::ReservationRequest,
     ) -> Result<(), filament_exact::ReservationDenied> {
         match request {
-            quire_canonical::ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            filament_canonical::ReservationRequest::Capacity { bytes } => self.reserve(bytes),
             // Preserve the existing entrypoints' original callback policy.
             _ => Ok(()),
         }
@@ -61,13 +61,13 @@ impl<B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized> EncodingBu
     }
     fn native_request(
         &mut self,
-        request: quire_canonical::ReservationRequest,
+        request: filament_canonical::ReservationRequest,
     ) -> Result<(), filament_exact::ReservationDenied> {
         match request {
-            quire_canonical::ReservationRequest::Capacity { bytes } => self.capacity(bytes),
-            quire_canonical::ReservationRequest::Work { units, .. } => self
+            filament_canonical::ReservationRequest::Capacity { bytes } => self.capacity(bytes),
+            filament_canonical::ReservationRequest::Work { units, .. } => self
                 .codec_work(u64::try_from(units).map_err(|_| filament_exact::ReservationDenied)?),
-            quire_canonical::ReservationRequest::Initialized { bytes, .. } => {
+            filament_canonical::ReservationRequest::Initialized { bytes, .. } => {
                 self.initialize(bytes)
             }
             _ => Err(filament_exact::ReservationDenied),
@@ -209,23 +209,23 @@ impl<T: IdentityEncoding + ?Sized, B: EncodingBudget + ?Sized> Encode
 }
 
 struct Provision<'o, 'b, B: ?Sized>(Option<&'o Owner<'b, B>>);
-impl<B: EncodingBudget + ?Sized> quire_canonical::Reservation for Provision<'_, '_, B> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
-        work(self.0, 1).map_err(|_| quire_canonical::ReservationDenied)?;
-        storage(self.0, bytes).map_err(|_| quire_canonical::ReservationDenied)
+impl<B: EncodingBudget + ?Sized> filament_canonical::Reservation for Provision<'_, '_, B> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        work(self.0, 1).map_err(|_| filament_canonical::ReservationDenied)?;
+        storage(self.0, bytes).map_err(|_| filament_canonical::ReservationDenied)
     }
     fn request(
         &mut self,
-        request: quire_canonical::ReservationRequest,
-    ) -> Result<(), quire_canonical::ReservationDenied> {
-        if let quire_canonical::ReservationRequest::Capacity { bytes } = request {
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        if let filament_canonical::ReservationRequest::Capacity { bytes } = request {
             return self.reserve(bytes);
         }
         match self.0 {
             Some(owner) => owner
                 .borrow_mut()
                 .native_request(request)
-                .map_err(|_| quire_canonical::ReservationDenied),
+                .map_err(|_| filament_canonical::ReservationDenied),
             None => Ok(()),
         }
     }
@@ -275,10 +275,15 @@ fn component<T: IdentityEncoding + ?Sized, B: EncodingBudget + ?Sized>(
     match owner {
         Some(_) => {
             let mut provision = Provision(owner);
-            quire_canonical::encode_with_reservation(&mut output, &value, limits, &mut provision)?;
+            filament_canonical::encode_with_reservation(
+                &mut output,
+                &value,
+                limits,
+                &mut provision,
+            )?;
         }
         None => {
-            quire_canonical::encode(&mut output, &value, limits)?;
+            filament_canonical::encode(&mut output, &value, limits)?;
         }
     }
     Ok(output.bytes)

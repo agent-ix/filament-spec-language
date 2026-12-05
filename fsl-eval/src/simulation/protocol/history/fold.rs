@@ -5,10 +5,8 @@ use ix_trace_rs::implements;
 
 use std::cell::RefCell;
 
-use filament_exact::Value;
-use fsl_foundation::budget::DiagnosticStop;
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
-use fsl_semantics::source::{CheckedBody, ProtocolNodeId};
+use fsl_semantics::source::ProtocolNodeId;
 
 use super::bindings::{Binding, Bindings};
 use super::control::Control;
@@ -20,7 +18,7 @@ use crate::simulation::protocol::compensation::{
     free_compensation_using, record_folds, RecordFold,
 };
 use crate::simulation::protocol::identity::ThreadPath;
-use crate::simulation::protocol::program::Template;
+use crate::simulation::protocol::program::{Expression, Template};
 use crate::simulation::protocol::{
     Compensating, ProtocolRefusal, Registered, Registration, Status,
 };
@@ -154,14 +152,14 @@ fn extend_frame(
 #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
 fn capture(
     native: &Native<'_, '_, '_>,
-    body: &CheckedBody,
+    expression: &Expression<'_>,
     frame: &[Binding],
     site: Site,
     producers: &mut Producers<'_>,
     candidates: &mut CandidateCount,
 ) -> Result<Binding, Stop> {
     candidates.charge().map_err(Stop::Expansion)?;
-    let result = native.evaluate(Some(body), None, frame, producers)?;
+    let result = native.stage_expression(expression, frame, producers)?;
     match result {
         DiagnosticEvaluation::Completed { value, origins } => Ok(Binding::Produced(
             producers.promote(site, Some(value), origins, frame)?,
@@ -173,26 +171,13 @@ fn capture(
 #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
 pub(super) fn holds(
     native: &Native<'_, '_, '_>,
-    body: &CheckedBody,
+    expression: &Expression<'_>,
     frame: &[Binding],
     producers: &mut Producers<'_>,
     candidates: &mut CandidateCount,
 ) -> Result<bool, Stop> {
     candidates.charge().map_err(Stop::Expansion)?;
-    match native.evaluate(Some(body), None, frame, producers)? {
-        DiagnosticEvaluation::Completed {
-            value: Value::Boolean(value),
-            ..
-        } => Ok(value),
-        DiagnosticEvaluation::Completed { .. } => {
-            Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::NonBoolean,
-                location: None,
-                locus: None,
-            }))
-        }
-        original => Err(Stop::Evaluation(original)),
-    }
+    native.stage_boolean(expression, frame, producers)
 }
 
 /// Native registration frame: [forward, over, A?, protocol captures,
@@ -359,7 +344,7 @@ fn activate(
             append_frame(native, &mut guard, *binding)?;
         }
         append_frame(native, &mut guard, Binding::Produced(current.over))?;
-        if !holds(native, template.guard, &guard, producers, candidates)? {
+        if !holds(native, &template.guard, &guard, producers, candidates)? {
             continue;
         }
         let count = count

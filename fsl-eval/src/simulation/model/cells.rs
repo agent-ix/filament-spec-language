@@ -105,7 +105,7 @@ impl ModelSystem<'_> {
         let name = self
             .fields
             .values()
-            .flatten()
+            .flat_map(|fields| fields.iter())
             .find(|declared| declared.key == *field)
             .map(|declared| declared.name.clone());
         Ok(name.map(|name| Cell {
@@ -118,6 +118,7 @@ impl ModelSystem<'_> {
     /// The original field-cell lookup over caller-funded native rows. Its
     /// present/absent identities come from their original declared populations;
     /// no observation, state or runtime value is rebuilt to locate the cell.
+    #[implements("FR-226-AC-13")]
     pub(crate) fn diagnostic_cell_of(
         &self,
         state: &ModelSimState,
@@ -149,7 +150,7 @@ impl ModelSystem<'_> {
             let Some(row) = selected else {
                 return Ok(None);
             };
-            for declared in self.fields.values().flatten() {
+            for declared in self.fields.values().flat_map(|fields| fields.iter()) {
                 values
                     .work(1)
                     .ok_or_else(|| super::walk::row_failure(values))?;

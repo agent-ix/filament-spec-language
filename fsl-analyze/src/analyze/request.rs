@@ -913,9 +913,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
                     .map(|d| (record.request_index, d))
             })
             .collect();
+        let diagnostic_items = if limits.diagnostics.is_some() {
+            settled
+                .iter()
+                .map(super::AnalyzeRecord::diagnostic_context)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (records, counterexamples) = super::split_records(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
             records,
+            diagnostic_items,
             counterexamples,
             diagnostics,
             aggregate,

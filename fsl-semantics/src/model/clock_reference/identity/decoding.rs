@@ -5,8 +5,10 @@ use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::mem::size_of;
 
+use filament_canonical::{
+    Limits, Node, NodeRef, Reservation, ReservationDenied, ReservationRequest,
+};
 use fsl_foundation::budget::DiagnosticPreparationBudget;
-use quire_canonical::{Limits, Node, NodeRef, Reservation, ReservationDenied, ReservationRequest};
 
 use super::{
     check_bytes, hex_digit, string, DeclarationScope, IdentityError, PathEntry, PlaceIdentity,
@@ -23,7 +25,7 @@ pub(super) trait Access {
         &self,
         bytes: &[u8],
         limits: Limits,
-    ) -> Result<quire_canonical::Document, IdentityError<Self::Error>>;
+    ) -> Result<filament_canonical::Document, IdentityError<Self::Error>>;
     fn encode(
         &self,
         identity: &PlaceIdentity,
@@ -48,8 +50,8 @@ impl Access for Plain {
         &self,
         bytes: &[u8],
         limits: Limits,
-    ) -> Result<quire_canonical::Document, IdentityError> {
-        Ok(quire_canonical::read(bytes, limits.max_bytes())?)
+    ) -> Result<filament_canonical::Document, IdentityError> {
+        Ok(filament_canonical::read(bytes, limits.max_bytes())?)
     }
     fn encode(&self, identity: &PlaceIdentity, limits: Limits) -> Result<String, IdentityError> {
         identity.encode(limits)
@@ -112,8 +114,8 @@ impl<B: DiagnosticPreparationBudget + ?Sized> Access for Funded<'_, '_, B> {
         &self,
         bytes: &[u8],
         limits: Limits,
-    ) -> Result<quire_canonical::Document, IdentityError<Self::Error>> {
-        Ok(quire_canonical::read_with_reservation(
+    ) -> Result<filament_canonical::Document, IdentityError<Self::Error>> {
+        Ok(filament_canonical::read_with_reservation(
             bytes,
             limits.max_bytes(),
             &mut Native(self.0),
@@ -229,7 +231,7 @@ impl<A: Access> Decoder<A> {
         &self,
         text: &str,
         limits: Limits,
-    ) -> Result<quire_canonical::Document, IdentityError<A::Error>> {
+    ) -> Result<filament_canonical::Document, IdentityError<A::Error>> {
         let mut bytes = Vec::new();
         let mut digits = text.bytes();
         loop {

@@ -6,8 +6,8 @@
 //! keys are the model's own.
 
 use filament_exact::{LimitKind, ScalarLimits, Value};
+use filament_semantic_value::value_path::ValuePathSubject;
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::witness::ValuePathSubject;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     run_clause, ClauseDisposition, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,

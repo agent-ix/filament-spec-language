@@ -146,6 +146,7 @@ pub(super) enum Expression<'a> {
     Package {
         slot: crate::value::ProtocolSlot,
         binders: Vec<fsl_package::CheckedNodeId>,
+        binder_keys: Vec<NodeKey>,
     },
 }
 
@@ -606,14 +607,27 @@ pub(super) fn package_templates<'a>(
                 })
                 .ok_or_else(absent)
         };
-        let expression = |member, index, binders| {
+        let expression = |member, index, binders: Vec<fsl_package::CheckedNodeId>| {
             let slot = package
                 .evaluator
                 .package_protocol_slot(id, member, index)
                 .ok_or_else(absent)?;
             // Resolve now so an unavailable expression never becomes a partial program.
             package.slot_binders(&slot)?;
-            Ok::<_, PackageProgramRefusal>(Expression::Package { slot, binders })
+            let binder_keys = binders
+                .iter()
+                .map(|binder| {
+                    package
+                        .evaluator
+                        .package_node_key(binder)
+                        .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))
+                })
+                .collect::<Result<_, _>>()?;
+            Ok::<_, PackageProgramRefusal>(Expression::Package {
+                slot,
+                binders,
+                binder_keys,
+            })
         };
         let captures = |name: &str| {
             let Some(CheckedTerm::Aggregate { members, .. }) = member(&node.body, name) else {
@@ -1409,7 +1423,7 @@ impl<'a> Program<'a> {
                     package
                         .activation
                         .iter()
-                        .map(|activation| &activation.record_type),
+                        .map(|activation| &activation.value_type),
                 )
                 .chain(std::iter::once(&package.finish_binder_type)),
         )?;
@@ -2024,9 +2038,22 @@ impl<'a> Program<'a> {
                                 binders.push(role.binder.clone().ok_or_else(|| {
                                     ProtocolRefusal::fault("an-until-role-has-a-binder")
                                 })?);
+                                let binder_keys = binders
+                                    .iter()
+                                    .map(|binder| {
+                                        package.evaluator.package_node_key(binder).ok_or_else(
+                                            || {
+                                                ProtocolRefusal::fault(
+                                                    "an-until-binder-has-its-identity",
+                                                )
+                                            },
+                                        )
+                                    })
+                                    .collect::<Result<_, _>>()?;
                                 Lifetime::Until(Expression::Package {
                                     slot: slot.clone(),
                                     binders,
+                                    binder_keys,
                                 })
                             }
                         },

@@ -298,7 +298,7 @@ pub fn run_with_replay_context(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    packages: &fsl_semantics::model::intake::PackageInput,
     dependencies: &DependencyInput,
     limits: CallerLimits,
     source_invocation: crate::InvocationDocumentRef,
@@ -336,7 +336,7 @@ fn run_with_replay_context_using_allocator(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    packages: &fsl_semantics::model::intake::PackageInput,
     dependencies: &DependencyInput,
     limits: CallerLimits,
     source_invocation: crate::InvocationDocumentRef,
@@ -441,7 +441,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             source.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             limits,
             crate::test_invocation_ref(),
@@ -461,7 +461,7 @@ mod tests {
         use filament_semantic_value::checking::CheckMode;
 
         let identity = SourceIdentity::new("agent-ix", "test:lifecycle");
-        let packages = fsl_model_intake::package_input([]).expect("no model packages");
+        let packages = fsl_semantics::model::intake::package_input([]).expect("no model packages");
         let dependencies = DependencyInput::default();
         let cancel = Cancel::new();
         let function_modes = BTreeMap::new();
@@ -557,7 +557,7 @@ mod tests {
         .into_value();
         let models = spine::select(
             &parsed,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             limits.model,
             &cancel,
         )
@@ -597,7 +597,7 @@ mod tests {
         use filament_semantic_value::checking::CheckMode;
 
         let limits = CallerLimits::default().spine;
-        let packages = fsl_model_intake::package_input([]).expect("no model packages");
+        let packages = fsl_semantics::model::intake::package_input([]).expect("no model packages");
         let dependencies = DependencyInput::default();
         let function_modes = BTreeMap::new();
         let composed = spine::compose_in_mode(
@@ -673,7 +673,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             b"this is not valid source",
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
             crate::test_invocation_ref(),
@@ -742,7 +742,7 @@ mod tests {
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
             }
         }
-        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
+        let replayed = crate::replay(wire, ReplayLimits::default());
         let settled =
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed);
         assert!(matches!(
@@ -804,7 +804,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
-        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
+        let replayed = crate::replay(wire, ReplayLimits::default());
         let refuted =
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed);
         assert_eq!(refuted.value(), &TerminalValue::Refuted);
@@ -832,7 +832,7 @@ mod tests {
                 input(parameter.clone(), x),
             )
             .expect("a member is an application item");
-        let packages = fsl_model_intake::package_input([]).unwrap();
+        let packages = fsl_semantics::model::intake::package_input([]).unwrap();
         let function_modes = BTreeMap::new();
         let composed = spine::compose_in_mode(
             identity,
@@ -925,7 +925,7 @@ mod tests {
             TerminalRecord::from_plugin_counterexample(
                 RequestIndex::new(0),
                 plugin(),
-                &crate::replay_with_fixture_packages(wire, ReplayLimits::default()),
+                &crate::replay(wire, ReplayLimits::default()),
             )
         };
         let record = settle(kernel_member_request(&source, &undefined, "r", 0));

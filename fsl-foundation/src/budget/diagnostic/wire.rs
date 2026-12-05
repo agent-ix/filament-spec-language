@@ -100,10 +100,10 @@ pub trait DiagnosticMeasurement<Where> {
 /// This type is shared by native projection, terminal records and strict readers.
 /// It cannot settle or change a verdict. Fields are private so writers use the
 /// same validated construction boundary that readers enforce.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct DiagnosticCause<Where>(DiagnosticSource<Where>);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 enum DiagnosticSource<Where> {
     Native {
         stop: DiagnosticStop,
@@ -681,6 +681,7 @@ impl<Where> DiagnosticCause<Where> {
                     }
                     DiagnosticStop::FamilyRefused { code, .. }
                     | DiagnosticStop::ProjectedFamilyRefused { code, .. }
+                    | DiagnosticStop::ProjectedFamilyIncomplete { code, .. }
                     | DiagnosticStop::Stopped(code) => *code,
                     DiagnosticStop::AdmissionRefused(record)
                     | DiagnosticStop::AdmissionIncomplete(record) => record.catalog,
@@ -722,6 +723,9 @@ impl<Where> DiagnosticCause<Where> {
                     .as_ref()
                     .is_some_and(|fields| fields.contains_key(name)),
                 DiagnosticStop::ProjectedFamilyRefused { fields, .. } => fields
+                    .as_ref()
+                    .is_some_and(|fields| fields.iter().any(|(key, _)| key == name)),
+                DiagnosticStop::ProjectedFamilyIncomplete { fields, .. } => fields
                     .as_ref()
                     .is_some_and(|fields| fields.iter().any(|(key, _)| key == name)),
                 DiagnosticStop::AdmissionRefused(record)
@@ -769,6 +773,7 @@ impl<Where> DiagnosticCause<Where> {
                 DiagnosticStop::ProjectedFamilyRefused { fields, .. } => {
                     fields.as_ref().is_none_or(ProjectedFields::is_empty)
                 }
+                DiagnosticStop::ProjectedFamilyIncomplete { .. } => false,
                 _ => false,
             },
             _ => false,
@@ -917,6 +922,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
                 true,
             )
         }
+        DiagnosticStop::ProjectedFamilyIncomplete { .. } => true,
         DiagnosticStop::Stopped(code) => transition::generic_pair_valid(*code, None, false),
         DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionIncomplete(record) => {
             transition::generic_pair_valid(record.catalog, Some(&record.fields), false)
@@ -936,6 +942,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
         | DiagnosticStop::KernelUndefined(_)
         | DiagnosticStop::FamilyUndefined(_)
         | DiagnosticStop::ProjectedFamilyUndefined(_)
+        | DiagnosticStop::ProjectedFamilyIncomplete { .. }
         | DiagnosticStop::NonBoolean
         | DiagnosticStop::ContextUnavailable(_) => true,
     };
@@ -1100,6 +1107,18 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                     detail: DetailRef::ProjectedFields(fields.as_ref()),
                 },
             ),
+            DiagnosticStop::ProjectedFamilyIncomplete {
+                code,
+                fields,
+                occurrence_index,
+                ..
+            } => serialize_family_incomplete(
+                serializer,
+                *code,
+                fields.as_ref(),
+                *occurrence_index,
+                self.at,
+            ),
             DiagnosticStop::AdmissionRefused(record) => serialize_refused(
                 serializer,
                 CatalogRef {
@@ -1236,6 +1255,18 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 record.fields.is_empty(),
                 self.at,
             ),
+            DiagnosticStop::ProjectedFamilyIncomplete {
+                code,
+                fields: projected,
+                occurrence_index,
+                ..
+            } => serialize_family_incomplete(
+                serializer,
+                *code,
+                projected.as_ref(),
+                *occurrence_index,
+                self.at,
+            ),
         }
     }
 }
@@ -1261,6 +1292,38 @@ fn serialize_family_undefined<S: Serializer, Where: Serialize>(
     fields.serialize_field("cause", reason)?;
     if !empty {
         fields.serialize_field("detail", &detail)?;
+    }
+    fields.end()
+}
+
+/// Serialize the original semantic-incomplete catalog record after its owner-funded projection.
+#[implements("FSpec-FR-331-AC-87", "FR-226-AC-13")]
+fn serialize_family_incomplete<S: Serializer, Where: Serialize>(
+    serializer: S,
+    code: CatalogCode,
+    projected: Option<&ProjectedFields>,
+    occurrence_index: Option<usize>,
+    at: Option<&Where>,
+) -> Result<S::Ok, S::Error> {
+    let detail = DetailRef::ProjectedFields(projected);
+    let count = 3
+        + usize::from(projected.is_some())
+        + usize::from(occurrence_index.is_some())
+        + usize::from(at.is_some());
+    let mut fields = serializer.serialize_struct("DiagnosticFamilyIncomplete", count)?;
+    fields.serialize_field("type", "family-semantic-incomplete")?;
+    fields.serialize_field("code", code.code())?;
+    fields.serialize_field("cause", code.cause())?;
+    if let Some(projected) = projected {
+        if !projected.is_empty() {
+            fields.serialize_field("detail", &detail)?;
+        }
+    }
+    if let Some(occurrence_index) = occurrence_index {
+        fields.serialize_field("occurrence_index", occurrence_index)?;
+    }
+    if let Some(at) = at {
+        fields.serialize_field("where", at)?;
     }
     fields.end()
 }
@@ -1611,6 +1674,9 @@ fn native_payload_bytes<E>(
                     .map_or(0, |_| size::<KernelInvariant>()),
             ),
         DiagnosticStop::ProjectedFamilyUndefined(record) => projected_fields_bytes(&record.fields),
+        DiagnosticStop::ProjectedFamilyIncomplete { fields, .. } => {
+            fields.as_ref().map_or(0, projected_fields_bytes)
+        }
         DiagnosticStop::FamilyUndefined(record) => text_fields_bytes(
             record
                 .fields

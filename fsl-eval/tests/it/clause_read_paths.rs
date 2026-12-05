@@ -20,10 +20,10 @@ use filament_semantic_value::relationship_extent::{
     NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd as ExtentEnd,
     RelationshipExtent,
 };
-use fsl_eval::value::{
-    CheckedPackageEvaluation, ObservationIdentity, QualifiedName, RuntimeValuePath, ValuePathStep,
-    ValuePathSubject,
+use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

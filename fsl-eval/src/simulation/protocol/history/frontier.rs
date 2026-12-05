@@ -52,7 +52,7 @@ impl<'a> Frontier<'a> {
             return Ok(None);
         }
         self.owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1)))
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1u64)))
             .map_err(ProjectionStop::Owned)?;
         Ok(self.pending.pop())
     }

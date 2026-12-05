@@ -100,7 +100,9 @@ fn attempt(
         }
     };
     let count = Cell::new(0usize);
-    let visitor = |value, _origins: ReferenceOrigins| {
+    let visitor = |value,
+                   _origins: ReferenceOrigins,
+                   _counter: &mut crate::simulation::model::CandidateCount| {
         // This is a test observer, with no diagnostic output allocation. The
         // original chooser alone decides values; no reference/P is inferred.
         assert!(!unknown);

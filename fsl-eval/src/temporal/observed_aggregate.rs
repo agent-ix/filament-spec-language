@@ -5,7 +5,7 @@
 //! sample and each fixed capture after it. The finite-window route reads a
 //! duration window against the trace's time stamps through it.
 
-use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
+use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
 use fsl_package::CheckedPackage;
 use fsl_semantics::source::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
@@ -39,6 +39,7 @@ pub(super) enum Reading {
 /// Evaluate `expression` with `bindings` bound after the clause's `over`
 /// parameter. A refused or failed evaluation is returned whole in
 /// `refusal`; the run then stops.
+#[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
 pub(super) fn read(
     package: &CheckedPackage,
@@ -49,17 +50,14 @@ pub(super) fn read(
 ) -> Result<Reading, LetterStop> {
     let (body, slots) = expression;
     let evaluation = evaluate_expression(package, &Expression { body, slots }, bindings, meter)?;
-    reading(evaluation, refusal, meter)
+    reading(evaluation, refusal)
 }
 
 /// Preserve the same whole outcome for source and admitted-package expressions.
-#[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-531-AC-76")]
-#[implements("FR-090-AC-27")]
 pub(super) fn reading(
     evaluation: filament_eval::Evaluation,
     refusal: &mut Option<filament_eval::Evaluation>,
-    meter: &mut Meter,
 ) -> Result<Reading, LetterStop> {
     if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
         let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
@@ -87,20 +85,7 @@ pub(super) fn reading(
             Err(LetterStop::Incomplete(incomplete))
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-            match crate::semantic_incomplete::snapshot(cause.as_ref(), meter) {
-                Ok(snapshot) => LetterStop::FamilyIncomplete(snapshot),
-                Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
-                    LetterStop::Incomplete(incomplete)
-                }
-                Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
-                    LetterStop::NativeConstruction(
-                        crate::simulation::model::ClauseOutcome::Allocation {
-                            requested,
-                            location: None,
-                        },
-                    )
-                }
-            },
+            LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
         ),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(Reading::Undefined(
             UndefinedCause::Family(cause.undefined_record()),
@@ -271,72 +256,5 @@ impl WindowSource for SampleWindowSource<'_> {
     ) -> Result<WindowRead<bool>, LetterStop> {
         let expression = self.expressions.predicate;
         self.boolean(expression, position, meter)
-    }
-}
-
-#[cfg(test)]
-mod projection_tests {
-    use super::*;
-    use filament_exact::{LimitKind, ScalarLimits};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
-    use filament_semantic_value::catalog::CatalogCode;
-    use filament_semantic_value::incomplete::IncompleteCoded;
-    use ix_trace_rs::trace;
-
-    #[derive(Debug)]
-    struct FieldCause;
-
-    impl IncompleteCoded for FieldCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
-
-    fn evaluation() -> Evaluation {
-        Evaluation {
-            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(FieldCause))),
-            location: None,
-            losses: Vec::new(),
-            frame_depth: 0,
-            peak_live_occurrences: 0,
-        }
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn aggregate_condition_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let result = reading(evaluation(), &mut None, &mut meter);
-        let Err(LetterStop::FamilyIncomplete(snapshot)) = result else {
-            panic!("funded aggregate projection preserves the incomplete fields");
-        };
-        assert_eq!(
-            snapshot.fields,
-            Some([("member".to_owned(), "sender".to_owned())].into())
-        );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn aggregate_condition_projection_exhaustion_stays_typed() {
-        let mut meter = Meter::new(ScalarLimits {
-            projection_bytes: 0,
-            ..crate::test_support::scalar_limits()
-        });
-        let result = reading(evaluation(), &mut None, &mut meter);
-        let Err(LetterStop::Incomplete(incomplete)) = result else {
-            panic!("projection exhaustion remains the typed meter incomplete");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
-        assert_eq!(incomplete.limit, 0);
     }
 }

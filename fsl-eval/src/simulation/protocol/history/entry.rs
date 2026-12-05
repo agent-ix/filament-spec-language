@@ -69,7 +69,7 @@ pub(super) fn run_into(
             &activation.record_type,
             producers,
             candidates,
-            |value, origins, producers| {
+            |value, origins, producers, _counter| {
                 let trigger = producers.promote_choice(
                     Site::Activation,
                     value,

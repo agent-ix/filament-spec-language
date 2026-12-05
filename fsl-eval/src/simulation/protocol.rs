@@ -30,10 +30,15 @@ mod compensation;
 mod cycle;
 mod fairness;
 mod footprint;
+mod history;
+
+pub use history::{LoadBufferingDiagnostics, OwnedDiagnosticStream};
 mod identity;
 mod memory;
 mod package_program;
+mod preparation;
 mod program;
+pub use preparation::ProtocolPreparation;
 mod ra;
 mod race;
 mod reach;
@@ -75,6 +80,7 @@ use crate::simulation::model::{
     ModelSystem, Observed, TerminalClass, Verdict, BROKEN,
 };
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
+use crate::simulation::progress::ZeroProgressError;
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
@@ -86,7 +92,7 @@ pub use access::{
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
-pub use cycle::{CycleReads, EffectReads, StepReads};
+pub use cycle::{CycleReads, EffectReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,
@@ -98,7 +104,7 @@ pub use identity::{
     Actor, BlockedThread, BusinessEffectOccurrence, CarriedComponent, DeliveryIdentity,
     MessageOccurrence, PathStep, PositionAnchor, ProtocolRecommendation, ProtocolTransition,
     QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord, StepKind, ThreadPath,
-    VisibilityRead, WaitCause,
+    WaitCause,
 };
 pub use memory::{
     Access, CarriedKey, Chosen, FootprintStep, GatedStep, MemoryBranch, MemoryChoice, MemoryModel,
@@ -448,9 +454,9 @@ impl Ord for FifoKey {
 /// One queue of a protocol instance (ADR-027 PS-7): its channel, by index,
 /// and its FIFO key, `None` for an `unordered` channel.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct QueueKey {
+struct QueueKey<K = FifoKey> {
     channel: usize,
-    fifo: Option<FifoKey>,
+    fifo: Option<K>,
 }
 
 /// One queue entry (ADR-027 PS-7): the send node and the payload, with the
@@ -512,17 +518,17 @@ struct Registered {
 /// captures, the registration captures then, once activated, the
 /// activation captures.
 #[derive(Clone, Debug)]
-struct Registration {
+struct Registration<Capture = Bound, Record = Enc> {
     status: Status,
-    captures: Vec<Bound>,
-    attempts: Vec<AttemptFact>,
+    captures: Vec<Capture>,
+    attempts: Vec<AttemptFact<Record>>,
 }
 
 /// One retained compensation attempt (FR-893): its own record and outcome,
 /// and the predecessor index when this is a retry.
 #[derive(Clone, Debug)]
-pub(super) struct AttemptFact {
-    pub(super) record: Enc,
+pub(super) struct AttemptFact<Record = Enc> {
+    pub(super) record: Record,
     pub(super) outcome: &'static str,
     pub(super) retry_of: Option<u64>,
 }
@@ -531,10 +537,10 @@ pub(super) struct AttemptFact {
 /// its attempt count and its attempt record (PS-8), which it holds only
 /// while the key keeps it.
 #[derive(Clone, Debug)]
-struct Compensating {
+struct Compensating<Capture = Bound> {
     registration: Registered,
     count: u64,
-    attempt: Option<Bound>,
+    attempt: Option<Capture>,
 }
 
 /// A bounded delivery interval send that filled a blocking queue before all
@@ -565,6 +571,179 @@ impl RoleStatus {
     }
 }
 
+/// Original instance lifecycle state. Native execution stores its actual
+/// references, bound values and encoded attempt facts. Fixed-observation H
+/// uses the SAME statuses/keys/maps with original-universe positions and
+/// producer roots, so retirement and compensation evidence stay live state.
+#[derive(Clone, Debug)]
+struct InstanceLifecycle<RoleObject = ObjectReference, Capture = Bound, Record = Enc> {
+    roles: BTreeMap<usize, BTreeMap<RoleObject, RoleStatus>>,
+    registrations: BTreeMap<Registered, Registration<Capture, Record>>,
+    compensating: BTreeMap<ThreadPath, Compensating<Capture>>,
+    committed: std::collections::BTreeSet<fsl_semantics::source::ProtocolNodeId>,
+}
+
+impl<RoleObject, Capture, Record> InstanceLifecycle<RoleObject, Capture, Record> {
+    /// Original role-object order and Live test (RR-3).
+    fn live_of(&self, index: usize) -> impl Iterator<Item = &RoleObject> {
+        self.roles
+            .get(&index)
+            .into_iter()
+            .flatten()
+            .filter(|(_, status)| **status == RoleStatus::Live)
+            .map(|(object, _)| object)
+    }
+
+    /// Original max-live premise; retired entries still prevent respawning.
+    fn below_role_max(&self, index: usize, maximum: u64) -> bool {
+        u64::try_from(self.live_of(index).count()).is_ok_and(|live| live < maximum)
+    }
+
+    /// A scope retirement preserves every known object's retired status.
+    fn retire_role(&mut self, index: usize) {
+        for status in self.roles.entry(index).or_default().values_mut() {
+            *status = RoleStatus::Retired;
+        }
+    }
+
+    /// CP-4's original commit fold. It precedes activation and registration:
+    /// the commit's own record cannot activate a registration it closes.
+    #[implements("FR-226-AC-11")]
+    fn close_at(
+        &mut self,
+        node: fsl_semantics::source::ProtocolNodeId,
+        templates: &[program::Template<'_>],
+    ) {
+        if !templates
+            .iter()
+            .any(|template| template.commit == Some(node))
+        {
+            return;
+        }
+        self.committed.insert(node);
+        for (key, registration) in &mut self.registrations {
+            if templates
+                .get(key.template)
+                .is_some_and(|template| template.commit == Some(node))
+                && registration.status == Status::Registered
+            {
+                registration.status = Status::Closed;
+            }
+        }
+        // PS-8: closing also releases the original held retry record.
+        for compensating in self.compensating.values_mut() {
+            if templates
+                .get(compensating.registration.template)
+                .is_some_and(|template| template.commit == Some(node))
+            {
+                compensating.attempt = None;
+            }
+        }
+    }
+
+    /// The original CP-1 least-free ordinal query. The caller admits each
+    /// actual key copy/comparison before it happens; ordinary execution has
+    /// the same query with an infallible callback and no additional counter.
+    #[implements("FR-226-AC-11")]
+    fn free_registration_ordinal_with<E>(
+        &self,
+        template: usize,
+        thread: &ThreadPath,
+        mut before_lookup: impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<u64>, E> {
+        for candidate in 0u64.. {
+            before_lookup(candidate)?;
+            if self
+                .registrations
+                .get(&Registered {
+                    template,
+                    thread: thread.clone(),
+                    ordinal: candidate,
+                })
+                .is_none_or(|registration| !registration.status.live())
+            {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    #[implements("FR-226-AC-11")]
+    fn template_closed(&self, template: &program::Template<'_>) -> bool {
+        template
+            .commit
+            .is_some_and(|node| self.committed.contains(&node))
+    }
+
+    /// Original ST-11/16/17 bookkeeping shared by every actual dispatched
+    /// attempt outcome. The held record is constructed only while a later
+    /// retry can read it (PS-8); the immutable attempt fact always remains.
+    #[implements("FR-226-AC-11")]
+    fn record_compensation_attempt(
+        &mut self,
+        path: &ThreadPath,
+        template: &program::Template<'_>,
+        capture: impl FnOnce() -> Capture,
+        record: impl FnOnce() -> Record,
+        outcome: &'static str,
+    ) {
+        if let Some(thread) = self.compensating.get_mut(path) {
+            let retry_of = (thread.count > 0).then_some(thread.count);
+            thread.count = thread.count.saturating_add(1);
+            thread.attempt =
+                (template.keeps_attempt && thread.count < template.attempts).then(capture);
+            if let Some(registration) = self.registrations.get_mut(&thread.registration) {
+                registration.attempts.push(AttemptFact {
+                    record: record(),
+                    outcome,
+                    retry_of,
+                });
+            }
+        }
+    }
+
+    /// Removing the original compensation owner also releases its held retry
+    /// record. The caller separately removes that native runtime thread.
+    #[implements("FR-226-AC-11")]
+    fn end_compensation(&mut self, path: &ThreadPath, status: Status) -> Option<Registered> {
+        let compensating = self.compensating.remove(path)?;
+        if let Some(registration) = self.registrations.get_mut(&compensating.registration) {
+            registration.status = status;
+        }
+        Some(compensating.registration)
+    }
+
+    /// Every still-owned original capture, including retained retry records.
+    fn captures(&self) -> impl Iterator<Item = &Capture> {
+        self.registrations
+            .values()
+            .flat_map(|registration| registration.captures.iter())
+            .chain(
+                self.compensating
+                    .values()
+                    .filter_map(|thread| thread.attempt.as_ref()),
+            )
+    }
+
+    /// Every retained original attempt record, including predecessor facts.
+    fn records(&self) -> impl Iterator<Item = &Record> {
+        self.registrations
+            .values()
+            .flat_map(|registration| registration.attempts.iter().map(|attempt| &attempt.record))
+    }
+}
+
+impl<RoleObject, Capture, Record> Default for InstanceLifecycle<RoleObject, Capture, Record> {
+    fn default() -> Self {
+        Self {
+            roles: BTreeMap::new(),
+            registrations: BTreeMap::new(),
+            compensating: BTreeMap::new(),
+            committed: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
 /// One live protocol instance (ADR-027 AE-2).
 #[derive(Clone, Debug)]
 struct Instance {
@@ -576,10 +755,8 @@ struct Instance {
     /// The protocol's captures in source order, evaluated once when the
     /// instance starts and frozen (ADR-027 ST-13).
     captures: Vec<Bound>,
-    /// The instances of each replicated role (an index into
-    /// [`Program::replicated`]), by object, with their status (RR-3). A
-    /// retired instance stays, so it is never spawned again.
-    roles: BTreeMap<usize, BTreeMap<ObjectReference, RoleStatus>>,
+    /// Actual role and compensation lifecycle, retained by the same owner.
+    lifecycle: InstanceLifecycle,
     threads: BTreeMap<ThreadPath, Thread>,
     parallels: BTreeMap<ParallelKey, Parallel>,
     /// Every live thread's binder environment (ADR-027 PS-5), by the thread
@@ -607,12 +784,6 @@ struct Instance {
     /// The unfinished count of each interval delivery send, keyed by its
     /// sending thread and static send node.
     pending_sends: BTreeMap<(ThreadPath, fsl_semantics::source::ProtocolNodeId), PendingSend>,
-    /// Each compensation registration (CP-1).
-    registrations: BTreeMap<Registered, Registration>,
-    /// Each compensation thread, by its path (CP-3).
-    compensating: BTreeMap<ThreadPath, Compensating>,
-    /// Each template commit node a step has occurred at (CP-4).
-    committed: std::collections::BTreeSet<fsl_semantics::source::ProtocolNodeId>,
 }
 
 impl Default for Instance {
@@ -621,7 +792,7 @@ impl Default for Instance {
             over: Value::Boolean(false),
             trigger: None,
             captures: Vec::new(),
-            roles: BTreeMap::new(),
+            lifecycle: InstanceLifecycle::default(),
             threads: BTreeMap::new(),
             parallels: BTreeMap::new(),
             environments: BTreeMap::new(),
@@ -633,9 +804,6 @@ impl Default for Instance {
             next_deliveries: BTreeMap::new(),
             queues: BTreeMap::new(),
             pending_sends: BTreeMap::new(),
-            registrations: BTreeMap::new(),
-            compensating: BTreeMap::new(),
-            committed: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -734,7 +902,7 @@ impl Instance {
             .saturating_add(tree_map_retained_bytes::<
                 usize,
                 BTreeMap<ObjectReference, RoleStatus>,
-            >(self.roles.len()))
+            >(self.lifecycle.roles.len()))
             .saturating_add(tree_map_retained_bytes::<ThreadPath, Thread>(
                 self.threads.len(),
             ))
@@ -772,17 +940,17 @@ impl Instance {
                 PendingSend,
             >(self.pending_sends.len()))
             .saturating_add(tree_map_retained_bytes::<Registered, Registration>(
-                self.registrations.len(),
+                self.lifecycle.registrations.len(),
             ))
             .saturating_add(tree_map_retained_bytes::<ThreadPath, Compensating>(
-                self.compensating.len(),
+                self.lifecycle.compensating.len(),
             ))
             .saturating_add(tree_set_retained_bytes::<
                 fsl_semantics::source::ProtocolNodeId,
-            >(self.committed.len()))
+            >(self.lifecycle.committed.len()))
             .saturating_add(std::mem::size_of_val(&self.loop_proof_violation));
 
-        for objects in self.roles.values() {
+        for objects in self.lifecycle.roles.values() {
             bytes = bytes.saturating_add(tree_map_retained_bytes::<ObjectReference, RoleStatus>(
                 objects.len(),
             ));
@@ -852,7 +1020,7 @@ impl Instance {
                 .saturating_add(send.payload.retained_bytes())
                 .saturating_add(message_occurrence_retained_bytes(&send.message));
         }
-        for (registered, registration) in &self.registrations {
+        for (registered, registration) in &self.lifecycle.registrations {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(&registered.thread))
                 .saturating_add(
@@ -867,22 +1035,16 @@ impl Instance {
                         .capacity()
                         .saturating_mul(std::mem::size_of::<AttemptFact>()),
                 );
-            for bound in &registration.captures {
-                bytes = bytes.saturating_add(bound_retained_bytes(bound));
-            }
         }
-        for (path, compensating) in &self.compensating {
+        for (path, compensating) in &self.lifecycle.compensating {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
                 .saturating_add(thread_path_retained_bytes(
                     &compensating.registration.thread,
-                ))
-                .saturating_add(
-                    compensating
-                        .attempt
-                        .as_ref()
-                        .map_or(0, bound_retained_bytes),
-                );
+                ));
+        }
+        for capture in self.lifecycle.captures() {
+            bytes = bytes.saturating_add(bound_retained_bytes(capture));
         }
         bytes
     }
@@ -892,7 +1054,7 @@ impl Instance {
         let mut successful = false;
         let mut unsuccessful = false;
         let mut pending = false;
-        for registration in self.registrations.values() {
+        for registration in self.lifecycle.registrations.values() {
             match registration.status {
                 Status::Activated => pending = true,
                 Status::Recovered => successful = true,
@@ -916,12 +1078,7 @@ impl Instance {
     /// The live instances of the replicated role `index` (ADR-027 RR-3), in
     /// object order.
     fn live_of(&self, index: usize) -> impl Iterator<Item = &ObjectReference> {
-        self.roles
-            .get(&index)
-            .into_iter()
-            .flatten()
-            .filter(|(_, status)| **status == RoleStatus::Live)
-            .map(|(object, _)| object)
+        self.lifecycle.live_of(index)
     }
 
     /// The value the thread `reader` reads for the binder of `node`: its own
@@ -1250,6 +1407,7 @@ pub fn check_protocol_bounds(
 /// # Errors
 /// Returns the same typed root and capacity refusals as [`check_protocol_bounds`].
 #[implements("FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-6")]
+#[implements("FR-226-AC-7", "FR-226-AC-9", "FR-940-AC-6")]
 pub fn check_package_protocol_bounds(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1279,6 +1437,13 @@ pub fn check_package_protocol_bounds(
                 super::model::root_classification_type(value_type),
             ));
         }
+    }
+    if let Some(activation) = &program.activation {
+        domains.push((
+            activation.key.clone(),
+            Vec::new(),
+            super::model::root_classification_type(&activation.value_type),
+        ));
     }
     domains.push((
         program.finish_binder_key.clone(),
@@ -1470,6 +1635,29 @@ fn over_values(
         .map_err(ProtocolRefusal::InitialStop)
 }
 
+/// Retain the actual declared population selected by the ORIGINAL admitted
+/// subject, while that native constructor still borrows it. Lookup uses only
+/// its explicit declaration key, never membership of an equal reference.
+/// The private index remains tied to this immutable original ModelSystem.
+#[implements("FR-125-AC-9")]
+fn selected_over_population(
+    model: &ModelSystem<'_>,
+    over_values: &BoundedDomain,
+    over: &ModelInstance,
+) -> Result<Option<usize>, ProtocolRefusal> {
+    if !matches!(over_values.stored_single(), Some(Value::Reference(_))) {
+        return Ok(None);
+    }
+    model
+        .populations()
+        .iter()
+        .position(|population| population.key == over.population)
+        .map(Some)
+        .ok_or_else(|| {
+            ProtocolRefusal::fault("a-validated-over-population-is-an-original-model-declaration")
+        })
+}
+
 /// FR-220 "Sharing and classification" (ADR-025 MA-1, MA-2): EN-1's
 /// sharing and classification of every attempt of each `parallel` `memory`
 /// resolves weak, over the initial states of `model`. It reads no memory
@@ -1484,6 +1672,7 @@ fn over_values(
 /// application has no footprint; and [`ProtocolRefusal::NodeFootprint`] when
 /// the constraint of an `event`, `effect`, `commit`, `send` or `receive`
 /// node of a weak `parallel` reads through a form with no footprint rule.
+#[implements("FR-220-AC-11", "FR-226-AC-13")]
 pub fn classify_accesses(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1501,14 +1690,14 @@ pub fn classify_accesses(
     if !governing.values().any(|model| model.is_weak()) {
         return Ok(accesses);
     }
-    let first_model = model.generated_initial().next().transpose()?;
+    let first_model = model.precheck_observation()?;
     for over in over_values.iter() {
         accesses.extend(access::classify(
             model,
             protocol,
             &program,
             &governing,
-            first_model.as_ref(),
+            first_model,
             &over,
             access::ClassificationMode::Enabled,
         )?);
@@ -1553,6 +1742,7 @@ pub fn load_buffering_shapes(
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`.
 #[implements("FR-1048-AC-5", "FR-1048-AC-8")]
+#[implements("FR-220-AC-11", "FR-226-AC-13")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1572,7 +1762,7 @@ pub fn classify_package_accesses(
         &runtime,
         program,
         &governing,
-        model.generated_initial().next().transpose()?.as_ref(),
+        model.precheck_observation()?,
         over,
         if potential {
             access::ClassificationMode::Potential
@@ -1585,6 +1775,7 @@ pub fn classify_package_accesses(
 /// FR-226, FR-940: load-buffering shapes of an admitted package protocol
 /// under `ra`, preserving the same access and program-order rules as source.
 #[implements("FR-882-AC-3")]
+#[implements("FR-226-AC-13")]
 pub fn package_load_buffering_shapes(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1618,7 +1809,7 @@ pub fn package_load_buffering_shapes(
             &runtime,
             program,
             &governing,
-            model.generated_initial().next().transpose()?.as_ref(),
+            model.precheck_observation()?,
             over,
             access::ClassificationMode::Potential,
         )?);
@@ -1686,6 +1877,11 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     /// The finite domain of the `over` input. Object inputs have one bound
     /// value; finite scalar inputs have one entry for each value.
     over_values: BoundedDomain,
+    /// Actual declaration row selected from subject.over.population at the
+    /// ORIGINAL successful native constructor. No reference/type/value match
+    /// can recover this P after that explicit admitted selection is dropped.
+    /// This private retained-array index is never emitted as native identity.
+    selected_over_population: Option<usize>,
     /// Each static role's binding: role name, then model identity.
     roles: Vec<(String, String)>,
     /// Static roles bound to a whole model, retained in terminal keys.
@@ -1720,7 +1916,7 @@ pub struct ProtocolLoopProofTarget {
 }
 
 /// Why a protocol loop-proof item failed at a reachable decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolLoopProofFailure {
     /// The invariant evaluated to false.
     InvariantFalse,
@@ -1855,6 +2051,21 @@ pub fn activates_on_each(protocol: &CheckedProtocol) -> bool {
     )
 }
 
+/// Whether the selected source or admitted protocol starts an instance for
+/// each trigger record, requiring the stated live-instance bound.
+#[implements("FR-226-AC-9")]
+pub fn definition_activates_on_each(
+    definition: &crate::simulation::model::ProtocolDefinition<'_>,
+) -> bool {
+    use crate::simulation::model::ProtocolDefinition;
+    match definition {
+        ProtocolDefinition::Source(protocol) => activates_on_each(protocol),
+        ProtocolDefinition::Package(form) => {
+            form.protocol.activation_kind() == fsl_package::protocol_view::ClauseActivation::Each
+        }
+    }
+}
+
 /// The `max_live_instances` a request that sets `requested` runs with
 /// (ADR-027 AE-4): the request's value, else the published default.
 pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
@@ -1963,176 +2174,256 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         memory: M,
         loop_proof_target: Option<ProtocolLoopProofTarget>,
     ) -> Result<Self, ProtocolRefusal> {
-        let evaluator = subject.model.simulation.input.evaluator;
-        let protocol = evaluator.protocol(&subject.protocol).ok_or_else(|| {
-            ProtocolRefusal::UnknownProtocol {
-                protocol: subject.protocol.clone(),
-            }
-        })?;
-        let mut roles = Vec::new();
-        let mut whole_model_roles = Vec::new();
-        for role in protocol.roles.iter().filter(|role| !role.replicated) {
-            if role.context.is_none() {
-                if subject
+        Self::new_with_model_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, _model| result,
+        )
+    }
+
+    /// Construct this native system while preserving the original admitted model
+    /// on every construction failure. The callback receives the actual model
+    /// only on failure; successful construction owns it in the system instead.
+    /// No model is cloned or normalized again, and the callback allocates nothing.
+    #[implements("FR-226-AC-13")]
+    #[implements("FR-125-AC-9")]
+    pub fn new_with_model_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ModelSystem<'a>>) -> R,
+    ) -> R {
+        Self::new_with_preparation_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, recovered| finish(result, recovered.map(ProtocolPreparation::into_model)),
+        )
+    }
+
+    /// The same native constructor, preserving its actual model and optional
+    /// execution products in one opaque owner after refusal. The callback
+    /// cannot pair those products with a different model. Early failure has
+    /// no invented Program or role-universe result.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    pub fn new_with_preparation_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ProtocolPreparation<'a>>) -> R,
+    ) -> R {
+        let mut owned_model = Some(model);
+        let mut owned_execution = None;
+        let result = (|| {
+            let model = owned_model
+                .as_ref()
+                .expect("construction retains its model until success");
+            let evaluator = subject.model.simulation.input.evaluator;
+            let protocol = evaluator.protocol(&subject.protocol).ok_or_else(|| {
+                ProtocolRefusal::UnknownProtocol {
+                    protocol: subject.protocol.clone(),
+                }
+            })?;
+            let mut roles = Vec::new();
+            let mut whole_model_roles = Vec::new();
+            for role in protocol.roles.iter().filter(|role| !role.replicated) {
+                if role.context.is_none() {
+                    if subject
+                        .roles
+                        .iter()
+                        .any(|binding| binding.role == role.name)
+                    {
+                        return Err(ProtocolRefusal::RoleMapping {
+                            role: role.name.clone(),
+                        });
+                    }
+                    let Some(model) = role.model_selection.as_ref() else {
+                        return Err(ProtocolRefusal::RoleMapping {
+                            role: role.name.clone(),
+                        });
+                    };
+                    let binding = (role.name.clone(), model.clone());
+                    roles.push(binding.clone());
+                    whole_model_roles.push(binding);
+                    continue;
+                }
+                let binding = subject
                     .roles
                     .iter()
-                    .any(|binding| binding.role == role.name)
-                {
+                    .find(|binding| binding.role == role.name)
+                    .ok_or_else(|| ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    })?;
+                let admits = role
+                    .context
+                    .clone()
+                    .and_then(|context| model.declaring_package(context))
+                    .is_some_and(|declaring| declaring == binding.model);
+                if !admits {
                     return Err(ProtocolRefusal::RoleMapping {
                         role: role.name.clone(),
                     });
                 }
-                let Some(model) = role.model_selection.as_ref() else {
-                    return Err(ProtocolRefusal::RoleMapping {
-                        role: role.name.clone(),
-                    });
-                };
-                let binding = (role.name.clone(), model.clone());
-                roles.push(binding.clone());
-                whole_model_roles.push(binding);
-                continue;
+                roles.push((role.name.clone(), binding.model.clone()));
             }
-            let binding = subject
+            // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
+            // the protocol admits.
+            if let Some(unknown) = subject
                 .roles
                 .iter()
-                .find(|binding| binding.role == role.name)
-                .ok_or_else(|| ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
-                })?;
-            let admits = role
-                .context
-                .clone()
-                .and_then(|context| model.declaring_package(context))
-                .is_some_and(|declaring| declaring == binding.model);
-            if !admits {
+                .find(|binding| !protocol.roles.iter().any(|role| role.name == binding.role))
+            {
                 return Err(ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
+                    role: unknown.role.clone(),
                 });
             }
-            roles.push((role.name.clone(), binding.model.clone()));
-        }
-        // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
-        // the protocol admits.
-        if let Some(unknown) = subject
-            .roles
-            .iter()
-            .find(|binding| !protocol.roles.iter().any(|role| role.name == binding.role))
-        {
-            return Err(ProtocolRefusal::RoleMapping {
-                role: unknown.role.clone(),
+            let over_values = over_values(model, protocol, &subject.over)?;
+            let selected_over_population =
+                selected_over_population(model, &over_values, &subject.over)?;
+            let governing = subject
+                .memory
+                .governing(protocol)
+                .map_err(ProtocolRefusal::Memory)?;
+            let implemented = memory.models();
+            if governing
+                .values()
+                .any(|resolved| !implemented.contains(resolved))
+            {
+                return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
+            }
+            let capacities = Capacities::admit(protocol, &subject.capacities)
+                .map_err(ProtocolRefusal::Capacity)?;
+            let program = Program::new(model, protocol, &capacities)?;
+            owned_execution = Some(preparation::Execution {
+                evaluator,
+                protocol: Some(protocol),
+                package_program: None,
+                package_subject: None,
+                program,
+                governing,
+                over_values,
+                selected_over_population,
+                roles,
+                whole_model_roles,
             });
-        }
-        let over_values = over_values(&model, protocol, &subject.over)?;
-        let governing = subject
-            .memory
-            .governing(protocol)
-            .map_err(ProtocolRefusal::Memory)?;
-        let implemented = memory.models();
-        if governing
-            .values()
-            .any(|resolved| !implemented.contains(resolved))
-        {
-            return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
-        }
-        let capacities =
-            Capacities::admit(protocol, &subject.capacities).map_err(ProtocolRefusal::Capacity)?;
-        let program = Program::new(&model, protocol, &capacities)?;
-        let mut enabled = WeakAccesses::default();
-        let mut weak = WeakAccesses::default();
-        if governing.values().any(|model| model.is_weak()) {
-            let first_model = model.generated_initial().next().transpose()?;
-            for over in over_values.iter() {
-                enabled.extend(access::classify(
-                    &model,
-                    protocol,
-                    &program,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Enabled,
-                )?);
-                weak.extend(access::classify(
-                    &model,
-                    protocol,
-                    &program,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Potential,
-                )?);
+            let prepared = owned_execution
+                .as_ref()
+                .expect("construction retains its actual execution products");
+            let program = &prepared.program;
+            let governing = &prepared.governing;
+            let over_values = &prepared.over_values;
+            let mut enabled = WeakAccesses::default();
+            let mut weak = WeakAccesses::default();
+            if governing.values().any(|model| model.is_weak()) {
+                let first_model = model.precheck_observation()?;
+                for over in over_values.iter() {
+                    enabled.extend(access::classify(
+                        model,
+                        protocol,
+                        program,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Enabled,
+                    )?);
+                    weak.extend(access::classify(
+                        model,
+                        protocol,
+                        program,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Potential,
+                    )?);
+                }
             }
-        }
-        let weak_ancestors = access::weak_ancestors(&program, &governing)?;
-        let mut weak_parallel_paths = BTreeSet::new();
-        for (node, model) in &governing {
-            if model.is_weak()
-                && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
-            {
-                weak_parallel_paths.insert(program.text(*node)?.to_owned());
+            let weak_ancestors = access::weak_ancestors(program, governing)?;
+            let mut weak_parallel_paths = BTreeSet::new();
+            for (node, model) in governing {
+                if model.is_weak()
+                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                {
+                    weak_parallel_paths.insert(program.text(*node)?.to_owned());
+                }
             }
-        }
-        let mut attempts_by_weak_context = BTreeMap::new();
-        for node in program.attempts.keys() {
-            let Some(ancestors) = weak_ancestors.get(node) else {
-                return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+            let mut attempts_by_weak_context = BTreeMap::new();
+            for node in program.attempts.keys() {
+                let Some(ancestors) = weak_ancestors.get(node) else {
+                    return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+                };
+                let context = ancestors
+                    .iter()
+                    .rev()
+                    .filter(|ancestor| ancestor.is_branch_context)
+                    .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
+                    .collect::<Vec<_>>();
+                if !context.is_empty() {
+                    attempts_by_weak_context
+                        .entry(context)
+                        .or_insert_with(Vec::new)
+                        .push(*node);
+                }
+            }
+            if let Some(target) = loop_proof_target {
+                if !program
+                    .repeat(target.repeat)
+                    .is_ok_and(|repeat| repeat.proof.is_some())
+                {
+                    return Err(ProtocolRefusal::fault(
+                        "a-loop-proof-target-names-a-checked-loop-proof",
+                    ));
+                }
+            }
+            let universes = Self::role_universes(model, program)?;
+            let prepared = owned_execution
+                .take()
+                .expect("construction moves its actual execution products once");
+            let system = Self {
+                model: owned_model
+                    .take()
+                    .expect("construction moves its model once"),
+                evaluator: prepared.evaluator,
+                protocol: prepared.protocol,
+                protocol_name: protocol.name.clone(),
+                program: prepared.program,
+                package_program: prepared.package_program,
+                package_subject: prepared.package_subject,
+                loop_proof_target,
+                memory,
+                channel_message_bound: None,
+                delivery_reads: None,
+                message_reads: None,
+                visited_quotient: false,
+                effect_reads: EffectReads::none(),
+                governing: prepared.governing,
+                weak_ancestors,
+                weak_parallel_paths,
+                attempts_by_weak_context,
+                non_atomic: weak.non_atomic(),
+                potential: weak,
+                initial_enabled: enabled,
+                over_values: prepared.over_values,
+                selected_over_population: prepared.selected_over_population,
+                roles: prepared.roles,
+                whole_model_roles: prepared.whole_model_roles,
+                universes,
+                max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
+                model_footprints: std::sync::Mutex::default(),
+                #[cfg(feature = "test-support")]
+                constructed_initial: std::sync::atomic::AtomicU64::new(0),
             };
-            let context = ancestors
-                .iter()
-                .rev()
-                .filter(|ancestor| ancestor.is_branch_context)
-                .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
-                .collect::<Vec<_>>();
-            if !context.is_empty() {
-                attempts_by_weak_context
-                    .entry(context)
-                    .or_insert_with(Vec::new)
-                    .push(*node);
-            }
-        }
-        let mut system = Self {
+            Ok(system)
+        })();
+        let recovered = owned_model.map(|model| ProtocolPreparation {
             model,
-            evaluator,
-            protocol: Some(protocol),
-            protocol_name: protocol.name.clone(),
-            program,
-            package_program: None,
-            package_subject: None,
-            loop_proof_target,
-            memory,
-            channel_message_bound: None,
-            delivery_reads: None,
-            message_reads: None,
-            visited_quotient: false,
-            effect_reads: EffectReads::none(),
-            governing,
-            weak_ancestors,
-            weak_parallel_paths,
-            attempts_by_weak_context,
-            non_atomic: weak.non_atomic(),
-            potential: weak,
-            initial_enabled: enabled,
-            over_values,
-            roles,
-            whole_model_roles,
-            universes: Vec::new(),
-            max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
-            model_footprints: std::sync::Mutex::default(),
-            #[cfg(feature = "test-support")]
-            constructed_initial: std::sync::atomic::AtomicU64::new(0),
-        };
-        if let Some(target) = system.loop_proof_target {
-            if !system
-                .program
-                .repeat(target.repeat)
-                .is_ok_and(|repeat| repeat.proof.is_some())
-            {
-                return Err(ProtocolRefusal::fault(
-                    "a-loop-proof-target-names-a-checked-loop-proof",
-                ));
-            }
-        }
-        system.universes = system.role_universes()?;
-        Ok(system)
+            execution: owned_execution,
+        });
+        finish(result, recovered)
     }
 
     /// FR-940: build the sequence, weak-parallel, attempt and finish
@@ -2160,204 +2451,291 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         memory: M,
         loop_proof_target: Option<ProtocolLoopProofTarget>,
     ) -> Result<Self, ProtocolRefusal> {
-        let input = &subject.model.simulation.input;
-        let form = input
-            .protocol_definition(&subject.protocol)
-            .and_then(|definition| match definition {
-                super::model::ProtocolDefinition::Package(form) => Some(form),
-                super::model::ProtocolDefinition::Source(_) => None,
-            })
-            .ok_or_else(|| ProtocolRefusal::UnknownProtocol {
-                protocol: subject.protocol.clone(),
-            })?;
-        let capacities = Capacities::admit_input(input, &subject.protocol, &subject.capacities)?;
-        let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-            .map_err(PackageProgramRefusal::into_protocol)?;
-        let mut roles = Vec::new();
-        let mut whole_model_roles = Vec::new();
-        for role in package.roles.iter().filter(|role| !role.replicated) {
-            if role.whole_model {
-                if subject
+        Self::new_package_with_model_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, _model| result,
+        )
+    }
+
+    /// Construct this native system while preserving the original admitted model
+    /// on every construction failure. The callback receives the actual model
+    /// only on failure; successful construction owns it in the system instead.
+    /// No model is cloned or normalized again, and the callback allocates nothing.
+    #[implements("FR-226-AC-13")]
+    #[implements("FR-125-AC-9")]
+    pub fn new_package_with_model_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &'a ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ModelSystem<'a>>) -> R,
+    ) -> R {
+        Self::new_package_with_preparation_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, recovered| finish(result, recovered.map(ProtocolPreparation::into_model)),
+        )
+    }
+
+    /// The same native constructor, preserving its actual model and optional
+    /// execution products in one opaque owner after refusal. The callback
+    /// cannot pair those products with a different model. Early failure has
+    /// no invented Program or role-universe result.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    pub fn new_package_with_preparation_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &'a ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ProtocolPreparation<'a>>) -> R,
+    ) -> R {
+        let mut owned_model = Some(model);
+        let mut owned_execution = None;
+        let result = (|| {
+            let model = owned_model
+                .as_ref()
+                .expect("construction retains its model until success");
+            let input = &subject.model.simulation.input;
+            let form = input
+                .protocol_definition(&subject.protocol)
+                .and_then(|definition| match definition {
+                    super::model::ProtocolDefinition::Package(form) => Some(form),
+                    super::model::ProtocolDefinition::Source(_) => None,
+                })
+                .ok_or_else(|| ProtocolRefusal::UnknownProtocol {
+                    protocol: subject.protocol.clone(),
+                })?;
+            let capacities =
+                Capacities::admit_input(input, &subject.protocol, &subject.capacities)?;
+            let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
+                .map_err(PackageProgramRefusal::into_protocol)?;
+            let mut roles = Vec::new();
+            let mut whole_model_roles = Vec::new();
+            for role in package.roles.iter().filter(|role| !role.replicated) {
+                if role.whole_model {
+                    if subject
+                        .roles
+                        .iter()
+                        .any(|binding| binding.role == role.name)
+                    {
+                        return Err(ProtocolRefusal::RoleMapping {
+                            role: role.name.clone(),
+                        });
+                    }
+                    let binding = (role.name.clone(), role.model_package.clone());
+                    roles.push(binding.clone());
+                    whole_model_roles.push(binding);
+                    continue;
+                }
+                let binding = subject
                     .roles
                     .iter()
-                    .any(|binding| binding.role == role.name)
-                {
+                    .find(|binding| binding.role == role.name)
+                    .ok_or_else(|| ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    })?;
+                let admits = role
+                    .model_identity
+                    .as_ref()
+                    .and_then(|identity| model.declaring_package(identity.clone()))
+                    .is_some_and(|declaring| declaring == binding.model);
+                if !admits {
                     return Err(ProtocolRefusal::RoleMapping {
                         role: role.name.clone(),
                     });
                 }
-                let binding = (role.name.clone(), role.model_package.clone());
-                roles.push(binding.clone());
-                whole_model_roles.push(binding);
-                continue;
+                roles.push((role.name.clone(), binding.model.clone()));
             }
-            let binding = subject
+            if let Some(unknown) = subject
                 .roles
                 .iter()
-                .find(|binding| binding.role == role.name)
-                .ok_or_else(|| ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
-                })?;
-            let admits = role
-                .model_identity
-                .as_ref()
-                .and_then(|identity| model.declaring_package(identity.clone()))
-                .is_some_and(|declaring| declaring == binding.model);
-            if !admits {
+                .find(|binding| !package.roles.iter().any(|role| role.name == binding.role))
+            {
                 return Err(ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
+                    role: unknown.role.clone(),
                 });
             }
-            roles.push((role.name.clone(), binding.model.clone()));
-        }
-        if let Some(unknown) = subject
-            .roles
-            .iter()
-            .find(|binding| !package.roles.iter().any(|role| role.name == binding.role))
-        {
-            return Err(ProtocolRefusal::RoleMapping {
-                role: unknown.role.clone(),
-            });
-        }
-        let over_values = match &package.over_type {
-            ValueType::Reference(object_type) => {
-                let instances = model.hyper_bindable(object_type).map_err(|_| {
-                    ProtocolRefusal::OverBinding {
-                        parameter: "over".to_owned(),
-                        object: subject.over.key.clone(),
+            let over_values = match &package.over_type {
+                ValueType::Reference(object_type) => {
+                    let instances = model.hyper_bindable(object_type).map_err(|_| {
+                        ProtocolRefusal::OverBinding {
+                            parameter: "over".to_owned(),
+                            object: subject.over.key.clone(),
+                        }
+                    })?;
+                    if !instances.contains(&subject.over) {
+                        return Err(ProtocolRefusal::OverBinding {
+                            parameter: "over".to_owned(),
+                            object: subject.over.key.clone(),
+                        });
                     }
-                })?;
-                if !instances.contains(&subject.over) {
-                    return Err(ProtocolRefusal::OverBinding {
-                        parameter: "over".to_owned(),
-                        object: subject.over.key.clone(),
-                    });
+                    BoundedDomain::single(Value::Reference(
+                        model
+                            .written_reference(object_type.clone(), &subject.over)
+                            .map_err(|_| {
+                                ProtocolRefusal::fault("a-package-over-reference-resolves")
+                            })?,
+                    ))
                 }
-                BoundedDomain::single(Value::Reference(
-                    model
-                        .written_reference(object_type.clone(), &subject.over)
-                        .map_err(|_| ProtocolRefusal::fault("a-package-over-reference-resolves"))?,
-                ))
-            }
-            _ if !model
-                .enumerates(&package.over_type)
-                .map_err(ProtocolRefusal::InitialStop)? =>
-            {
-                return Err(ProtocolRefusal::Unsupported(
-                    Unsupported::UnenumerableRecord,
-                ));
-            }
-            _ => model
-                .bounded_domain(&package.over_type, &[])
-                .map_err(ProtocolRefusal::InitialStop)?,
-        };
-        let governing = package
-            .governing_models()
-            .map_err(ProtocolRefusal::Memory)?;
-        let implemented = memory.models();
-        if governing
-            .values()
-            .any(|resolved| !implemented.contains(resolved))
-        {
-            return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
-        }
-        let program = Program::new_package(&model, &package, &capacities)?;
-        let mut enabled = WeakAccesses::default();
-        let mut weak = WeakAccesses::default();
-        if governing.values().any(|resolved| resolved.is_weak()) {
-            let first_model = model.generated_initial().next().transpose()?;
-            for over in over_values.iter() {
-                enabled.extend(access::classify_package(
-                    &model,
-                    &program,
-                    &package,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Enabled,
-                )?);
-                weak.extend(access::classify_package(
-                    &model,
-                    &program,
-                    &package,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Potential,
-                )?);
-            }
-        }
-        let weak_ancestors = access::weak_ancestors(&program, &governing)?;
-        let mut weak_parallel_paths = BTreeSet::new();
-        for (node, resolved) in &governing {
-            if resolved.is_weak()
-                && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
-            {
-                weak_parallel_paths.insert(program.text(*node)?.to_owned());
-            }
-        }
-        let mut attempts_by_weak_context = BTreeMap::new();
-        for node in program.attempts.keys() {
-            let Some(ancestors) = weak_ancestors.get(node) else {
-                return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+                _ if !model
+                    .enumerates(&package.over_type)
+                    .map_err(ProtocolRefusal::InitialStop)? =>
+                {
+                    return Err(ProtocolRefusal::Unsupported(
+                        Unsupported::UnenumerableRecord,
+                    ));
+                }
+                _ => model
+                    .bounded_domain(&package.over_type, &[])
+                    .map_err(ProtocolRefusal::InitialStop)?,
             };
-            let context = ancestors
-                .iter()
-                .rev()
-                .filter(|ancestor| ancestor.is_branch_context)
-                .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
-                .collect::<Vec<_>>();
-            if !context.is_empty() {
-                attempts_by_weak_context
-                    .entry(context)
-                    .or_insert_with(Vec::new)
-                    .push(*node);
-            }
-        }
-        let mut system = Self {
-            model,
-            evaluator: input.evaluator,
-            protocol: None,
-            protocol_name: subject.protocol.clone(),
-            program,
-            package_program: Some(package),
-            package_subject: Some(subject),
-            loop_proof_target,
-            memory,
-            channel_message_bound: None,
-            delivery_reads: None,
-            message_reads: None,
-            visited_quotient: false,
-            effect_reads: EffectReads::none(),
-            governing,
-            weak_ancestors,
-            weak_parallel_paths,
-            attempts_by_weak_context,
-            non_atomic: weak.non_atomic(),
-            potential: weak,
-            initial_enabled: enabled,
-            over_values,
-            roles,
-            whole_model_roles,
-            universes: Vec::new(),
-            max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
-            model_footprints: std::sync::Mutex::default(),
-            #[cfg(feature = "test-support")]
-            constructed_initial: std::sync::atomic::AtomicU64::new(0),
-        };
-        if let Some(target) = system.loop_proof_target {
-            if !system
-                .program
-                .repeat(target.repeat)
-                .is_ok_and(|repeat| repeat.proof.is_some())
+            let selected_over_population =
+                selected_over_population(model, &over_values, &subject.over)?;
+            let governing = package
+                .governing_models()
+                .map_err(ProtocolRefusal::Memory)?;
+            let implemented = memory.models();
+            if governing
+                .values()
+                .any(|resolved| !implemented.contains(resolved))
             {
-                return Err(ProtocolRefusal::fault(
-                    "a-loop-proof-target-names-an-admitted-loop-proof",
-                ));
+                return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
             }
-        }
-        system.universes = system.role_universes()?;
-        Ok(system)
+            let program = Program::new_package(model, &package, &capacities)?;
+            owned_execution = Some(preparation::Execution {
+                evaluator: input.evaluator,
+                protocol: None,
+                package_program: Some(package),
+                package_subject: Some(subject),
+                program,
+                governing,
+                over_values,
+                selected_over_population,
+                roles,
+                whole_model_roles,
+            });
+            let prepared = owned_execution
+                .as_ref()
+                .expect("construction retains its actual execution products");
+            let package = prepared
+                .package_program
+                .as_ref()
+                .expect("the original package constructor retains its package program");
+            let program = &prepared.program;
+            let governing = &prepared.governing;
+            let over_values = &prepared.over_values;
+            let mut enabled = WeakAccesses::default();
+            let mut weak = WeakAccesses::default();
+            if governing.values().any(|resolved| resolved.is_weak()) {
+                let first_model = model.precheck_observation()?;
+                for over in over_values.iter() {
+                    enabled.extend(access::classify_package(
+                        model,
+                        program,
+                        package,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Enabled,
+                    )?);
+                    weak.extend(access::classify_package(
+                        model,
+                        program,
+                        package,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Potential,
+                    )?);
+                }
+            }
+            let weak_ancestors = access::weak_ancestors(program, governing)?;
+            let mut weak_parallel_paths = BTreeSet::new();
+            for (node, resolved) in governing {
+                if resolved.is_weak()
+                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                {
+                    weak_parallel_paths.insert(program.text(*node)?.to_owned());
+                }
+            }
+            let mut attempts_by_weak_context = BTreeMap::new();
+            for node in program.attempts.keys() {
+                let Some(ancestors) = weak_ancestors.get(node) else {
+                    return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+                };
+                let context = ancestors
+                    .iter()
+                    .rev()
+                    .filter(|ancestor| ancestor.is_branch_context)
+                    .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
+                    .collect::<Vec<_>>();
+                if !context.is_empty() {
+                    attempts_by_weak_context
+                        .entry(context)
+                        .or_insert_with(Vec::new)
+                        .push(*node);
+                }
+            }
+            if let Some(target) = loop_proof_target {
+                if !program
+                    .repeat(target.repeat)
+                    .is_ok_and(|repeat| repeat.proof.is_some())
+                {
+                    return Err(ProtocolRefusal::fault(
+                        "a-loop-proof-target-names-an-admitted-loop-proof",
+                    ));
+                }
+            }
+            let universes = Self::role_universes(model, program)?;
+            let prepared = owned_execution
+                .take()
+                .expect("construction moves its actual execution products once");
+            let system = Self {
+                model: owned_model
+                    .take()
+                    .expect("construction moves its model once"),
+                evaluator: prepared.evaluator,
+                protocol: prepared.protocol,
+                protocol_name: subject.protocol.clone(),
+                program: prepared.program,
+                package_program: prepared.package_program,
+                package_subject: prepared.package_subject,
+                loop_proof_target,
+                memory,
+                channel_message_bound: None,
+                delivery_reads: None,
+                message_reads: None,
+                visited_quotient: false,
+                effect_reads: EffectReads::none(),
+                governing: prepared.governing,
+                weak_ancestors,
+                weak_parallel_paths,
+                attempts_by_weak_context,
+                non_atomic: weak.non_atomic(),
+                potential: weak,
+                initial_enabled: enabled,
+                over_values: prepared.over_values,
+                selected_over_population: prepared.selected_over_population,
+                roles: prepared.roles,
+                whole_model_roles: prepared.whole_model_roles,
+                universes,
+                max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
+                model_footprints: std::sync::Mutex::default(),
+                #[cfg(feature = "test-support")]
+                constructed_initial: std::sync::atomic::AtomicU64::new(0),
+            };
+            Ok(system)
+        })();
+        let recovered = owned_model.map(|model| ProtocolPreparation {
+            model,
+            execution: owned_execution,
+        });
+        finish(result, recovered)
     }
 
     /// This system with `bound` as `max_live_instances` (ADR-027 AE-4), a
@@ -2426,28 +2804,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// The objects of each replicated role's population (ADR-027 RR-1): the
     /// objects of its object type in the subject's universe, in reference
     /// order.
-    fn role_universes(&self) -> Result<Vec<Vec<ObjectReference>>, ProtocolRefusal> {
-        self.program
-            .replicated
-            .iter()
-            .map(|role| {
-                let refused = || ProtocolRefusal::RolePopulation {
-                    role: role.name.clone(),
-                };
-                let instances = self
-                    .model
-                    .instances(&ValueType::Reference(role.object.clone()))
-                    .map_err(|_| refused())?;
-                let mut objects = instances
-                    .iter()
-                    .map(|instance| self.model.written_reference(role.object.clone(), instance))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| refused())?;
-                objects.sort();
-                objects.dedup();
-                Ok(objects)
-            })
-            .collect()
+    #[implements("FR-125-AC-9")]
+    fn role_universes(
+        model: &ModelSystem<'_>,
+        program: &Program<'_>,
+    ) -> Result<Vec<Vec<ObjectReference>>, ProtocolRefusal> {
+        preparation::role_universes_using(model, program, &preparation::LegacyRoleUniverses)
     }
 
     /// FO-3: for each initial model state, instance 0 with its root thread
@@ -2517,6 +2879,35 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self.model
     }
 
+    /// The reference already admitted for this subject's `over` binder.
+    /// Finite scalar inputs have no reference-valued subject metadata.
+    /// This does not construct another model or re-enumerate its populations.
+    #[implements("FR-125-AC-9")]
+    pub fn selected_over_reference(&self) -> Option<ObjectReference> {
+        if self.over_values.len() != 1 {
+            return None;
+        }
+        match self.over_values.iter().next()? {
+            Value::Reference(reference) => Some(reference),
+            _ => None,
+        }
+    }
+
+    /// Borrow the actual native selected-over reference and its ORIGINAL P.
+    /// No legacy iterator/nth, clone, type/name lookup, reference equality or
+    /// observed-population membership inference occurs on this consumer path.
+    #[implements("FR-125-AC-9")]
+    pub(crate) fn selected_diagnostic_over(
+        &self,
+    ) -> Result<Option<(&filament_checked::key::DeclarationKey, &ObjectReference)>, ProtocolRefusal>
+    {
+        preparation::selected_diagnostic_over(
+            &self.model,
+            &self.over_values,
+            self.selected_over_population,
+        )
+    }
+
     /// The checked protocol clause.
     pub fn protocol(&self) -> &'a CheckedProtocol {
         self.protocol
@@ -2567,9 +2958,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Build the same fairness set from the admitted package protocol form.
-    /// Package controls use checked-package node identities, so each admitted
-    /// target is resolved through the package program's control map.
-    #[implements("FR-212-AC-3", "FR-940-AC-74")]
+    /// Package controls use checked-package node identities, so source
+    /// `ProtocolNodeId` targets cannot be resolved against them directly.
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -2580,6 +2970,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 name: self.protocol_name.clone(),
             });
         };
+        if let Some(target) = authored_targets.first() {
+            return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                name: target.protocol().to_owned(),
+            });
+        }
+
         let mut members = Vec::new();
         for constraint in authored {
             let operation = constraint.operation();
@@ -2599,49 +2995,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             ));
         }
 
-        for constraint in authored_targets {
-            let unknown = || ProtocolFairnessError::UnknownProtocolTarget {
-                name: constraint.protocol().to_owned(),
-            };
-            if constraint.protocol() != package.name {
-                return Err(unknown());
-            }
-            let target = match constraint.target() {
-                filament_checked::model::protocol::CheckedProtocolTarget::Root => ProtocolTarget::Root,
-                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
-                    let id = fsl_package::protocol_view::ProtocolNodeId(node.index());
-                    let control = package.controls.get(&id).ok_or_else(unknown)?;
-                    if control.operation != fsl_package::protocol_view::ControlOperation::Attempt {
-                        return Err(unknown());
-                    }
-                    ProtocolTarget::AttemptNode { node: control.path.join("/") }
-                }
-                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
-                    parallel,
-                    branch,
-                } => {
-                    let id = fsl_package::protocol_view::ProtocolNodeId(parallel.index());
-                    let control = package.controls.get(&id).ok_or_else(unknown)?;
-                    if control.operation != fsl_package::protocol_view::ControlOperation::Parallel
-                        || !control.branches.iter().any(|(label, _)| label == branch)
-                    {
-                        return Err(unknown());
-                    }
-                    ProtocolTarget::branch(control.path.join("/"), branch.clone())
-                }
-                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate { index } => {
-                    let template = package.templates.get(*index).ok_or_else(unknown)?;
-                    ProtocolTarget::CompensationTemplate { template: template.name.clone() }
-                }
-            };
-            members.push(ProtocolFairness::new(
-                constraint.kind(),
-                target,
-                constraint.granularity(),
-                FairnessOrigin::Authored,
-            ));
-        }
-
         if package.form.protocol.scheduling()
             != Some(fsl_package::protocol_view::Scheduling::Adversarial)
         {
@@ -2656,13 +3009,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         branch.clone(),
                     )));
                 }
-            }
-            for template in &package.templates {
-                members.push(ProtocolFairness::scheduler(
-                    ProtocolTarget::CompensationTemplate {
-                        template: template.name.clone(),
-                    },
-                ));
             }
         }
 
@@ -2987,7 +3333,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 }
                 // A compensation thread's registration decides its steps,
                 // so its thread state names it (see `key_members`).
-                if let Some(compensating) = instance.compensating.get(path) {
+                if let Some(compensating) = instance.lifecycle.compensating.get(path) {
                     members.push((
                         "registration",
                         self.registration_key(&compensating.registration)
@@ -3202,7 +3548,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     trigger.enc.clone(),
                 ));
             }
-            for (key, registration) in &instance.registrations {
+            for (key, registration) in &instance.lifecycle.registrations {
                 let entry = self
                     .registration_key(key)
                     .and_then(|named| Ok((named, self.program.template(key.template)?)));
@@ -3253,7 +3599,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     Enc::tagged("registration-state", registration_members),
                 ));
             }
-            for node in &instance.committed {
+            for node in &instance.lifecycle.committed {
                 let node = self
                     .program
                     .text(*node)
@@ -3266,7 +3612,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     Enc::tagged("commit-state", vec![("occurred", Enc::Bool(true))]),
                 ));
             }
-            for (thread, compensating) in &instance.compensating {
+            for (thread, compensating) in &instance.lifecycle.compensating {
                 if let Some(attempt) = &compensating.attempt {
                     observations.push((
                         Enc::tagged("attempt-record", vec![("thread", thread.enc())]),
@@ -3325,6 +3671,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
             for (index, replicated) in self.program.replicated.iter().enumerate() {
                 let instances = instance
+                    .lifecycle
                     .roles
                     .get(&index)
                     .into_iter()
@@ -3452,12 +3799,16 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         observed: &ModelSimState,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
         let observation = self.model.observation_of(observed)?;
-        let mut meter = self.model.fresh_meter();
         let evaluation = self
             .evaluator
-            .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
+            .evaluate_protocol_slot(
+                body,
+                frame,
+                &observation.environment,
+                &mut self.model.fresh_meter(),
+            )
             .map_err(|_| broken())?;
-        loop_value_outcome(evaluation.outcome, &mut meter)
+        Ok(loop_value_outcome(evaluation.outcome))
     }
 
     /// Read a checker-owned admitted proof with the live binder frame and
@@ -3487,15 +3838,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply(binders, Some(&observation))
             .map_err(|_| broken())?;
-        let mut meter = self.model.fresh_meter();
         let evaluated = self
             .evaluator
-            .evaluate_package_protocol_proof(proof, &supply, &mut meter)
+            .evaluate_package_protocol_proof(proof, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
         };
-        loop_value_outcome(evaluation.outcome, &mut meter)
+        Ok(loop_value_outcome(evaluation.outcome))
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
@@ -3505,16 +3855,20 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         expression: &program::Expression<'_>,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
-        meter: &mut filament_exact::Meter,
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
         match expression {
             program::Expression::Source(body) => {
                 let observation = self.model.observation_of(state)?;
                 self.evaluator
-                    .evaluate_protocol_slot(body, frame, &observation.environment, meter)
+                    .evaluate_protocol_slot(
+                        body,
+                        frame,
+                        &observation.environment,
+                        &mut self.model.fresh_meter(),
+                    )
                     .map_err(|_| broken())
             }
-            program::Expression::Package { slot, binders } => {
+            program::Expression::Package { slot, binders, .. } => {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
                 let observation = self.package_observation(state)?;
                 let values =
@@ -3523,7 +3877,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .supply_for_slot(slot, values, Some(&observation))
                     .map_err(|_| broken())?;
                 match package
-                    .evaluate_slot(slot, &supply, meter)
+                    .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
                     .map_err(|_| broken())?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
@@ -3554,12 +3908,16 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Verdict, ExpansionStop> {
-        let mut meter = self.model.fresh_meter();
         let evaluation = self
             .evaluator
-            .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
+            .evaluate_protocol_slot(
+                body,
+                frame,
+                &observation.environment,
+                &mut self.model.fresh_meter(),
+            )
             .map_err(|_| broken())?;
-        evaluation_verdict(evaluation, &mut meter)
+        evaluation_verdict(evaluation)
     }
 
     /// Evaluate a protocol expression that yields a value rather than a
@@ -3571,12 +3929,16 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
-        let mut meter = self.model.fresh_meter();
         let evaluation = self
             .evaluator
-            .evaluate_protocol_slot(body, frame, &observation.environment, &mut meter)
+            .evaluate_protocol_slot(
+                body,
+                frame,
+                &observation.environment,
+                &mut self.model.fresh_meter(),
+            )
             .map_err(|_| broken())?;
-        value_outcome(evaluation, &mut meter)
+        value_outcome(evaluation)
     }
 
     /// Evaluate an admitted native value slot with precisely its required binders.
@@ -3593,13 +3955,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
-        let mut meter = self.model.fresh_meter();
         let result = package
-            .evaluate_slot(slot, &supply, &mut meter)
+            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
-                value_outcome(evaluation, &mut meter)
+                value_outcome(evaluation)
             }
             crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
         }
@@ -3662,11 +4023,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
-        let mut meter = self.model.fresh_meter();
         let result = package
-            .evaluate_slot(slot, &supply, &mut meter)
+            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
-        package_slot_verdict(Some(result), &mut meter)
+        package_slot_verdict(Some(result))
     }
 
     /// Evaluate the package finish constraint over its finish record.
@@ -3687,16 +4047,16 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
-        let mut meter = self.model.fresh_meter();
         let result = package
-            .evaluate_finish(&supply, &mut meter)
+            .evaluate_finish(&supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         result
-            .map(|evaluation| package_slot_verdict(Some(evaluation), &mut meter))
+            .map(|evaluation| package_slot_verdict(Some(evaluation)))
             .transpose()
     }
 
     #[implements("FR-882-AC-3")]
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     fn package_observation(
         &self,
         state: &ModelSimState,
@@ -3733,14 +4093,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
         }
         .ok_or_else(broken)?;
-        self.evaluator
-            .package_protocol_observation(
-                selection,
-                request.packages,
-                request.normalization,
-                state.state(),
-                self.model.observation_of(state)?.identity,
-            )
+        self.model
+            .package_protocol_observation(selection, state)
             .map_err(|_| broken())
     }
 
@@ -3922,12 +4276,15 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         let supply = package
                             .supply_for_slot(slot, binders, Some(&observation))
                             .map_err(|_| broken())?;
-                        let mut meter = self.model.fresh_meter();
                         let result = self
                             .evaluator
-                            .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                            .evaluate_package_protocol_slot(
+                                slot,
+                                &supply,
+                                &mut self.model.fresh_meter(),
+                            )
                             .map_err(|_| broken())?;
-                        package_slot_verdict(Some(result), &mut meter)?
+                        package_slot_verdict(Some(result))?
                     }
                     Terminal::None | Terminal::Any => return Err(broken()),
                 };
@@ -3968,36 +4325,24 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 /// Preserve the same loop-proof outcome on the source and package routes.
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-090-AC-27", "FR-1048-AC-4")]
-fn loop_value_outcome(
-    outcome: FamilyOutcome<Value>,
-    meter: &mut filament_exact::Meter,
-) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
+fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLoopProofFailure> {
     match outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(Ok(value)),
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
         FamilyOutcome::Evaluated(Outcome::Undefined(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-            Ok(Err(ProtocolLoopProofFailure::Undefined))
+            Err(ProtocolLoopProofFailure::Undefined)
         }
         FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
-            Ok(Err(ProtocolLoopProofFailure::EvaluationIncomplete))
+            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-            match ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, None) {
-                ClauseOutcome::FamilyIncomplete(snapshot) => {
-                    Ok(Err(ProtocolLoopProofFailure::FamilyIncomplete(snapshot)))
-                }
-                ClauseOutcome::Incomplete(_) => {
-                    Ok(Err(ProtocolLoopProofFailure::EvaluationIncomplete))
-                }
-                ClauseOutcome::Allocation { requested, .. } => {
-                    Err(ExpansionStop::allocation(requested))
-                }
-                _ => Err(broken()),
-            }
+            let outcome = ClauseOutcome::from_incomplete_cause(cause);
+            Err(family_incomplete_failure(outcome)
+                .expect("family incomplete outcome maps to a protocol proof failure"))
         }
         FamilyOutcome::Evaluated(Outcome::Refused(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
-            Ok(Err(ProtocolLoopProofFailure::EvaluationRefused))
+            Err(ProtocolLoopProofFailure::EvaluationRefused)
         }
         // FR-063: the probe arm is only in builds of downstream crates.
         #[cfg(seam_probe_eval_downstream)]
@@ -4005,12 +4350,16 @@ fn loop_value_outcome(
     }
 }
 
+#[implements("FR-090-AC-27")]
+fn family_incomplete_failure(outcome: ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
+    outcome.into_family_incomplete(ProtocolLoopProofFailure::FamilyIncomplete)
+}
+
 /// Preserve value and typed non-value outcomes for both expression routes.
 #[deny(clippy::wildcard_enum_match_arm)]
-#[implements("FR-063-AC-7", "FR-090-AC-27")]
+#[implements("FR-063-AC-7")]
 fn value_outcome(
     evaluation: filament_eval::Evaluation,
-    meter: &mut filament_exact::Meter,
 ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
     let location = evaluation.location;
     let result = match evaluation.outcome {
@@ -4028,7 +4377,7 @@ fn value_outcome(
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
             filament_eval::FamilyResult::Incomplete(cause) => {
-                ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, location.clone())
+                ClauseOutcome::from_incomplete_cause(cause)
             }
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
@@ -4047,22 +4396,18 @@ fn value_outcome(
 
 fn package_slot_verdict(
     result: Option<crate::value::ProtocolSlotEvaluation>,
-    meter: &mut filament_exact::Meter,
 ) -> Result<Verdict, ExpansionStop> {
     match result {
         None => Ok(Verdict::True),
         Some(crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
-            evaluation_verdict(evaluation, meter)
+            evaluation_verdict(evaluation)
         }
         Some(crate::value::ProtocolSlotEvaluation::Unavailable { .. }) => Err(broken()),
     }
 }
 
-fn evaluation_verdict(
-    evaluation: filament_eval::Evaluation,
-    meter: &mut filament_exact::Meter,
-) -> Result<Verdict, ExpansionStop> {
-    let verdict = verdict(&evaluation.outcome, evaluation.location.as_ref(), meter);
+fn evaluation_verdict(evaluation: filament_eval::Evaluation) -> Result<Verdict, ExpansionStop> {
+    let verdict = verdict(&evaluation.outcome, evaluation.location.as_ref());
     if let Verdict::Undecided(outcome) = &verdict {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
@@ -4339,6 +4684,19 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         transition.counts()
     }
 
+    fn progress_constraints(
+        &self,
+        authored: &[filament_semantic_value::fairness::FairnessConstraint],
+        transitions: &[ProtocolTransition],
+        identity: &dyn Fn(&ProtocolTransition) -> Result<Identity, ZeroProgressError>,
+    ) -> Result<Vec<Constraint>, ZeroProgressError> {
+        let members = self.fairness_set(authored)?;
+        Ok(protocol_constraints(&members, transitions, identity)?
+            .into_iter()
+            .map(|(_, constraint)| constraint)
+            .collect())
+    }
+
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn clause_constraints(
         &self,
@@ -4358,40 +4716,6 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
 
     fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState> {
         self.memory.atom_values(&state.memory, &state.model)
-    }
-
-    /// FSpec FR-828 "Values at a position": the identities the step into the
-    /// position carries. A `send` step carries its message, a `receive` step
-    /// its delivery and that delivery's message, and an `effect` event its
-    /// effect occurrence, each at the step's own node; every other step, and
-    /// the initial position, carries none. Each route resolves the protocol
-    /// in its own admitted representation. An unresolved node or an identity
-    /// without an encoding gives no position, so the read refuses rather
-    /// than reading `none`.
-    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
-    fn step_position(
-        &self,
-        transition: Option<&ProtocolTransition>,
-    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
-        let position = self.step_position_reads(transition)?;
-        let Some(transition) = transition else {
-            return Some(position);
-        };
-        // QSL-4251: the protocol instance the step belongs to, and whether
-        // it removes it (the `finish` step, ADR-027 AE-3), which an
-        // obligation instance bound to one instance reads its steps by.
-        let instance = match transition.kind() {
-            StepKind::Activate => transition.started_instance(),
-            _ => transition.thread().map(|thread| thread.instance),
-        };
-        Some(match instance {
-            Some(instance) => position.in_instance(
-                instance,
-                transition.kind() == StepKind::Finish,
-                transition.kind() == StepKind::Activate,
-            ),
-            None => position,
-        })
     }
 
     fn blocked(
@@ -4445,68 +4769,6 @@ fn admit_initial_root<T: Clone>(
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
-    /// The identities the step carries (see [`Self::step_position`]).
-    #[implements("FR-205-AC-17", "FSpec-FR-828-AC-3")]
-    pub(crate) fn step_position_reads(
-        &self,
-        transition: Option<&ProtocolTransition>,
-    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
-        use filament_checked::node::StepIdentityField;
-        let protocol = if self.package_program.is_some() {
-            fsl_package::protocol_view::protocol_index(
-                self.model.input().admitted_package()?,
-                &self.protocol_name,
-            )?
-        } else {
-            self.model
-                .source_package()?
-                .graph()
-                .protocols()
-                .iter()
-                .position(|checked| checked.name == self.protocol_name)?
-        };
-        let position = fsl_semantics::model::object_environment::StepPosition::none(protocol);
-        let Some(transition) = transition else {
-            return Some(position);
-        };
-        let identity = self.identity_limits();
-        let bytes = |enc: crate::simulation::model::encode::Enc| {
-            crate::simulation::key::canonical_bytes(&enc, identity).ok()
-        };
-        let node = |text: &str| self.program.node_of_text(text).map(|node| node.0);
-        match transition.kind() {
-            StepKind::Event => match transition.business_effect() {
-                Some(effect) => Some(position.carrying(
-                    StepIdentityField::Effect,
-                    node(effect.node())?,
-                    bytes(effect.enc())?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Send => match transition.message() {
-                Some(message) => Some(position.carrying(
-                    StepIdentityField::Message,
-                    node(transition.node()?)?,
-                    bytes(message.enc())?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Receive => {
-                let delivery = transition.delivery()?;
-                let at = node(transition.node()?)?;
-                Some(
-                    position
-                        .carrying(
-                            StepIdentityField::Message,
-                            at,
-                            bytes(delivery.message().enc())?,
-                        )
-                        .carrying(StepIdentityField::Delivery, at, bytes(delivery.enc())?),
-                )
-            }
-            _ => Some(position),
-        }
-    }
     #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
     fn initial_for_check_using_identity(
         &self,
@@ -4648,113 +4910,51 @@ impl PackageProgramRefusal {
 #[cfg(test)]
 mod tests {
     use filament_canonical::Limits;
-    use filament_exact::{LimitKind, Meter};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
-    use filament_semantic_value::catalog::CatalogCode;
-    use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
     use super::*;
-
-    #[derive(Debug)]
-    struct ProjectedCause;
-
-    impl IncompleteCoded for ProjectedCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
 
     #[trace("FR-090-AC-27", "FR-1048-AC-4")]
     #[test]
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
-        let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
-        let result = loop_value_outcome(
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
-            &mut meter,
-        )
-        .expect("funded semantic projection remains a loop proof outcome");
+        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(cause),
+        )));
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
-        assert_eq!(
-            actual,
-            crate::semantic_incomplete::SemanticIncomplete {
-                code: "unavailable_observation".to_owned(),
-                cause: "missing-required-valuation".to_owned(),
-                fields: None,
-                occurrence_index: Some(7),
-            }
-        );
+        assert_eq!(actual.code, "unavailable_observation");
+        assert_eq!(actual.cause, "missing-required-valuation");
+        assert!(matches!(
+            actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
+        ));
+        assert_eq!(actual.occurrence_index, Some(7));
+        assert!(actual.value_path.is_none());
+        assert!(actual.source.is_none());
 
-        let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
-        let value = value_outcome(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
-                    filament_semantic_value::incomplete::UnavailableObservation::new(7),
-                ))),
-                location: None,
-                losses: Vec::new(),
-                frame_depth: 0,
-                peak_live_occurrences: 0,
-            },
-            &mut meter,
-        )
+        let value = value_outcome(filament_eval::Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+                filament_semantic_value::incomplete::UnavailableObservation::new(7),
+            ))),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        })
         .expect("a semantic incomplete is not an expansion stop")
         .expect_err("the expression route preserves family incompleteness");
-        assert_eq!(
-            value,
-            ClauseOutcome::FamilyIncomplete(actual),
-            "the value route shares the same typed clause outcome"
-        );
-    }
-
-    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
-    #[test]
-    fn loop_proof_projection_exhaustion_stays_typed() {
-        let mut limits = crate::test_support::scalar_limits();
-        limits.projection_bytes = 0;
-        let mut meter = Meter::new(limits);
-        let result = loop_value_outcome(
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause))),
-            &mut meter,
-        )
-        .expect("meter exhaustion is a typed loop-proof result");
-
-        assert!(matches!(
-            result,
-            Err(ProtocolLoopProofFailure::EvaluationIncomplete)
-        ));
-        assert_eq!(meter.consumed(LimitKind::ProjectionBytes), 0);
-    }
-
-    #[trace("FR-090-AC-27", "FR-1048-AC-4")]
-    #[test]
-    fn loop_proof_projection_preserves_fields_when_funded() {
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let result = loop_value_outcome(
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause))),
-            &mut meter,
-        )
-        .expect("funded projection remains a loop-proof result");
-
-        let Err(ProtocolLoopProofFailure::FamilyIncomplete(snapshot)) = result else {
-            panic!("funded loop-proof projection keeps its semantic cause");
+        let ClauseOutcome::FamilyIncomplete(value) = value else {
+            panic!("the value route preserves the family incomplete")
         };
-        assert_eq!(
-            snapshot.fields,
-            Some([("member".to_owned(), "sender".to_owned())].into())
-        );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
+        assert_eq!(value.code, actual.code);
+        assert_eq!(value.cause, actual.cause);
+        assert_eq!(value.occurrence_index, actual.occurrence_index);
+        assert!(matches!(
+            value.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
+        ));
     }
 
     /// The same root fault is reported within budget and never constructed
