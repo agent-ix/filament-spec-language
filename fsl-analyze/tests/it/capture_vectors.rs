@@ -62,7 +62,7 @@ fn check(
     run: &str,
     clause: &str,
     max_depth: Option<usize>,
-    max_live_instances: Option<usize>,
+    max_live_instances: Option<u64>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let case = Case::new(&(contracts("self.v = 0") + &protocol(name, members, run, "d") + clause));
     run_case(&case, name, max_depth, max_live_instances)
@@ -72,10 +72,10 @@ fn run_case(
     case: &Case,
     name: &str,
     max_depth: Option<usize>,
-    max_live_instances: Option<usize>,
+    max_live_instances: Option<u64>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    let model = ModelSystem::new(case.subject(name).model.simulation.clone())
-        .expect("the subject admits");
+    let model =
+        ModelSystem::new(case.subject(name).model.simulation.clone()).expect("the subject admits");
     let letters = model
         .clause_letters(&case.checked.graph().temporal_clauses()[0])
         .expect("the clause has letters");
@@ -118,8 +118,15 @@ fn holds(outcome: &ModelCheckOutcome<ProtocolTransition>) -> bool {
 #[trace("TC-2528", "FR-894-AC-1")]
 #[test]
 fn a_paid_occurrence_is_established_at_most_once_over_charge() {
-    let outcome = check("Charge", CHANNEL, &charge(), &paid_once("Charge"), None, None)
-        .expect("a step identity capture is keyable");
+    let outcome = check(
+        "Charge",
+        CHANNEL,
+        &charge(),
+        &paid_once("Charge"),
+        None,
+        None,
+    )
+    .expect("a step identity capture is keyable");
     assert!(holds(&outcome), "{outcome:?}");
 }
 
@@ -167,11 +174,25 @@ fn a_duplicated_message_is_received_twice_but_each_delivery_once() {
             ),
         )
     };
-    let delivery = check("Echo2", CHANNEL, run, &claim("delivery", "Delivery"), None, None)
-        .expect("a delivery capture is keyable");
+    let delivery = check(
+        "Echo2",
+        CHANNEL,
+        run,
+        &claim("delivery", "Delivery"),
+        None,
+        None,
+    )
+    .expect("a delivery capture is keyable");
     assert!(holds(&delivery), "{delivery:?}");
-    let message = check("Echo2", CHANNEL, run, &claim("message", "Message"), None, None)
-        .expect("a message capture is keyable");
+    let message = check(
+        "Echo2",
+        CHANNEL,
+        run,
+        &claim("message", "Message"),
+        None,
+        None,
+    )
+    .expect("a message capture is keyable");
     assert!(
         matches!(message, ModelCheckOutcome::Violated { .. }),
         "{message:?}"

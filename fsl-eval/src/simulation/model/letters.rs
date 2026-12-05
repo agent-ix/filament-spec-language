@@ -854,6 +854,55 @@ impl ClauseLetters<'_, '_> {
 }
 
 impl ClauseLetters<'_, '_> {
+    /// The canonical key of one captured value. A step identity is a record
+    /// of native byte sequences the model value encoding has no typed form
+    /// for (FSpec FR-828), so records and byte sequences are framed here,
+    /// options by their presence; every other value has its FR-181 form.
+    fn capture_key_into(&self, value: &Value, key: &mut Vec<u8>) -> Result<(), AtomStop> {
+        match value {
+            Value::Bytes(bytes) => {
+                key.push(b'b');
+                key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                key.extend_from_slice(bytes);
+            }
+            Value::Composite(record) => {
+                let declaration = format!("{:?}", record.declaration());
+                key.push(b'c');
+                key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
+                key.extend_from_slice(declaration.as_bytes());
+                for slot in record.slots() {
+                    match slot {
+                        filament_exact::FieldValue::Present(inner) => {
+                            key.push(b'p');
+                            self.capture_key_into(inner, key)?;
+                        }
+                        _ => key.push(b'a'),
+                    }
+                }
+            }
+            Value::Option(option) => match option.payload() {
+                Some(inner) => {
+                    key.push(b's');
+                    self.capture_key_into(inner, key)?;
+                }
+                None => key.push(b'n'),
+            },
+            other => {
+                key.push(b'v');
+                let typed = self
+                    .preparation
+                    .system
+                    .value_key(other)
+                    .map_err(|_| fault("a-capture-value-has-a-canonical-key"))?;
+                key.extend_from_slice(&(typed.len() as u64).to_le_bytes());
+                key.extend(typed);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ClauseLetters<'_, '_> {
     /// The reference of the parameter's type under `instance`'s key, which no
     /// object of the state need hold.
     ///
@@ -1195,10 +1244,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     }
 
     fn capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
-        self.preparation
-            .system
-            .value_key(value)
-            .map_err(|_| fault("a-capture-value-has-a-canonical-key"))
+        let mut key = Vec::new();
+        self.capture_key_into(value, &mut key)?;
+        Ok(key)
     }
 
     #[implements("FR-337-AC-14")]

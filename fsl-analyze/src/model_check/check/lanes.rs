@@ -56,12 +56,7 @@ type LaneId = (usize, Vec<u8>, Option<LaneBound>, bool);
 
 impl Lane {
     fn id(&self) -> LaneId {
-        (
-            self.state.index(),
-            self.key.clone(),
-            self.bound,
-            self.armed,
-        )
+        (self.state.index(), self.key.clone(), self.bound, self.armed)
     }
 }
 
@@ -326,10 +321,12 @@ where
                         values,
                         key,
                         bound: scoped
-                            .then(|| owner.map(|instance| LaneBound {
-                                instance,
-                                removed: false,
-                            }))
+                            .then(|| {
+                                owner.map(|instance| LaneBound {
+                                    instance,
+                                    removed: false,
+                                })
+                            })
                             .flatten(),
                         armed: false,
                     });
