@@ -183,9 +183,9 @@ fn every_pinned_fixture_subject_is_claimed_or_out_of_scope() {
 /// route; the test host registers no `fsl-hybrid-reference` engine (the
 /// driver host adds it), so their one difference from the authored value is
 /// that registry row. The `tool/prove` refusal vector (V1-TOOL-002) executes
-/// the real prove route and settles `failed`: its `unknown_wire` /
-/// `unsupported-wire` expectation is stale against the routed `prove`
-/// operation, and the runner does not simulate it. V1-BACK-005 was removed
+/// the real prove route and settles `tool-failure`: the wrong-wire vector
+/// carries a native analyze request, which the prove adapter rejects as a
+/// corpus-decode mode mismatch. V1-BACK-005 was removed
 /// from the pinned fixture; V1-BACK-014 and V1-BACK-019 are also absent.
 #[test]
 #[trace("FR-350-AC-43", "FR-350-AC-44", "FR-350-AC-45")]
@@ -199,7 +199,7 @@ fn library_subject_vectors_execute() {
     );
     assert_eq!(
         capability_outcome(&report, "V1-TOOL-002"),
-        "failed",
+        "tool-failure",
         "{report}"
     );
     let corpus_value = read_corpus(corpus.path());
@@ -242,7 +242,8 @@ fn library_subject_vectors_execute() {
         .iter()
         .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
         .unwrap();
-    assert_eq!(prove["outcome"], "failed", "{prove}");
+    assert_eq!(prove["outcome"], "tool-failure", "{prove}");
+    assert_eq!(prove["actual"]["cause"], "corpus-decode", "{prove}");
 }
 
 /// Keeps the vector `id` first, plus one vector of the opposite class for the
@@ -357,6 +358,19 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
     ] {
         let (fspec, corpus) = published_corpus();
         let mut value = read_corpus(corpus.path());
+        if capability == "V1-TOOL-010" {
+            let mut refusal = value["vectors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
+                .unwrap()
+                .clone();
+            refusal["id"] = "V1-TOOL-010-refusal-generate-unexecuted".into();
+            refusal["capability_id"] = "V1-TOOL-010".into();
+            refusal["subject"]["operation"] = "generate".into();
+            value["vectors"].as_array_mut().unwrap().push(refusal);
+        }
         only_vector(&mut value, id);
         write_corpus(corpus.path(), &value);
         // Authored baseline: the expectation equals what the route returns.
