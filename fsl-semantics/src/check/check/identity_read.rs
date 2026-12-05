@@ -17,7 +17,8 @@ use ix_trace_rs::implements;
 use super::{node, Typer};
 use crate::check::ir::Node;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::check::step_read::{identity_of_field, identity_value_type, TargetRefusal};
+use crate::check::protocol_clause::ProtocolNodeId;
+use crate::check::step_read::{identity_of_field, identity_value_type, ResolvedStep, TargetRefusal};
 
 impl Typer<'_> {
     /// The read of `field` that `call` writes, over `arguments`.
@@ -28,6 +29,7 @@ impl Typer<'_> {
     /// argument for a node of a kind the field does not read; and
     /// `missing_declaration`/`missing-name` at the argument for a protocol or
     /// node the unit does not hold.
+    #[implements("FSpec-FR-828-AC-10")]
     #[implements("FSpec-FR-828-AC-2")]
     pub(super) fn identity_read(
         &self,
@@ -57,20 +59,34 @@ impl Typer<'_> {
                 cause: Box::new(CheckCause::MissingName(name.name.clone())),
             });
         };
-        let step = targets
-            .resolve(field, &name.segments)
-            .map_err(|refusal| match refusal {
-                TargetRefusal::Missing(spelled) => SemanticCheckRefusal {
-                    location: argument_location.clone(),
-                    cause: Box::new(CheckCause::MissingName(spelled)),
-                },
-                TargetRefusal::Kind(node_kind) => SemanticCheckRefusal {
-                    location: argument_location.clone(),
-                    cause: Box::new(CheckCause::StepReadTargetKind { node_kind }),
-                },
-            })?;
         let identity = identity_value_type(identity_of_field(field), targets.package())
             .ok_or_else(|| ineligible(location))?;
+        let step = match targets.resolve(field, &name.segments) {
+            Ok(step) => step,
+            Err(TargetRefusal::Missing(spelled)) => {
+                // The read's type is its field's alone, so typing goes on
+                // and the clause reports every miss, once each, in the order
+                // met. The placeholder never outlives the refusal.
+                let refusal = SemanticCheckRefusal {
+                    location: argument_location,
+                    cause: Box::new(CheckCause::MissingName(spelled)),
+                };
+                let mut misses = self.step_misses.borrow_mut();
+                if !misses.contains(&refusal) {
+                    misses.push(refusal);
+                }
+                ResolvedStep {
+                    protocol: 0,
+                    node: ProtocolNodeId(0),
+                }
+            }
+            Err(TargetRefusal::Kind(node_kind)) => {
+                return Err(SemanticCheckRefusal {
+                    location: argument_location,
+                    cause: Box::new(CheckCause::StepReadTargetKind { node_kind }),
+                });
+            }
+        };
         Ok(node(
             NodeKind::StepRead {
                 field,

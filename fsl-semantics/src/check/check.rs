@@ -2877,6 +2877,10 @@ pub(crate) struct Typer<'a> {
     /// Whether a step identity read (FSpec FR-828) is legal here: only in a
     /// temporal clause's `holds` atom, capture initialiser and `when` guard.
     step_reads: bool,
+    /// The reads of a step the unit does not hold, in the order they were met
+    /// (FSpec FR-828-AC-10): the typing continues past each so a clause reports
+    /// all of them.
+    step_misses: std::cell::RefCell<Vec<SemanticCheckRefusal>>,
 }
 
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
@@ -3614,6 +3618,7 @@ impl<'a> Typer<'a> {
             presence_places: Vec::new(),
             step_targets: None,
             step_reads: false,
+            step_misses: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -3711,6 +3716,11 @@ impl<'a> Typer<'a> {
         self.step_targets = Some(targets);
         self.step_reads = true;
         self
+    }
+
+    /// The refusals of the reads of a missing step met so far, taken.
+    pub(crate) fn take_step_misses(&self) -> Vec<SemanticCheckRefusal> {
+        std::mem::take(&mut *self.step_misses.borrow_mut())
     }
 
     /// This pass typing a population position (FR-391): `M::P` names a

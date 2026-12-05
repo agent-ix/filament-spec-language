@@ -400,3 +400,99 @@ fn reads_outside_a_temporal_clause_or_of_an_undeclared_protocol_refuse() {
     );
     refused_with(&imported, "missing_declaration", "missing-name");
 }
+
+/// The names the `missing-name` refusals of checking `declarations` spell,
+/// in the order the checker reports them.
+fn missing_names(declarations: &str) -> Vec<String> {
+    let ctx = fsl_cst::ParserContext::new();
+    let text = format!("{HEADER}{declarations}");
+    let parsed = fsl_cst::parse(
+        &ctx,
+        SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    let assembled = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        vec![obligation_model()],
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    assembled
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|refusal| match *refusal.cause {
+            crate::check::CheckCause::MissingName(spelled) => Some(spelled),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reading(body: &str) -> Vec<String> {
+    missing_names(&format!(
+        "{}{}",
+        protocol("P", ""),
+        temporal("Reads", &format!("always holds({body})"))
+    ))
+}
+
+/// FSpec FR-828-AC-10: a read of a missing protocol alone is one refusal.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_read_of_a_missing_protocol_refuses_once() {
+    assert_eq!(
+        reading("present(filament::protocol::message(Nope::Snd))"),
+        ["Nope::Snd"]
+    );
+}
+
+/// FSpec FR-828-AC-10: a read of a missing node of a declared protocol is
+/// one refusal.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_read_of_a_missing_node_refuses_once() {
+    assert_eq!(
+        reading("present(filament::protocol::message(P::Missing))"),
+        ["P::Missing"]
+    );
+}
+
+/// FSpec FR-828-AC-10: a read naming a missing protocol and a missing node
+/// is one refusal, the protocol checked first, so the node is not reported
+/// separately.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn a_read_missing_both_protocol_and_node_refuses_once_for_the_protocol() {
+    assert_eq!(
+        reading("present(filament::protocol::message(Nope::Missing))"),
+        ["Nope::Missing"]
+    );
+}
+
+/// FSpec FR-828-AC-10: several missing reads are each refused once, in
+/// source order, whichever of the protocol or the node misses.
+#[trace("FSpec-FR-828-AC-10")]
+#[test]
+fn several_missing_reads_refuse_each_once_in_source_order() {
+    assert_eq!(
+        reading(
+            "present(filament::protocol::message(P::Gone)) \
+             and present(filament::protocol::delivery(Nope::Rcv)) \
+             and present(filament::protocol::message(P::Snd)) \
+             and present(filament::protocol::effect(Nope::Missing)) \
+             and present(filament::protocol::message(P::Gone))"
+        ),
+        ["P::Gone", "Nope::Rcv", "Nope::Missing", "P::Gone"]
+    );
+}
