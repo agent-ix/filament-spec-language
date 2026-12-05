@@ -3,9 +3,11 @@
 
 use crate::world::{Model, Operation, World, WorldError};
 use filament_exact::Cancel;
-use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::selection::{DefinitionRef, InvalidDefinitionComponent};
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
+use fsl_replay::statistical::{
+    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
+};
 
 /// Builds adjacent always windows with exactly `pieces / 2` distinct bounds.
 ///
@@ -72,20 +74,43 @@ pub fn flat_dense_tail_world(
     World::build_with_context(&model, parser)
 }
 
+/// Why the timed sample claim did not run to an outcome.
+#[derive(Debug)]
+pub enum TimedIdleError {
+    /// The checked package has no `Probe` claim.
+    ClaimNotChecked,
+    /// The sampler definition identity was rejected.
+    SamplerIdentity(InvalidDefinitionComponent),
+    /// The statistical request was refused.
+    Statistical(StatisticalRefusal),
+}
+
+impl std::fmt::Display for TimedIdleError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ClaimNotChecked => formatter.write_str("Probe claim is not checked"),
+            Self::SamplerIdentity(error) => write!(formatter, "sampler identity: {error:?}"),
+            Self::Statistical(error) => write!(formatter, "statistical request: {error:?}"),
+        }
+    }
+}
+
+impl std::error::Error for TimedIdleError {}
+
 /// Runs the timed sample claim once, returning its typed statistical outcome.
 ///
 /// # Errors
 /// Returns an error when the checked package has no `Probe` claim or the
 /// statistical request is refused.
-pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, String> {
+pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdleError> {
     let claim = world
         .package
         .graph()
         .probabilistic_model()
         .claim("Probe")
-        .ok_or_else(|| "Probe claim is not checked".to_owned())?;
+        .ok_or(TimedIdleError::ClaimNotChecked)?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-        .map_err(|error| format!("sampler identity: {error:?}"))?;
+        .map_err(TimedIdleError::SamplerIdentity)?;
     check_statistical(
         StatisticalRequest {
             workers: 1,
@@ -101,7 +126,7 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, String> 
         },
         &Cancel::new(),
     )
-    .map_err(|error| format!("statistical request: {error:?}"))
+    .map_err(TimedIdleError::Statistical)
 }
 
 #[cfg(test)]
@@ -111,6 +136,19 @@ mod tests {
         Decision, IdleTailReason, StatisticalStop, StatisticalUnsupported,
     };
     use ix_trace_rs::trace;
+
+    #[test]
+    fn timed_idle_errors_display_the_text_the_string_errors_carried() {
+        assert_eq!(
+            TimedIdleError::ClaimNotChecked.to_string(),
+            "Probe claim is not checked"
+        );
+        let invalid = DefinitionRef::new("", "x").expect_err("empty authority is invalid");
+        assert_eq!(
+            TimedIdleError::SamplerIdentity(invalid).to_string(),
+            "sampler identity: Authority"
+        );
+    }
 
     /// FR-254-AC-7: every dense-tail completion agrees for this flat formula
     /// even though its interval bounds create more than twelve pieces.

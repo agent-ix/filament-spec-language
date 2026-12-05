@@ -517,7 +517,7 @@ fn selecting(artifact: &DependencyArtifact, selected: &[&str]) -> Vec<u8> {
         },
         package.capability_report(),
         package.diagnostics(),
-        quire_canonical::Limits::new(1 << 32),
+        filament_canonical::Limits::new(1 << 32),
     )
     .expect("the package encodes with its selections")
 }

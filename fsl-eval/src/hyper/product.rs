@@ -35,13 +35,13 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Sink, Writer};
 
 use crate::automaton::{
     translate_itself, translate_negation, AtomSymmetry, AutomatonError, AutomatonStateKey,
@@ -144,13 +144,13 @@ enum ModelComponentReconstruction {
 fn capture_component(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-) -> Result<ModelComponentReconstruction, quire_canonical::Error> {
+) -> Result<ModelComponentReconstruction, filament_canonical::Error> {
     if let Some(payload) = system.packed_state(state) {
         return Ok(ModelComponentReconstruction::Packed(payload));
     }
-    quire_canonical::to_vec(
+    filament_canonical::to_vec(
         &system.key(state),
-        quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
     )
     .map(ModelComponentReconstruction::CanonicalKey)
 }
@@ -180,7 +180,7 @@ impl HyperReconstruction {
     pub(super) fn capture(
         systems: &[&ModelSystem<'_>],
         state: &HyperState,
-    ) -> Result<Self, quire_canonical::Error> {
+    ) -> Result<Self, filament_canonical::Error> {
         let components = systems
             .iter()
             .zip(&state.components)
@@ -204,7 +204,7 @@ impl HyperReconstruction {
                             partner: Rc::clone(member.partner()),
                         })
                     })
-                    .collect::<Result<Vec<_>, quire_canonical::Error>>()?;
+                    .collect::<Result<Vec<_>, filament_canonical::Error>>()?;
                 PropertyReconstruction::Witnesses(members)
             }
             property => PropertyReconstruction::State(property.clone()),
@@ -316,7 +316,7 @@ impl Encode for ComponentStep {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
             Self::Model(identity) => {
@@ -355,7 +355,7 @@ impl Encode for HyperTransition {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for step in &self.0 {
             step.encode_into(writer)?;
@@ -484,7 +484,7 @@ impl Encode for HyperKey {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         writer.begin_array()?;
         for component in &self.components {
@@ -521,17 +521,17 @@ impl Encode for HyperKey {
 fn encode_property_state_key<S: Sink + ?Sized>(
     key: &Result<AutomatonStateKey, AutomatonError>,
     writer: &mut Writer<'_, S>,
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     let key = key.as_ref().map_err(|error| match error {
-        AutomatonError::UnknownState { .. } => quire_canonical::Error::Internal {
+        AutomatonError::UnknownState { .. } => filament_canonical::Error::Internal {
             invariant: "hyper-product-key-refers-to-unreached-automaton-state",
         },
-        _ => quire_canonical::Error::Internal {
+        _ => filament_canonical::Error::Internal {
             invariant: "hyper-product-automaton-key-encoding-failed",
         },
     })?;
     let text =
-        std::str::from_utf8(key.as_bytes()).map_err(|_| quire_canonical::Error::Internal {
+        std::str::from_utf8(key.as_bytes()).map_err(|_| filament_canonical::Error::Internal {
             invariant: "automaton-state-key-is-canonical-utf8",
         })?;
     writer.string(text)
@@ -752,7 +752,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<HyperReconstruction, quire_canonical::Error> {
+    ) -> Result<HyperReconstruction, filament_canonical::Error> {
         HyperReconstruction::capture(&self.joint.systems, state)
     }
 

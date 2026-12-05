@@ -1245,6 +1245,7 @@ fn analyze_builds_the_fr331_request_for_a_boolean_value_clause() {
     .expect("the descriptor is unbounded");
     let options = fsl_analyze::provider::ProviderOptions {
         provider_limits: limits,
+        ..Default::default()
     };
     let run =
         crate::analyze_cli_support::analyze_with_providers_under(&request, vec![engine], &options);
@@ -1834,4 +1835,332 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     );
     measured_search_controls(&document, &"56".repeat(32), 2);
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
+}
+
+/// `unit` plus a temporal declaration no item uses, whose clock selection a
+/// request supplies or leaves out.
+fn with_unused_temporal(unit: &str) -> String {
+    let at = unit.find("profile ").expect("a unit with a profile header");
+    let end = at + unit[at..].find('\n').expect("a header line end") + 1;
+    format!(
+        "{}profile unused_ep = \"filament.temporal.event-position.false-extension/v1\";\n{}\n\
+         record Sample {{ ok: Boolean; }}\n\
+         temporal Unused using unused_ep over (s: Sample) clock \"events\" on origin \
+         {{ always[0, 1] holds(s.ok) }}\n",
+        &unit[..end],
+        &unit[end..],
+    )
+}
+
+/// `request` over the unit of `ws` with the unused temporal declaration,
+/// whose clock selection the request supplies only when `with_clock`; the run
+/// and the strict reads it started.
+fn analyze_with_unused_temporal(
+    ws: &Workspace,
+    request: &std::path::Path,
+    with_clock: bool,
+) -> (crate::analyze_cli_support::Run, usize) {
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("the program is written");
+    ws.write("program.fsl", with_unused_temporal(&unit).as_bytes());
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(request).expect("the request is written"))
+            .expect("request JSON");
+    if with_clock {
+        document["request"]["clocks"] =
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    }
+    ws.write("analyze.json", document.to_string().as_bytes());
+    let before = fsl_package::test_support::strict_read_count();
+    let run = analyze(request);
+    (run, fsl_package::test_support::strict_read_count() - before)
+}
+
+/// FR-940-AC-65, FR-940-AC-66: a program request that selects only relation,
+/// refinement and universal hyper claims settles over the one strict read-back
+/// of the program's own emission, through the package settlement a package
+/// selection reaches. The same unit whose emission only its graph survives
+/// settles over the checked source with the same result and starts no strict
+/// read, so no source capability narrows. A hyper clause whose `match` row
+/// reads an operation's argument has no package form yet: it keeps settling
+/// over the checked source.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn relation_refinement_and_hyper_items_settle_over_the_program_read_back() {
+    use crate::hyper_world::{
+        non_interference, request_files, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
+    };
+    use crate::relation_claims_support::DETERMINISTIC;
+    let mut invocation = crate::analyze_cli_support::function_invocation();
+    invocation["authority"] = json!("test");
+    invocation["identity"] = json!("family-read-back");
+
+    let body = refinement("Same", "self.value", "");
+    let whole = "hyper Whole using inf over behaviours () \
+                 forall trace a of V forall trace b of V { always holds(true) }";
+    let (whole_unit, whole_model, whole_snapshot) =
+        request_files(Vault::Secure, false, (1, 0), whole);
+    let (match_unit, match_model, match_snapshots) = request_files_over_starts(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &non_interference(EQUAL_INPUTS),
+    );
+    let (operation_match_unit, operation_match_model, operation_match_snapshots) =
+        request_files_over_starts(
+            Vault::Secure,
+            false,
+            &STARTS,
+            "hyper Matched using inf over behaviours (v: V::Vault) \
+             forall trace a of V forall trace b of V match { a.step.op = b.step.op } \
+             { always holds(v.l @ a = v.l @ a) }",
+        );
+    let (relation_unit, relation_model, relation_snapshots) =
+        request_files_over_starts(Vault::Secure, false, &STARTS, DETERMINISTIC);
+    type Prepare<'a> = Box<dyn Fn(&Workspace) -> std::path::PathBuf + 'a>;
+    // Each family, whether its admitted forms cover the item, and its request.
+    let families: [(&str, bool, Prepare<'_>); 5] = [
+        (
+            "refinement",
+            true,
+            Box::new(|ws| {
+                refinement_request(
+                    ws,
+                    &body,
+                    json!([{"claim": "Same", "kind": "refinement",
+                        "temporal": {"item_kind": "refinement"}}]),
+                )
+            }),
+        ),
+        (
+            "hyper",
+            true,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &whole_unit,
+                    &whole_model,
+                    std::slice::from_ref(&whole_snapshot),
+                    json!({"items": [{"claim": "Whole"}]}),
+                )
+            }),
+        ),
+        (
+            "hyper-match-operation",
+            true,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &operation_match_unit,
+                    &operation_match_model,
+                    &operation_match_snapshots,
+                    json!({"items": [{"claim": "Matched"}]}),
+                )
+            }),
+        ),
+        (
+            "hyper-match",
+            false,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &match_unit,
+                    &match_model,
+                    &match_snapshots,
+                    json!({"items": [{"claim": "NonInterference"}], "invocation": invocation}),
+                )
+            }),
+        ),
+        (
+            "relation",
+            true,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &relation_unit,
+                    &relation_model,
+                    &relation_snapshots,
+                    json!({"items": [{"claim": "Det", "temporal": {}}]}),
+                )
+            }),
+        ),
+    ];
+    for (family, admitted, prepare) in &families {
+        let complete_ws = Workspace::new(&format!("family-read-back-{family}-complete"));
+        let request = prepare(&complete_ws);
+        let (complete, complete_reads) = analyze_with_unused_temporal(&complete_ws, &request, true);
+        assert!(
+            !complete.item(0).is_null(),
+            "{family}: {}",
+            complete.document()
+        );
+        assert_eq!(
+            label(&complete.item(0)),
+            "proved",
+            "{family}: {}",
+            complete.document()
+        );
+        if *admitted {
+            assert_eq!(
+                complete_reads, 1,
+                "{family}: one strict read, reused by the settlement"
+            );
+        }
+
+        let graph_ws = Workspace::new(&format!("family-read-back-{family}-graph-only"));
+        let request = prepare(&graph_ws);
+        let (graph_only, graph_only_reads) =
+            analyze_with_unused_temporal(&graph_ws, &request, false);
+        assert!(
+            !graph_only.item(0).is_null(),
+            "{family} (graph-only): {}",
+            graph_only.document()
+        );
+        assert_eq!(
+            graph_only_reads, 0,
+            "{family}: no admitted read, the source graph settles"
+        );
+        for member in ["record", "counterexample", "replay", "certificate"] {
+            assert_eq!(
+                graph_only.item(0)[member],
+                complete.item(0)[member],
+                "{family}: {member}: {}",
+                graph_only.document()
+            );
+        }
+    }
+}
+
+const LINK_UNIT: &str =
+    include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+const LINK_MODEL: &[u8] =
+    include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+const LINK_START: &[u8] =
+    include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+
+/// The link unit with an exact-only claim `Bounded` (`under every scheduler`)
+/// and a claim `Sampled` with confidence parameters, whose unstated evidence
+/// is statistical.
+fn probability_unit() -> String {
+    let unit = LINK_UNIT.replace(
+        "profile inf = \"filament.temporal.infinite-trace/v1\";",
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile ev = \"filament.temporal.event-position.false-extension/v1\";",
+    );
+    format!(
+        "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin \
+         {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n\
+         probabilistic Sampled using ev on M over (m: M::Msg) under Even on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n"
+    )
+}
+
+/// `member` as the one item over the probability unit, run over the program
+/// route with a complete emission and over the same program whose emission
+/// only its graph survives (the source settlement, FR-940-AC-61/66): the two
+/// runs, and the strict reads the complete one started.
+fn probability_runs(
+    name: &str,
+    member: &Value,
+) -> (
+    crate::analyze_cli_support::Run,
+    usize,
+    crate::analyze_cli_support::Run,
+    Workspace,
+) {
+    let request = |ws: &Workspace| {
+        request_over(
+            ws,
+            &probability_unit(),
+            LINK_MODEL,
+            &[LINK_START.to_vec()],
+            json!({"items": [member]}),
+        )
+    };
+    let complete_ws = Workspace::new(&format!("probability-read-back-{name}-complete"));
+    let path = request(&complete_ws);
+    let (complete, reads) = analyze_with_unused_temporal(&complete_ws, &path, true);
+    let graph_ws = Workspace::new(&format!("probability-read-back-{name}-graph-only"));
+    let path = request(&graph_ws);
+    let (graph_only, graph_reads) = analyze_with_unused_temporal(&graph_ws, &path, false);
+    assert_eq!(graph_reads, 0, "{name}: the source graph settles");
+    assert_eq!(complete.exit, graph_only.exit, "{name}");
+    assert_eq!(
+        complete.document()["items"],
+        graph_only.document()["items"],
+        "{name}: the program route equals the source settlement"
+    );
+    (complete, reads, graph_only, complete_ws)
+}
+
+/// FR-940-AC-65, FR-940-AC-66: a program request that selects an exact
+/// probabilistic claim, with exact evidence stated or left to an exact-only
+/// claim's own default, settles over the one strict read-back of the program's
+/// own emission through the package settlement. Its item equals the source
+/// settlement's (the same program whose emission only its graph survives,
+/// which starts no strict read) and the item of the package selection the
+/// program compiles to. A claim whose unstated evidence is statistical, an
+/// explicit statistical request, and an item with an option and no backend
+/// (which the source settlement refuses) keep the source settlement and its
+/// result.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn exact_probability_items_settle_over_the_program_read_back() {
+    for (name, member) in [
+        (
+            "stated",
+            json!({"claim": "Bounded", "probabilistic": {"evidence": "exact"}}),
+        ),
+        ("default", json!({"claim": "Bounded"})),
+    ] {
+        let (complete, reads, graph_only, complete_ws) = probability_runs(name, &member);
+        assert_eq!(complete.exit, 0, "{name}: {}", complete.document());
+        assert_eq!(complete.item(0)["record"]["backend"], "en-5", "{name}");
+        assert_eq!(reads, 1, "{name}: one strict read, reused");
+
+        // The source settlement against the package selection the same
+        // program compiles to.
+        let document: Value = serde_json::from_slice(
+            &std::fs::read(complete_ws.path("analyze.json")).expect("request"),
+        )
+        .expect("request JSON");
+        let (members, _) =
+            crate::analyze_cli_support::package_selection(&complete_ws, &document["request"]);
+        let package = analyze(
+            &complete_ws.write(
+                "package.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(package.exit, 0, "{name}: {}", package.document());
+        assert_eq!(package.item(0), graph_only.item(0), "{name}");
+    }
+
+    // Statistical by default or by request, and a refused option: the source
+    // settlement's result, not an exact one.
+    for (name, member) in [
+        ("sampled-default", json!({"claim": "Sampled"})),
+        (
+            "sampled-statistical",
+            json!({"claim": "Sampled", "probabilistic": {"evidence": "statistical"}}),
+        ),
+        (
+            "bounded-statistical",
+            json!({"claim": "Bounded", "probabilistic": {"evidence": "statistical"}}),
+        ),
+        (
+            "option-no-backend",
+            json!({"claim": "Bounded", "options": {"unrouted": "value"}}),
+        ),
+    ] {
+        let (complete, _, _, _) = probability_runs(name, &member);
+        assert_ne!(
+            complete.item(0)["record"]["backend"],
+            "en-5",
+            "{name}: {}",
+            complete.document()
+        );
+    }
 }

@@ -216,6 +216,28 @@ pub fn check_with_profiles(
     profiles: &str,
     declarations: &str,
 ) -> Result<Checked, Vec<Refused>> {
+    check_with_checker(
+        archive,
+        profiles,
+        declarations,
+        |declarations, evaluator| {
+            declarations.check(CheckMode::Linked, CheckingLimits::default(), evaluator)
+        },
+    )
+}
+
+/// [`check_with_profiles`] where the caller runs the semantic check, with this
+/// fixture's reward evaluator, over the assembled declarations (for a check
+/// that also keeps the original source-use owner).
+pub fn check_with_checker(
+    archive: bool,
+    profiles: &str,
+    declarations: &str,
+    check: impl FnOnce(
+        PackageDeclarations,
+        &dyn RewardEvaluator,
+    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
+) -> Result<Checked, Vec<Refused>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document(archive);
     let packages = package_input([document.as_slice()]).unwrap();
@@ -267,11 +289,7 @@ pub fn check_with_profiles(
         }
     };
     let regions = declarations.regions();
-    match declarations.check(
-        CheckMode::Linked,
-        CheckingLimits::default(),
-        &PopulationFixtureRewardEvaluator,
-    ) {
+    match check(declarations, &PopulationFixtureRewardEvaluator) {
         Ok(graph) => Ok(Checked { graph, packages }),
         Err(refusals) => Err(refusals
             .into_iter()

@@ -156,10 +156,10 @@
           {"b":"CHECK","r":"logic","c":[["fsl-semantics","names · types · definedness"]]},
           {"b":"PARSE","r":"logic","c":[["fsl-forms","parsed forms"],["fsl-cst","syntax tree · formatter"],["fsl-source","Markdown intake (optional)"]]},
           {"b":"FOUNDATION","r":"logic","c":[["fsl-foundation","identity · diagnostics"]]},
-          {"b":"SHARED","r":"ink","c":[["filament-exact","exact values"],["filament-semantic-value","semantic values"],["filament-walk","heap-stack walker"],["quire-canonical","canonical JSON"]]}
+          {"b":"SHARED","r":"ink","c":[["filament-exact","exact values"],["filament-semantic-value","semantic values"],["filament-walk","heap-stack walker"],["filament-canonical","canonical JSON"]]}
         ]
       },
-      "label": "The FSL workspace in layers, bottom to top: the shared no_std libraries filament-exact, filament-semantic-value, filament-walk and quire-canonical; fsl-foundation; fsl-cst; fsl-forms; fsl-semantics; fsl-package; then fsl-eval and fsl-route; and at the top fsl-replay, fsl-analyze and the filament-driver command line.",
+      "label": "The FSL workspace in layers, bottom to top: the shared no_std libraries filament-exact, filament-semantic-value, filament-walk and filament-canonical; fsl-foundation; fsl-cst; fsl-forms; fsl-semantics; fsl-package; then fsl-eval and fsl-route; and at the top fsl-replay, fsl-analyze and the filament-driver command line.",
       "items": [
         {"k":"repeat","over":"bands","let":{"y":"=i * 60","n":"=len(row.c)","w":"=(980 - 130 - 12 * (len(row.c) - 1)) / len(row.c)"},"items":[
           {"k":"text","at":[0,"=y + 30"],"text":"=row.b","role":"muted","size":12},

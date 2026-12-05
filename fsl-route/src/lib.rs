@@ -1553,8 +1553,8 @@ pub enum CandidateOutcome {
 ///
 /// Two registries built from the same set of descriptors, added in any
 /// order, are equal, and compute identical candidate sets, in identical
-/// order, for every item, including a set with an identical-repeat or a
-/// conflicting registration of one identity (FR-075-AC-2, FR-290-AC-9/AC-10).
+/// order, for every item, including a set with two or more registrations
+/// of one identity (FR-075-AC-2, FR-290-AC-10).
 /// This holds because `held` is a `BTreeMap` keyed by `BackendId` (whose
 /// iteration and equality are already order-independent), `conflicts` is a
 /// `BTreeSet` (also order-independent), and each descriptor's `advertises`
@@ -1589,13 +1589,10 @@ impl Registry {
     /// - When `descriptor`'s identity is already conflicted, this
     ///   registration is refused on arrival, and `held` is left untouched
     ///   (it already holds nothing for this identity).
-    /// - When the identity is held with an equal descriptor (same identity,
-    ///   origin, advertised pairs, `domains`, fairness kinds, memory models
-    ///   and evidence kinds), the repeat is one registration and is not
-    ///   refused (FR-290-AC-9).
-    /// - When the identity is held with a descriptor that differs in any
-    ///   member, the two conflict: the held registration is withdrawn, the
-    ///   identity is recorded as conflicted and refused (FR-290-AC-10).
+    /// - When the identity is already held, whatever the descriptors'
+    ///   members (an equal repeat included), the two registrations conflict:
+    ///   the held registration is withdrawn, the identity is recorded as
+    ///   conflicted and refused (FR-290-AC-10).
     /// - Otherwise the descriptor is newly held.
     ///
     /// A capability kind outside the FR-290 vocabulary, or a mode other than
@@ -1608,6 +1605,7 @@ impl Registry {
     ///
     /// The identity's `duplicate-backend` refusal when the registration
     /// conflicts or arrives for a conflicted identity.
+    #[implements("FR-075-AC-4", "FR-075-AC-7")]
     pub fn register(&mut self, descriptor: BackendDescriptor) -> Result<(), RegistrationRefusal> {
         let id = descriptor.id().clone();
         let refusal = |id: BackendId| RegistrationRefusal {
@@ -1622,7 +1620,6 @@ impl Registry {
                 self.held.insert(id, descriptor);
                 Ok(())
             }
-            Some(existing) if *existing == descriptor => Ok(()),
             Some(_) => {
                 self.held.remove(&id);
                 self.conflicts.insert(id.clone());
@@ -2157,12 +2154,13 @@ mod tests {
         .is_empty());
     }
 
-    /// FR-075-AC-7 (filament-specification TC-282 DB-01, FR-290-AC-9):
+    /// FR-075-AC-7 (filament-specification TC-282 DB-01, FR-290-AC-10):
     /// repeating an identical registration -- same id and advertised pairs
-    /// -- is one registration and is never refused.
+    /// -- is a second registration of one identity and is refused as a
+    /// duplicate; the unrelated identity stands.
     #[test]
     #[trace("TC-448", "FR-075-AC-7")]
-    fn identical_repeat_registration_is_idempotent_and_not_refused() {
+    fn identical_repeat_registration_is_refused_as_duplicate() {
         let a1 = descriptor("A", [(Capability::ValueValidity, Mode::Bounded)]);
         let a2 = descriptor("A", [(Capability::ValueValidity, Mode::Bounded)]);
         let b = descriptor("B", [(Capability::OperationContract, Mode::Bounded)]);
@@ -2174,27 +2172,33 @@ mod tests {
             registrations.insert(b_position, b.clone());
 
             let mut registry = Registry::new();
-            for (i, r) in registrations.into_iter().enumerate() {
-                registry
-                    .register(r)
-                    .unwrap_or_else(|_| panic!("registration {i} must not be refused"));
-            }
+            let refused = registrations
+                .into_iter()
+                .filter(|r| registry.register(r.clone()).is_err())
+                .count();
 
-            let CandidateOutcome::Candidates(set) =
-                registry.candidates(Capability::ValueValidity, None)
-            else {
-                panic!("expected a computed candidate set; b_position={b_position}");
-            };
-            assert_eq!(set.candidates().len(), 1, "b_position={b_position}");
+            assert_eq!(refused, 1, "b_position={b_position}");
+            assert_eq!(
+                registry
+                    .refusals()
+                    .map(|r| r.identity().as_str().to_owned())
+                    .collect::<Vec<_>>(),
+                ["A"],
+                "b_position={b_position}"
+            );
             assert_eq!(
                 registry
                     .backends()
                     .map(BackendId::as_str)
                     .collect::<Vec<_>>(),
-                ["A", "B"],
+                ["B"],
                 "b_position={b_position}"
             );
-            assert_eq!(registry.refusals().count(), 0, "b_position={b_position}");
+            assert_eq!(
+                registry.candidates(Capability::ValueValidity, Some(&BackendId::new("A"))),
+                CandidateOutcome::UnknownBackend(BackendId::new("A")),
+                "b_position={b_position}"
+            );
         }
     }
 

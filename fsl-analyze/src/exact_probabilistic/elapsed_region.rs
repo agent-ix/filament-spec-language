@@ -5,13 +5,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_replay::ProbabilityKeyAdmission;
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use serde_json::{json, Value as JsonValue};
 
 use super::{
@@ -133,32 +133,36 @@ fn project(key: &ProbKey) -> Result<SourceKey, ProductRefusal> {
     .map_err(|_| fault("elapsed-source-projection"))
 }
 
-fn source_part<'a>(node: NodeRef<'a>, at: usize) -> Result<NodeRef<'a>, quire_canonical::Error> {
+fn source_part<'a>(node: NodeRef<'a>, at: usize) -> Result<NodeRef<'a>, filament_canonical::Error> {
     match node.node() {
         Node::Array(parts) => parts.clone().nth(at),
         _ => None,
     }
-    .ok_or_else(|| quire_canonical::Error::Serialize("source projection member".into()))
+    .ok_or_else(|| filament_canonical::Error::Serialize("source projection member".into()))
 }
 
-fn source_fraction(row: NodeRef<'_>) -> Result<u64, quire_canonical::Error> {
+fn source_fraction(row: NodeRef<'_>) -> Result<u64, filament_canonical::Error> {
     let Node::Array(parts) = row.node() else {
-        return Err(quire_canonical::Error::Serialize("source clock row".into()));
+        return Err(filament_canonical::Error::Serialize(
+            "source clock row".into(),
+        ));
     };
     if parts.len() == 3 {
         return Ok(0);
     }
     let Node::String(text) = source_part(row, 3)?.node() else {
-        return Err(quire_canonical::Error::Serialize("source fraction".into()));
+        return Err(filament_canonical::Error::Serialize(
+            "source fraction".into(),
+        ));
     };
     text.parse()
-        .map_err(|_| quire_canonical::Error::Serialize("source fraction".into()))
+        .map_err(|_| filament_canonical::Error::Serialize("source fraction".into()))
 }
 
 fn source_decimal<S: Sink + ?Sized>(
     mut value: u64,
     writer: &mut Writer<'_, S>,
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     let mut digits = [0_u8; 20];
     let mut start = digits.len();
     loop {
@@ -181,10 +185,10 @@ impl Encode for SourceProjection<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let model = source_part(source_part(self.root, 4)?, 1)?;
         let Node::Array(clocks) = source_part(model, 4)?.node() else {
-            return Err(quire_canonical::Error::Serialize(
+            return Err(filament_canonical::Error::Serialize(
                 "source clock family".into(),
             ));
         };

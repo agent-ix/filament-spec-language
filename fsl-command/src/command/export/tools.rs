@@ -441,6 +441,26 @@ impl EvidenceBudget {
     }
 }
 
+/// A path the sandbox cannot map into its namespace.
+#[cfg(target_os = "linux")]
+#[derive(Debug, thiserror::Error)]
+enum SandboxPathError {
+    /// The path is relative.
+    #[error("sandbox path {} is not absolute", .0.display())]
+    NotAbsolute(PathBuf),
+    /// The path could not be canonicalised.
+    #[error("cannot resolve sandbox path {}: {source}", .path.display())]
+    Resolve {
+        /// The path that failed to resolve.
+        path: PathBuf,
+        /// The filesystem error.
+        source: std::io::Error,
+    },
+    /// The path claimed to be under the workspace but is not.
+    #[error("{0}")]
+    OutsideWorkspace(#[from] std::path::StripPrefixError),
+}
+
 /// Result of running a host tool in the configured Linux namespace sandbox.
 pub(super) enum SandboxRun {
     /// The host did not provide a usable namespace sandbox.
@@ -449,32 +469,35 @@ pub(super) enum SandboxRun {
     Run(RunEnd),
 }
 
+/// Inputs for one bounded sandbox invocation.
+pub(super) struct SandboxInvocation<'a> {
+    /// The namespace launcher selected by the host.
+    pub(super) bubblewrap: &'a Probed,
+    /// The executable selected for this phase.
+    pub(super) tool: &'a Probed,
+    /// Arguments passed to the executable.
+    pub(super) args: &'a [OsString],
+    /// Private workspace mounted read-only in the sandbox.
+    pub(super) workspace: &'a Path,
+    /// One child directory mounted writable.
+    pub(super) writable: &'a Path,
+    /// Host paths and environment roots admitted for this run.
+    pub(super) host: &'a HostTools,
+    /// Environment entries passed to the child.
+    pub(super) environment: &'a [(OsString, OsString)],
+}
+
 /// Run a probed tool in a fail-closed Linux user, PID, network, IPC and UTS
 /// namespace. The host runtime and configured Lean roots are read-only; only
 /// the caller-selected phase directory is writable inside `/work`.
 #[implements("FR-1022-AC-19", "FR-1022-AC-20")]
 pub(super) fn run_sandboxed(
-    bubblewrap: &Probed,
-    tool: &Probed,
-    args: &[OsString],
-    workspace: &Path,
-    writable: &Path,
-    host: &HostTools,
-    environment: &[(OsString, OsString)],
+    invocation: SandboxInvocation<'_>,
     budget: &mut EvidenceBudget,
 ) -> SandboxRun {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (
-            bubblewrap,
-            tool,
-            args,
-            workspace,
-            writable,
-            host,
-            environment,
-            budget,
-        );
+        let _ = (invocation, budget);
         return SandboxRun::Unavailable(
             "the evidence sandbox requires Linux namespace isolation".to_owned(),
         );
@@ -482,16 +505,27 @@ pub(super) fn run_sandboxed(
 
     #[cfg(target_os = "linux")]
     {
-        let canonical = |path: &Path| {
+        let SandboxInvocation {
+            bubblewrap,
+            tool,
+            args,
+            workspace,
+            writable,
+            host,
+            environment,
+        } = invocation;
+        let canonical = |path: &Path| -> Result<PathBuf, SandboxPathError> {
             if !path.is_absolute() {
-                return Err(format!("sandbox path {} is not absolute", path.display()));
+                return Err(SandboxPathError::NotAbsolute(path.to_path_buf()));
             }
-            fs::canonicalize(path)
-                .map_err(|error| format!("cannot resolve sandbox path {}: {error}", path.display()))
+            fs::canonicalize(path).map_err(|source| SandboxPathError::Resolve {
+                path: path.to_path_buf(),
+                source,
+            })
         };
         let workspace = match canonical(workspace) {
             Ok(path) => path,
-            Err(error) => return SandboxRun::Unavailable(error),
+            Err(error) => return SandboxRun::Unavailable(error.to_string()),
         };
         let writable = match canonical(writable) {
             Ok(path) if path.starts_with(&workspace) => path,
@@ -500,7 +534,7 @@ pub(super) fn run_sandboxed(
                     "writable phase escaped its private workspace".to_owned(),
                 )
             }
-            Err(error) => return SandboxRun::Unavailable(error),
+            Err(error) => return SandboxRun::Unavailable(error.to_string()),
         };
         let writable_relative = match writable.strip_prefix(&workspace) {
             Ok(relative) if !relative.as_os_str().is_empty() => relative,
@@ -518,7 +552,7 @@ pub(super) fn run_sandboxed(
                 match canonical(path) {
                     Ok(path) if !roots.contains(&path) => roots.push(path),
                     Ok(_) => {}
-                    Err(error) => return SandboxRun::Unavailable(error),
+                    Err(error) => return SandboxRun::Unavailable(error.to_string()),
                 }
             }
         }
@@ -533,7 +567,7 @@ pub(super) fn run_sandboxed(
         {
             let path = match canonical(path) {
                 Ok(path) => path,
-                Err(error) => return SandboxRun::Unavailable(error),
+                Err(error) => return SandboxRun::Unavailable(error.to_string()),
             };
             let root = if path.is_dir() {
                 path
@@ -596,11 +630,9 @@ pub(super) fn run_sandboxed(
             OsString::from("/work"),
             OsString::from("--clearenv"),
         ]);
-        let sandbox_path = |path: &Path| -> Result<PathBuf, String> {
+        let sandbox_path = |path: &Path| -> Result<PathBuf, SandboxPathError> {
             if path.starts_with(&workspace) {
-                let relative = path
-                    .strip_prefix(&workspace)
-                    .map_err(|error| error.to_string())?;
+                let relative = path.strip_prefix(&workspace)?;
                 return Ok(Path::new("/work").join(relative));
             }
             canonical(path)
@@ -612,7 +644,7 @@ pub(super) fn run_sandboxed(
                     .collect::<Result<Vec<_>, _>>();
                 let paths = match paths {
                     Ok(paths) => paths,
-                    Err(error) => return SandboxRun::Unavailable(error),
+                    Err(error) => return SandboxRun::Unavailable(error.to_string()),
                 };
                 match std::env::join_paths(paths) {
                     Ok(paths) => paths,
@@ -625,7 +657,7 @@ pub(super) fn run_sandboxed(
             } else if name == "LEAN_SYSROOT" {
                 match sandbox_path(Path::new(value)) {
                     Ok(path) => path.into_os_string(),
-                    Err(error) => return SandboxRun::Unavailable(error),
+                    Err(error) => return SandboxRun::Unavailable(error.to_string()),
                 }
             } else {
                 value.clone()
@@ -973,6 +1005,31 @@ fn kill_process_group(group: u32) {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sandbox_path_errors_display_the_text_the_string_errors_carried() {
+        assert_eq!(
+            SandboxPathError::NotAbsolute(PathBuf::from("rel/x")).to_string(),
+            "sandbox path rel/x is not absolute"
+        );
+        let source = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        assert_eq!(
+            SandboxPathError::Resolve {
+                path: PathBuf::from("/a/b"),
+                source,
+            }
+            .to_string(),
+            "cannot resolve sandbox path /a/b: gone"
+        );
+        let strip = Path::new("/x")
+            .strip_prefix("/y")
+            .expect_err("not a prefix");
+        assert_eq!(
+            SandboxPathError::from(strip).to_string(),
+            "prefix not found"
+        );
+    }
 
     fn shell() -> Probed {
         Probed {

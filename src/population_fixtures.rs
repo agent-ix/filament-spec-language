@@ -445,7 +445,7 @@ fn retarget(
     };
     parameter.semantic_type = to;
 
-    let limits = quire_canonical::Limits::new(u64::MAX);
+    let limits = filament_canonical::Limits::new(u64::MAX);
     // The nodes are in resolved form: write their FR-322 operand slots and rows.
     let operand_rows =
         fsl_package::write_operand_slots(&mut nodes, fsl_package::EmitLimits::new(u64::MAX))

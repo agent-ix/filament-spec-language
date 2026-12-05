@@ -300,6 +300,23 @@ impl ParsedUnit {
         &self.forms
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn tc2090_reversed_punctual_subtrees(&self) -> Option<Self> {
+        let mut unit = self.clone();
+        let mut replaced = false;
+        for declaration in &mut unit.forms {
+            if let DeclarationForm::Temporal(clause) = &mut declaration.form {
+                if replaced {
+                    return None;
+                }
+                clause.formula =
+                    crate::test_support::tc2090_reversed_punctual_subtrees(&clause.formula)?;
+                replaced = true;
+            }
+        }
+        replaced.then_some(unit)
+    }
+
     /// The selections and the parsed forms, by value.
     pub fn into_parts(self) -> (SourceSelections, Vec<ParsedForm>) {
         (self.selections, self.forms)

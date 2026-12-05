@@ -167,8 +167,11 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         function f2 using v(x: Int[0, 9]): Boolean pure { g2(x + 1) and h2(x + 1) }\n\
         function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n";
     let checked = checked_unit(source);
-    let emitted = fsl_package::emit_checked(checked.package(), fsl_package::EmitLimits::fixture())
-        .expect("the unit emits");
+    let emitted = fsl_package::emit_checked_for_fixture(
+        checked.package(),
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("the unit emits");
     let empty_domains = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the fixture has no domain packages");
     let read = fsl_package::read_evaluation_emission(
@@ -343,8 +346,9 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         .position(|node| node.node_id == record.node)
         .expect("the referenced value-validity node remains");
     rows.remove(f2_second_index);
-    let removed_bytes = quire_canonical::to_vec(&removed, quire_canonical::Limits::new(u64::MAX))
-        .expect("the mutated package is canonical");
+    let removed_bytes =
+        filament_canonical::to_vec(&removed, filament_canonical::Limits::new(u64::MAX))
+            .expect("the mutated package is canonical");
     let mut reader_evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in removed["lock"]["required_features"]
         .as_array()
@@ -1035,8 +1039,11 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     .expect("the checked package admits all query functions")
     .into_value();
 
-    let emitted = fsl_package::emit_checked(checked.package(), fsl_package::EmitLimits::fixture())
-        .expect("query package emits");
+    let emitted = fsl_package::emit_checked_for_fixture(
+        checked.package(),
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("query package emits");
     let wire: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("emitted query package JSON");
     let nodes = wire["semantic_graph"]["nodes"]

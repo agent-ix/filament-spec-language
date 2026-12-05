@@ -1388,8 +1388,8 @@ mod host_allocation_admission_tests {
 /// built from its model-check input and the envelope's clause is its package
 /// form, read by its `clause_node` (FR-128). An untimed authored clause and a
 /// package-level freedom item over a model subject are replayed, and so is an
-/// `invariant` state clause from its package row (FR-951); a timed reading has
-/// no package form here yet and is refused, never replayed from source.
+/// `invariant` state clause from its package row (FR-951). Authored timed
+/// clauses use the same timed replay as the source route.
 ///
 /// # Errors
 ///
@@ -1439,6 +1439,7 @@ pub fn replay_model_subject_from_package(
     )
 }
 
+#[implements("FR-940-AC-6", "FR-850-AC-2")]
 fn replay_model_trace_from_package_with_target(
     wire: ReplayRequestWire,
     model_subject_target: Option<ModelSubjectTarget>,
@@ -1520,13 +1521,29 @@ fn replay_model_trace_from_package_with_target(
         &bare,
         envelope.occurrence_key(),
     )?)?;
+    // A timed model-class clause is read only under the original ledger that
+    // admitted the package, so the replay lends it to the input.
     let input =
         fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
-            .map_err(|_| fault("package-route-input"))?;
-    if subject.timed.is_some() {
+            .map_err(|_| fault("package-route-input"))?
+            .with_reference_budget(
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            );
+    let payload = envelope.family_payload();
+    let (for_deadlock, for_race) = derived_items(payload);
+    let invariant_row = input
+        .state_clauses()
+        .iter()
+        .find(|entry| entry.invariant && entry.identity == *envelope.clause_node());
+    if subject.timed.is_some()
+        && (invariant_row.is_some()
+            || for_deadlock
+            || for_race
+            || matches!(payload.kind, CounterexampleKind::TimeLock))
+    {
         return Err(fault("package-route-replays-no-timed-reading-yet"));
     }
-    let payload = envelope.family_payload();
     let documents = request.byte_provision().snapshots();
     let meter = request.accounting_limits();
     let admission = ModelSimulationRequest {
@@ -1541,10 +1558,6 @@ fn replay_model_trace_from_package_with_target(
         meter,
         emit: limits.spine.package.emit(),
     };
-    let invariant_row = input
-        .state_clauses()
-        .iter()
-        .find(|entry| entry.invariant && entry.identity == *envelope.clause_node());
     if let Some(entry) = invariant_row {
         let system = ModelSystem::new(admission).map_err(ReplayRefusal::Admission)?;
         // FR-128, FR-951: an `invariant` state clause is read from the
@@ -1565,7 +1578,6 @@ fn replay_model_trace_from_package_with_target(
             terminals: input.input().terminal_keys(),
         });
     }
-    let (for_deadlock, for_race) = derived_items(payload);
     let system = if for_deadlock {
         ModelSystem::new_over_read_identities(admission)
     } else {
@@ -1636,16 +1648,20 @@ fn replay_model_trace_from_package_with_target(
         }));
     }
     admit_replay_fairness(&payload.fairness, clause.fairness())?;
-    let (settlement, hints) = settle(
-        &system,
-        payload,
-        Some(FormulaReplay {
-            clause: &clause,
-            letters,
-            meter,
-        }),
-        subject.stutter_closure,
-    )?;
+    let formula = Some(FormulaReplay {
+        clause: &clause,
+        letters,
+        meter,
+    });
+    let (settlement, hints) = match &subject.timed {
+        Some(reading) => timed::settle(
+            &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+            payload,
+            formula,
+            &reading.exploration,
+        ),
+        None => settle(&system, payload, formula, subject.stutter_closure),
+    }?;
     Ok(ModelTraceReplayResult {
         settlement,
         hints,

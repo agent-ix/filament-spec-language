@@ -6,6 +6,13 @@ use crate::command::{NativeResult, RunResult};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
+#[derive(Clone, Copy)]
+struct ResultContext<'a> {
+    member: &'a Value,
+    assembled: &'a Assembled,
+    versions: &'a Value,
+}
+
 /// Build the typed result for a failed version probe or a probe budget stop.
 #[implements("FR-1022-AC-19", "FR-1022-AC-20")]
 pub(super) fn probe_failure(
@@ -38,14 +45,16 @@ pub(super) fn unavailable(
     versions: &Value,
 ) -> RunResult {
     result(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions,
+        },
         21,
         "unsupported",
         "tool-unavailable",
         tool,
         reason,
-        versions,
     )
 }
 
@@ -57,14 +66,16 @@ pub(super) fn unsupported_projection(
     tool: &str,
 ) -> RunResult {
     result(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions: &json!({}),
+        },
         21,
         "unsupported",
         "unsupported-requested-capability",
         tool,
         "this tool has no export-evidence projection",
-        &json!({}),
     )
 }
 
@@ -77,8 +88,11 @@ pub(super) fn proved(
     versions: &Value,
 ) -> RunResult {
     settled(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions,
+        },
         0,
         "proved",
         Some(json!("decisive-witness")),
@@ -87,7 +101,6 @@ pub(super) fn proved(
         } else {
             json!({"kind": "bounded", "by": bounds})
         },
-        versions,
         json!([]),
     )
 }
@@ -96,13 +109,15 @@ pub(super) fn proved(
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
 pub(super) fn refuted(member: &Value, assembled: &Assembled, versions: &Value) -> RunResult {
     settled(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions,
+        },
         10,
         "refuted",
         Some(json!({"kind": "native-replay"})),
         Value::Null,
-        versions,
         json!([]),
     )
 }
@@ -116,13 +131,15 @@ pub(super) fn proved_with_olean(
     proof_olean_sha256: &str,
 ) -> RunResult {
     let mut result = settled(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions,
+        },
         0,
         "proved",
         Some(json!("decisive-witness")),
         json!({"kind": "unbounded"}),
-        versions,
         json!([]),
     );
     if let Some(trust_base) = result
@@ -147,13 +164,15 @@ pub(super) fn inconclusive(
     versions: &Value,
 ) -> RunResult {
     settled(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions,
+        },
         22,
         "inconclusive",
         None,
         Value::Null,
-        versions,
         json!([{"code": "non-reproducing-observation", "message": reason}]),
     )
 }
@@ -168,14 +187,16 @@ pub(super) fn failed(
     versions: &Value,
 ) -> RunResult {
     result(
-        member,
-        assembled,
+        ResultContext {
+            member,
+            assembled,
+            versions,
+        },
         30,
         "failed",
         "tool-failure",
         tool,
         reason,
-        versions,
     )
 }
 
@@ -219,22 +240,21 @@ pub(super) fn incomplete(
 }
 
 fn result(
-    member: &Value,
-    assembled: &Assembled,
+    context: ResultContext<'_>,
     exit_code: u8,
     value: &str,
     cause: &str,
     tool: &str,
     reason: &str,
-    versions: &Value,
 ) -> RunResult {
-    let package = assembled
+    let package = context
+        .assembled
         .export
         .get("package")
         .cloned()
         .unwrap_or(Value::Null);
     let document = json!({
-        "obligation": member.get("obligation").cloned().unwrap_or(Value::Null),
+        "obligation": context.member.get("obligation").cloned().unwrap_or(Value::Null),
         "tool": tool,
         "value": value,
         "certification": "trusted",
@@ -243,10 +263,10 @@ fn result(
         "assumptions": [],
         "trust_base": {
             "mapper": {"name": "fsl-command", "version": env!("CARGO_PKG_VERSION")},
-            "tools": versions,
+            "tools": context.versions,
         },
         "package": package,
-        "export": member.get("export").cloned().unwrap_or(Value::Null),
+        "export": context.member.get("export").cloned().unwrap_or(Value::Null),
         "diagnostics": [{"code": cause, "message": reason}],
     });
     RunResult {
@@ -260,20 +280,19 @@ fn result(
 
 #[implements("FR-1022-AC-14", "FR-1022-AC-22")]
 fn settled(
-    member: &Value,
-    assembled: &Assembled,
+    context: ResultContext<'_>,
     exit_code: u8,
     value: &str,
     basis: Option<Value>,
     extent: Value,
-    versions: &Value,
     diagnostics: Value,
 ) -> RunResult {
-    let obligation = member
+    let obligation = context
+        .member
         .get("obligation")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let assumptions = assembled.export["records"]
+    let assumptions = context.assembled.export["records"]
         .as_array()
         .and_then(|records| {
             records
@@ -283,16 +302,16 @@ fn settled(
         .and_then(|record| record.get("conditions"))
         .cloned()
         .unwrap_or_else(|| json!([]));
-    let export_request = member.get("export").cloned().unwrap_or_else(|| {
+    let export_request = context.member.get("export").cloned().unwrap_or_else(|| {
         json!({
-            "profile": assembled.export["package"]["target_profile"],
+            "profile": context.assembled.export["package"]["target_profile"],
             "obligations": [obligation],
             "minimum_fidelity": "any"
         })
     });
     let document = json!({
         "obligation": obligation,
-        "tool": member.get("tool").cloned().unwrap_or(Value::Null),
+        "tool": context.member.get("tool").cloned().unwrap_or(Value::Null),
         "value": value,
         "certification": "trusted",
         "basis": basis,
@@ -300,9 +319,9 @@ fn settled(
         "assumptions": assumptions,
         "trust_base": {
             "mapper": {"name": "fsl-command", "version": env!("CARGO_PKG_VERSION")},
-            "tools": versions,
+            "tools": context.versions,
         },
-        "package": assembled.export.get("package").cloned().unwrap_or(Value::Null),
+        "package": context.assembled.export.get("package").cloned().unwrap_or(Value::Null),
         "export": export_request,
         "diagnostics": diagnostics,
     });

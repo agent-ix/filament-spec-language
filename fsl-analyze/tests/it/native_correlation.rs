@@ -268,9 +268,9 @@ impl Fixture {
                             .iter()
                             .map(|(step, next)| {
                                 (
-                                    quire_canonical::to_vec(
+                                    filament_canonical::to_vec(
                                         step,
-                                        quire_canonical::Limits::new(u64::MAX),
+                                        filament_canonical::Limits::new(u64::MAX),
                                     )
                                     .expect("step"),
                                     graph[*next].key.as_bytes().to_vec(),
@@ -529,7 +529,7 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
                     .values()
                     .cloned()
                     .collect::<Vec<_>>(),
-                json!({"subject": {"protocol": {"protocol": "P",
+                json!({"invocation": crate::analyze_cli_support::function_invocation(), "subject": {"protocol": {"protocol": "P",
                     "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
                     "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
                     "items": [{"claim": "P", "kind": "temporal-satisfaction",
@@ -1311,7 +1311,7 @@ fn sc_attempt_package_analysis_executes_after_source_removal() {
             .values()
             .cloned()
             .collect::<Vec<_>>(),
-        json!({"items": [{"claim": "P", "kind": "temporal-satisfaction", "temporal": {
+        json!({"invocation": crate::analyze_cli_support::function_invocation(), "items": [{"claim": "P", "kind": "temporal-satisfaction", "temporal": {
             "item_kind": "deadlock-freedom", "subject": {"protocol": {
                 "protocol": "P", "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
                 "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}

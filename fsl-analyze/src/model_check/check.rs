@@ -3833,7 +3833,7 @@ where
                 let (canonical, _) = self.canonical(successor)?;
                 let key = self
                     .system
-                    .encoded_state_key(&canonical, self.limits.identity)?
+                    .visited_state_key(&canonical, self.limits.identity)?
                     .as_bytes()
                     .to_vec();
                 successors.push((order, key, candidate, canonical));
@@ -4478,7 +4478,7 @@ where
                 let (state, permutation) = self.canonical(state)?;
                 let key = self
                     .system
-                    .encoded_state_key(&state, self.limits.identity)?
+                    .visited_state_key(&state, self.limits.identity)?
                     .as_bytes()
                     .to_vec();
                 Ok::<_, Halt>((key, (state, permutation)))
@@ -4689,7 +4689,7 @@ where
                     let (state, permutation) = self.canonical(state)?;
                     let key = self
                         .system
-                        .encoded_state_key(&state, self.limits.identity)?
+                        .visited_state_key(&state, self.limits.identity)?
                         .as_bytes()
                         .to_vec();
                     steps.push((order, key, Some(transition), state, permutation));
@@ -4698,7 +4698,7 @@ where
                 if terminal && self.stutters() {
                     let key = self
                         .system
-                        .encoded_state_key(&state, self.limits.identity)?
+                        .visited_state_key(&state, self.limits.identity)?
                         .as_bytes()
                         .to_vec();
                     steps.push((
@@ -5994,7 +5994,7 @@ where
             let (canonical, _) = self.canonical(successor)?;
             let key = self
                 .system
-                .encoded_state_key(&canonical, self.limits.identity)?
+                .visited_state_key(&canonical, self.limits.identity)?
                 .as_bytes()
                 .to_vec();
             successors.push((order, key, transition));

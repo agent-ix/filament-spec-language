@@ -8,7 +8,7 @@
 //! passes through `writer::Text` for cancellation and storage admission.
 
 use super::*;
-use quire_canonical::{Encode, Error, Sink, Writer};
+use filament_canonical::{Encode, Error, Sink, Writer};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 

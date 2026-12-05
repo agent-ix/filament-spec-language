@@ -556,7 +556,8 @@ fn check_protocol(
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
-            .with_cycle_keys(BTreeSet::new());
+            .with_cycle_keys(BTreeSet::new())
+            .with_visited_quotient();
             check_protocol_system(
                 &system,
                 Bounds {
@@ -583,7 +584,8 @@ fn check_protocol(
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
-            .with_cycle_keys(BTreeSet::new());
+            .with_cycle_keys(BTreeSet::new())
+            .with_visited_quotient();
             check_protocol_system(
                 &system,
                 Bounds {
@@ -610,7 +612,8 @@ fn check_protocol(
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
-            .with_cycle_keys(BTreeSet::new());
+            .with_cycle_keys(BTreeSet::new())
+            .with_visited_quotient();
             check_protocol_system(
                 &system,
                 Bounds {
@@ -627,6 +630,10 @@ fn check_protocol(
     }
 }
 
+/// The checker's system keys states as the search does ([`ProtocolSystem::with_visited_quotient`])
+/// with no effect node read, the read set `fsl_analyze`'s `cycle_reads::of_item`
+/// derives for every item today; an item that reads an effect must give the
+/// checker that set too, or its closure keys differ from the search's.
 /// The protocol system of `subject` over its source or package definition.
 fn new_protocol_system<'a, M: MemoryModel>(
     model: ModelSystem<'a>,
@@ -1070,11 +1077,15 @@ impl<S: SubjectSystem> Check<'_, S> {
         let recorded = recording
             .finish()
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
+        let evaluator_clause = clause.evaluator_view();
         let constraints = self
             .system
-            .clause_constraints(clause.fairness(), &recorded.transitions, &|transition| {
-                recorded.identity(self.system, transition)
-            })
+            .clause_constraints(
+                clause.fairness(),
+                evaluator_clause.protocol_fairness(),
+                &recorded.transitions,
+                &|transition| recorded.identity(self.system, transition),
+            )
             .map_err(|error| match error {
                 ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
                 ConstraintError::UnknownOperation { name } => {

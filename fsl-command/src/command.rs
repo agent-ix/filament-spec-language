@@ -63,7 +63,7 @@ pub use monitor::{
 pub use output::NativeResult;
 pub use prove::{
     prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
-    prove_with_providers_and_limits_and_certification, ProveResult,
+    prove_with_providers_and_limits_and_certification, ProveResult, ProveRunControls,
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
@@ -683,7 +683,7 @@ struct FunctionRunData {
     libraries: Vec<FormalSource>,
     packages: fsl_semantics::model::intake::PackageInput,
     dependencies: fsl_replay::spine::DependencyInput,
-    extension_catalog: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_replay::spine::SpineLimits,
     call: fsl_replay::spine::Call,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -715,6 +715,14 @@ pub struct FunctionRunInput {
 impl PreparedFunctionRun {
     pub(in crate::command) fn requirements(&self) -> Option<&requirements::Requirements> {
         self.data.requirements.as_ref()
+    }
+
+    /// Move the request's definition catalog out, leaving the empty one: the
+    /// run settles its items over it once, never over a copy.
+    pub(in crate::command) fn take_extension_catalog(
+        &mut self,
+    ) -> fsl_semantics::library::bundle::DefinitionCatalog {
+        std::mem::take(&mut self.data.extension_catalog)
     }
 
     pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
@@ -1230,6 +1238,10 @@ pub enum RunCause {
         pointer: Option<String>,
         /// The refusal, including the package selection path.
         message: String,
+        /// The read was a plan request's, whose reader limit refuses at stage
+        /// `package_read` (FSpec FR-805-AC-13); every other route reports the
+        /// catalog's own category for `stage_limit_exceeded`.
+        plan_request: bool,
     },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
@@ -1553,6 +1565,7 @@ impl RunCause {
     /// is the command's exit status (FR-285): writing the outcome out is an
     /// internal failure, as is a broken S6a invariant (FR-100 "Internal
     /// failure at S6a"); every other cause takes its code's category.
+    #[implements("FSpec-FR-805-AC-13")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
             Self::Output(_)
@@ -1567,7 +1580,9 @@ impl RunCause {
             },
             Self::SpineRun(refusal) => refusal.category(),
             // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
-            Self::PackageReadLimit { .. } => filament_semantic_value::catalog::Category::Refusal,
+            Self::PackageReadLimit {
+                plan_request: true, ..
+            } => filament_semantic_value::catalog::Category::Refusal,
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
@@ -2281,6 +2296,13 @@ fn reject_current_parameters_before_sources(
     Ok(())
 }
 
+/// The checked packages this thread has admitted for a run, for tests that
+/// count the reads an items request makes.
+#[cfg(feature = "test-support")]
+pub fn package_admissions() -> usize {
+    package_run::admission_count()
+}
+
 /// Read a native-run/1 job and execute it locally with fresh, bounded stage
 /// state. A call carrying `requirements` settles its items with the linked
 /// engines alone, each negotiated by `negotiate` (FR-961 "plain
@@ -2402,9 +2424,10 @@ pub fn export_with_limits_and_overrides(
 /// FSL's run-side provider entry (FR-961): run the call the native-run/1
 /// request at `path` names as FR-100 does and, when the call carries
 /// `requirements` (FR-960), settle its requirement items against
-/// `Engines::fsl()` with `providers` registered beside it, each item
-/// negotiated by `negotiate` before any provider is called, and every
-/// provider request carrying `options`' limits (FR-964). `cancel` governs
+/// the starting registry selected by `options.engine_set` (FR-964) with
+/// `providers` registered beside it. The default starts with `Engines::fsl()`.
+/// Each item is negotiated by `negotiate` before a provider is called, and
+/// every provider request carries `options`' limits. `cancel` governs
 /// the settlement: once it fires no further request is sent and every
 /// unsettled item settles `incomplete`. The call's own evaluation is the
 /// same with and without `requirements`, `providers` and `options`.
@@ -2461,22 +2484,40 @@ pub fn run_with_providers_and_limits_and_overrides(
     )
 }
 
+/// Options for a run that uses a caller-selected execution backend.
+pub struct ExecutionBackendRunOptions<'a> {
+    /// Provider negotiation function for this run.
+    pub negotiate: &'a dyn Negotiate,
+    /// Additional providers registered alongside the built-in engines.
+    pub providers: Vec<fsl_analyze::analyze::Engine>,
+    /// Limits and options passed to each provider request.
+    pub options: &'a ProviderOptions,
+    /// Backend selected for the checked call.
+    pub execution_backend: fsl_replay::ExecutionBackendChoice,
+    /// Implementations available to the selected backend.
+    pub execution_backends: &'a fsl_eval::execution::SuppliedBackends<'a>,
+    /// Cancellation shared with the run's settlement.
+    pub cancel: &'a filament_exact::Cancel,
+}
+
 /// Run with a caller-selected execution backend and its supplied implementation.
 /// The choice is written to the checked call, and only that backend is made
-/// available to the spine. When the backend reports an unsupported entry, the
-/// typed refusal is returned without interpreter substitution.
+/// available to the spine. An unsupported entry remains a typed refusal.
 #[implements("FR-296-AC-4")]
 pub fn run_with_execution_backend_and_providers_and_limits_and_overrides(
     path: &Path,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    negotiate: &dyn Negotiate,
-    providers: Vec<fsl_analyze::analyze::Engine>,
-    options: &ProviderOptions,
-    execution_backend: fsl_replay::ExecutionBackendChoice,
-    execution_backends: &fsl_eval::execution::SuppliedBackends<'_>,
-    cancel: &filament_exact::Cancel,
+    run: ExecutionBackendRunOptions<'_>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
+    let ExecutionBackendRunOptions {
+        negotiate,
+        providers,
+        options,
+        execution_backend,
+        execution_backends,
+        cancel,
+    } = run;
     run_configured(
         path,
         limits,
@@ -3352,6 +3393,7 @@ pub fn prepare_run_with_overrides(
             limits.dependent_bytes,
             overrides,
             &mut sources,
+            None,
         )
     })
     .map_err(|mut error| {
@@ -5287,9 +5329,17 @@ fn prepare_run_bytes(
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
+    cache: Option<&package_run::AdmissionCache>,
 ) -> Result<PreparedRun> {
     let mut sources = crate::Sources::default();
-    prepare_run_bytes_with_sources(directory, bytes, dependent_bytes, overrides, &mut sources)
+    prepare_run_bytes_with_sources(
+        directory,
+        bytes,
+        dependent_bytes,
+        overrides,
+        &mut sources,
+        cache,
+    )
 }
 
 fn prepare_run_bytes_with_sources(
@@ -5298,6 +5348,7 @@ fn prepare_run_bytes_with_sources(
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     admitted_sources: &mut crate::Sources,
+    cache: Option<&package_run::AdmissionCache>,
 ) -> Result<PreparedRun> {
     if let Some(member) =
         relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
@@ -5340,7 +5391,14 @@ fn prepare_run_bytes_with_sources(
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
         let prepared =
-            package_run::prepare(directory, &request, package, dependent_bytes, overrides);
+            package_run::prepare(
+            directory,
+            &request,
+            package,
+            dependent_bytes,
+            overrides,
+            cache,
+        );
         if let Ok(prepared) = &prepared {
             *admitted_sources = prepared.sources();
         }
@@ -5958,7 +6016,7 @@ fn prepare_complete_run(
             libraries: libraries.into_iter().map(|(_, source)| source).collect(),
             packages,
             dependencies,
-            extension_catalog: Some(extension_catalog),
+            extension_catalog,
             limits: stage_limits,
             call: spine_call,
             integer_division,
@@ -6201,7 +6259,7 @@ fn execute_prepared(
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = run(prepared.extension_catalog.as_ref()).map_err(compile_failure)?;
+        let outcome = run(Some(&prepared.extension_catalog)).map_err(compile_failure)?;
         let mut result = output::spine_run_result(source, &prepared.call.function, outcome, None)?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -6231,11 +6289,9 @@ fn execute_prepared(
                 objects: &objects,
                 cancel: &call_cancel,
             },
-            prepared.extension_catalog.as_ref().map(|catalog| {
-                fsl_replay::spine::ProfileCatalogInput {
-                    catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
-                }
+            Some(fsl_replay::spine::ProfileCatalogInput {
+                catalog: &prepared.extension_catalog,
+                limits: fsl_semantics::library::bundle::PackageLimits::default(),
             }),
             prepared.integer_division,
             |checked, members| {
@@ -6244,6 +6300,7 @@ fn execute_prepared(
                     members,
                     selection,
                     &prepared.packages,
+                    &prepared.extension_catalog,
                     prepared.item_limits,
                     settle,
                     analyze::certification_for_profile(
@@ -6425,6 +6482,26 @@ mod tests {
     use super::*;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
+
+    /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
+    /// package-run, export and package synthesis keep the catalog's
+    /// `stage_limit_exceeded` category (exit 22).
+    #[trace("FSpec-FR-805-AC-13")]
+    #[test]
+    fn a_reader_limit_refuses_only_for_a_plan_request() {
+        let cause = |plan_request| RunCause::PackageReadLimit {
+            limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::I2ReadStorageBytes,
+                0,
+                64,
+            )),
+            pointer: None,
+            message: String::new(),
+            plan_request,
+        };
+        assert_eq!(cause(true).category().exit_code(), 20);
+        assert_eq!(cause(false).category().exit_code(), 22);
+    }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
     #[test]

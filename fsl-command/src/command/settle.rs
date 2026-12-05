@@ -4,10 +4,11 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_call_items, settle_run, AnalyzeDocumentError, AnalyzeRun, CallItem, Negotiate,
-    SettledRun, SubjectSelection,
+    resolve_call_items, settle_run, AnalyzeDocumentError, AnalyzeRun, CallItem, ItemSelection,
+    Negotiate, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, Engines, SourceProvision};
+use fsl_package::AnalysisView;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -20,14 +21,152 @@ use super::{Result, RunCause};
 pub(super) struct Settle<'a> {
     /// The caller's negotiator (FSpec FR-711).
     pub negotiate: &'a dyn Negotiate,
-    /// `Engines::fsl()` with the caller's providers registered beside it.
+    /// The selected starting registry with the caller's providers added.
     pub engines: &'a Engines,
     /// The settlement's cancel handle.
     pub cancel: &'a Cancel,
 }
 
+/// One requirement item of a call with the backend and options the run names
+/// for it (FR-960 "Precedence"): the one decision both the program route and
+/// the package route make for an item once its occurrence and request index
+/// are known.
+pub(super) fn call_item(
+    claim: filament_semantic_value::provenance::OccurrenceKey,
+    request_index: fsl_foundation::RequestIndex,
+    wire: &serde_json::Value,
+    selection: &Requirements,
+) -> CallItem {
+    let named = selection.named_for(wire);
+    CallItem {
+        claim,
+        request_index,
+        backend: named.backend.clone(),
+        options: named.options.clone(),
+    }
+}
+
+/// The requirement items of a call of `function` read from the admitted
+/// package `view` (FR-961 step 4): the one item, default and named-backend
+/// selection both routes settle over. The package route reads the package it
+/// was handed; the program route reads the strict read-back of its own
+/// emission, so neither consults the checked source graph.
+pub(super) struct ValueCallItems {
+    /// The items in admitted package order, each with its request index.
+    pub items: Vec<CallItem>,
+    /// The package route's item selections, parallel to `items`.
+    pub selections: Vec<ItemSelection>,
+}
+
+/// Select the value-validity items `function` owns in `view`, naming each
+/// with `requirements`' backend and options.
+///
+/// `requirements` has its document-held claims resolved; `original` is the
+/// request as written, which an unknown claim is reported against.
+///
+/// # Errors
+///
+/// [`RunCause::UnknownRequirementClaim`] for an entry naming no item of the
+/// call, before any item is negotiated; a typed refusal for a record of
+/// another kind or one with no document-held identity; a fault when the
+/// function has no single declaration.
+#[implements("FR-621-AC-31")]
+#[implements("FR-960-AC-5")]
+pub(super) fn value_call_items(
+    view: &dyn AnalysisView,
+    graph: &mut fsl_semantics::check::wire_id::WireGraph,
+    function: &str,
+    requirements: &Requirements,
+    original: &Requirements,
+) -> Result<ValueCallItems> {
+    let owner = view
+        .value_function(function)
+        .ok_or(RunCause::AnalyzeFault)?
+        .node;
+    let owner = &owner;
+    let mut items = Vec::new();
+    let mut selections = Vec::new();
+    let mut claims = Vec::new();
+    for &position in view.value_validity_records_of(owner) {
+        let row = view
+            .requirement_items()
+            .get(position)
+            .ok_or(RunCause::AnalyzeFault)?;
+        if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
+            return Err(RunCause::ClauseRequest {
+                member: "call.requirements".to_owned(),
+                reason: format!("unsupported requirement kind: {:?}", row.kind),
+            });
+        }
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+            graph.key(&row.claim).map_err(|_| RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::UnsupportedConstruct,
+                cause: Some("not-yet-implemented".to_owned()),
+                pointer: Some("/call/requirements".to_owned()),
+                message: "value-validity-record-unresolved-holder: typed requirement references have no document-held identity".to_owned(),
+            })?,
+            filament_exact::Origin::new(
+                filament_exact::Role::new("expression"),
+                row.occurrence.ordinal,
+            ),
+        );
+        let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
+        let named = requirements.named_for(&wire);
+        items.push(call_item(
+            claim,
+            fsl_foundation::RequestIndex::new(position),
+            &wire,
+            requirements,
+        ));
+        selections.push(ItemSelection {
+            claim: Some(function.to_owned()),
+            kind: Some("value-validity".to_owned()),
+            backend: named
+                .backend
+                .as_ref()
+                .map(|backend| backend.as_str().to_owned()),
+            options: Some(named.options.clone()),
+            ..ItemSelection::default()
+        });
+        claims.push(wire);
+    }
+    refuse_unknown_claims(&claims, requirements, original)?;
+    Ok(ValueCallItems { items, selections })
+}
+
+/// FR-960 "Unknown claim": an `items` entry naming no item of the call
+/// refuses the request before any item is negotiated, naming the claim as
+/// supplied.
+fn refuse_unknown_claims(
+    claims: &[serde_json::Value],
+    resolved: &Requirements,
+    original: &Requirements,
+) -> Result<()> {
+    match resolved
+        .items
+        .iter()
+        .position(|entry| !claims.contains(&entry.claim))
+    {
+        Some(position) => Err(RunCause::UnknownRequirementClaim {
+            claim: original.items[position].claim.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Settle the items of the call of `function` that `checked` was compiled
 /// for, in FR-395's package order, under `selection`'s named backends.
+///
+/// The program is emitted and strictly read back. When that read is
+/// complete, the items are selected from, and run over, the admitted package
+/// by the one package settlement the package route uses; the emission and
+/// read happen once, and the settlement reuses them. The checked source
+/// graph settles only a program with no complete read-back: an emission that
+/// survives as its graph alone (FR-940-AC-61/66), whose source item stays
+/// available, or a read the settlement itself must report under its own
+/// allowance. That fallback's `settle_run` emits and reads the package again
+/// itself, because its read (`provider::read_package_with_graph`) takes no
+/// emission from the caller.
 ///
 /// # Errors
 ///
@@ -37,21 +176,17 @@ pub(super) struct Settle<'a> {
 #[implements("FR-1052-AC-10")]
 #[implements("FR-621-AC-31")]
 #[implements("FR-531-AC-69")]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_call(
     checked: &fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,
     selection: &Requirements,
     packages: &fsl_semantics::model::intake::PackageInput,
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: AnalyzeLimits,
     settle: &Settle<'_>,
     certification: CertificationPolicy,
 ) -> Result<SettledRun> {
-    let claims = members
-        .members()
-        .iter()
-        .map(|member| fsl_replay::claim_locus_wire(member.occurrence()))
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|_| RunCause::AnalyzeFault)?;
     let resolved = resolve_held_claims(
         checked,
         packages,
@@ -59,32 +194,262 @@ pub(super) fn settle_call(
         members.temporal_selections(),
         selection,
     )?;
-    // FR-960 "Unknown claim": a claim of no item of the call refuses the
-    // request before any item is negotiated, naming the claim as supplied.
-    if let Some(position) = resolved
-        .items
-        .iter()
-        .position(|entry| !claims.contains(&entry.claim))
-    {
-        return Err(RunCause::UnknownRequirementClaim {
-            claim: selection.items[position].claim.clone(),
-        });
-    }
+    let original = selection;
     let selection = resolved.as_ref();
-    let items: Vec<CallItem> = members
-        .members()
-        .iter()
-        .zip(&claims)
-        .map(|(member, claim)| {
-            let named = selection.named_for(claim);
-            CallItem {
-                claim: member.occurrence().clone(),
-                request_index: member.request_index(),
-                backend: named.backend.clone(),
-                options: named.options.clone(),
+    if let Some(read) = admitted_read(checked, members, packages, limits, settle.cancel) {
+        return settle_admitted_call(
+            AdmittedCall {
+                members,
+                read: &read,
+                packages,
+                catalog,
+                limits,
+                certification,
+            },
+            selection,
+            original,
+            settle,
+        );
+    }
+    settle_source_call(
+        checked,
+        members,
+        selection,
+        original,
+        packages,
+        limits,
+        settle,
+        certification,
+    )
+}
+
+/// The strict read-back of `checked`'s own emission under the request's
+/// Cancel, or `None` when the package has none: an emission only its graph
+/// survives (FR-940-AC-61), a refusal the source settlement reports itself,
+/// or an unreadable emission.
+fn admitted_read<'p>(
+    checked: &'p fsl_replay::spine::CheckedUnit,
+    members: &fsl_replay::CallRequirements,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    limits: AnalyzeLimits,
+    cancel: &Cancel,
+) -> Option<fsl_package::AdmittedPackageRead<'p>> {
+    admitted_read_of(
+        checked.package(),
+        members.temporal_selections(),
+        packages,
+        limits,
+        cancel,
+    )
+}
+
+/// [`admitted_read`] over a checked `package` and the clock `selections` its
+/// emission carries: the one read-back every program route settles over.
+pub(super) fn admitted_read_of<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+    packages: &fsl_semantics::model::intake::PackageInput,
+    limits: AnalyzeLimits,
+    cancel: &Cancel,
+) -> Option<fsl_package::AdmittedPackageRead<'p>> {
+    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
+    let fsl_package::AnalysisEmission::Complete(emission) =
+        fsl_package::emit_checked_for_analysis_with_cancel(
+            package,
+            selections,
+            cancel,
+            limits.emit,
+        )
+    else {
+        return None;
+    };
+    fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        identity,
+        packages,
+        limits.read,
+        limits.emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .ok()
+}
+
+/// What settling a call over its admitted read-back reads.
+struct AdmittedCall<'a> {
+    members: &'a fsl_replay::CallRequirements,
+    read: &'a fsl_package::AdmittedPackageRead<'a>,
+    packages: &'a fsl_semantics::model::intake::PackageInput,
+    catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: AnalyzeLimits,
+    certification: CertificationPolicy,
+}
+
+/// Select the call's items from the admitted read-back and settle them
+/// through the package settlement, over the admitted package, the identity
+/// and equality rows its own emission produced, and each library's own
+/// admitted artifact with that library's own witnesses, on one native
+/// allowance.
+///
+/// # Errors
+///
+/// As [`settle_call`]; a denied native charge is the typed stage-limit
+/// refusal of its `i2.*` setting, never a fault.
+fn settle_admitted_call(
+    call: AdmittedCall<'_>,
+    selection: &Requirements,
+    original: &Requirements,
+    settle: &Settle<'_>,
+) -> Result<SettledRun> {
+    use fsl_analyze::analyze::document::PackageRun;
+
+    let AdmittedCall {
+        members,
+        read,
+        packages,
+        catalog,
+        limits,
+        certification,
+        ..
+    } = call;
+    let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(read.canonical_bytes())
+        .map_err(|_| RunCause::AnalyzeFault)?;
+    let ValueCallItems { items, selections } =
+        value_call_items(read, &mut graph, members.function(), selection, original)?;
+    // The settlement's allowance: one ledger the supply, the join and the
+    // settlement continue. The strict reader's own ledger is internal to
+    // Contract IR's `read_checked_package`, which returns no consumed ledger.
+    let mut budget = limits.read.native_join_budget();
+    let supply = read.source_supply(&mut budget).map_err(supply_cause)?;
+    let bare = supply
+        .bare(read, &mut budget)
+        .map_err(super::analyze::dependency_join_cause)?;
+    let documents = DocumentProvision::new();
+    let subject = SubjectSelection::default_over(&documents);
+    fsl_analyze::analyze::document::settle_package_call(
+        PackageRun {
+            package: &bare,
+            package_bytes: read.canonical_bytes(),
+            supply: fsl_replay::HandoffSupply {
+                dependencies: supply.dependencies(),
+                identities: supply.identity_bytes(),
+                equality: None,
+                definition_catalog: catalog,
+            },
+            binding: subject.binding(packages, &documents),
+            subject,
+            items: Some(&selections),
+            engines: settle.engines,
+            limits,
+            budget,
+            certification,
+            invocation: None,
+        },
+        members.function(),
+        &items,
+        settle.negotiate,
+        settle.cancel,
+    )
+    .map_err(package_settlement_cause)
+}
+
+/// The cause of a source acquisition whose witnesses could not be supplied:
+/// a denied native charge is its `i2.*` stage limit; an acquisition that
+/// retained no witness is the only internal fault.
+pub(super) fn supply_cause(refusal: fsl_package::SourceSupplyRefusal) -> RunCause {
+    match refusal {
+        fsl_package::SourceSupplyRefusal::Native(failure) => super::analyze::dependency_join_cause(
+            fsl_package::DependencyJoinRefusal::Native(failure),
+        ),
+        fsl_package::SourceSupplyRefusal::Incomplete(_) => RunCause::AnalyzeFault,
+    }
+}
+
+/// The strict reader's refusal of a program's own complete emission, with the
+/// reader's code, cause and pointer, as the analyze route reports it; a host
+/// allocation failure and a refusal that is no input judgement keep their own
+/// outcomes.
+pub(super) fn read_refusal_cause(refusal: &fsl_package::ImportViewRefusal) -> RunCause {
+    match fsl_package::PackageAdmissionRefusal::of_import_view(refusal, None) {
+        Some(typed) => match typed.reader_failure.as_deref() {
+            Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+                RunCause::AnalyzeRefused(Box::new(
+                    fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
+                ))
             }
-        })
-        .collect();
+            _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
+                typed,
+            ))),
+        },
+        None => RunCause::AnalyzeFault,
+    }
+}
+
+/// A package form the package route does not read yet is the typed
+/// `unsupported_construct/not-yet-implemented` refusal at `pointer`.
+pub(super) fn pending_form_cause(
+    refusal: &fsl_eval::simulation::model::PendingPackageForm,
+    pointer: &str,
+) -> RunCause {
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::UnsupportedConstruct,
+        cause: Some("not-yet-implemented".to_owned()),
+        pointer: Some(pointer.to_owned()),
+        message: refusal.to_string(),
+    }
+}
+
+/// The cause of a package settlement's failure, the one mapping both routes
+/// report with.
+pub(super) fn package_settlement_cause(
+    error: fsl_analyze::analyze::document::PackageRunError,
+) -> RunCause {
+    use fsl_analyze::analyze::document::PackageRunError;
+    match error {
+        PackageRunError::Document(error) => document_cause(error),
+        other @ PackageRunError::Pending(_) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::UnsupportedConstruct,
+            cause: Some("not-yet-implemented".to_owned()),
+            pointer: Some("/call/requirements".to_owned()),
+            message: other.to_string(),
+        },
+        PackageRunError::Input(form) => pending_form_cause(&form, "/call/requirements"),
+        other => RunCause::ClauseRequest {
+            member: "call.requirements".to_owned(),
+            reason: other.to_string(),
+        },
+    }
+}
+
+fn document_cause(error: AnalyzeDocumentError) -> RunCause {
+    match error {
+        AnalyzeDocumentError::ReferenceOutput(error) => {
+            super::analyze::reference_output_cause(error)
+        }
+        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::NativeConstruction(outcome) => {
+            super::analyze::native_construction_cause(outcome)
+        }
+        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
+        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
+    }
+}
+
+/// A program with no complete admitted read-back keeps the checked source
+/// graph's items and settlement (FR-940-AC-61/66).
+#[allow(clippy::too_many_arguments)]
+fn settle_source_call(
+    checked: &fsl_replay::spine::CheckedUnit,
+    members: &fsl_replay::CallRequirements,
+    selection: &Requirements,
+    original: &Requirements,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    limits: AnalyzeLimits,
+    settle: &Settle<'_>,
+    certification: CertificationPolicy,
+) -> Result<SettledRun> {
+    let items = source_call_items(members, selection, original)?;
     let package = checked.package();
     let mut registry = fsl_route::Registry::new();
     for descriptor in settle.engines.registrations() {
@@ -111,18 +476,36 @@ pub(super) fn settle_call(
         certification,
         invocation: None,
     };
-    settle_run(run, settle.negotiate, settle.cancel).map_err(|error| match error {
-        AnalyzeDocumentError::ReferenceOutput(error) => {
-            super::analyze::reference_output_cause(error)
-        }
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-        AnalyzeDocumentError::NativeConstruction(outcome) => {
-            super::analyze::native_construction_cause(outcome)
-        }
-        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-    })
+    settle_run(run, settle.negotiate, settle.cancel).map_err(document_cause)
+}
+
+/// The call's items as the checked source graph associated them (FR-395
+/// "Association rule"), for a source package with no complete admitted read.
+fn source_call_items(
+    members: &fsl_replay::CallRequirements,
+    selection: &Requirements,
+    original: &Requirements,
+) -> Result<Vec<CallItem>> {
+    let claims = members
+        .members()
+        .iter()
+        .map(|member| fsl_replay::claim_locus_wire(member.occurrence()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| RunCause::AnalyzeFault)?;
+    refuse_unknown_claims(&claims, selection, original)?;
+    Ok(members
+        .members()
+        .iter()
+        .zip(&claims)
+        .map(|(member, claim)| {
+            call_item(
+                member.occurrence().clone(),
+                member.request_index(),
+                claim,
+                selection,
+            )
+        })
+        .collect())
 }
 
 /// The path segments of `claim`'s node that hold a `node` member, which is an
@@ -226,4 +609,30 @@ pub(super) fn resolve_held_claims_in<'a>(
         }
     }
     Ok(std::borrow::Cow::Owned(resolved))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::package_settlement_cause;
+    use crate::command::RunCause;
+    use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError};
+    use ix_trace_rs::trace;
+
+    /// FR-940-AC-65: both routes report a failed package settlement with the
+    /// one mapping: a refusal stays the analyze refusal and an internal fault
+    /// stays an internal fault, never a malformed-request refusal.
+    #[trace("FR-940-AC-65")]
+    #[test]
+    fn a_package_settlement_failure_keeps_its_own_typed_cause() {
+        assert!(matches!(
+            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::Fault)),
+            RunCause::AnalyzeFault
+        ));
+        assert!(matches!(
+            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::Refused(
+                fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired
+            ))),
+            RunCause::AnalyzeRefused(_)
+        ));
+    }
 }

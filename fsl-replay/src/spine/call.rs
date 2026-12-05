@@ -1627,8 +1627,8 @@ fn relationship_package_selection(
             "emitted-package-bytes-are-json",
         )))
     })?;
-    let digest =
-        quire_canonical::sha256(&value, quire_canonical::Limits::new(u64::MAX)).map_err(|_| {
+    let digest = filament_canonical::sha256(&value, filament_canonical::Limits::new(u64::MAX))
+        .map_err(|_| {
             Box::new(RunRefusal::Fault(InternalFault::new(
                 "relationship-admission",
                 "emitted-package-canonical-digest-is-available",

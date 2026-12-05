@@ -85,11 +85,11 @@ impl Budget<'_> {
 }
 
 struct NodeBytes<'a>(&'a filament_exact::NodeKey);
-impl quire_canonical::Encode for NodeBytes<'_> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+impl filament_canonical::Encode for NodeBytes<'_> {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         fsl_foundation::node_wire::encode_node_key(self.0, writer)
     }
 }
@@ -103,18 +103,18 @@ impl Inputs<'_, '_> {
     ) -> Result<Vec<u8>, BareClauseRefusal> {
         let key = self.graph.key(node).map_err(|_| malformed(claim))?;
         struct Discard;
-        impl quire_canonical::Sink for Discard {
-            fn write_bytes(&mut self, _: &[u8]) -> Result<(), quire_canonical::Error> {
+        impl filament_canonical::Sink for Discard {
+            fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
                 Ok(())
             }
         }
-        let limits = quire_canonical::Limits::new(budget.work.min(budget.storage));
-        let size = quire_canonical::encode(&mut Discard, &NodeBytes(&key), limits)
+        let limits = filament_canonical::Limits::new(budget.work.min(budget.storage));
+        let size = filament_canonical::encode(&mut Discard, &NodeBytes(&key), limits)
             .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
         let size =
             usize::try_from(size).map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
         budget.charge(size.saturating_mul(2), size)?;
-        quire_canonical::to_vec(&NodeBytes(&key), limits).map_err(|_| malformed(claim))
+        filament_canonical::to_vec(&NodeBytes(&key), limits).map_err(|_| malformed(claim))
     }
 }
 
@@ -705,36 +705,98 @@ fn exchange(
         .then_some(exchange))
 }
 
+/// One `match` conjunct: its condition node and the slot parameter nodes it
+/// reads, each as `(read form, trace index)`.
+pub(super) struct Conjunct<'p> {
+    pub(super) root: &'p CheckedNodeId,
+    pub(super) slots: BTreeMap<CheckedNodeId, (usize, usize)>,
+    /// Whether it reads universal variables only (`mu_U`).
+    pub(super) universal: bool,
+}
+
+fn new_budget<'a>(inputs: &Inputs<'a, '_>) -> Budget<'a> {
+    Budget {
+        node: inputs.root,
+        work: FORMULA_VISITS,
+        storage: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+    }
+}
+
+/// The normal form of each conjunct's condition (FR-174), under no swap.
+#[implements("FR-940-AC-16")]
+pub(super) fn conjunct_normals(
+    inputs: &Inputs<'_, '_>,
+    conjuncts: &[Conjunct<'_>],
+    claim: &OccurrenceKey,
+) -> Result<Vec<Vec<u8>>, BareClauseRefusal> {
+    let mut budget = new_budget(inputs);
+    conjuncts
+        .iter()
+        .map(|conjunct| {
+            expression(
+                inputs,
+                conjunct.root,
+                &conjunct.slots,
+                None,
+                &mut budget,
+                claim,
+            )
+            .map(|encoded| encoded.bytes)
+        })
+        .collect()
+}
+
+/// The conjunction of the universal conjuncts under `swap`, and whether an
+/// opaque node reads a trace variable.
+fn mu_universal(
+    inputs: &Inputs<'_, '_>,
+    conjuncts: &[Conjunct<'_>],
+    swap: Option<(usize, usize)>,
+    budget: &mut Budget<'_>,
+    claim: &OccurrenceKey,
+) -> Result<(Vec<u8>, bool), BareClauseRefusal> {
+    let mut operands = Vec::new();
+    let mut opaque = false;
+    for conjunct in conjuncts.iter().filter(|conjunct| conjunct.universal) {
+        let encoded = expression(inputs, conjunct.root, &conjunct.slots, swap, budget, claim)?;
+        opaque |= encoded.opaque;
+        operands.push(encoded.bytes);
+    }
+    operands.sort();
+    Ok((encode(b"conjunction", &operands, budget)?, opaque))
+}
+
+#[implements("FR-174-AC-5")]
 pub(super) fn copy_group(
     inputs: Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
     slots: &BTreeMap<CheckedNodeId, (usize, usize)>,
     quantifiers: &[PackageHyperQuantifier],
+    conjuncts: &[Conjunct<'_>],
     claim: &OccurrenceKey,
 ) -> Result<(Vec<u8>, CopyGroup), BareClauseRefusal> {
-    let mut budget = Budget {
-        node: inputs.root,
-        work: FORMULA_VISITS,
-        storage: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-    };
+    let mut budget = new_budget(&inputs);
     copy_group_with_budget(
         inputs,
         formula,
         atoms,
         slots,
         quantifiers,
+        conjuncts,
         claim,
         &mut budget,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_group_with_budget(
     inputs: Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
     slots: &BTreeMap<CheckedNodeId, (usize, usize)>,
     quantifiers: &[PackageHyperQuantifier],
+    conjuncts: &[Conjunct<'_>],
     claim: &OccurrenceKey,
     budget: &mut Budget<'_>,
 ) -> Result<(Vec<u8>, CopyGroup), BareClauseRefusal> {
@@ -749,6 +811,9 @@ fn copy_group_with_budget(
         atoms: atom_bytes,
         opaque,
     } = body(&inputs, formula, atoms, slots, None, budget, claim)?;
+    // FR-174 "Copy-swap detection": a swap must leave `mu_U` equal as well.
+    let (plain_mu, mu_opaque) = mu_universal(&inputs, conjuncts, None, budget, claim)?;
+    let opaque = opaque || mu_opaque;
     if opaque {
         return Ok((
             plain,
@@ -789,6 +854,12 @@ fn copy_group_with_budget(
             )?;
             budget.charge(plain.len().min(swapped.len()), 0)?;
             if swapped != plain {
+                continue;
+            }
+            let (swapped_mu, _) =
+                mu_universal(&inputs, conjuncts, Some((earlier, later)), budget, claim)?;
+            budget.charge(plain_mu.len().min(swapped_mu.len()), 0)?;
+            if swapped_mu != plain_mu {
                 continue;
             }
             let Some(atoms) = exchange(&atom_bytes, &swapped_atoms, budget)? else {
@@ -872,6 +943,7 @@ mod tests {
                 &[],
                 &slots,
                 &quantifiers,
+                &[],
                 &claim,
                 &mut budget,
             )

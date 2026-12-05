@@ -21,8 +21,9 @@ fn premise(identity: Value) -> Value {
 }
 
 fn compare(value: &Value) {
-    let bytes = quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX)).unwrap();
-    let document = quire_canonical::read(&bytes, u64::MAX).unwrap();
+    let bytes =
+        filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX)).unwrap();
+    let document = filament_canonical::read(&bytes, u64::MAX).unwrap();
     let actual = decode_native(document.root(), &mut WorkingBudget::new(u64::MAX));
     let prior = super::super::decode(value);
     match (actual, prior) {

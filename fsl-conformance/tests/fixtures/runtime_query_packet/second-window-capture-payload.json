@@ -1,0 +1,17 @@
+{
+  "trigger_identity": "trigger:refund-request",
+  "anchor": {
+    "kind": "timestamp",
+    "instant_nanos": "30"
+  },
+  "bindings": [
+    {
+      "capture_identity": "capture:refund:0",
+      "binding_identity": "binding:refund",
+      "observation_identity": "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+      "value_type": "signed-integer",
+      "canonical_value": "1",
+      "unit": "USD"
+    }
+  ]
+}

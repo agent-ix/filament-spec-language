@@ -1,0 +1,8 @@
+{
+  "repository": "agent-ix/filament-observation",
+  "revision": "1e4c2d27729ca86d614c00e9961ffb6734f23855",
+  "source": "tests/fixtures/fcd-static-bundle-1.2.json",
+  "sha256": "496658395f6644297f6bc10b0660761a1dc93d529a4587eb44aeeb7c6e7c5b90",
+  "role": "Original immutable current-selected-owner producer input for constructor component tests; no expected result or golden.",
+  "guideRelationship": "Current owner producer is not byte-identical to the historical guide producer; inventory expansion and digest are retained. Original Order/Shipment declaration and relationship profile are used without renaming."
+}

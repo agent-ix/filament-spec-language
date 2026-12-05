@@ -8,11 +8,11 @@ pub(crate) struct DeepJson(Value);
 
 impl DeepJson {
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
-        use quire_canonical::{Node, NodeRef};
+        use filament_canonical::{Node, NodeRef};
 
         let byte_bound = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
         let document =
-            quire_canonical::read(bytes, byte_bound).map_err(|error| error.to_string())?;
+            filament_canonical::read(bytes, byte_bound).map_err(|error| error.to_string())?;
         enum Task<'a> {
             Read(NodeRef<'a>),
             Array(usize),

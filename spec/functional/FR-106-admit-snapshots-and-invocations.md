@@ -87,7 +87,7 @@ that compares only reference-valued fields (`PopulationMember::field_values`,
   document (default 10,000) and values per document (default 100,000),
   each named by its setting
   ([FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md)).
-  Documents are read through `quire-canonical`'s shared reader at any
+  Documents are read through `filament-canonical`'s shared reader at any
   nesting depth
   ([FR-261](FR-261-read-other-untrusted-json-at-any-depth.md)); the byte,
   object and value limits bound the read. Each relationship instance counts
@@ -266,7 +266,7 @@ and population node; a flattened binder locus is not a replacement for them.
 
 ## Document forms
 
-Both documents are UTF-8 JSON objects with closed member sets. A document is read by `quire-canonical`'s shared reader, so formatting does
+Both documents are UTF-8 JSON objects with closed member sets. A document is read by `filament-canonical`'s shared reader, so formatting does
 not change its typed value. Integers are decimal strings in FR-038's integer spelling (an
 optional leading `-`, no `+`, no leading zero, `0` for zero and never `-0`),
 because RFC 8785 reads a JSON number as an IEEE double.

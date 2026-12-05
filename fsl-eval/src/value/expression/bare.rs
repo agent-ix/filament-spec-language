@@ -102,11 +102,33 @@ fn evaluate_model_term(
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
+    evaluate_model_term_in_world(
+        World::Bytes(world),
+        term,
+        over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_model_term_in_world(
+    world: World<'_>,
+    term: &BareClauseTerm,
+    over: &Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
     let arguments = clause_arguments(term, over, captures)?;
     let reads = BTreeMap::new();
-    let mut machine =
-        Machine::with_world(World::Bytes(world), objects, None, Some(&reads), meter, &[])
-            .with_reference_bindings(reference_bindings);
+    let mut machine = Machine::with_world(world, objects, None, Some(&reads), meter, &[])
+        .with_reference_bindings(reference_bindings);
     if let Some(population) = absent_population {
         let Value::Reference(key) = over else {
             return Err(CallFailure::Fault(InternalFault::new(
@@ -127,6 +149,95 @@ fn evaluate_model_term(
             arguments,
         )
         .map_err(CallFailure::Fault)
+}
+
+/// Evaluate a package `holds` projection against the model's admitted type
+/// environment while retaining the package's own enum metadata.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-6", "FR-850-AC-2")]
+pub(crate) fn evaluate_model_holds_with_types(
+    package: &BarePackage<'_>,
+    atom: &super::HoldsAtom,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let term = package
+        .project_holds(&atom.clause, atom.position)
+        .map_err(|failure| refusal(package, failure))?;
+    evaluate_model_term_in_world(
+        World::BytesWithTypes {
+            world: &world,
+            types,
+        },
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+}
+
+/// Evaluate a consuming package `holds` projection against the model's
+/// admitted type environment and the invocation's original native ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-6", "FR-850-AC-2")]
+pub(crate) fn evaluate_model_holds_for_use_with_types(
+    package: &BarePackage<'_>,
+    atom: &super::HoldsAtom,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    claim: &OccurrenceKey,
+    native_budget: &mut fsl_package::NativeJoinBudget,
+) -> Result<Evaluation, super::TemporalUseFailure> {
+    if &atom.clause != claim.node() {
+        return Err(CallFailure::Fault(InternalFault::new(
+            "FR-940",
+            "consuming-claim-matches-clause",
+        ))
+        .into());
+    }
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let term = package
+        .project_holds_for_use(claim, atom.position, native_budget)
+        .map_err(|failure| match failure {
+            fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                super::TemporalUseFailure::Call(refusal(package, failure))
+            }
+            fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                super::TemporalUseFailure::Use(failure)
+            }
+        })?;
+    evaluate_model_term_in_world(
+        World::BytesWithTypes {
+            world: &world,
+            types,
+        },
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+    .map_err(super::TemporalUseFailure::Call)
 }
 
 /// Evaluate a reader projection over the local frame with the shared
@@ -228,6 +339,63 @@ pub fn evaluate_bare_source_operation_clause(
         .map_err(|fault| BareSourceOperationEvaluationFailure::Call(CallFailure::Fault(fault)))
 }
 
+/// Why the ledger-less value-invariant entries of the evaluation trait refuse.
+const UNFUNDED_INVARIANTS: &str = "type-invariants-need-the-callers-native-ledger";
+
+/// Why the package form of a value-invariant selection stopped. The caller's
+/// original native allowance and cancellation stay distinct from evaluator
+/// and selection failures.
+#[derive(Debug)]
+pub enum BareValueInvariantFailure {
+    /// The provider's funded table read was denied or cancelled by the
+    /// caller's original ledger and handle.
+    Funding(fsl_package::BareFundingFailure),
+    /// The package carries no type-invariant table at all (FR-940-AC-65): a
+    /// complete empty table is not this failure.
+    TypeInvariantsUnavailable,
+    /// The invariants did not read, or the evaluator
+    /// failed.
+    Call(CallFailure),
+}
+
+/// FR-652, FR-940: the no-clause value-invariant selection over the admitted
+/// package's own invariant table and nodes, under the caller's original
+/// native ledger `budget` and `cancel` for the funded table read and the
+/// semantic `meter` for evaluation.
+///
+/// # Errors
+///
+/// [`BareValueInvariantFailure::Funding`] for the original denial or
+/// cancellation of the table read; [`BareValueInvariantFailure::TypeInvariantsUnavailable`]
+/// for a package with no table; otherwise the typed unread or
+/// evaluator failure as [`BareValueInvariantFailure::Call`].
+#[implements("FR-366-AC-4", "FR-940-AC-65")]
+pub fn evaluate_bare_value_invariant_selection(
+    package: &BarePackage<'_>,
+    world: &fsl_package::BareWorld,
+    observations: &fsl_semantics::model::observation::ValueInvariantObservations,
+    meter: &mut Meter,
+    budget: &mut fsl_package::NativeJoinBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
+    use fsl_package::BareTypeInvariantFailure as Read;
+    let invariants = package
+        .type_invariants(budget, cancel)
+        .map_err(|failure| match failure {
+            Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
+            Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
+            Read::Selection(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
+        })?;
+    super::value_invariants::evaluate_selection_over_package(
+        package,
+        world,
+        &invariants,
+        observations,
+        meter,
+    )
+    .map_err(BareValueInvariantFailure::Call)
+}
+
 /// Refusal from the bytes-only source-operation entry. Native join exhaustion
 /// remains separate from evaluator call failures and retains its typed limit.
 #[derive(Debug)]
@@ -242,7 +410,7 @@ pub enum BareSourceOperationEvaluationFailure {
 /// "Refusals and loci of the bare slot call"): a witness refusal at the
 /// `Package` locus, an unsupported projection at its `Node` locus, a missing
 /// node or member at theirs.
-fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
+pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
         Err(failure) => resolve::selection_failure(failure),
@@ -284,6 +452,94 @@ fn evaluate_hyper_holds(
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
     evaluate_hyper_holds_inner(package, clause, atom, slots, components, None, meter)
+}
+
+/// FR-487 "Evaluating a match conjunct" over the admitted package: the
+/// conjunct's condition node is projected as it stands in the package and
+/// run with the conjunct's step-label slots bound. A step label is a
+/// transition identity, so the conjunct reads no state and runs over an
+/// empty object environment.
+fn evaluate_package_step_predicate(
+    package: &BarePackage<'_>,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    part: crate::hyper::MatchPart,
+    conjunct: usize,
+    labels: &[crate::hyper::StepLabel<'_>],
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    use crate::hyper::MatchPart;
+    use filament_checked::model::hyper::StepRead;
+    let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
+    let steps = clause.package_steps();
+    let (conjuncts, expected) = match part {
+        MatchPart::Universal => (
+            steps.mu_universal(),
+            clause
+                .quantifiers()
+                .iter()
+                .filter(|quantifier| {
+                    quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+                })
+                .count(),
+        ),
+        MatchPart::Existential => (steps.mu_existential(), clause.quantifiers().len()),
+    };
+    let predicate = conjuncts
+        .get(conjunct)
+        .ok_or_else(|| fault("step-predicate-conjunct-in-range"))?;
+    if labels.len() != expected {
+        return Err(fault("step-predicate-reads-one-label-per-trace"));
+    }
+    let mut values = Vec::with_capacity(predicate.slots().len());
+    for read in predicate.slots() {
+        let trace = match read {
+            StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
+            StepRead::Argument(argument) => argument.trace(),
+            StepRead::Stutter => return Err(fault("step-predicate-slot-is-a-read")),
+        };
+        let label = clause
+            .quantifiers()
+            .iter()
+            .position(|quantifier| quantifier.variable() == trace)
+            .and_then(|index| labels.get(index))
+            .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
+        values.push(
+            crate::hyper::slot_value(read, label)
+                .map_err(|_| fault("step-label-decodes-at-its-type"))?,
+        );
+    }
+    let (condition, count) = predicate.condition();
+    if count != values.len() {
+        return Err(fault("step-predicate-binds-one-value-per-slot"));
+    }
+    let claim = clause
+        .occurrence()
+        .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
+    let projection = package
+        .project_hyper_match(&claim, condition)
+        .map_err(|failure| match failure {
+            fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+            fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+        })?;
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let no_objects: Vec<(
+        filament_exact::ObjectReference,
+        Vec<(&str, filament_exact::FieldValue)>,
+    )> = Vec::new();
+    let objects = ObjectEnvironment::new(
+        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[])
+            .map_err(|_| fault("empty-object-closure-admits"))?,
+    );
+    Machine::from_bare_package(&world, &objects, meter)
+        .run(
+            ReaderNode::root(&projection),
+            projection.frame_slots(),
+            values,
+        )
+        .map_err(CallFailure::Fault)
 }
 
 pub(crate) fn evaluate_hyper_holds_with_component_bindings(
@@ -995,13 +1251,14 @@ pub(crate) fn evaluate_probability_predicate(
     predicate: &filament_exact::NodeKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
+    further: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let predicate = package
         .project_probability_predicate_node(claim, predicate)
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
-    evaluate_projected_state_predicate(package, types, &predicate, objects, over, Vec::new(), meter)
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, meter)
 }
 
 fn evaluate_projected_state_predicate(
@@ -1946,15 +2203,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         evaluate_hyper_holds(self, clause, atom, slots, components, meter)
     }
 
+    #[implements("FR-940-AC-16")]
     fn evaluate_step_predicate(
         &self,
-        _clause: &filament_checked::model::hyper::CheckedHyperClause,
-        _part: crate::hyper::MatchPart,
-        _conjunct: usize,
-        _labels: &[crate::hyper::StepLabel<'_>],
-        _meter: &mut Meter,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        part: crate::hyper::MatchPart,
+        conjunct: usize,
+        labels: &[crate::hyper::StepLabel<'_>],
+        meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        Err(unmet(self, SOURCE_CHECKED_FORM))
+        evaluate_package_step_predicate(self, clause, part, conjunct, labels, meter)
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -1985,12 +2243,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         super::clause_set::evaluate(self, clauses, limits, world.types())
     }
 
+    // The three value-invariant entries below carry no native ledger or
+    // Cancel. A package reads its invariant table only under the caller's own
+    // ledger and handle, through `evaluate_bare_value_invariant_selection`, so
+    // these refuse rather than invent an allowance.
     fn evaluate_value_invariants(
         &self,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn evaluate_current_value_invariants(
@@ -1998,7 +2260,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _current: &fsl_semantics::model::observation::Observation,
         _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn evaluate_value_invariant_selection(
@@ -2006,7 +2268,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _observations: &fsl_semantics::model::observation::ValueInvariantObservations,
         _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn check_separation(

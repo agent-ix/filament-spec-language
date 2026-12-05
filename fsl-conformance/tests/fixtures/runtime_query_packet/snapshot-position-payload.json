@@ -1,0 +1,15 @@
+{
+  "ledger_identity": "ledger:query",
+  "clock_identity": "clock:event-time",
+  "clock_revision": "1",
+  "positions": [
+    {
+      "position": "0",
+      "observation_identity": "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52"
+    },
+    {
+      "position": "1",
+      "observation_identity": "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+    }
+  ]
+}

@@ -544,6 +544,7 @@ impl Lowering<'_> {
                 root_site: &wrapper_at,
                 tick_intervals: false,
                 interval_site: Some(&|node| hyper_location(input.index, Site::Interval(node))),
+                written_interval: None,
             },
             boolean.clone(),
             &scope,
@@ -681,7 +682,7 @@ impl Lowering<'_> {
                     boolean,
                     &location,
                 )?;
-                group.push(GroupMember::Leaf(LeafTerm::reference(node)));
+                group.push(GroupMember::Leaf(LeafTerm::reference_node(node)));
             }
             members.push(TupleMember::Group(GroupTerm::new(group)));
         }

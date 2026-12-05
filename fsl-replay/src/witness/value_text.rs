@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-070 "Witness value text": the wire form of a [`WitnessValue`] in a
-//! witness transcript entry, written and read through `quire-canonical`.
+//! witness transcript entry, written and read through `filament-canonical`.
 //!
 //! The value text is the RFC 8785 (JCS) encoding of the value's FSpec FR-181
 //! typed canonical form, and the entry carries it with exactly four
@@ -12,8 +12,8 @@
 use filament_exact::NodeKey;
 use std::collections::{HashMap, HashSet};
 
+use filament_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
 use filament_exact::Integer;
-use quire_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
 
 use super::value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
 

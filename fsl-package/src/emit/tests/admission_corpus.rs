@@ -368,7 +368,8 @@ impl Fixture {
     /// The fixture's packages, each checked, linked and emitted.
     fn emit(self) -> Vec<Emitted> {
         let whole = |package| Emitted::whole(package, Vec::new());
-        let text = |declarations| Emitted::placed(package_from_text(declarations).1, Vec::new());
+        let text =
+            |declarations| Emitted::placed(package_from_text_prepared(declarations).1, Vec::new());
         let one = match self {
             Self::GoldenCases => {
                 return golden::cases()
@@ -659,15 +660,9 @@ fn modelled(
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     declarations.functions.extend(functions);
-    CheckedPackage::link(
-        declarations
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect("the package checks"),
-    )
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
+        .expect("the package checks");
+    CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
 }
 
 fn modelled_with_documents(
@@ -680,15 +675,9 @@ fn modelled_with_documents(
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     declarations.functions.extend(functions);
-    CheckedPackage::link(
-        declarations
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect("the package checks"),
-    )
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
+        .expect("the package checks");
+    CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
 }
 
 /// One family and the fixture that emits it: IR's reader admits the
@@ -898,11 +887,11 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
         (K::Protocol(ProtocolForm::Compensation), NO_TAG),
         (
             K::Protocol(ProtocolForm::StepRead),
-            "FSL emits no FR-828 step-identity read node yet",
+            "no admission fixture here; the fsl-conformance step-read case emits it (QSL-4235)",
         ),
         (
             K::Protocol(ProtocolForm::StepIdentityType),
-            "FSL emits no FR-828 step-identity read node yet",
+            "no admission fixture here; the fsl-conformance step-read case emits it (QSL-4235)",
         ),
         (K::Claim(ClaimForm::VerificationClaim), NO_TAG),
         (K::Claim(ClaimForm::AnalysisClaim), NO_TAG),
@@ -1778,14 +1767,7 @@ fn package_with_internals(
     if let Some(value) = internals {
         declarations = declarations.with_refinement_internals(value);
     }
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{unit}: {refusals:?}"));
-    CheckedPackage::link(graph)
+    check_linked_prepared(declarations).unwrap_or_else(|refusals| panic!("{unit}: {refusals:?}"))
 }
 
 fn counter_model_document(package: &str, operations: &[&str]) -> Vec<u8> {

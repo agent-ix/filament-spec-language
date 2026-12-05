@@ -1187,7 +1187,7 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
                 .expect("the typed General source stage")
             {
                 GeneralLongRunControl::Operation { identity, .. } => identity
-                    .transition_identity(quire_canonical::Limits::new(document_limits.bytes))
+                    .transition_identity(filament_canonical::Limits::new(document_limits.bytes))
                     .expect("the existing source scheduled identity")
                     .operation()
                     .contains("Call/finish\""),

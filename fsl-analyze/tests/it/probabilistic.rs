@@ -69,6 +69,7 @@ mod hyper_witness;
 mod long_run_certificate;
 mod long_run_key_admission;
 mod package_hyper_analysis;
+mod package_hyper_match;
 mod package_hyper_models;
 mod package_probabilistic_parity;
 mod package_probabilistic_refutation;

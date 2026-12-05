@@ -2,7 +2,7 @@
 //! The borrowed source clock spelling retains the established clock identity.
 
 use super::*;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 
 struct Clock<'a, 's, 'm> {
     source: &'a TimedSystem<'s, 'm>,
@@ -32,17 +32,17 @@ fn reference_scalar_clock_writer_matches_original_source_identity_and_limits() {
         };
         let size = u64::try_from(original.len()).unwrap();
         assert_eq!(
-            quire_canonical::to_vec(&clock, Limits::new(size)).unwrap(),
+            filament_canonical::to_vec(&clock, Limits::new(size)).unwrap(),
             original.as_bytes()
         );
         assert!(matches!(
-            quire_canonical::to_vec(&clock, Limits::new(size - 1)),
+            filament_canonical::to_vec(&clock, Limits::new(size - 1)),
             Err(Error::Limit(_))
         ));
         struct Deny;
-        impl quire_canonical::Reservation for Deny {
-            fn reserve(&mut self, _: usize) -> Result<(), quire_canonical::ReservationDenied> {
-                Err(quire_canonical::ReservationDenied)
+        impl filament_canonical::Reservation for Deny {
+            fn reserve(&mut self, _: usize) -> Result<(), filament_canonical::ReservationDenied> {
+                Err(filament_canonical::ReservationDenied)
             }
         }
         let mut output = Vec::new();

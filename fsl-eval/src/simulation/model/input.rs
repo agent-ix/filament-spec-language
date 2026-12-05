@@ -625,7 +625,7 @@ pub enum PendingClauseForm {
     /// Exact clause-use projection retains its original native or source refusal.
     #[error(transparent)]
     Use(fsl_package::BareClauseFormRefusal),
-    /// The retained invocation ledger cannot be borrowed after poisoning.
+    /// The original invocation ledger is absent or cannot be borrowed after poisoning.
     #[error("the original native join budget is unavailable")]
     BudgetUnavailable,
     /// The clause's facts were not read from the package.
@@ -676,10 +676,11 @@ impl ProbabilisticParts {
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
         source_objects: bool,
-        native_budget: Option<&mut fsl_package::NativeJoinBudget>,
+        mut native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
-        let world = if let Some(budget) = native_budget {
+        let mut world = if let Some(budget) = native_budget.as_deref_mut() {
             if source_objects {
                 package.world_with_source_objects_and_native_budget(budget)
             } else {
@@ -706,7 +707,7 @@ impl ProbabilisticParts {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let model = StateModel::new_retaining(
+        let mut model = StateModel::new_retaining(
             ModelSelections::new(&selections, &source.packages),
             world.types(),
             packages,
@@ -738,6 +739,19 @@ impl ProbabilisticParts {
                 }
             })
             .collect();
+        world
+            .read_state_object_types(&mut model, &unit_names, cancel, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
+                fsl_package::BareStateObjectFailure::Types(
+                    fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure),
+                ) => PendingPackageForm::Model(failure),
+                fsl_package::BareStateObjectFailure::Types(
+                    fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal),
+                ) => PendingPackageForm::Operations(refusal),
+            })?;
         let operations = model
             .operation_table(&unit_names)
             .map_err(PendingPackageForm::Operations)?;
@@ -886,7 +900,55 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, false, None)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            false,
+            None,
+        )
+    }
+
+    /// [`Self::of`] under the request's own `cancel`: the state-machine and
+    /// process object types are declared against the model's retained
+    /// allowance, stop when `cancel` trips, and are charged to `native_budget`
+    /// when the caller holds an invocation ledger.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of`].
+    #[implements("FR-940-AC-67")]
+    pub fn of_cancellable(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: Option<&mut fsl_package::NativeJoinBudget>,
+    ) -> Result<Self, PendingPackageForm> {
+        let input = Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            cancel,
+            false,
+            false,
+            native_budget,
+        )?;
+        // A value-invariant run reads every object type's attributes.
+        input
+            .model
+            .require_object_attributes()
+            .map_err(|failure| match failure {
+                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                    PendingPackageForm::Model(failure)
+                }
+                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                    PendingPackageForm::Operations(refusal)
+                }
+            })?;
+        Ok(input)
     }
 
     /// [`Self::of`] using the invocation's cumulative native ledger for the
@@ -898,7 +960,15 @@ impl<'p> PackageModelInput<'p> {
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, false, Some(budget))
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            false,
+            Some(budget),
+        )
     }
 
     /// Build a probabilistic model-check input over source-object rows and
@@ -913,7 +983,15 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, true, None)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            true,
+            None,
+        )
     }
 
     /// [`Self::of_source_objects`] using the invocation's cumulative native
@@ -925,7 +1003,15 @@ impl<'p> PackageModelInput<'p> {
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, true, Some(budget))
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            true,
+            Some(budget),
+        )
     }
 
     /// Build the model world for supplied timed observations, without simulating time.
@@ -939,7 +1025,15 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, true, false, None)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            true,
+            false,
+            None,
+        )
     }
 
     #[ix_trace_rs::string_edge]
@@ -948,6 +1042,7 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
         timed_trace: bool,
         source_objects: bool,
         native_budget: Option<&mut fsl_package::NativeJoinBudget>,
@@ -976,6 +1071,7 @@ impl<'p> PackageModelInput<'p> {
             package,
             packages,
             normalization,
+            cancel,
             source_objects,
             native_budget,
         )?;
@@ -1097,7 +1193,15 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        Ok(ProbabilisticParts::read(package, packages, normalization, true, None)?.probabilistic)
+        Ok(ProbabilisticParts::read(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            true,
+            None,
+        )?
+        .probabilistic)
     }
 
     /// FR-940: the package form of the temporal clause declared at the
@@ -1105,15 +1209,15 @@ impl<'p> PackageModelInput<'p> {
     /// the package's nodes ([`BarePackage::temporal_clause_run_form`], each operator's
     /// step interval read) with the
     /// population domains of the supplied domain packages, and rebuilt as S3
-    /// builds it ([`fsl_semantics::source::CheckedTemporalClause::of_package_form`]) within S3's
-    /// domain `position_limit`.
+    /// builds it within S3's domain `position_limit`; timed profiles use
+    /// [`fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form`].
     ///
     /// # Errors
     ///
     /// [`PendingClauseForm`] for a clause the package does not select or
     /// whose package form reads a fact the form does not read yet. A clause
-    /// under a profile other than the infinite-trace one is
-    /// refused [`fsl_package::BareClauseRefusal::Pending`] at the clause node
+    /// under a profile other than infinite-trace or timed is refused
+    /// [`fsl_package::BareClauseRefusal::Pending`] at the clause node
     /// (`profile`) before any engine runs.
     pub fn temporal_clause(
         &self,
@@ -1126,7 +1230,8 @@ impl<'p> PackageModelInput<'p> {
 
     /// Rebuild a package temporal clause as its FSL source record and the
     /// paired provider evaluator value.
-    #[implements("FR-337-AC-11", "FR-337-AC-14", "FR-940-AC-6")]
+    #[implements("FR-234-AC-1", "FR-337-AC-11", "FR-337-AC-14", "FR-940-AC-6")]
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn temporal_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -1139,6 +1244,15 @@ impl<'p> PackageModelInput<'p> {
         PendingClauseForm,
     > {
         let clause = claim.node();
+        if self.reference_budget.is_none()
+            && self
+                .package
+                .temporal_clause_profile(clause)
+                .map_err(PendingClauseForm::Read)?
+                == fsl_semantics::source::TemporalProfile::Timed
+        {
+            return Err(PendingClauseForm::BudgetUnavailable);
+        }
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared
                 .lock()
@@ -1163,17 +1277,41 @@ impl<'p> PackageModelInput<'p> {
                 },
             ))
         };
-        if form.profile != fsl_semantics::source::TemporalProfile::InfiniteTrace {
+        if !matches!(
+            form.profile,
+            fsl_semantics::source::TemporalProfile::InfiniteTrace
+                | fsl_semantics::source::TemporalProfile::Timed
+        ) {
             return Err(pending("profile")?);
         }
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        let source = fsl_semantics::source::CheckedTemporalClause::of_package_form(
-            form,
-            self.world.types(),
-            position_limit,
-        )
+        let source = match form.profile {
+            fsl_semantics::source::TemporalProfile::Timed => {
+                let Some(source) = self.time_sources.iter().find(|source| {
+                    matches!(&form.over.1, ValueType::Reference(object)
+                        if self.model.direct_dense_model_context(&source.model_node).as_ref() == Some(object))
+                }) else {
+                    return Err(pending("model-time")?);
+                };
+                fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form(
+                    form,
+                    self.model.type_environment(),
+                    position_limit,
+                    fsl_semantics::check::ModelTimeBinding {
+                        model: source.model.clone(),
+                        source: source.source.clone(),
+                        unit: source.unit.clone(),
+                    },
+                )
+            }
+            _ => fsl_semantics::source::CheckedTemporalClause::of_package_form(
+                form,
+                self.model.type_environment(),
+                position_limit,
+            ),
+        }
         .map_err(PendingClauseForm::Build)?;
         let evaluator = source.evaluator_view();
         Ok((source, evaluator))
@@ -1560,6 +1698,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault>;
 
@@ -1686,6 +1825,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
 
@@ -1764,6 +1904,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut fsl_package::NativeJoinBudget,
@@ -1776,6 +1917,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             captures,
             objects,
             reference_bindings,
+            types,
             meter,
         )
         .map_err(crate::value::TemporalUseFailure::Call)
@@ -2514,6 +2656,7 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        _further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         let found = self
@@ -2581,6 +2724,7 @@ impl ModelEvaluator for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_model_holds(
@@ -2685,6 +2829,7 @@ impl ModelEvaluator for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut fsl_package::NativeJoinBudget,
@@ -3272,10 +3417,11 @@ impl ModelEvaluator for BarePackage<'_> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_probability_predicate(
-            self, types, claim, predicate, objects, over, meter,
+            self, types, claim, predicate, objects, over, further, meter,
         )
     }
 
@@ -3372,9 +3518,10 @@ impl ModelEvaluator for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_model_holds(
+        crate::value::evaluate_bare_model_holds_with_types(
             self,
             atom,
             over,
@@ -3382,6 +3529,7 @@ impl ModelEvaluator for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
+            types,
             meter,
         )
     }
@@ -3476,11 +3624,12 @@ impl ModelEvaluator for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut fsl_package::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
-        CheckedPackageEvaluation::evaluate_model_holds_for_use(
+        crate::value::evaluate_bare_model_holds_for_use_with_types(
             self,
             atom,
             over,
@@ -3488,6 +3637,7 @@ impl ModelEvaluator for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
+            types,
             meter,
             claim,
             native_budget,

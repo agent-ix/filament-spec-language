@@ -536,7 +536,7 @@ the table, independent of registration order.
 
 | Case | Behaviour |
 |---|---|
-| Two registrations with the same `BackendId` | equal complete descriptors, including evidence-kind sets, are one registration; unequal descriptors refuse the identity once with `invalid_capability`/`duplicate-backend`, and the identity is unregistered (FR-075-AC-4, AC-7; FSpec FR-290-AC-9/AC-10) |
+| Two registrations with the same `BackendId` | every second registration of one identity, equal complete descriptors included, refuses the identity once with `invalid_capability`/`duplicate-backend`, and the identity is unregistered (FR-075-AC-4, AC-7; FSpec FR-290-AC-10) |
 | A registration advertising a capability kind outside the agent-ix/filament-specification#134 vocabulary | handled by the unknown-kind rule of #229's specification, aligned to agent-ix/filament-specification#134; this record adds nothing |
 | A request naming a `BackendId` that is not registered | `negotiate_*` settles `invalid-request`, naming the unknown identity. A CLI argument naming it is refused at the CLI edge with the same identity named (§9), so no request is formed. |
 | A requirement whose capability kind no registrant advertises, or whose probabilistic evidence kind no matching registrant advertises | empty candidate set; `negotiate_*` settles `unsupported`, warned (§7.3) |

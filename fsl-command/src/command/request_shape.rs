@@ -194,6 +194,9 @@ enum Entry {
     OneOf(&'static [Field]),
     /// A member in scope when present, listed by no absence.
     Optional(Field),
+    /// A member the example carries and the reader requires only of some
+    /// requests (a function-target replay's `invocation`): no absence lists it.
+    Conditional(Field),
 }
 
 const fn required(name: &'static str, shape: Shape) -> Entry {
@@ -419,10 +422,7 @@ const REPLAY: &[Entry] = &[
         crate::replay_request::MEMBERS[3],
         Shape::Leaf(REPLAY_TARGET),
     ),
-    required(
-        crate::replay_request::MEMBERS[4],
-        Shape::Leaf("{\"assignments\":[],\"kind\":\"input\"}"),
-    ),
+    required(crate::replay_request::MEMBERS[4], Shape::Leaf(SOURCE_INPUT)),
     required(
         crate::replay_request::MEMBERS[5],
         Shape::Leaf(NODE_OBLIGATION),
@@ -440,6 +440,8 @@ const REPLAY: &[Entry] = &[
             "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"}]",
         ),
     ),
+    // A function target replayed from an input names the invocation it replays.
+    Entry::Conditional(field("invocation", Shape::Leaf(REPLAY_INVOCATION))),
 ];
 
 fn export_shape(selection: ExportSelection) -> &'static [Entry] {
@@ -533,7 +535,7 @@ fn collect(
                 None => out.push(Missing::Member(format!("{base}/{}", token(field.name)))),
                 Some(raw) => descend(field, raw, base, out),
             },
-            Entry::Optional(field) => {
+            Entry::Optional(field) | Entry::Conditional(field) => {
                 if let Some(raw) = members.get(field.name) {
                     descend(field, raw, base, out);
                 }
@@ -973,7 +975,7 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
     let fields: Vec<&Field> = entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Required(field) => Some(field),
+            Entry::Required(field) | Entry::Conditional(field) => Some(field),
             Entry::OneOf(fields) => fields.first(),
             Entry::Optional(_) => None,
         })
@@ -1063,6 +1065,17 @@ pub fn request_example(
 /// names it.
 const NODE_PACKAGE: &str = "{\"lock\":{\"sources\":[{\"authority\":\"example\",\"identity\":\"entry\"}]},\"name\":\"example\",\"semantic_graph\":{\"nodes\":[{\"check_mode\":\"linked\",\"declaration\":{\"qualified_name\":[\"entry\"]},\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"node_tag\":\"function\"}]}}";
 const REPLAY_TARGET: &str = "{\"arguments\":false,\"members\":{\"function\":\"entry\"},\"occurrence_key\":{\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":\"0\",\"role\":\"declaration\"},\"over\":null}";
+macro_rules! replay_invocation_json {
+    () => {
+        "{\"authority\":\"example\",\"identity\":\"entry\",\"revision\":\"1\",\"revision_namespace\":\"example\"}"
+    };
+}
+const REPLAY_INVOCATION: &str = replay_invocation_json!();
+const SOURCE_INPUT: &str = concat!(
+    "{\"assignments\":[],\"invocation\":",
+    replay_invocation_json!(),
+    ",\"kind\":\"input\"}"
+);
 const NODE_OBLIGATION: &str = "{\"model\":null,\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":0}";
 
 #[cfg(test)]
@@ -1171,8 +1184,14 @@ mod tests {
         )
         .unwrap();
         let path = directory.path().join("request.json");
-        std::fs::write(&path, text).unwrap();
+        std::fs::write(&path, &text).unwrap();
 
+        assert!(
+            ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"]
+                .iter()
+                .all(|name| std::env::var_os(name).is_none()),
+            "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
+        );
         let result = super::super::export_with_limits_and_overrides(
             &path,
             ExportSelection::Evidence,
@@ -1180,8 +1199,20 @@ mod tests {
             &RequestOverrides::default(),
         )
         .unwrap();
-        let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+        // FR-1022 (QSL-4108): after binding, an absent tool settles the typed
+        // `tool-unavailable` evidence result, which names the re-derived package.
+        let document = result.value.as_value()["export_evidence"].clone();
         assert_eq!(result.exit_code, 21, "{document}");
-        assert_eq!(document["diagnostics"][0]["cause"], "unimplemented-meaning");
+        assert_eq!(document["value"], "unsupported", "{document}");
+        assert_eq!(document["tool"], "tlc", "{document}");
+        assert_eq!(
+            document["diagnostics"][0]["code"], "tool-unavailable",
+            "{document}"
+        );
+        let example: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            document["package"], example["request"]["export_evidence"]["package"],
+            "{document}"
+        );
     }
 }

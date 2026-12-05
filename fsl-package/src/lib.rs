@@ -106,6 +106,8 @@ mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
 #[cfg(feature = "std")]
+mod bare_type_invariant;
+#[cfg(feature = "std")]
 pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 mod bare_terminal;
@@ -194,7 +196,9 @@ pub use bare_term::{
 #[cfg(feature = "std")]
 pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
 #[cfg(feature = "std")]
-pub use bare_world::BareWorld;
+pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
+#[cfg(feature = "std")]
+pub use bare_world::{BareStateObjectFailure, BareWorld};
 pub use checked::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
@@ -235,8 +239,9 @@ pub use emit::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission, EmitRefusal,
     MonitorPlanWire, OmissionCause, OmittedNode, ProtocolEmission, ProtocolEmissionAggregate,
     ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
-    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, TimedOrderFault,
+    SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
+    SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
+    TemporalRows, TimedOrderFault, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
@@ -553,13 +558,19 @@ mod dependency_artifact;
 #[cfg(feature = "std")]
 mod package_admission;
 #[cfg(feature = "std")]
+mod source_supply;
+#[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use emit::{emit_checked_for_fixture, emit_checked_with_temporal_selections_for_fixture};
 #[cfg(feature = "std")]
 pub use package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
+#[cfg(feature = "std")]
+pub use source_supply::{SourceSupply, SourceSupplyRefusal};
 #[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;

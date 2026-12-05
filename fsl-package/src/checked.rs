@@ -128,8 +128,8 @@ impl EmitLimits {
     }
 
     /// The canonical encoder's byte ceiling for this emission.
-    pub(crate) const fn canonical(self) -> quire_canonical::Limits {
-        quire_canonical::Limits::new(self.output_bytes)
+    pub(crate) const fn canonical(self) -> filament_canonical::Limits {
+        filament_canonical::Limits::new(self.output_bytes)
     }
 }
 
@@ -228,6 +228,8 @@ use crate::emit::{emit_checked, Emission, EmitRefusal};
 /// filament:canonical
 pub struct CheckedPackage {
     graph: Arc<CheckedGraph>,
+    #[cfg(feature = "std")]
+    source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
     /// E4's checked dependency closure: each directly imported package's
     /// own checked package, compiled from its source, by library name
     /// ([`Self::link_with`]). Shared: one
@@ -357,6 +359,12 @@ pub struct Import {
 #[cfg(feature = "std")]
 #[derive(Debug, thiserror::Error)]
 pub enum LinkRefusal {
+    /// The supplied preparation belongs to another original source check.
+    #[error("source linking requires its original prepared source-use owner")]
+    SourceUseOwnerRequired,
+    /// The original owner could not retain its source capture grant.
+    #[error("source capture grant could not be retained: {0}")]
+    SourceCapture(EmitRefusal),
     /// An import names a different library than the emitted package declares.
     #[error("import {expected} resolves to package {actual}")]
     IdentityMismatch {
@@ -395,6 +403,8 @@ impl LinkRefusal {
     /// The catalog code.
     pub fn code(&self) -> Code {
         match self {
+            Self::SourceUseOwnerRequired => Code::RuntimeInvariant,
+            Self::SourceCapture(refusal) => refusal.code(),
             Self::ConflictingDefinition { .. } | Self::IdentityMismatch { .. } => {
                 Code::InvalidPackage
             }
@@ -409,6 +419,8 @@ impl LinkRefusal {
     /// The catalog cause, where the catalog names one.
     pub fn cause(&self) -> Option<&'static str> {
         match self {
+            Self::SourceUseOwnerRequired => None,
+            Self::SourceCapture(refusal) => refusal.cause(),
             Self::ConflictingDefinition { .. } => Some("conflicting-definition"),
             Self::IdentityMismatch { .. } => None,
             Self::DependencyEmission { .. } => None,
@@ -432,6 +444,8 @@ impl DebugWith for CheckedPackage {
             direct_imports,
             #[cfg(feature = "std")]
             emission,
+            #[cfg(feature = "std")]
+                source_use_owner: _,
         } = self;
         let dependencies: BTreeMap<_, _> = dependencies
             .iter()
@@ -592,6 +606,8 @@ impl CheckedPackage {
     pub fn link(graph: CheckedGraph) -> Self {
         Self {
             graph: Arc::new(graph),
+            #[cfg(feature = "std")]
+            source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             #[cfg(feature = "std")]
@@ -601,6 +617,70 @@ impl CheckedPackage {
             #[cfg(feature = "std")]
             emission: RwLock::new(None),
         }
+    }
+
+    /// Link a source graph with the exact owner its emissions run under.
+    /// Source checking without this preparation remains valid for evaluation.
+    /// Later emissions retain this owner's ledger prefix, native work/storage
+    /// limits and cancellation identity. They do not reconstruct its allowance.
+    ///
+    /// # Errors
+    /// Refuses an owner from another original source check.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn link_prepared(
+        graph: CheckedGraph,
+        mut owner: crate::UseEmissionBudget,
+    ) -> Result<Self, EmitRefusal> {
+        if !owner.prepared_for(&graph) {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
+        let mut package = Self::link(graph);
+        owner.reserve_source_grant()?;
+        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
+        Ok(package)
+    }
+
+    /// The retained original owner, borrowed without rebuilding its allowance.
+    #[cfg(feature = "std")]
+    pub(crate) fn source_use_owner(
+        &self,
+    ) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudget>>> {
+        self.source_use_owner.as_ref()
+    }
+
+    /// Whether this package was linked from a prepared source owner, so that
+    /// source emission must name an explicit operation.
+    #[cfg(feature = "std")]
+    #[must_use]
+    pub fn has_original_source_operation(&self) -> bool {
+        self.source_use_owner.is_some()
+    }
+
+    /// Explicitly resume the original source preparation/emission operation.
+    /// Repeated passes keep its cumulative consumption and first denial.
+    /// # Errors
+    /// Refuses absent, foreign, or poisoned original ownership.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn original_source_operation(
+        &self,
+    ) -> Result<crate::SourceEmissionOperation<'_>, EmitRefusal> {
+        crate::SourceEmissionOperation::original(self)
+    }
+
+    /// Open an independent caller-owned E4 operation by borrowing authenticated
+    /// immutable source captures. Their original retention grant stays alive;
+    /// this operation pays its own traversal, copies and retained output.
+    /// # Errors
+    /// Refuses absent/foreign capture ownership or rebinding a caller's owner.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn source_emission_operation<'a>(
+        &'a self,
+        owner: &'a mut crate::UseEmissionBudget,
+    ) -> Result<crate::SourceEmissionOperation<'a>, EmitRefusal> {
+        crate::SourceEmissionOperation::caller(self, owner)
     }
 
     /// The E4 link step with a dependency closure (ADR-011 §2.1 E4, §4
@@ -668,12 +748,36 @@ impl CheckedPackage {
         }
         Ok(Self {
             graph: Arc::new(graph),
+            source_use_owner: None,
             dependencies,
             selections,
             dependency_emissions,
             direct_imports,
             emission: RwLock::new(None),
         })
+    }
+
+    /// Link imports and retain the owner of this original prepared source check.
+    ///
+    /// # Errors
+    /// Preserves ordinary linking failures. A caller must prepare this exact graph.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn link_with_prepared(
+        graph: CheckedGraph,
+        imports: Vec<Import>,
+        emit: EmitLimits,
+        mut owner: crate::UseEmissionBudget,
+    ) -> Result<Self, LinkRefusal> {
+        if !owner.prepared_for(&graph) {
+            return Err(LinkRefusal::SourceUseOwnerRequired);
+        }
+        let mut package = Self::link_with(graph, imports, emit)?;
+        owner
+            .reserve_source_grant()
+            .map_err(LinkRefusal::SourceCapture)?;
+        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
+        Ok(package)
     }
 
     /// FR-304: gives this package the abstraction relation `bindings` check
@@ -830,12 +934,20 @@ fn check_dependency_emission(
 ) -> Result<Arc<Emission>, LinkRefusal> {
     let emission = match import.package.remembered_emission() {
         Some(emission) => emission,
-        None => Arc::new(emit_checked(&import.package, emit).map_err(|refusal| {
-            LinkRefusal::DependencyEmission {
+        None => Arc::new(
+            if import.package.source_use_owner().is_some() {
+                import
+                    .package
+                    .original_source_operation()
+                    .and_then(|mut operation| operation.emit_checked(emit))
+            } else {
+                emit_checked(&import.package, emit)
+            }
+            .map_err(|refusal| LinkRefusal::DependencyEmission {
                 identity: import.identity.clone(),
                 refusal: Some(Box::new(refusal)),
-            }
-        })?),
+            })?,
+        ),
     };
     if !emission.omitted().is_empty() {
         return Err(LinkRefusal::DependencyEmission {
@@ -1013,6 +1125,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
     (0..length).fold(
         CheckedPackage {
             graph: Arc::clone(&graph),
+            source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             dependency_emissions: BTreeMap::new(),
@@ -1021,6 +1134,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
+            source_use_owner: None,
             dependencies: BTreeMap::from([(
                 LibraryName::new(format!("test/chain-{link}")).expect("a library identity"),
                 Arc::new(dependency),

@@ -90,8 +90,9 @@ fn fairness_wire(constraints: &[FairnessConstraint]) -> Vec<Value> {
     let mut entries: Vec<Value> = constraints
         .iter()
         .map(|constraint| {
-            let bytes = quire_canonical::to_vec(constraint, quire_canonical::Limits::new(u64::MAX))
-                .expect("a constraint writes");
+            let bytes =
+                filament_canonical::to_vec(constraint, filament_canonical::Limits::new(u64::MAX))
+                    .expect("a constraint writes");
             serde_json::from_slice(&bytes).expect("canonical JSON")
         })
         .collect();

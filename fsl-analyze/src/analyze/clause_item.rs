@@ -623,7 +623,7 @@ pub(crate) fn read_package(
     }
     ReplayPackage::read(bytes, bound).map_err(|error| {
         ReplayRefusal::PackageRead(match error {
-            quire_canonical::ReadError::Allocation { .. } => PackageReadRefusal::Allocation,
+            filament_canonical::ReadError::Allocation { .. } => PackageReadRefusal::Allocation,
             _ => PackageReadRefusal::Malformed,
         })
     })
@@ -674,7 +674,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
     ReplayRefusal,
 > {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,
@@ -890,7 +890,7 @@ fn retained_replay_envelope(
     payload: &TemporalCounterexample,
 ) -> Result<Option<WitnessEnvelope<TemporalCounterexample>>, ReplayRefusal> {
     let fsl_package::AnalysisEmission::GraphOnly { graph, .. } =
-        fsl_package::emit_checked_for_analysis(
+        crate::provider::emit_selected_for_analysis(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
             inputs.limits.emit,
@@ -947,7 +947,7 @@ pub(crate) fn replay_protocol_over(
         occurrence,
         transcript: text,
     } = shape;
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,
@@ -1158,6 +1158,97 @@ impl<'a> PackageClauseSubject<'a> {
         .item(index)
     }
 
+    /// The native EN-6 item over the package clause and its admitted model time.
+    #[implements("FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
+    pub(super) fn zone_item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        use super::items::{settle_zone_item_with_claim, TimedItem};
+        use super::timed_item::{certificate_limits, subject_refusal, zone_bounds, zone_limits};
+        use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckRequest};
+        use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
+        use fsl_route::deadlock::{ItemObligation, ObligationKind};
+        use fsl_route::reductions::ObligationReductions;
+
+        let claim = self.occurrence.clone();
+        let request_index = index;
+        AnalyzeItem::new(
+            index,
+            Capability::TemporalSatisfaction,
+            CLAUSE_FAMILY,
+            Mode::Bounded,
+            en6::BACKEND_ID,
+            move |cancel| {
+                let subject = &self;
+                let Some(binding) = subject.source_clause.time_binding() else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let form = subject.temporal.clone().unwrap_or_default();
+                let simulation = subject.simulation();
+                let system = match owned_model(simulation.clone(), Some(&form), &subject.limits) {
+                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
+                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                };
+                let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
+                let timed = match TimedSystem::with_max_clocks(&system, &binding.model, max_clocks)
+                {
+                    Ok(timed) => timed,
+                    Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+                };
+                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                    &subject.source_clause,
+                    &subject.occurrence,
+                    system.identity_limits(),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let Some(certificate_subject) =
+                    fsl_replay::checked_subject(&simulation, Vec::new())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let report = settle_zone_item_with_claim(
+                    request_index,
+                    TimedItem {
+                        request: ZoneCheckRequest {
+                            subject: &timed,
+                            item: ZoneCheckItem::Clause {
+                                clause: &subject.source_clause,
+                                letters: &letters,
+                            },
+                            obligation: ItemObligation {
+                                subject: (),
+                                kind: ObligationKind::Authored(subject.occurrence.clone()),
+                                reductions: ObligationReductions::default(),
+                            },
+                            limits: zone_limits(&zone_bounds(&form, subject.limits.engines)),
+                            reductions: &form.reductions,
+                        },
+                        certificate: fsl_replay::ZoneCertificateRequest {
+                            subject: certificate_subject,
+                            model: &binding.model,
+                            max_clocks,
+                            item: fsl_replay::CertifiedItem::Clause {
+                                claim: subject.occurrence.clone(),
+                            },
+                        },
+                        certificate_limits: certificate_limits(&subject.limits.engines),
+                        replay: Box::new(|payload| {
+                            subject.replay_with_timing(payload, &letters, subject.replay_timing())
+                        }),
+                    },
+                    cancel,
+                    Some(&subject.occurrence),
+                );
+                match letters.take_use_failure() {
+                    Some(failure) => {
+                        super::reference_output::consuming_use(report, failure, &subject.occurrence)
+                    }
+                    None => report,
+                }
+            },
+        )
+        .claimed(claim)
+    }
+
     /// The `temporal-satisfaction` item that runs the package-form clause
     /// on EN-1 and settles it as [`ClauseSubject::item`] settles the source
     /// form, replaying a counterexample from the package bytes.
@@ -1329,6 +1420,7 @@ impl<'a> PackageClauseSubject<'a> {
     ///
     /// [`ReplayRefusal`] as `replay_model_trace_from_package` refuses it.
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-940-AC-6", "FR-850-AC-2")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
@@ -1344,7 +1436,7 @@ impl<'a> PackageClauseSubject<'a> {
                 system.identity_limits(),
             )
             .map_err(|_| broken())?;
-        let original = self.replay(payload, &letters);
+        let original = self.replay_with_timing(payload, &letters, self.replay_timing());
         match letters.take_use_failure() {
             Some(failure) => Err(ReplayRefusal::ConsumingUse {
                 failure: Box::new(failure),
@@ -1354,6 +1446,21 @@ impl<'a> PackageClauseSubject<'a> {
         }
     }
 
+    fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
+        self.source_clause
+            .time_binding()
+            .map(|binding| fsl_replay::TimedReplay {
+                model: binding.model.clone(),
+                exploration: Limits::default(),
+                max_clocks: self
+                    .temporal
+                    .as_ref()
+                    .and_then(|form| form.max_clocks)
+                    .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS),
+                digital: false,
+            })
+    }
+
     /// FR-128's replay of `payload` over the package bytes and the handoff
     /// supply: the request carries the package and the subject's documents
     /// and no source provision.
@@ -1361,6 +1468,16 @@ impl<'a> PackageClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         letters: &dyn fsl_eval::model_subject::ModelLetters,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        self.replay_with_timing(payload, letters, None)
+    }
+
+    #[implements("FR-940-AC-6", "FR-850-AC-2")]
+    fn replay_with_timing(
+        &self,
+        payload: &TemporalCounterexample,
+        letters: &dyn fsl_eval::model_subject::ModelLetters,
+        timed: Option<fsl_replay::TimedReplay>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
@@ -1373,8 +1490,16 @@ impl<'a> PackageClauseSubject<'a> {
                 binding: &self.binding,
                 limits: &self.limits,
                 byte_provision: Vec::new(),
-                backend: en1::BACKEND_ID,
-                invocation: None,
+                backend: if timed.is_some() {
+                    crate::zone_check::manifest::BACKEND_ID
+                } else {
+                    en1::BACKEND_ID
+                },
+                invocation: if timed.is_some() {
+                    self.invocation.as_ref()
+                } else {
+                    None
+                },
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),
@@ -1389,7 +1514,7 @@ impl<'a> PackageClauseSubject<'a> {
             wire,
             self.supply,
             &ModelTraceSubject {
-                timed: None,
+                timed,
                 initial: self.binding.initial.clone(),
                 universes: self.binding.universes.clone(),
                 expansion: ExpansionLimits {

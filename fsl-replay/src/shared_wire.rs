@@ -9,7 +9,7 @@
 //! refusal codes, and runs its own ordered member checks over the type's
 //! `MEMBERS` first where its refusal order is specified.
 
-mod bound;
+pub(crate) mod bound;
 mod dbm;
 pub mod graph_evidence;
 mod rational;

@@ -14,11 +14,11 @@ use crate::spine::{
 
 fn document(report: &ClauseRunReport) -> Value {
     let bytes = write_clause_run_result(report).expect("every temporal report is written");
-    let canonical = quire_canonical::to_vec(
-        &quire_canonical::read(&bytes, u64::MAX)
+    let canonical = filament_canonical::to_vec(
+        &filament_canonical::read(&bytes, u64::MAX)
             .expect("the document is canonical JSON")
             .root(),
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .expect("the document re-encodes");
     assert_eq!(bytes, canonical, "the bytes are their RFC 8785 encoding");

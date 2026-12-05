@@ -56,7 +56,7 @@ the production reservation boundary delivered under
    limits at each required counter N-1 and N. Assert N-1 reports its existing
    `StageFailure::Limit`, kind, configured bound, actual denied counter and
    setting; N admits. Run independent malformed-declaration, cancellation,
-   [FR-259](../functional/FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+   [FR-259](../functional/FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
    AC-5's canonical 4096-byte allocation, and released checked-invariant cause
    controls. Assert their original classifications and payloads; the canonical
    `requested` remains bytes and is never a registry payload.

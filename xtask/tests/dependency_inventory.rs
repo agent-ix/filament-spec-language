@@ -116,6 +116,9 @@ struct Imports {
 impl Imports {
     fn read(&mut self, path: &str, source: &str) {
         let file = syn::parse_file(source).unwrap_or_else(|error| panic!("{path}: {error}"));
+        if is_never_compiled(&file.attrs) {
+            return;
+        }
         let previous_source_path = std::mem::replace(&mut self.source_path, path.to_owned());
         let previous_verifier_cfg = self.verifier_cfg;
         self.verifier_cfg |= has_verus_keep_ghost_cfg(&file.attrs);
@@ -218,6 +221,14 @@ impl Imports {
 }
 
 impl<'ast> Visit<'ast> for Imports {
+    /// Source behind `#[cfg(any())]` is never compiled, so its imports name no
+    /// dependency of the built crate (a held integration, QSL-4148).
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !item_attributes(item).is_some_and(is_never_compiled) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         let previous_verifier_cfg = self.verifier_cfg;
         self.verifier_cfg |= has_verus_keep_ghost_cfg(&item.attrs);
@@ -272,6 +283,34 @@ impl<'ast> Visit<'ast> for Imports {
         }
         syn::visit::visit_path(self, path);
     }
+}
+
+/// Whether the attributes include `#[cfg(any())]`, which is always false.
+fn is_never_compiled(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::ExprCall>()
+                .is_ok_and(|call| call.args.is_empty() && matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("any")))
+    })
+}
+
+/// The outer attributes of an item, for the kinds that carry them.
+fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
+    Some(match item {
+        syn::Item::Const(item) => &item.attrs,
+        syn::Item::Enum(item) => &item.attrs,
+        syn::Item::ExternCrate(item) => &item.attrs,
+        syn::Item::Fn(item) => &item.attrs,
+        syn::Item::Impl(item) => &item.attrs,
+        syn::Item::Mod(item) => &item.attrs,
+        syn::Item::Static(item) => &item.attrs,
+        syn::Item::Struct(item) => &item.attrs,
+        syn::Item::Trait(item) => &item.attrs,
+        syn::Item::Type(item) => &item.attrs,
+        syn::Item::Use(item) => &item.attrs,
+        _ => return None,
+    })
 }
 
 fn has_verus_keep_ghost_cfg(attributes: &[syn::Attribute]) -> bool {
@@ -392,6 +431,37 @@ fn the_import_scan_reports_only_undeclared_crates() {
             "missing_path",
             "missing_use"
         ]
+    );
+
+    // Source that `#[cfg(any())]` removes from every build names no dependency;
+    // only that exact, always-false predicate is skipped.
+    let mut held = Imports::default();
+    held.read(
+        "held.rs",
+        "#[cfg(any())]\nuse held_item::Thing;\n\
+         #[cfg(any())]\nmod held_mod { use held_nested::Thing; }\n\
+         #[cfg(any())]\nfn held_fn() { let _ = ::held_path::value(); }\n\
+         use sibling_of_held::Thing;",
+    );
+    assert_eq!(
+        held.undeclared(&BTreeSet::new(), &BTreeSet::new()),
+        ["sibling_of_held"]
+    );
+    let mut held_file = Imports::default();
+    held_file.read("held_file.rs", "#![cfg(any())]\nuse held_file_item::Thing;");
+    assert!(held_file
+        .undeclared(&BTreeSet::new(), &BTreeSet::new())
+        .is_empty());
+    let mut compiled = Imports::default();
+    compiled.read(
+        "compiled.rs",
+        "#[cfg(not(any()))]\nuse not_held::Thing;\n\
+         #[cfg_attr(unix, cfg(any()))]\nuse cfg_attr_item::Thing;\n\
+         #[cfg(feature = \"never\")]\nuse feature_item::Thing;",
+    );
+    assert_eq!(
+        compiled.undeclared(&BTreeSet::new(), &BTreeSet::new()),
+        ["cfg_attr_item", "feature_item", "not_held"]
     );
 
     let verifier_roots = BTreeSet::from(["vstd".to_owned()]);

@@ -14,14 +14,17 @@ pub enum QualificationCause {
     EmptyScope,
     /// Native analysis was selected without its production Driver host.
     MissingAnalysisHost,
+    /// The named I11 fixture requires its actual isolated integration caller.
+    MissingI11Caller,
 }
 
 impl fmt::Display for QualificationCause {
-    #[implements("FR-353-AC-5", "FR-353-AC-6")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-1061-AC-6")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyScope => f.write_str("empty-scope"),
             Self::MissingAnalysisHost => f.write_str("missing-analysis-host"),
+            Self::MissingI11Caller => f.write_str("missing-i11-caller"),
         }
     }
 }
@@ -34,14 +37,17 @@ pub enum QualificationLocus {
     ResolvedScope,
     /// The production native-analysis operation required by the selected run.
     AnalysisHost,
+    /// The isolated integration caller required by the named I11 fixture.
+    I11Caller,
 }
 
 impl fmt::Display for QualificationLocus {
-    #[implements("FR-353-AC-5", "FR-353-AC-6")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-1061-AC-6")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ResolvedScope => f.write_str("resolved-scope"),
             Self::AnalysisHost => f.write_str("analysis-host"),
+            Self::I11Caller => f.write_str("i11-caller"),
         }
     }
 }
@@ -73,6 +79,8 @@ pub enum Code {
     /// QSL-4185: `cargo xtask trace-ids` found a cited criterion id no spec
     /// row defines.
     TraceIds,
+    /// QSL-4184: `cargo xtask function-size` found a non-test function over the limit.
+    FunctionSize,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
     CheckedInput,
@@ -117,6 +125,7 @@ impl Code {
             Self::RouteLint => "route-lint",
             Self::LimitLiterals => "limit-literals",
             Self::TraceIds => "trace-ids",
+            Self::FunctionSize => "function-size",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
@@ -375,6 +384,13 @@ pub enum Error {
         /// The sites, one per line, then the count.
         summary: String,
     },
+    /// `xtask::function_size` found a non-test function over the line limit,
+    /// or a source that does not parse; `summary` lists them.
+    #[error("{summary}")]
+    FunctionSizeFound {
+        /// The functions, one per line.
+        summary: String,
+    },
     /// `xtask::checked_input` found one or more `signature` or
     /// `reconstruction` violations; `summary` lists them.
     #[error("{summary}")]
@@ -575,7 +591,7 @@ pub enum Error {
         /// The resolved input location to which the refusal applies.
         locus: QualificationLocus,
     },
-    /// FR-353-AC-6: a selected native analysis operation has no Driver host.
+    /// A selected native analysis operation or I11 fixture has no required host.
     #[error("qualify: {cause} at {locus}")]
     QualificationHostRefusal {
         /// The stable reason qualification cannot execute.
@@ -617,6 +633,7 @@ impl Error {
             Self::RouteLintParse { .. } | Self::RouteLintFound { .. } => Code::RouteLint,
             Self::LimitLiteralsFound { .. } => Code::LimitLiterals,
             Self::TraceIdsFound { .. } => Code::TraceIds,
+            Self::FunctionSizeFound { .. } => Code::FunctionSize,
             Self::CheckedInputFound { .. } => Code::CheckedInput,
             Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
             Self::CanonicalTypesSpawn { .. }
@@ -683,6 +700,7 @@ impl Error {
             | Code::RouteLint
             | Code::LimitLiterals
             | Code::TraceIds
+            | Code::FunctionSize
             | Code::CheckedInput
             | Code::CanonicalTypes
             | Code::Conformance

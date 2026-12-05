@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use crate::support::lift_document::lift_document;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::DependencyInput;
-use fsl_semantics::model::intake::{lift_document, package_input};
+use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "agent-ix/architecture";
@@ -83,7 +84,7 @@ fn lifted_bundle() -> Vec<u8> {
         "modules/fixture-systems",
     ]
     .map(|root| fixtures.join(root));
-    lift_document(dir.path(), &modules).expect("the bundle lifts")
+    lift_document(dir.path(), &modules).unwrap_or_else(|error| panic!("the bundle lifts: {error}"))
 }
 
 #[trace("FR-383-AC-62", "TC-1062")]
@@ -162,8 +163,11 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     assert_eq!(checked_port("Inlet"), Some(port("tank_in")));
     assert_eq!(checked_port("Operator"), None);
 
-    let emitted = fsl_package::emit_checked(checked.package(), fsl_package::EmitLimits::fixture())
-        .expect("the checked unit emits");
+    let emitted = fsl_package::emit_checked_for_fixture(
+        checked.package(),
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("the checked unit emits");
     let read = crate::emit_checked_v2::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
     let schemas = fsl_package::protocol_occurrence_schemas_from_read(&read)
         .expect("read-back occurrence schema");

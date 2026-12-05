@@ -647,8 +647,9 @@ fn successors_of(system: &ModelSystem<'_>, index: usize) -> Vec<(String, ModelSt
         .successors
         .into_iter()
         .map(|(transition, state)| {
-            let bytes = quire_canonical::to_vec(&transition, quire_canonical::Limits::new(1 << 20))
-                .expect("a transition encodes");
+            let bytes =
+                filament_canonical::to_vec(&transition, filament_canonical::Limits::new(1 << 20))
+                    .expect("a transition encodes");
             (
                 String::from_utf8(bytes).expect("UTF-8"),
                 ModelStateView(state.state().clone()),
@@ -923,7 +924,8 @@ fn the_state_key_is_the_simulation_state_envelope() {
     let bytes = |index: usize| -> String {
         let key = system.key(&initial[index]);
         String::from_utf8(
-            quire_canonical::to_vec(&key, quire_canonical::Limits::new(1 << 20)).expect("encodes"),
+            filament_canonical::to_vec(&key, filament_canonical::Limits::new(1 << 20))
+                .expect("encodes"),
         )
         .expect("UTF-8")
     };
@@ -954,9 +956,10 @@ fn the_state_key_is_the_simulation_state_envelope() {
             "bounds": empty, "memory": empty})
     };
     let canonical = |value: Json| -> String {
-        let read = quire_canonical::read(value.to_string().as_bytes(), u64::MAX).expect("reads");
+        let read = filament_canonical::read(value.to_string().as_bytes(), u64::MAX).expect("reads");
         String::from_utf8(
-            quire_canonical::to_vec(&read, quire_canonical::Limits::new(1 << 20)).expect("encodes"),
+            filament_canonical::to_vec(&read, filament_canonical::Limits::new(1 << 20))
+                .expect("encodes"),
         )
         .expect("UTF-8")
     };
@@ -1779,13 +1782,13 @@ fn expansion_leaves_its_inputs_unchanged() {
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
     let key = |system: &ModelSystem<'_>| {
-        quire_canonical::to_vec(
+        filament_canonical::to_vec(
             &system.key(
                 &system
                     .try_initial()
                     .expect("the fixture native initial domain constructs")[0],
             ),
-            quire_canonical::Limits::new(1 << 20),
+            filament_canonical::Limits::new(1 << 20),
         )
         .expect("encodes")
     };
@@ -2163,9 +2166,11 @@ fn an_undecided_precondition_is_a_contract_finding() {
             .expect("the fixture native initial domain constructs")
             .remove(0);
         let expansion = system.successors(&state).expect("expands");
-        let key_bytes =
-            quire_canonical::to_vec(&system.key(&state), quire_canonical::Limits::new(1 << 20))
-                .expect("a key encodes");
+        let key_bytes = filament_canonical::to_vec(
+            &system.key(&state),
+            filament_canonical::Limits::new(1 << 20),
+        )
+        .expect("a key encodes");
         let key = fsl_eval::simulation::StateKey::from_canonical_bytes(key_bytes);
         (expansion.successors.len(), expansion.findings, key)
     };
@@ -2649,11 +2654,11 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         .expect("reference parts");
     let reference = enums.reference("c1");
     assert_eq!(effective, reference.object_type());
-    let universe_bytes = quire_canonical::to_vec(
+    let universe_bytes = filament_canonical::to_vec(
         &universe
             .identity_view()
             .expect("borrowed universe identity"),
-        quire_canonical::Limits::new(1 << 20),
+        filament_canonical::Limits::new(1 << 20),
     )
     .expect("borrowed identity encodes");
     assert_eq!(

@@ -29,5 +29,5 @@ FR-075-AC-7 and FR-075-AC-14.
   identity is refused with `invalid_capability`/`duplicate-backend` according
   to FR-075-AC-4.
 - The identity is withdrawn and is a candidate for neither evidence kind.
-- A repeat whose every descriptor member is equal remains idempotent under
-  FR-075-AC-7 and TC-448.
+- A repeat whose every descriptor member is equal is refused the same way
+  (FR-075-AC-7, TC-448).

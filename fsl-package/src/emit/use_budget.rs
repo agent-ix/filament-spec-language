@@ -11,13 +11,32 @@ use ix_trace_rs::implements;
 use super::use_locations::UseProducerBudget;
 use super::{EmitLimits, EmitRefusal};
 
-pub(super) struct UseEmissionBudget<'a> {
+/// One source preparation and its later emissions share this original owner.
+/// Repeated emissions continue its cumulative ledger prefix. Their native limits
+/// and explicit cancellation handle must match this operation; output byte
+/// limits remain per emission. Source-only checking needs no emission owner.
+pub struct UseEmissionBudget {
     ledger: NativeJoinBudget,
-    cancel: &'a Cancel,
+    cancel: Cancel,
     first_denial: Option<SourceUseLocus>,
+    prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
+    retention_grant: Option<std::sync::Arc<std::sync::Mutex<UseEmissionBudget>>>,
 }
 
-impl<'a> UseEmissionBudget<'a> {
+impl UseEmissionBudget {
+    pub(crate) fn cancel(&self) -> Cancel {
+        self.cancel.clone()
+    }
+
+    pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
+        self.cancel == *cancel
+            && self.ledger.work_limit() == limits.use_location_work_units
+            && self.ledger.storage_limit() == limits.use_location_storage
+    }
+    /// Preserve a prepared capture's original denial in the emitter envelope.
+    pub fn source_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
+        source_use_refusal(error)
+    }
     /// Admit the original known-size metadata container and slots before allocation.
     #[implements("FR-531-AC-68")]
     pub(super) fn metadata_items(
@@ -32,15 +51,98 @@ impl<'a> UseEmissionBudget<'a> {
     }
 
     #[implements("FR-531-AC-68")]
-    pub(super) fn new(limits: EmitLimits, cancel: &'a Cancel) -> Self {
+    /// Create the caller's original allowance and share its cancellation identity.
+    /// This owner is created before source capture and moved into prepared linking.
+    pub fn new(limits: EmitLimits, cancel: &Cancel) -> Self {
         Self {
             ledger: NativeJoinBudget::new(
                 limits.use_location_work_units,
                 limits.use_location_storage,
             ),
-            cancel,
+            cancel: cancel.clone(),
             first_denial: None,
+            prepared_graph: None,
+            retention_grant: None,
         }
+    }
+
+    /// Check original forms and admit their sparse authored interval captures.
+    /// The returned graph and this owner must be linked together for emission.
+    ///
+    /// # Errors
+    /// Preserves the original semantic refusal or unpaid capture charge.
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn check_source(
+        &mut self,
+        declarations: fsl_semantics::check::PackageDeclarations,
+        mode: filament_semantic_value::checking::CheckMode,
+        limits: filament_semantic_value::checking::CheckingLimits,
+        evaluator: &dyn fsl_semantics::check::RewardEvaluator,
+        continue_protocols: bool,
+    ) -> Result<
+        fsl_semantics::CheckedGraph,
+        fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>,
+    > {
+        if self.prepared_graph.is_some() {
+            return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
+                SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
+            ));
+        }
+        let cancel = self.cancel.clone();
+        let graph = declarations.check_with_source_use_budget(
+            mode,
+            limits,
+            evaluator,
+            &cancel,
+            self,
+            continue_protocols,
+        )?;
+        self.prepared_graph = Some(graph.source_use_identity());
+        Ok(graph)
+    }
+
+    pub(crate) fn prepared_for(&self, graph: &fsl_semantics::CheckedGraph) -> bool {
+        self.prepared_graph
+            .as_ref()
+            .is_some_and(|identity| identity.matches(graph))
+    }
+
+    pub(crate) fn reserve_source_grant(&mut self) -> Result<(), EmitRefusal> {
+        self.charge(NativeJoinChargeKind::Work, 1, SourceUseLocus::Root(0))?;
+        self.metadata_items(1, SourceUseLocus::Root(0))
+    }
+
+    pub(crate) fn retention_grant(&self) -> Option<&std::sync::Arc<std::sync::Mutex<Self>>> {
+        self.retention_grant.as_ref()
+    }
+
+    pub(crate) fn retain_source_captures(
+        &mut self,
+        graph: &fsl_semantics::CheckedGraph,
+        grant: std::sync::Arc<std::sync::Mutex<Self>>,
+    ) -> Result<(), EmitRefusal> {
+        if let Some(identity) = &self.prepared_graph {
+            if !identity.matches(graph) {
+                return Err(EmitRefusal::SourceUseOwnerRequired);
+            }
+        } else {
+            self.prepared_graph = Some(graph.source_use_identity());
+            self.retention_grant = Some(grant);
+        }
+        Ok(())
+    }
+
+    /// Run `read` over this emission's own ledger and Cancel, so a traversal
+    /// of the base package continues the one use-location allowance.
+    pub(super) fn traversal<R>(
+        &mut self,
+        read: impl FnOnce(&mut filament_contract_model::CheckedNativeTraversalBudget<'_>) -> R,
+    ) -> R {
+        let mut budget = filament_contract_model::CheckedNativeTraversalBudget::new(
+            &mut self.ledger,
+            &self.cancel,
+        );
+        read(&mut budget)
     }
 
     #[implements("FR-531-AC-68")]
@@ -213,7 +315,7 @@ fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
     }
 }
 
-impl SourceUseBudget for UseEmissionBudget<'_> {
+impl SourceUseBudget for UseEmissionBudget {
     type Error = EmitRefusal;
 
     #[implements("FR-531-AC-68")]
@@ -237,7 +339,7 @@ impl SourceUseBudget for UseEmissionBudget<'_> {
     }
 }
 
-impl UseProducerBudget for UseEmissionBudget<'_> {
+impl UseProducerBudget for UseEmissionBudget {
     #[implements("FR-531-AC-68")]
 
     fn node_copy(

@@ -1346,7 +1346,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         DRAIN_MODEL,
         "Server",
         "servers",
-        "type Lengths = Int[0,2]; synthesis Reach using t grammar M::Server domain Lengths satisfies { Reach.length = 2 and forall(s in Reach.final.servers: s.drained) and forall(s in Reach.steps: present(s.arguments.s) and forall(t in Reach.steps: present(t.arguments.s) and (s.index != t.index implies value(s.arguments.s) != value(t.arguments.s)))) };",
+        "type Lengths = Int[0,2]; synthesis Reach using t grammar M::Server domain Lengths satisfies { Reach.length = 2 and forall(s in Reach.final.servers: s.drained) and forall(s in Reach.steps: s.arguments.s = s.arguments.s and forall(t in Reach.steps: s.index != t.index implies s.arguments.s != t.arguments.s)) };",
         &[("servers", "Server", &servers)],
     );
     let system = ModelSystem::new(
@@ -1422,7 +1422,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         plan.steps[0].operation().to_owned(),
         plan.steps[0].receiver().map(str::to_owned),
         plan.steps[1].arguments().to_vec(),
-        quire_canonical::Limits::new(4096),
+        filament_canonical::Limits::new(4096),
     )
     .unwrap();
     let mut inconsistent = plan.clone();
@@ -1447,7 +1447,7 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; enum Cell { c1, c0 } object Robot { operation move(r: Robot, c: Cell); } population robots: Robot;",
         "Robot",
         "robots",
-        "type Lengths = Int[1,1]; synthesis Reach using t grammar M::Robot domain Lengths satisfies { forall(s in Reach.steps: present(s.arguments.r) and present(s.arguments.c) and value(s.arguments.c) = M::Cell::c0) };",
+        "type Lengths = Int[1,1]; synthesis Reach using t grammar M::Robot domain Lengths satisfies { forall(s in Reach.steps: s.arguments.r = s.arguments.r and s.arguments.c = M::Cell::c0) };",
         &[("robots", "Robot", &robots)],
     );
     let system = ModelSystem::new(
@@ -1543,7 +1543,7 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
         &model,
         "Server",
         "servers",
-        "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Server domain Lengths satisfies { forall(s in Reach.final.servers: s.drained) and forall(r in Reach.final.routers: r.active) and forall(s in Reach.steps: s.receiver = s.receiver and present(s.arguments.s)) };",
+        "type Lengths = Int[3,3]; synthesis Reach using t grammar M::Server domain Lengths satisfies { forall(s in Reach.final.servers: s.drained) and forall(r in Reach.final.routers: r.active) and forall(s in Reach.steps: s.receiver = s.receiver and s.arguments.s = s.arguments.s) };",
         &[
             ("routers", "Router", &routers),
             ("servers", "Server", &servers),
@@ -2226,7 +2226,10 @@ fn native_invocation_gate_precedes_contract_evaluation() {
 }
 
 /// Raw rejected frame trials spend evaluation accounting, while remaining
-/// one logical invocation with the same two distinct Boolean results.
+/// one logical invocation with the same two distinct Boolean results. The
+/// postcondition is not a directly solved assignment (FR-120), so the frame
+/// still trials each candidate; `self.number = 1` would be narrowed to one
+/// candidate and spend the same work for both ranges.
 #[test]
 #[trace("FSpec-FR-801")]
 fn rejected_native_frame_trials_do_not_become_extra_invocations() {
@@ -2239,7 +2242,7 @@ fn rejected_native_frame_trials_do_not_become_extra_invocations() {
         let model = format!("language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type ValueRange = Int[0,{upper}]; object Counter {{ number: ValueRange; operation apply(): Boolean modifies self.number; }} population counters: Counter;");
         let world = native_plan_world(
             &model,
-            "post Applied using v on M::Counter::apply { self.number = 1 }\n",
+            "post Applied using v on M::Counter::apply { self.number + 0 = 1 }\n",
             &[("c", json!({"number":{"integer":"0"}}))],
         );
         let system = world_system(&world);
@@ -2570,7 +2573,7 @@ fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
         plan.steps[0].operation().to_owned(),
         Some(receiver.to_string()),
         plan.steps[0].arguments().to_vec(),
-        quire_canonical::Limits::new(4096),
+        filament_canonical::Limits::new(4096),
     )
     .expect("the forged foreign receiver remains canonical typed JSON");
     let mut foreign = plan.clone();

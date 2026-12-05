@@ -61,7 +61,7 @@ pub(super) fn admit(
         cancel,
         *storage,
     ));
-    let parsed = quire_canonical::read_with_reservation(
+    let parsed = filament_canonical::read_with_reservation(
         bytes,
         limits.bytes,
         &mut writer::Reserve(&admission),
@@ -140,7 +140,7 @@ fn policy_action(
     )?;
     let hinted = crate::Schedule::read_transition(
         choice.as_bytes(),
-        quire_canonical::Limits::new(limits.bytes),
+        filament_canonical::Limits::new(limits.bytes),
     )
     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
     Ok(state.actions.iter().position(|action| matches!(action, Some(crate::ProductAction::Identity(schedule)) if schedule == &hinted)))

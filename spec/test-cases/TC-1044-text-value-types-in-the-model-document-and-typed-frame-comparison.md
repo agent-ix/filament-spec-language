@@ -99,16 +99,16 @@ are decided by the validator or the reader without it and are reachable today.
   have the value type `Text[1, 8; nfc]` for the base, and `Text[1, 8; p]` for
   profile `p`, then `Text[0, 0; nfc]` and `Text[3, 3; nfc]`; the reordered
   constraints give the same declaration. `tag` is `String`, never `Text`.
-- Step 2 refuses each row at `Title` except the last, and admits nothing: (a)
+- Step 2 refuses each row at `Title` except (h) to (k) and the last, and admits nothing else: (a)
   `invalid_model_binding`/`malformed-declaration` from the validator, the
   schema admitting `textProfile` only on the core string scalar; (b)
   `declaration-form` naming `pattern`; (c) `declaration-form` naming `format`;
   (d) `invalid_model_binding`/`malformed-declaration` naming `minLength`; (e)
   `declaration-form` naming `profile`; (f) `malformed-declaration` naming
   `minLength`; (g) `malformed-declaration` naming `maxLength`; (h) and (i)
-  `declaration-form` naming `nfx` and `NFC`; (j) `declaration-form` naming
-  the bounds `5` and `2`; (k) `declaration-form` naming `nfx`, the profile
-  before the bounds; (l), (m) and (n) `malformed-declaration` decided by the
+  read, with the profile `nfx` and `NFC`; (j) reads, with the bounds `5` and
+  `2`; (k) reads, with both; each has no checked type and refuses at field
+  typing, not here (FSpec FR-322-AC-44); (l), (m) and (n) `malformed-declaration` decided by the
   semantic-IR validator before the Text reader, the bound or name pattern
   being outside its schema. The last row refuses `declaration-form` at
   `label`, naming `textProfile`.

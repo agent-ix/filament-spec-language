@@ -890,7 +890,7 @@ mod written_step_tests {
                 identity.to_owned(),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("a canonical transition");
             let Ok(wire) = transition_value(&transition) else {

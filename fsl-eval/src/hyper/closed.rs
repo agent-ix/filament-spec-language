@@ -662,8 +662,8 @@ pub fn judge_closed_tuple(
         })
         .count();
     let parts = [
-        (universals, false, !clause.mu_universal().is_empty()),
-        (executions.len(), true, !clause.mu_existential().is_empty()),
+        (universals, false, super::has_universal_match(clause)),
+        (executions.len(), true, super::has_existential_match(clause)),
     ];
     let longest_of = |components: usize| {
         executions

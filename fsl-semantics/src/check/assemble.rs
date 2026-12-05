@@ -86,6 +86,8 @@ pub use equivalence::{
 
 use super::navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
 use super::FslCheckedGraph;
+use super::{HybridClaimDeclaration, HybridDeclaration, RefinementDeclaration};
+use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::{
     unaliased, AliasTypeRecord, DomainPackage, DomainPackageRecord, FieldMemberRecord,
     MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
@@ -94,6 +96,7 @@ use crate::model::domain_package::{
 use crate::model::intake::{
     member_identity_name, type_identity_segment, SelectedModel, SelectedModels, SelectedModelsParts,
 };
+use crate::model::normalize::EffectiveView;
 use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use crate::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -101,7 +104,13 @@ use crate::value::enumeration::{
 use crate::value::environment_stage::stage_limit;
 use crate::value::layer::{HeaderLayer, LayerForm};
 use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection};
+use crate::value::TypeArgumentAlias;
 use filament_checked::key::DeclarationKey;
+use filament_contract_model::{
+    ExecutionPoint, SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
+};
+use filament_exact::UnitId;
+use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentFailure, FieldDeclaration,
     FieldRef, InvalidDeclaration, ObjectTypeDeclaration, StorageUnit, TypeEnvironment,
@@ -110,6 +119,8 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::semantic_node::{
     IdentityRefusal, InvalidSemanticGraph, SemanticGraphCause,
 };
+use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
+use units::Assembled;
 
 /// What one assembly run carries besides its inputs: the caller's [`Cancel`]
 /// handle and the accepted execution points keyed by exact authored
@@ -798,7 +809,9 @@ impl AssemblyCause {
                 TopologyFault::TargetCycle => "definition-cycle",
             },
             Self::IllFormedBounds(
-                TypeFormFault::UnitArithmetic(_) | TypeFormFault::IneligibleMapKey,
+                TypeFormFault::UnitArithmetic(_)
+                | TypeFormFault::IneligibleMapKey
+                | TypeFormFault::StepIdentityOutsideCapture,
             ) => "operator-ineligible",
             Self::IllFormedBounds(_) | Self::OverNotObjectType { .. } => "type-mismatch",
             Self::ImportedTypeName { .. } => "operator-ineligible",
@@ -1439,9 +1452,11 @@ pub(crate) fn variant_type_declarations(
         )
         .map_err(VariantTypeFault::Handle)?;
         let mut cases = Vec::with_capacity(variant_type.members.len());
-        for entry in view.declarations().iter().filter(|entry| {
-            entry.visible() && entry.owner_effective_type() == Some(identity.clone())
-        }) {
+        for entry in view
+            .declarations()
+            .members_of(identity)
+            .filter(|entry| entry.visible())
+        {
             match by_key.get(entry.original()).copied() {
                 Some(DomainPackageRecord::Variant(case)) => {
                     cases.push((entry.effective_id(), case.case.clone()))
@@ -2156,10 +2171,8 @@ fn model_object_types(
         let mut effective_fields: Vec<_> = model
             .view
             .declarations()
-            .iter()
-            .filter(|entry| {
-                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
-            })
+            .members_of(effective_type)
+            .filter(|entry| entry.visible())
             .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
@@ -2534,10 +2547,8 @@ fn record_renames(
         model
             .view
             .declarations()
-            .iter()
-            .filter(|entry| {
-                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
-            })
+            .members_of(effective_type)
+            .filter(|entry| entry.visible())
             .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
@@ -2831,6 +2842,11 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             .map_err(|_| Unmapped::Unsupported)?,
                     ),
                     ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                    // FSpec FR-322-AC-44: ill bounds or a profile outside the
+                    // six give the member no type.
+                    ScalarValueDomain::UncheckedText { .. } => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
                     ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
                     ScalarValueDomain::Rational {
                         domain: Some(domain),
@@ -3307,6 +3323,7 @@ fn operation_clause_declarations(
 /// of the driver's input.
 fn type_invariant_declarations(
     alias: &str,
+    span: fsl_foundation::Span,
     model: &SelectedModel,
     handles: &BTreeMap<DeclarationKey, NodeKey>,
 ) -> Result<Vec<TypeInvariantDeclaration>, AssemblyCause> {
@@ -3356,6 +3373,11 @@ fn type_invariant_declarations(
                 self_type,
                 context,
                 applies_to,
+                span,
+                carried: !package.records.iter().any(|record| {
+                    record.key() == &invariant.owner
+                        && matches!(record, DomainPackageRecord::PersistenceInterface(_))
+                }),
             })
         })
         .collect()
@@ -3562,6 +3584,16 @@ fn check_names(
                 }
             }
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
+                // FSpec FR-828: a reserved step identity type is admitted only as a
+                // temporal clause's capture type, which this walk does not visit.
+                _ if super::step_read::IdentityKind::named(&name.name).is_some() => {
+                    errors.push(AssemblyError {
+                        cause: AssemblyCause::IllFormedBounds(
+                            TypeFormFault::StepIdentityOutsideCapture,
+                        ),
+                        span: form.span,
+                    });
+                }
                 // FR-091: a native spelling is a candidate beside the unit's
                 // own forms, so it resolves only when the unit declares none.
                 None | Some(0) if is_native_scalar_name(&name.name) => {}
@@ -3658,7 +3690,8 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         | TypeFormFault::EmptyTextBounds
         | TypeFormFault::EmptyCardinality
         | TypeFormFault::UnitArithmetic(_)
-        | TypeFormFault::IneligibleMapKey) => AssemblyCause::IllFormedBounds(fault),
+        | TypeFormFault::IneligibleMapKey
+        | TypeFormFault::StepIdentityOutsideCapture) => AssemblyCause::IllFormedBounds(fault),
         TypeFormFault::UnitIdentity(cause) => {
             AssemblyCause::handle(NodeKeyRefusal::Identity(cause))
         }
@@ -3979,6 +4012,109 @@ fn nominal_key_refusal(refusal: InvalidNodeKey) -> NominalRefusal {
     }
 }
 
+/// Values stage 0 hands to the later stages.
+struct AssemblyStage0<'a> {
+    source: RawSourceRef,
+    sources: Vec<RawSourceRef>,
+    source_owners: BTreeMap<String, RawSourceRef>,
+    source_order: Vec<SourceOwner>,
+    cancel: &'a Cancel,
+    execution_points: BTreeMap<String, ExecutionPoint>,
+    model_selection_units: Vec<usize>,
+    repeated_model_selection_units: Vec<(usize, usize)>,
+    import_selection_units: Vec<usize>,
+    errors: Vec<AssemblyError>,
+    selections: SourceSelections,
+    models: Vec<SelectedModel>,
+    model_versions: BTreeMap<String, String>,
+    model_meter: NormalizationMeter,
+    exact_declarations: Vec<SelectedExactDeclarationRow>,
+    exact_fields: Vec<SelectedExactFieldRow>,
+    tuple_declarations: Vec<SelectedTupleDeclarationRow>,
+    unit: Unit,
+    owner: SourceOwner,
+    source_node_owners: BTreeMap<String, SourceOwner>,
+    quantity_owners: OwnerSelection,
+    domain_selections: usize,
+    source_object_identity_fields: BTreeMap<DeclarationKey, Vec<String>>,
+    package_name: String,
+    imports: Vec<AdmittedImport>,
+    limits: AssemblyLimits,
+}
+
+/// The result of assembling the unit's dimensions and units.
+type QuantityResult = Result<Assembled, units::Refused>;
+
+/// Values stage 1 hands to the later stages.
+struct AssemblyStage1 {
+    admitted: Vec<AdmittedModel>,
+    object_types: Vec<ObjectTypeDeclaration>,
+    model_composites: Vec<CompositeDeclaration>,
+    model_variant_types: Vec<VariantTypeDeclaration>,
+    model_scalars: Vec<(String, filament_exact::ValueType)>,
+    model_aliases: Vec<(String, TypeArgumentAlias)>,
+    model_records: ModelRecords,
+    model_relationships: Vec<RelationshipDeclaration>,
+    model_untyped_members: Vec<UntypedMember>,
+    operations: OperationTable,
+    object_spans: BTreeMap<String, Span>,
+    operation_clauses: Vec<OperationClauseDeclaration>,
+    type_invariants: Vec<TypeInvariantDeclaration>,
+    model_spellings: ModelSpellings,
+    package_unit_ids: Vec<UnitId>,
+    qualified: BTreeMap<String, AdmittedImport>,
+    function_selections: BTreeMap<usize, AuthoredProfileSelection>,
+}
+
+/// Values stage 2 hands to the later stages.
+struct AssemblyStage2 {
+    quantities: Option<Assembled>,
+    equivalences: Vec<equivalence::DimensionEquivalence>,
+    names: Names,
+    enums: Vec<EnumBinding>,
+    handles: Vec<NodeKey>,
+}
+
+/// Values stage 3 hands to the later stages.
+struct AssemblyStage3 {
+    resolved: Vec<Option<ValueType>>,
+    source_operation_spans: BTreeMap<DeclarationKey, (Span, Option<RawSourceRef>)>,
+    declarations: Vec<CompositeDeclaration>,
+    declared_type_spans: BTreeMap<String, Span>,
+    signatures: Vec<(
+        Vec<(String, filament_exact::ValueType)>,
+        filament_exact::ValueType,
+    )>,
+    type_spans: BTreeMap<String, Span>,
+}
+
+/// Values stage 4 hands to the later stages.
+struct AssemblyStage4 {
+    types: TypeEnvironment,
+    pending: Option<PendingTypeEnvironment<'static>>,
+    admitted: Vec<AdmittedModel>,
+    operation_references: Vec<(usize, Span)>,
+    state_clauses: Vec<StateClauseDeclaration>,
+    state_graph_claims: Vec<StateGraphDeclaration>,
+    protocol_attempts: Vec<Vec<AttemptDeclaration>>,
+    terminals: Vec<TerminalClauseDeclaration>,
+    refinements: Vec<RefinementDeclaration>,
+    operation_bodies: Vec<OperationBodyDeclaration>,
+    operation_body_sources: BTreeMap<DeclarationKey, RawSourceRef>,
+    hybrids: Vec<HybridDeclaration>,
+    hybrid_claims: Vec<HybridClaimDeclaration>,
+    selected_views: BTreeMap<String, EffectiveView>,
+}
+
+/// The names of the unit's predicate declarations.
+fn predicate_names(functions: &[FunctionDeclaration]) -> BTreeSet<&str> {
+    functions
+        .iter()
+        .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
+        .map(|function| function.name.as_str())
+        .collect()
+}
+
 fn refuse<T>(errors: Vec<AssemblyError>) -> Result<T, AssemblyRefusal> {
     Err(AssemblyRefusal { errors })
 }
@@ -4245,6 +4381,108 @@ pub(crate) fn dense_model_data_environment(
         &spans,
         TypeEnvironmentLimits::default(),
         &Cancel::new(),
+    )
+    .map(|admitted| admitted.types.with_units(existing.units().clone()))
+}
+
+/// `existing` extended with the state-machine and process object types of the
+/// already normalized `view`, declared as S3's assembly declares them (their
+/// own and inherited fields, owner-linked, no second normalization). Contract
+/// IR's selected type projection declares object types only, so a package
+/// world holds neither; every other declaration of `existing` is kept as it
+/// is, and a type `existing` already declares must agree with this one.
+///
+/// Admission runs under the caller's `limits` and `cancel`; this function
+/// grants no allowance of its own.
+///
+/// # Errors
+///
+/// [`AssemblyRefusal`] naming the member when assembly cannot type a field of
+/// a state machine or process, or the extended declarations are not an
+/// admitted environment.
+#[implements("FR-940-AC-66")]
+pub(crate) fn state_object_environment(
+    view: &crate::model::normalize::EffectiveView,
+    span: Span,
+    existing: &TypeEnvironment,
+    units: &BTreeMap<String, filament_exact::UnitId>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
+) -> Result<TypeEnvironment, AssemblyRefusal> {
+    let alias = view.domain_package().model_selection.identity.clone();
+    let selected = SelectedModel {
+        alias: alias.clone(),
+        span,
+        view: view.clone(),
+        operation_clauses: Vec::new(),
+        type_invariants: Vec::new(),
+    };
+    let declared = model_object_types(
+        &alias,
+        &selected,
+        span,
+        &mut OperationTable::default(),
+        units,
+        &[],
+    )
+    .map_err(|errors| AssemblyRefusal { errors })?;
+    let unread = |node: String| AssemblyRefusal {
+        errors: vec![AssemblyError {
+            span,
+            cause: AssemblyCause::UnsupportedModelMember {
+                alias: alias.clone(),
+                node,
+            },
+        }],
+    };
+    let identities = view.type_identities();
+    let machines: BTreeSet<filament_exact::EffectiveId> = view
+        .domain_package()
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            DomainPackageRecord::StateMachine(machine) => identities.get(&machine.key).cloned(),
+            DomainPackageRecord::Process(process) => identities.get(&process.key).cloned(),
+            _ => None,
+        })
+        .collect();
+    if let Some(member) = declared
+        .untyped_members
+        .iter()
+        .find(|member| machines.contains(&member.owner))
+    {
+        return Err(unread(member.locus.clone()));
+    }
+    let mut objects: BTreeMap<_, _> = existing
+        .object_types()
+        .map(|declaration| (declaration.key(), declaration.clone()))
+        .collect();
+    for declaration in declared
+        .objects
+        .into_iter()
+        .filter(|declaration| machines.contains(&declaration.key()))
+    {
+        if objects.get(&declaration.key()).is_some_and(|held| {
+            held.attributes() != declaration.attributes()
+                || held.supertypes() != declaration.supertypes()
+        }) {
+            return Err(unread(declaration.name().to_owned()));
+        }
+        objects.insert(declaration.key(), declaration);
+    }
+    let composites: Vec<_> = existing.composites().cloned().collect();
+    let spans = composites
+        .iter()
+        .map(|declaration| declaration.name())
+        .chain(objects.values().map(|declaration| declaration.name()))
+        .map(|name| (name.to_owned(), span))
+        .collect();
+    admit_types(
+        composites,
+        &objects.into_values().collect::<Vec<_>>(),
+        &spans,
+        limits,
+        cancel,
     )
     .map(|admitted| admitted.types.with_units(existing.units().clone()))
 }
@@ -4912,6 +5150,33 @@ impl PackageDeclarations {
         run: AssemblyRun<'_>,
         source_units: SourceUnits,
     ) -> Result<Self, AssemblyRefusal> {
+        let mut stage_0 = Self::assembly_stage_0(
+            package_name,
+            unit,
+            models,
+            imports,
+            limits,
+            run,
+            source_units,
+        )?;
+        let (mut stage_1, quantity_result) = Self::assembly_stage_1(&mut stage_0)?;
+        let mut stage_2 = Self::assembly_stage_2(&mut stage_0, &mut stage_1, quantity_result)?;
+        let mut stage_3 = Self::assembly_stage_3(&mut stage_0, &mut stage_1, &mut stage_2)?;
+        let stage_4 = Self::assembly_stage_4(&mut stage_0, &mut stage_1, &mut stage_3)?;
+        Self::assembly_stage_5(stage_0, stage_1, stage_2, stage_3, stage_4)
+    }
+
+    /// Stage 0 of the assembly: take the inputs apart, parse the unit's forms
+    /// and set up the source-owner tables and the selection lists.
+    fn assembly_stage_0<'a>(
+        package_name: String,
+        unit: ParsedUnit,
+        models: impl Into<SelectedModels>,
+        imports: Vec<AdmittedImport>,
+        limits: AssemblyLimits,
+        run: AssemblyRun<'a>,
+        source_units: SourceUnits,
+    ) -> Result<AssemblyStage0<'a>, AssemblyRefusal> {
         let SourceUnits {
             form_sources,
             primary: source,
@@ -4962,7 +5227,7 @@ impl PackageDeclarations {
             .iter()
             .map(|selection| (selection.alias.clone(), selection.span))
             .collect();
-        let mut unit = Unit::new(forms, &form_sources, package_bearing, model_selection_spans);
+        let unit = Unit::new(forms, &form_sources, package_bearing, model_selection_spans);
         if !unit.objects.is_empty() {
             source_name_collisions(&unit, &selections, &mut errors);
             if !errors.is_empty() {
@@ -4997,12 +5262,6 @@ impl PackageDeclarations {
             .collect();
         admitted_source_owners.push(owner.node_owner(&package_name));
         let quantity_owners = OwnerSelection::new(admitted_source_owners);
-        let source_owner_for = |name: &str| {
-            source_owners
-                .get(name)
-                .map(SourceOwner::from)
-                .unwrap_or_else(|| owner.clone())
-        };
         // The selections the sources make; the source models follow them.
         let domain_selections = selections.models.len();
         // FR-569: the unit's `object` declarations are one more selected
@@ -5066,14 +5325,50 @@ impl PackageDeclarations {
                 return refuse(errors);
             }
         }
+        Ok(AssemblyStage0 {
+            source,
+            sources,
+            source_owners,
+            source_order,
+            cancel,
+            execution_points,
+            model_selection_units,
+            repeated_model_selection_units,
+            import_selection_units,
+            errors,
+            selections,
+            models,
+            model_versions,
+            model_meter,
+            exact_declarations,
+            exact_fields,
+            tuple_declarations,
+            unit,
+            owner,
+            source_node_owners,
+            quantity_owners,
+            domain_selections,
+            source_object_identity_fields,
+            package_name,
+            imports,
+            limits,
+        })
+    }
+
+    /// Stage 1 of the assembly: the unit's quantities import, each model
+    /// selection's admission and every import, then the profile gates.
+    fn assembly_stage_1(
+        stage_0: &mut AssemblyStage0<'_>,
+    ) -> Result<(AssemblyStage1, QuantityResult), AssemblyRefusal> {
         // The selected packages' dimensions, which a source dimension's
         // terms may name.
         let imported = units::Imported::new(
-            &selections
+            &stage_0
+                .selections
                 .models
                 .iter()
                 .filter_map(|selection| {
-                    let model = models.iter().find(|model| {
+                    let model = stage_0.models.iter().find(|model| {
                         model.alias == selection.alias
                             && model.view.domain_package().model_selection.identity
                                 == selection.identity
@@ -5086,20 +5381,20 @@ impl PackageDeclarations {
                 .collect::<Vec<_>>(),
         );
         let quantity_result = units::assemble(
-            &unit.dimensions,
-            &unit.units,
+            &stage_0.unit.dimensions,
+            &stage_0.unit.units,
             &imported,
-            &owner,
+            &stage_0.owner,
             &units::SourceDocuments {
-                owners: &source_node_owners,
-                order: &source_order,
+                owners: &stage_0.source_node_owners,
+                order: &stage_0.source_order,
             },
-            &package_name,
-            limits,
+            &stage_0.package_name,
+            stage_0.limits,
         );
         // Each `model` declaration's admitted domain package, and its
         // object types by name.
-        let mut admitted = Vec::with_capacity(selections.models.len());
+        let mut admitted = Vec::with_capacity(stage_0.selections.models.len());
         let mut object_types = Vec::new();
         let mut model_composites = Vec::new();
         let mut model_variant_types = Vec::new();
@@ -5116,7 +5411,7 @@ impl PackageDeclarations {
         // under the first alias that selects it; every unit's alias of the
         // same identity names the same declarations (FR-480 "Selections and
         // imports").
-        let mut model_spellings = ModelSpellings::new(source.clone());
+        let mut model_spellings = ModelSpellings::new(stage_0.source.clone());
         let mut packages: BTreeMap<&str, usize> = BTreeMap::new();
         // Each unit of the admitted graph by its node key, for the package
         // units a selection spells.
@@ -5142,14 +5437,19 @@ impl PackageDeclarations {
             .ok()
             .map(|quantities| super::check::declared_unit_ids(&quantities.graph, &package_unit_ids))
             .unwrap_or_default();
-        for (selection, source_unit) in selections.models.iter().zip(&model_selection_units) {
-            let unit_source = sources.get(*source_unit).unwrap_or(&source);
-            let Some(model) = models.iter().find(|model| {
+        for (selection, source_unit) in stage_0
+            .selections
+            .models
+            .iter()
+            .zip(&stage_0.model_selection_units)
+        {
+            let unit_source = stage_0.sources.get(*source_unit).unwrap_or(&stage_0.source);
+            let Some(model) = stage_0.models.iter().find(|model| {
                 model.alias == selection.alias
                     && model.view.domain_package().model_selection.identity == selection.identity
             }) else {
                 model_spellings.bind_model(unit_source, &selection.alias, None);
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UnadmittedModel {
                         alias: selection.alias.clone(),
                     },
@@ -5159,10 +5459,12 @@ impl PackageDeclarations {
             };
             let mut declared = AdmittedModel::from_view(&model.view).with_alias(&selection.alias);
             if super::source_model::is_source_alias(&selection.alias) {
-                declared = declared.of_package(&package_name);
+                declared = declared.of_package(&stage_0.package_name);
             }
             // Units scope a source model only when the package has several.
-            if super::source_model::is_source_alias(&selection.alias) && !source_owners.is_empty() {
+            if super::source_model::is_source_alias(&selection.alias)
+                && !stage_0.source_owners.is_empty()
+            {
                 declared = declared.declared_in(unit_source);
             }
             admitted.push(declared);
@@ -5226,15 +5528,15 @@ impl PackageDeclarations {
             let foreign_models: Vec<&SelectedModel> =
                 if super::source_model::is_source_alias(&selection.alias) {
                     unit_model_selections(
-                        &selections.models,
-                        domain_selections,
-                        &model_selection_units,
-                        &repeated_model_selection_units,
+                        &stage_0.selections.models,
+                        stage_0.domain_selections,
+                        &stage_0.model_selection_units,
+                        &stage_0.repeated_model_selection_units,
                         *source_unit,
                     )
                     .into_iter()
                     .filter_map(|other| {
-                        models.iter().find(|candidate| {
+                        stage_0.models.iter().find(|candidate| {
                             candidate.alias == other.alias
                                 && candidate.view.domain_package().model_selection.identity
                                     == other.identity
@@ -5268,35 +5570,48 @@ impl PackageDeclarations {
                     let handles = types.handles;
                     match operation_clause_declarations(&selection.alias, model, &operations) {
                         Ok(resolved) => operation_clauses.extend(resolved),
-                        Err(cause) => errors.push(AssemblyError {
+                        Err(cause) => stage_0.errors.push(AssemblyError {
                             cause,
                             span: selection.span,
                         }),
                     }
-                    match type_invariant_declarations(&selection.alias, model, &handles) {
+                    match type_invariant_declarations(
+                        &selection.alias,
+                        selection.span,
+                        model,
+                        &handles,
+                    ) {
                         Ok(resolved) => type_invariants.extend(resolved),
-                        Err(cause) => errors.push(AssemblyError {
+                        Err(cause) => stage_0.errors.push(AssemblyError {
                             cause,
                             span: selection.span,
                         }),
                     }
                 }
-                Err(refused) => errors.extend(refused),
+                Err(refused) => stage_0.errors.extend(refused),
             }
         }
         // A later unit that repeats a kept selection (same alias, same
         // package) binds the alias in its own unit too.
-        for (kept, source_unit) in &repeated_model_selection_units {
-            let (Some(selection), Some(unit_source)) =
-                (selections.models.get(*kept), sources.get(*source_unit))
-            else {
+        for (kept, source_unit) in &stage_0.repeated_model_selection_units {
+            let (Some(selection), Some(unit_source)) = (
+                stage_0.selections.models.get(*kept),
+                stage_0.sources.get(*source_unit),
+            ) else {
                 continue;
             };
             let package = packages.get(selection.identity.as_str()).copied();
             model_spellings.bind_model(unit_source, &selection.alias, package);
         }
-        for (import, source_unit) in selections.imports.iter().zip(&import_selection_units) {
-            if let (Some(alias), Some(unit_source)) = (&import.alias, sources.get(*source_unit)) {
+        for (import, source_unit) in stage_0
+            .selections
+            .imports
+            .iter()
+            .zip(&stage_0.import_selection_units)
+        {
+            if let (Some(alias), Some(unit_source)) =
+                (&import.alias, stage_0.sources.get(*source_unit))
+            {
                 model_spellings.bind_other(unit_source, alias);
             }
         }
@@ -5304,23 +5619,31 @@ impl PackageDeclarations {
         // Selection aliases are unique within a unit, and a `using` alias
         // names one of its profile selections.
         let mut aliases: BTreeMap<&str, Vec<(Span, Option<usize>)>> = BTreeMap::new();
-        for (alias, span, source_unit) in
-            selections
-                .profiles
-                .iter()
-                .map(|profile| (profile.selection.alias.as_str(), profile.span, None))
-                .chain(
-                    selections
-                        .imports
-                        .iter()
-                        .zip(&import_selection_units)
-                        .filter_map(|(import, source_unit)| {
-                            Some((import.alias.as_deref()?, import.span, Some(*source_unit)))
-                        }),
-                )
-                .chain(selections.models.iter().zip(&model_selection_units).map(
-                    |(model, source_unit)| (model.alias.as_str(), model.span, Some(*source_unit)),
-                ))
+        for (alias, span, source_unit) in stage_0
+            .selections
+            .profiles
+            .iter()
+            .map(|profile| (profile.selection.alias.as_str(), profile.span, None))
+            .chain(
+                stage_0
+                    .selections
+                    .imports
+                    .iter()
+                    .zip(&stage_0.import_selection_units)
+                    .filter_map(|(import, source_unit)| {
+                        Some((import.alias.as_deref()?, import.span, Some(*source_unit)))
+                    }),
+            )
+            .chain(
+                stage_0
+                    .selections
+                    .models
+                    .iter()
+                    .zip(&stage_0.model_selection_units)
+                    .map(|(model, source_unit)| {
+                        (model.alias.as_str(), model.span, Some(*source_unit))
+                    }),
+            )
         {
             aliases.entry(alias).or_default().push((span, source_unit));
         }
@@ -5347,7 +5670,7 @@ impl PackageDeclarations {
                 None
             };
             if let Some((spans, second)) = duplicate {
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::DuplicateAlias {
                         alias: (*alias).to_owned(),
                         spans,
@@ -5357,15 +5680,17 @@ impl PackageDeclarations {
             }
         }
         let mut qualified = BTreeMap::new();
-        for (index, import) in selections.imports.iter().enumerate() {
-            let admitted = imports
+        for (index, import) in stage_0.selections.imports.iter().enumerate() {
+            let admitted = stage_0
+                .imports
                 .iter()
                 .find(|admitted| admitted.identity.as_str() == import.identity);
             if let (Some(admitted), Some(alias)) = (admitted, &import.alias) {
                 qualified.insert(alias.clone(), admitted.clone());
-                if let Some(source) = import_selection_units
+                if let Some(source) = stage_0
+                    .import_selection_units
                     .get(index)
-                    .and_then(|source_unit| sources.get(*source_unit))
+                    .and_then(|source_unit| stage_0.sources.get(*source_unit))
                 {
                     qualified.insert(
                         super::check::source_import_key(source, alias),
@@ -5374,7 +5699,7 @@ impl PackageDeclarations {
                 }
             }
             if admitted.is_none() {
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UnsuppliedImport {
                         identity: import.identity.clone(),
                     },
@@ -5382,24 +5707,20 @@ impl PackageDeclarations {
                 });
             }
         }
-        let predicates: BTreeSet<&str> = unit
-            .functions
-            .iter()
-            .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
-            .map(|function| function.name.as_str())
-            .collect();
+        let predicates = predicate_names(&stage_0.unit.functions);
         // FR-326: a `temporal` clause's `using` alias names one of the
         // unit's profile selections, as a function's does. Which temporal
         // profile the clause is checked under is the unit's, not the
         // alias's (ADR-014 A-2), and `check::temporal_clause` decides it.
-        for clause in &unit.temporal_clauses {
+        for clause in &stage_0.unit.temporal_clauses {
             let using = &clause.form.profile;
-            if !selections
+            if !stage_0
+                .selections
                 .profiles
                 .iter()
                 .any(|profile| profile.selection.alias == using.alias)
             {
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
                         alias: using.alias.clone(),
                     },
@@ -5409,14 +5730,15 @@ impl PackageDeclarations {
         }
         // FR-172: a `hyper` clause's and a `relation`'s `using` alias names one
         // of the unit's profile selections, as a `temporal` clause's does.
-        for clause in &unit.hyper_clauses {
+        for clause in &stage_0.unit.hyper_clauses {
             let using = clause.profile();
-            if !selections
+            if !stage_0
+                .selections
                 .profiles
                 .iter()
                 .any(|profile| profile.selection.alias == using.alias)
             {
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
                         alias: using.alias.clone(),
                     },
@@ -5426,13 +5748,14 @@ impl PackageDeclarations {
         }
         // FR-304: an `abstraction` declaration's `using` alias names one of
         // the unit's profile selections.
-        for abstraction in &unit.abstractions {
-            if !selections
+        for abstraction in &stage_0.unit.abstractions {
+            if !stage_0
+                .selections
                 .profiles
                 .iter()
                 .any(|profile| profile.selection.alias == abstraction.profile.alias)
             {
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
                         alias: abstraction.profile.alias.clone(),
                     },
@@ -5442,32 +5765,33 @@ impl PackageDeclarations {
         }
         // FR-361: S3 refuses each model construct the unit writes unless its
         // header selects the model profile.
-        errors.extend(model_gate::refusals(
-            &selections.profiles,
+        stage_0.errors.extend(model_gate::refusals(
+            &stage_0.selections.profiles,
             &model_gate::Declarations {
-                abstractions: &unit.abstractions,
-                guarantees: &unit.guarantees,
-                compositions: &unit.compositions,
-                functions: &unit.functions,
-                state_clauses: &unit.state_clauses,
-                operation_bodies: &unit.operation_bodies,
+                abstractions: &stage_0.unit.abstractions,
+                guarantees: &stage_0.unit.guarantees,
+                compositions: &stage_0.unit.compositions,
+                functions: &stage_0.unit.functions,
+                state_clauses: &stage_0.unit.state_clauses,
+                operation_bodies: &stage_0.unit.operation_bodies,
             },
         ));
-        let selects_model = model_gate::selects_model(&selections.profiles);
+        let selects_model = model_gate::selects_model(&stage_0.selections.profiles);
         let mut function_selections = BTreeMap::new();
-        for (index, function) in unit.functions.iter().enumerate() {
+        for (index, function) in stage_0.unit.functions.iter().enumerate() {
             if let Some(using) = function.using() {
                 // A duplicate alias is already refused above, so the first
                 // profile named `alias` is the only one that can be chosen
                 // when the unit assembles.
-                match selections
+                match stage_0
+                    .selections
                     .profiles
                     .iter()
                     .find(|profile| profile.selection.alias == using.alias)
                 {
                     Some(profile) => {
                         if super::integer_division_role(&profile.selection.identity).is_some() {
-                            errors.push(AssemblyError {
+                            stage_0.errors.push(AssemblyError {
                                 span: using.span,
                                 cause: AssemblyCause::Profile(Box::new(super::ProfileRefusal {
                                     alias: using.alias.clone(),
@@ -5494,16 +5818,16 @@ impl PackageDeclarations {
                                     &predicates,
                                     selects_model,
                                 );
-                                errors.extend(
+                                stage_0.errors.extend(
                                     selected_admission
                                         .function_with_body_admission(function, &model_admission),
                                 );
                             } else {
-                                errors.extend(selected_admission.function(function));
+                                stage_0.errors.extend(selected_admission.function(function));
                             }
                         }
                     }
-                    None => errors.push(AssemblyError {
+                    None => stage_0.errors.push(AssemblyError {
                         cause: AssemblyCause::UndeclaredAlias {
                             alias: using.alias.clone(),
                         },
@@ -5517,10 +5841,10 @@ impl PackageDeclarations {
         // its region, every reference to it), so a name binds one
         // declaration: every declaration after the first is refused, in
         // whichever order the declarations are written.
-        for (name, declared) in &unit.declared {
+        for (name, declared) in &stage_0.unit.declared {
             let candidates: Vec<Span> = declared.iter().map(|(_, span)| *span).collect();
             for (_, span) in declared.iter().skip(1) {
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::AmbiguousTypeName {
                         name: name.clone(),
                         candidates: candidates.clone(),
@@ -5532,7 +5856,7 @@ impl PackageDeclarations {
         }
 
         // An enum names each case once.
-        for enumeration in &unit.enums {
+        for enumeration in &stage_0.unit.enums {
             let mut spans: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
             for member in &enumeration.members {
                 spans
@@ -5542,7 +5866,7 @@ impl PackageDeclarations {
             }
             for (case, spans) in spans {
                 if let [_, second, ..] = spans.as_slice() {
-                    errors.push(AssemblyError {
+                    stage_0.errors.push(AssemblyError {
                         cause: AssemblyCause::DuplicateEnumMember {
                             enumeration: enumeration.name.name.clone(),
                             case: case.to_owned(),
@@ -5553,47 +5877,77 @@ impl PackageDeclarations {
                 }
             }
         }
+        Ok((
+            AssemblyStage1 {
+                admitted,
+                object_types,
+                model_composites,
+                model_variant_types,
+                model_scalars,
+                model_aliases,
+                model_records,
+                model_relationships,
+                model_untyped_members,
+                operations,
+                object_spans,
+                operation_clauses,
+                type_invariants,
+                model_spellings,
+                package_unit_ids,
+                qualified,
+                function_selections,
+            },
+            quantity_result,
+        ))
+    }
 
+    /// Stage 2 of the assembly: the unit's quantities, names, enums and
+    /// composite handles.
+    fn assembly_stage_2(
+        stage_0: &mut AssemblyStage0<'_>,
+        stage_1: &mut AssemblyStage1,
+        quantity_result: QuantityResult,
+    ) -> Result<AssemblyStage2, AssemblyRefusal> {
         // The unit's dimensions and units, admitted under its owner, and its
         // dimension equivalences over them and those of its selected
         // packages, in FR-091's phases: the base pairs before the first
         // dimension turn, every other pair after the last.
-        let owners = quantity_owners;
+        let owners = std::mem::take(&mut stage_0.quantity_owners);
         let (quantities, equivalences) = match quantity_result {
             Ok(quantities) => {
                 let equivalences = equivalence::assemble(
-                    &unit.equivalences,
+                    &stage_0.unit.equivalences,
                     equivalence::SourceView::Admitted(&quantities),
-                    &admitted,
+                    &stage_1.admitted,
                     equivalence::Ownership {
-                        owner: &owner,
-                        source_owners: &source_node_owners,
-                        units: &source_owners,
-                        spellings: &model_spellings,
-                        package_name: &package_name,
+                        owner: &stage_0.owner,
+                        source_owners: &stage_0.source_node_owners,
+                        units: &stage_0.source_owners,
+                        spellings: &stage_1.model_spellings,
+                        package_name: &stage_0.package_name,
                     },
-                    limits,
+                    stage_0.limits,
                     equivalence::Phase::All,
                 )
                 .unwrap_or_else(|found| {
-                    errors.extend(found);
+                    stage_0.errors.extend(found);
                     Vec::new()
                 });
                 (Some(quantities), equivalences)
             }
             Err(refused) => {
                 let base = equivalence::assemble(
-                    &unit.equivalences,
+                    &stage_0.unit.equivalences,
                     equivalence::SourceView::Provisional(&refused.provisional),
-                    &admitted,
+                    &stage_1.admitted,
                     equivalence::Ownership {
-                        owner: &owner,
-                        source_owners: &source_node_owners,
-                        units: &source_owners,
-                        spellings: &model_spellings,
-                        package_name: &package_name,
+                        owner: &stage_0.owner,
+                        source_owners: &stage_0.source_node_owners,
+                        units: &stage_0.source_owners,
+                        spellings: &stage_1.model_spellings,
+                        package_name: &stage_0.package_name,
                     },
-                    limits,
+                    stage_0.limits,
                     equivalence::Phase::Base,
                 )
                 .err()
@@ -5602,9 +5956,9 @@ impl PackageDeclarations {
                 // stands in for the turns' topology defects.
                 let topology_only = refused.topology && !base.is_empty();
                 if !topology_only {
-                    errors.extend(refused.errors);
+                    stage_0.errors.extend(refused.errors);
                 }
-                errors.extend(base);
+                stage_0.errors.extend(base);
                 (None, Vec::new())
             }
         };
@@ -5628,7 +5982,7 @@ impl PackageDeclarations {
         };
 
         let mut ambiguous_units: BTreeMap<String, Vec<Span>> = BTreeMap::new();
-        for declared in &unit.units {
+        for declared in &stage_0.unit.units {
             ambiguous_units
                 .entry(declared.name.name.clone())
                 .or_default()
@@ -5640,7 +5994,7 @@ impl PackageDeclarations {
             units: quantities
                 .as_ref()
                 .map(|assembled| {
-                    super::check::declared_unit_ids(&assembled.graph, &package_unit_ids)
+                    super::check::declared_unit_ids(&assembled.graph, &stage_1.package_unit_ids)
                 })
                 .unwrap_or_default(),
             ambiguous_units,
@@ -5649,130 +6003,133 @@ impl PackageDeclarations {
 
         // Every type form names declarations of the unit or admitted model
         // object and record/event types.
-        for alias in &unit.aliases {
+        for alias in &stage_0.unit.aliases {
             check_names(
-                &unit,
+                &stage_0.unit,
                 &names,
-                &model_spellings,
-                source_owners.get(&alias.name.name),
-                &qualified,
+                &stage_1.model_spellings,
+                stage_0.source_owners.get(&alias.name.name),
+                &stage_1.qualified,
                 &alias.target,
-                &mut errors,
+                &mut stage_0.errors,
             );
         }
-        for composite in &unit.composites {
+        for composite in &stage_0.unit.composites {
             match &composite.members {
                 Members::Record(fields) => {
                     for field in fields {
                         check_names(
-                            &unit,
+                            &stage_0.unit,
                             &names,
-                            &model_spellings,
-                            source_owners.get(&composite.name.name),
-                            &qualified,
+                            &stage_1.model_spellings,
+                            stage_0.source_owners.get(&composite.name.name),
+                            &stage_1.qualified,
                             &field.type_form,
-                            &mut errors,
+                            &mut stage_0.errors,
                         );
                     }
                 }
                 Members::Tuple(elements) => {
                     for element in elements {
                         check_names(
-                            &unit,
+                            &stage_0.unit,
                             &names,
-                            &model_spellings,
-                            source_owners.get(&composite.name.name),
-                            &qualified,
+                            &stage_1.model_spellings,
+                            stage_0.source_owners.get(&composite.name.name),
+                            &stage_1.qualified,
                             element,
-                            &mut errors,
+                            &mut stage_0.errors,
                         );
                     }
                 }
                 Members::Union(members) => {
                     for payload in members.iter().flat_map(|member| &member.payload) {
                         check_names(
-                            &unit,
+                            &stage_0.unit,
                             &names,
-                            &model_spellings,
-                            source_owners.get(&composite.name.name),
-                            &qualified,
+                            &stage_1.model_spellings,
+                            stage_0.source_owners.get(&composite.name.name),
+                            &stage_1.qualified,
                             payload,
-                            &mut errors,
+                            &mut stage_0.errors,
                         );
                     }
                 }
             }
         }
-        for function in &unit.functions {
+        for function in &stage_0.unit.functions {
             for form in signature_type_forms(function) {
                 check_names(
-                    &unit,
+                    &stage_0.unit,
                     &names,
-                    &model_spellings,
-                    source_owners.get(&function.name),
-                    &qualified,
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&function.name),
+                    &stage_1.qualified,
                     form,
-                    &mut errors,
+                    &mut stage_0.errors,
                 );
             }
             for form in body_type_forms(function) {
                 check_names(
-                    &unit,
+                    &stage_0.unit,
                     &names,
-                    &model_spellings,
-                    source_owners.get(&function.name),
-                    &qualified,
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&function.name),
+                    &stage_1.qualified,
                     &form,
-                    &mut errors,
+                    &mut stage_0.errors,
                 );
             }
         }
-        for (body_index, body) in unit.operation_bodies.iter().enumerate() {
+        for (body_index, body) in stage_0.unit.operation_bodies.iter().enumerate() {
             for form in expression_type_forms([&body.body]) {
                 check_names(
-                    &unit,
+                    &stage_0.unit,
                     &names,
-                    &model_spellings,
-                    unit.operation_body_sources
+                    &stage_1.model_spellings,
+                    stage_0
+                        .unit
+                        .operation_body_sources
                         .get(body_index)
                         .and_then(Option::as_ref),
-                    &qualified,
+                    &stage_1.qualified,
                     &form,
-                    &mut errors,
+                    &mut stage_0.errors,
                 );
             }
         }
-        for claim in &unit.state_graph_claims {
+        for claim in &stage_0.unit.state_graph_claims {
             let operands = super::state_graph_claim::predicates(&claim.kind)
                 .into_iter()
                 .flat_map(|(_, predicate)| &predicate.operands)
                 .map(|operand| &operand.expression);
             for form in expression_type_forms(operands) {
                 check_names(
-                    &unit,
+                    &stage_0.unit,
                     &names,
-                    &model_spellings,
-                    source_owners.get(&claim.name.name),
-                    &qualified,
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&claim.name.name),
+                    &stage_1.qualified,
                     &form,
-                    &mut errors,
+                    &mut stage_0.errors,
                 );
             }
         }
-        for clause in &unit.state_clauses {
+        for clause in &stage_0.unit.state_clauses {
             for form in expression_type_forms([&clause.body]) {
                 check_names(
-                    &unit,
+                    &stage_0.unit,
                     &names,
-                    &model_spellings,
-                    source_owners.get(&clause.name.name),
-                    &qualified,
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&clause.name.name),
+                    &stage_1.qualified,
                     &form,
-                    &mut errors,
+                    &mut stage_0.errors,
                 );
             }
         }
-        let ambiguous_quantity_uses: Vec<(String, Vec<Span>)> = errors
+        let ambiguous_quantity_uses: Vec<(String, Vec<Span>)> = stage_0
+            .errors
             .iter()
             .filter_map(|error| match &error.cause {
                 AssemblyCause::AmbiguousTypeName {
@@ -5785,23 +6142,35 @@ impl PackageDeclarations {
                 _ => None,
             })
             .collect();
-        errors.retain(|error| match &error.cause {
+        stage_0.errors.retain(|error| match &error.cause {
             AssemblyCause::DuplicateQuantityName { name, spans } => !ambiguous_quantity_uses
                 .iter()
                 .any(|(used_name, candidates)| name == used_name && spans == candidates),
             _ => true,
         });
-        if !errors.is_empty() {
-            return refuse(errors);
+        if !stage_0.errors.is_empty() {
+            return refuse(std::mem::take(&mut stage_0.errors));
         }
+        let source_owner_for = |name: &str| {
+            stage_0
+                .source_owners
+                .get(name)
+                .map(SourceOwner::from)
+                .unwrap_or_else(|| stage_0.owner.clone())
+        };
 
         // Each declared record and tuple's handle, over the unit's owner.
         // Each enum, admitted under the unit's owner: its declaration key
         // and its members' keys are minted here (FB-13).
-        let mut enums = Vec::with_capacity(unit.enums.len());
-        for enumeration in &unit.enums {
+        let mut enums = Vec::with_capacity(stage_0.unit.enums.len());
+        for enumeration in &stage_0.unit.enums {
             let declaration_owner = source_owner_for(&enumeration.name.name);
-            match admit_enum(enumeration, &declaration_owner, &package_name, &owners) {
+            match admit_enum(
+                enumeration,
+                &declaration_owner,
+                &stage_0.package_name,
+                &owners,
+            ) {
                 Ok(binding) => {
                     names
                         .types
@@ -5810,17 +6179,17 @@ impl PackageDeclarations {
                         .push(ValueType::Enum(binding.shape()));
                     enums.push(binding);
                 }
-                Err(refusal) => errors.push(AssemblyError {
+                Err(refusal) => stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::nominal(refusal),
                     span: enumeration.name.span,
                 }),
             }
         }
-        let mut handles = Vec::with_capacity(unit.composites.len());
-        for composite in &unit.composites {
+        let mut handles = Vec::with_capacity(stage_0.unit.composites.len());
+        for composite in &stage_0.unit.composites {
             let declaration_owner = source_owner_for(&composite.name.name);
             match declaration_owner
-                .node_owner(&package_name)
+                .node_owner(&stage_0.package_name)
                 .declared_type_handle(&composite.name.name)
             {
                 Ok(handle) => {
@@ -5831,24 +6200,40 @@ impl PackageDeclarations {
                         .push(ValueType::Composite(handle.clone()));
                     handles.push(handle);
                 }
-                Err(refusal) => errors.push(AssemblyError {
+                Err(refusal) => stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::nominal(nominal_key_refusal(refusal)),
                     span: composite.name.span,
                 }),
             }
         }
-        if !errors.is_empty() {
-            return refuse(errors);
+        if !stage_0.errors.is_empty() {
+            return refuse(std::mem::take(&mut stage_0.errors));
         }
+        Ok(AssemblyStage2 {
+            quantities,
+            equivalences,
+            names,
+            enums,
+            handles,
+        })
+    }
 
+    /// Stage 3 of the assembly: alias resolution, composite declarations,
+    /// signatures and the type spans.
+    fn assembly_stage_3(
+        stage_0: &mut AssemblyStage0<'_>,
+        stage_1: &mut AssemblyStage1,
+        stage_2: &mut AssemblyStage2,
+    ) -> Result<AssemblyStage3, AssemblyRefusal> {
         // Aliases, each after every alias it names; a cycle is refused.
-        let edges: Vec<Vec<usize>> = unit
+        let edges: Vec<Vec<usize>> = stage_0
+            .unit
             .aliases
             .iter()
-            .map(|alias| named_aliases(&unit, &alias.target))
+            .map(|alias| named_aliases(&stage_0.unit, &alias.target))
             .collect();
-        let mut resolved: Vec<Option<ValueType>> = vec![None; unit.aliases.len()];
-        let mut failed = vec![false; unit.aliases.len()];
+        let mut resolved: Vec<Option<ValueType>> = vec![None; stage_0.unit.aliases.len()];
+        let mut failed = vec![false; stage_0.unit.aliases.len()];
         for component in strongly_connected(&edges) {
             let cyclic = component.len() > 1
                 || component
@@ -5862,8 +6247,8 @@ impl PackageDeclarations {
                     for &target in &edges[member] {
                         if members.contains(&target) {
                             cycle.push((
-                                unit.aliases[member].name.name.clone(),
-                                unit.aliases[target].name.name.clone(),
+                                stage_0.unit.aliases[member].name.name.clone(),
+                                stage_0.unit.aliases[target].name.name.clone(),
                             ));
                         }
                     }
@@ -5871,9 +6256,9 @@ impl PackageDeclarations {
                 cycle.sort();
                 cycle.dedup();
                 let first = component.iter().min().copied().unwrap_or_default();
-                errors.push(AssemblyError {
+                stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::AliasCycle { edges: cycle },
-                    span: unit.aliases[first].name.span,
+                    span: stage_0.unit.aliases[first].name.span,
                 });
                 continue;
             }
@@ -5882,12 +6267,15 @@ impl PackageDeclarations {
                     failed[member] = true;
                     continue;
                 }
-                let alias = &unit.aliases[member];
-                let alias_names =
-                    names.in_unit(&model_spellings, source_owners.get(&alias.name.name));
+                let alias = &stage_0.unit.aliases[member];
+                let alias_names = stage_2.names.in_unit(
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&alias.name.name),
+                );
                 match resolve_form(&alias_names, &alias.target) {
                     Ok(value_type) => {
-                        names
+                        stage_2
+                            .names
                             .types
                             .entry(alias.name.name.clone())
                             .or_default()
@@ -5896,50 +6284,51 @@ impl PackageDeclarations {
                     }
                     Err(error) => {
                         failed[member] = true;
-                        errors.push(resolution_error(&unit, error));
+                        stage_0.errors.push(resolution_error(&stage_0.unit, error));
                     }
                 }
             }
         }
         let mut source_operation_spans = BTreeMap::new();
-        if errors.is_empty() {
+        if stage_0.errors.is_empty() {
             source_operation_spans = resolve_source_object_members(
                 SourceObjectTypeContext {
-                    object_sources: &unit.object_sources,
-                    unit: &unit,
-                    names: &names,
-                    spellings: &model_spellings,
-                    source_owners: &source_owners,
+                    object_sources: &stage_0.unit.object_sources,
+                    unit: &stage_0.unit,
+                    names: &stage_2.names,
+                    spellings: &stage_1.model_spellings,
+                    source_owners: &stage_0.source_owners,
                 },
-                &mut models,
-                &mut object_types,
-                &mut operations,
-                &mut errors,
+                &mut stage_0.models,
+                &mut stage_1.object_types,
+                &mut stage_1.operations,
+                &mut stage_0.errors,
             );
         }
-        if !errors.is_empty() {
-            return refuse(errors);
+        if !stage_0.errors.is_empty() {
+            return refuse(std::mem::take(&mut stage_0.errors));
         }
 
-        for model in &models {
+        for model in &stage_0.models {
             if model.alias.is_empty() {
-                let source_names = names.in_unit(&model_spellings, None);
+                let source_names = stage_2.names.in_unit(&stage_1.model_spellings, None);
                 let (clock_roots, needed_clock_types) = clock_forms::needed_types(
-                    &unit.source_types,
+                    &stage_0.unit.source_types,
                     &source_names,
                     model.view.domain_package(),
                 );
-                let inherited_clock_layouts = admitted
+                let inherited_clock_layouts = stage_1
+                    .admitted
                     .iter()
                     .filter(|held| held.alias() != Some(""))
                     .flat_map(|held| held.value_clock_layouts(&needed_clock_types))
                     .collect();
-                for held in admitted.iter_mut().filter(|held| {
+                for held in stage_1.admitted.iter_mut().filter(|held| {
                     held.alias() == Some("")
                         && held.selection() == &model.view.domain_package().model_selection
                 }) {
                     let mut field_spans = BTreeMap::new();
-                    for object in &unit.objects {
+                    for object in &stage_0.unit.objects {
                         let owner = model
                             .view
                             .domain_package()
@@ -5968,7 +6357,7 @@ impl PackageDeclarations {
                     held.refresh_source_view(
                         &model.view,
                         clock_forms::source_places(
-                            &unit.source_types,
+                            &stage_0.unit.source_types,
                             &source_names,
                             &inherited_clock_layouts,
                             &clock_roots,
@@ -5980,19 +6369,23 @@ impl PackageDeclarations {
         }
 
         // Records and tuples.
-        let mut declarations = Vec::with_capacity(unit.composites.len() + model_composites.len());
-        declarations.extend(model_composites);
-        let mut declared_type_spans: BTreeMap<String, Span> = unit
+        let mut declarations =
+            Vec::with_capacity(stage_0.unit.composites.len() + stage_1.model_composites.len());
+        declarations.extend(std::mem::take(&mut stage_1.model_composites));
+        let mut declared_type_spans: BTreeMap<String, Span> = stage_0
+            .unit
             .enums
             .iter()
             .map(|enumeration| (enumeration.name.name.clone(), enumeration.name.span))
             .collect();
         declared_type_spans.extend(
-            unit.objects
+            stage_0
+                .unit
+                .objects
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
         );
-        declared_type_spans.extend(unit.objects.iter().flat_map(|object| {
+        declared_type_spans.extend(stage_0.unit.objects.iter().flat_map(|object| {
             object.members.iter().filter_map(|member| match member {
                 fsl_forms::ObjectMemberForm::Population(population) => {
                     Some((population.name.name.clone(), population.name.span))
@@ -6001,17 +6394,19 @@ impl PackageDeclarations {
             })
         }));
         declared_type_spans.extend(
-            unit.aliases
+            stage_0
+                .unit
+                .aliases
                 .iter()
                 .map(|alias| (alias.name.name.clone(), alias.name.span)),
         );
         // FR-094: generated roots for selected model declarations are located
         // at the source `model` selection that admits their package.
-        declared_type_spans.extend(unit.model_selection_spans.clone());
+        declared_type_spans.extend(stage_0.unit.model_selection_spans.clone());
         // A dimension's and a unit's declaration occurrence is located at its
         // name, under the namespace it is declared in (FR-094), so a record
         // named like a unit does not share its position.
-        declared_type_spans.extend(unit.dimensions.iter().map(|dimension| {
+        declared_type_spans.extend(stage_0.unit.dimensions.iter().map(|dimension| {
             (
                 super::lowering::quantity_origin(
                     super::lowering::QuantityKind::Dimension,
@@ -6020,7 +6415,7 @@ impl PackageDeclarations {
                 dimension.name.span,
             )
         }));
-        declared_type_spans.extend(unit.units.iter().map(|declared| {
+        declared_type_spans.extend(stage_0.unit.units.iter().map(|declared| {
             (
                 super::lowering::quantity_origin(
                     super::lowering::QuantityKind::Unit,
@@ -6031,7 +6426,7 @@ impl PackageDeclarations {
         }));
         // The `[N]` of each `bound` is located under its label (FR-380), the
         // position its population node's `Type` occurrence resolves to.
-        declared_type_spans.extend(unit.population_bounds.iter().map(|bound| {
+        declared_type_spans.extend(stage_0.unit.population_bounds.iter().map(|bound| {
             (
                 super::lowering::bound_origin(&bound.label.name),
                 bound.bracketed,
@@ -6043,13 +6438,17 @@ impl PackageDeclarations {
         // generated occurrence remains source-located rather than becoming an
         // `UnlocatedOccurrence` at emission.
         declared_type_spans.extend(
-            selections
+            stage_0
+                .selections
                 .models
                 .iter()
                 .map(|selection| (selection.alias.clone(), selection.span)),
         );
-        for (composite, handle) in unit.composites.iter().zip(&handles) {
-            let names = names.in_unit(&model_spellings, source_owners.get(&composite.name.name));
+        for (composite, handle) in stage_0.unit.composites.iter().zip(&stage_2.handles) {
+            let names = stage_2.names.in_unit(
+                &stage_1.model_spellings,
+                stage_0.source_owners.get(&composite.name.name),
+            );
             let shape = match &composite.members {
                 Members::Record(fields) => {
                     let mut declared = Vec::with_capacity(fields.len());
@@ -6064,7 +6463,9 @@ impl PackageDeclarations {
                                     Presence::Required
                                 },
                             )),
-                            Err(error) => errors.push(resolution_error(&unit, error)),
+                            Err(error) => {
+                                stage_0.errors.push(resolution_error(&stage_0.unit, error))
+                            }
                         }
                     }
                     CompositeShape::Record(declared)
@@ -6074,7 +6475,9 @@ impl PackageDeclarations {
                     for element in elements {
                         match resolve_form(&names, element) {
                             Ok(value_type) => declared.push(value_type),
-                            Err(error) => errors.push(resolution_error(&unit, error)),
+                            Err(error) => {
+                                stage_0.errors.push(resolution_error(&stage_0.unit, error))
+                            }
                         }
                     }
                     CompositeShape::Tuple(declared)
@@ -6086,7 +6489,9 @@ impl PackageDeclarations {
                         for position in &form.payload {
                             match resolve_form(&names, position) {
                                 Ok(value_type) => payload.push(value_type),
-                                Err(error) => errors.push(resolution_error(&unit, error)),
+                                Err(error) => {
+                                    stage_0.errors.push(resolution_error(&stage_0.unit, error))
+                                }
                             }
                         }
                         match Identifier::new(form.name.name.clone()) {
@@ -6094,7 +6499,7 @@ impl PackageDeclarations {
                                 declared
                                     .push(UnionMemberDeclaration::resolved(identifier, payload));
                             }
-                            Err(_) => errors.push(AssemblyError {
+                            Err(_) => stage_0.errors.push(AssemblyError {
                                 cause: AssemblyCause::handle(
                                     NodeKeyRefusal::InvalidQualifiedNameSegment {
                                         segment: form.name.name.clone(),
@@ -6116,7 +6521,7 @@ impl PackageDeclarations {
         }
         // Each clock-reading declaration's name, which locates a refusal of
         // the declaration as a whole (`timed_model::prepare`).
-        for declaration in &unit.clock_reading {
+        for declaration in &stage_0.unit.clock_reading {
             if let Some(spans) = declaration.function.spans() {
                 declared_type_spans.insert(
                     super::timed_model::clock_reading_site(&declaration.function.name),
@@ -6126,70 +6531,95 @@ impl PackageDeclarations {
         }
 
         // Each function's check-owned resolved signature.
-        let mut signatures: Vec<ResolvedSignature> = Vec::with_capacity(unit.functions.len());
-        for function in &unit.functions {
-            let names = names.in_unit(&model_spellings, source_owners.get(&function.name));
+        let mut signatures: Vec<ResolvedSignature> =
+            Vec::with_capacity(stage_0.unit.functions.len());
+        for function in &stage_0.unit.functions {
+            let names = stage_2.names.in_unit(
+                &stage_1.model_spellings,
+                stage_0.source_owners.get(&function.name),
+            );
             let mut parameters = Vec::with_capacity(function.parameters.len());
             for (name, form) in &function.parameters {
                 match resolve_form(&names, form) {
                     Ok(value_type) => parameters.push((name.clone(), value_type)),
-                    Err(error) => errors.push(resolution_error(&unit, error)),
+                    Err(error) => stage_0.errors.push(resolution_error(&stage_0.unit, error)),
                 }
             }
             match resolve_form(&names, &function.result) {
                 Ok(result) => signatures.push((parameters, result)),
-                Err(error) => errors.push(resolution_error(&unit, error)),
+                Err(error) => stage_0.errors.push(resolution_error(&stage_0.unit, error)),
             }
             // A type form inside the body or measure is resolved here too,
             // so its errors are assembler errors like a signature's; check
             // resolves it again against the package scope.
             for form in body_type_forms(function) {
                 if let Err(error) = resolve_form(&names, &form) {
-                    errors.push(resolution_error(&unit, error));
+                    stage_0.errors.push(resolution_error(&stage_0.unit, error));
                 }
             }
         }
-        if !errors.is_empty() {
-            return refuse(errors);
+        if !stage_0.errors.is_empty() {
+            return refuse(std::mem::take(&mut stage_0.errors));
         }
         // A refused object type is located at its `model` declaration.
-        let mut type_spans = object_spans;
+        let mut type_spans = std::mem::take(&mut stage_1.object_spans);
         type_spans.extend(declared_type_spans.clone());
-        let AdmittedTypes { types, pending } = admit_types(
+        Ok(AssemblyStage3 {
+            resolved,
+            source_operation_spans,
             declarations,
-            &object_types,
-            &type_spans,
-            limits.environment,
-            cancel,
+            declared_type_spans,
+            signatures,
+            type_spans,
+        })
+    }
+
+    /// Stage 4 of the assembly: the admitted type environment and the unit's
+    /// clause, claim, body and refinement declarations.
+    fn assembly_stage_4(
+        stage_0: &mut AssemblyStage0<'_>,
+        stage_1: &mut AssemblyStage1,
+        stage_3: &mut AssemblyStage3,
+    ) -> Result<AssemblyStage4, AssemblyRefusal> {
+        let AdmittedTypes { types, pending } = admit_types(
+            std::mem::take(&mut stage_3.declarations),
+            &stage_1.object_types,
+            &stage_3.type_spans,
+            stage_0.limits.environment,
+            stage_0.cancel,
         )?;
         // SR-770 FND-006: both resolved before either refuses, so a unit
         // with a bad state clause and a bad attempt reports both in one
         // refusal (clause errors first, then attempt errors).
         let resolve = Resolve {
-            source: &source,
-            source_owners: &source_owners,
-            profiles: &selections.profiles,
-            spellings: &model_spellings,
+            source: &stage_0.source,
+            source_owners: &stage_0.source_owners,
+            profiles: &stage_0.selections.profiles,
+            spellings: &stage_1.model_spellings,
             types: &types,
-            operations: &operations,
-            selected: &models,
+            operations: &stage_1.operations,
+            selected: &stage_0.models,
         };
         // FR-380: a bound applies to the whole package, so every model holds
         // its bounds before any clause resolves the population it ranges
         // over.
         let (admitted, bound_errors) = match population_bounds(
-            &unit.population_bounds,
+            &stage_0.unit.population_bounds,
             &resolve,
-            &unit.state_clauses,
-            &unit.functions,
+            &stage_0.unit.state_clauses,
+            &stage_0.unit.functions,
         ) {
-            Ok(bounds) => (apply_population_bounds(admitted, bounds), Vec::new()),
-            Err(errors) => (admitted, errors),
+            Ok(bounds) => (
+                apply_population_bounds(std::mem::take(&mut stage_1.admitted), bounds),
+                Vec::new(),
+            ),
+            Err(errors) => (std::mem::take(&mut stage_1.admitted), errors),
         };
         // FR-105 "Outputs": a `pre` or `post` clause's qualified operation
         // reference, `M::T::op`, from the start of the context to the end of
         // the operation name, by the clause's index.
-        let operation_references: Vec<(usize, Span)> = unit
+        let operation_references: Vec<(usize, Span)> = stage_0
+            .unit
             .state_clauses
             .iter()
             .enumerate()
@@ -6204,30 +6634,40 @@ impl PackageDeclarations {
                 ))
             })
             .collect();
+        let predicates = predicate_names(&stage_0.unit.functions);
         let state_clauses = state_clauses(
-            unit.state_clauses,
+            std::mem::take(&mut stage_0.unit.state_clauses),
             &resolve,
             &admitted,
             &predicates,
-            &execution_points,
+            &stage_0.execution_points,
         );
-        let state_graph_claims = state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
+        let state_graph_claims = state_graph_claims(
+            std::mem::take(&mut stage_0.unit.state_graph_claims),
+            &resolve,
+            &predicates,
+        );
         let operation_bodies = operation_bodies(
-            unit.operation_bodies,
-            &unit.operation_body_sources,
+            std::mem::take(&mut stage_0.unit.operation_bodies),
+            &stage_0.unit.operation_body_sources,
             &resolve,
             &predicates,
         );
         let protocol_attempts = protocol_attempts(
-            &unit.protocols,
-            &source_owners,
-            &model_spellings,
+            &stage_0.unit.protocols,
+            &stage_0.source_owners,
+            &stage_1.model_spellings,
             &types,
-            &operations,
+            &stage_1.operations,
             &admitted,
         );
-        let terminals = terminal_declarations(unit.terminals, &resolve, &admitted);
-        let refinements = refinement_declarations(unit.refinements, &resolve);
+        let terminals = terminal_declarations(
+            std::mem::take(&mut stage_0.unit.terminals),
+            &resolve,
+            &admitted,
+        );
+        let refinements =
+            refinement_declarations(std::mem::take(&mut stage_0.unit.refinements), &resolve);
         let (
             state_clauses,
             state_graph_claims,
@@ -6267,13 +6707,13 @@ impl PackageDeclarations {
             }
         };
         let (operation_bodies, operation_body_sources) = operation_bodies;
-        let hybrids = hybrid_declarations(unit.hybrids, &resolve)?;
+        let hybrids = hybrid_declarations(std::mem::take(&mut stage_0.unit.hybrids), &resolve)?;
         let (hybrid_claims, ordinary_clauses) = hybrid_claims(
-            std::mem::take(&mut unit.temporal_clauses),
+            std::mem::take(&mut stage_0.unit.temporal_clauses),
             &hybrids,
             &resolve,
         )?;
-        unit.temporal_clauses = ordinary_clauses;
+        stage_0.unit.temporal_clauses = ordinary_clauses;
         // FR-103, FR-302: the view of each selected model, with `has_body`
         // set from the bodies that resolved into it. A model no body names
         // keeps the view intake admitted, whose `has_body` is false
@@ -6282,8 +6722,9 @@ impl PackageDeclarations {
         // value and no reader takes the flag from them. Dispatch linking
         // reads a called operation's family from these views.
         let mut selected_views = BTreeMap::new();
-        for model in &models {
-            if !selections
+        for model in &stage_0.models {
+            if !stage_0
+                .selections
                 .models
                 .iter()
                 .any(|selection| selection.alias == model.alias)
@@ -6302,7 +6743,97 @@ impl PackageDeclarations {
             };
             selected_views.insert(model.alias.clone(), view);
         }
+        Ok(AssemblyStage4 {
+            types,
+            pending,
+            admitted,
+            operation_references,
+            state_clauses,
+            state_graph_claims,
+            protocol_attempts,
+            terminals,
+            refinements,
+            operation_bodies,
+            operation_body_sources,
+            hybrids,
+            hybrid_claims,
+            selected_views,
+        })
+    }
 
+    /// Stage 5 of the assembly: set every package declaration field and
+    /// return the assembled package.
+    fn assembly_stage_5(
+        stage_0: AssemblyStage0<'_>,
+        stage_1: AssemblyStage1,
+        stage_2: AssemblyStage2,
+        stage_3: AssemblyStage3,
+        stage_4: AssemblyStage4,
+    ) -> Result<Self, AssemblyRefusal> {
+        let AssemblyStage0 {
+            exact_declarations,
+            exact_fields,
+            execution_points,
+            limits,
+            model_meter,
+            model_versions,
+            models,
+            package_name,
+            selections,
+            source,
+            source_object_identity_fields,
+            source_owners,
+            sources,
+            tuple_declarations,
+            unit,
+            ..
+        } = stage_0;
+        let AssemblyStage1 {
+            function_selections,
+            model_aliases,
+            model_records,
+            model_relationships,
+            model_scalars,
+            model_spellings,
+            model_untyped_members,
+            mut model_variant_types,
+            operation_clauses,
+            operations,
+            qualified,
+            type_invariants,
+            ..
+        } = stage_1;
+        let AssemblyStage2 {
+            enums,
+            equivalences,
+            names,
+            quantities,
+            ..
+        } = stage_2;
+        let AssemblyStage3 {
+            mut declared_type_spans,
+            resolved,
+            signatures,
+            source_operation_spans,
+            ..
+        } = stage_3;
+        let AssemblyStage4 {
+            admitted,
+            hybrid_claims,
+            hybrids,
+            operation_bodies,
+            operation_body_sources,
+            operation_references,
+            pending,
+            protocol_attempts,
+            refinements,
+            selected_views,
+            state_clauses,
+            state_graph_claims,
+            terminals,
+            types,
+            ..
+        } = stage_4;
         let mut package = PackageDeclarations::new(source, package_name, limits.identity);
         package.source_object_identity_fields = source_object_identity_fields;
         package.integer_division = super::resolve_integer_division(&selections.profiles, None)

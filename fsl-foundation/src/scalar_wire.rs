@@ -2,11 +2,11 @@
 //! Canonical scalar spellings shared by keys, proofs and accounting.
 
 use alloc::string::{String, ToString};
+use filament_canonical::{Error, Sink, Writer};
 use filament_exact::{
     Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, UnitId,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Error, Sink, Writer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A canonical unsigned 64-bit decimal string, including zero and `u64::MAX`.
@@ -74,8 +74,8 @@ pub fn integer_text(
             Error::Allocation { requested }
         }
         IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit { required, limit }) => {
-            Error::Limit(quire_canonical::LimitExceeded {
-                kind: quire_canonical::LimitKind::CanonicalBytes,
+            Error::Limit(filament_canonical::LimitExceeded {
+                kind: filament_canonical::LimitKind::CanonicalBytes,
                 bound: u64::try_from(limit).unwrap_or(u64::MAX),
                 required: u64::try_from(required).unwrap_or(u64::MAX),
             })

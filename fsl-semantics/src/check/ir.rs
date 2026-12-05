@@ -820,6 +820,7 @@ impl<'a, C: Copy> NodeChildIds<'a, C> {
             | ReferenceLiteral { .. }
             | Local(_)
             | ProtocolReference { .. }
+            | StepRead { .. }
             | PopulationObjects { .. }
             | NamedPopulation { .. } => Self::with_children([None; 3], NodeChildTail::Empty),
             Seq {
@@ -1333,6 +1334,18 @@ impl<'a> CheckedNode<'a> {
             .collect()
     }
 
+    /// Every protocol declaration index a `NodeKind::StepRead` in this
+    /// subtree reads (FSpec FR-828).
+    pub(crate) fn step_read_protocols(self) -> Vec<usize> {
+        self.descendants()
+            .into_iter()
+            .filter_map(|node| match node.kind() {
+                NodeKind::StepRead { protocol, .. } => Some(*protocol),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Every protocol declaration index a `NodeKind::ProtocolReference` in
     /// this subtree names, in pre-order: the protocols whose clause keys this
     /// subtree's own key hashes.
@@ -1340,7 +1353,9 @@ impl<'a> CheckedNode<'a> {
         self.descendants()
             .into_iter()
             .filter_map(|node| match node.kind() {
-                NodeKind::ProtocolReference { protocol } => Some(*protocol),
+                NodeKind::ProtocolReference { protocol } | NodeKind::StepRead { protocol, .. } => {
+                    Some(*protocol)
+                }
                 _ => None,
             })
             .collect()
@@ -1688,6 +1703,7 @@ fn try_for_each_node_child<E>(
         | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Local(_)
         | NodeKind::ProtocolReference { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::PopulationObjects { .. }
         | NodeKind::NamedPopulation { .. } => Ok(()),
         NodeKind::Seq {

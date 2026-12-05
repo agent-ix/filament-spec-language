@@ -2,6 +2,7 @@
 //! FR-400-AC-14: carry the admitted FR-081 effective declaration preimages
 //! through the checked-package/v2 correspondence node.
 
+use filament_canonical::{CanonicalValue, Encode, Sink, Writer};
 use filament_contract_model::{
     CheckedCompactModelCorrespondenceMember, CheckedNodeId, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
@@ -13,7 +14,6 @@ use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::model::view_declarations::DeclarationRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
-use quire_canonical::{CanonicalValue, Encode, Sink, Writer};
 
 use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
 
@@ -117,11 +117,11 @@ pub(super) fn append<'a>(
             ordinal: 0,
         };
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![region],
-            temporal_intervals: None,
         });
         nodes.push(CheckedSemanticNodeV2 {
             owner_model: None,
@@ -272,7 +272,8 @@ pub(super) fn streaming_body<'a>(
                 .get(&id)
                 .copied()
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
-            let encoded = quire_canonical::to_vec(&id, quire_canonical::Limits::new(u64::MAX))?;
+            let encoded =
+                filament_canonical::to_vec(&id, filament_canonical::Limits::new(u64::MAX))?;
             Ok((encoded, id, kind))
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -295,7 +296,7 @@ pub(super) fn streaming_body<'a>(
 /// final encode's, which counts these bytes where it splices them.
 #[implements("NFR-141-AC-29")]
 fn canonical_term(term: CheckedTerm) -> Result<CanonicalValue, EmitRefusal> {
-    let bytes = quire_canonical::to_vec(&term, quire_canonical::Limits::new(u64::MAX))?;
+    let bytes = filament_canonical::to_vec(&term, filament_canonical::Limits::new(u64::MAX))?;
     drop(term);
     CanonicalValue::new(&bytes, u64::MAX).map_err(encoding)
 }
@@ -305,7 +306,7 @@ impl Encode for StreamingBody<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         match self {
             Self::Encoded(term) => writer.canonical_value(term),
             Self::Correspondence {
@@ -328,7 +329,7 @@ impl Encode for StreamingBody<'_> {
                     let type_ref = type_refs
                         .iter()
                         .find_map(|(candidate, index)| (*candidate == kind).then_some(*index))
-                        .ok_or(quire_canonical::Error::Internal {
+                        .ok_or(filament_canonical::Error::Internal {
                             invariant: "model correspondence literal type is absent from its table",
                         })?;
                     CheckedCompactModelCorrespondenceMember { type_ref, value }.encode_into(writer)

@@ -960,12 +960,8 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let emission = fsl_package::emit_checked_with_temporal_selections(
-            self.package,
-            &selections,
-            self.limits.emit,
-        )
-        .map_err(|_| fault("package-emission"))?;
+        let emission = crate::provider::emit_selected(self.package, &selections, self.limits.emit)
+            .map_err(|_| fault("package-emission"))?;
         super::accounting::update(accounting, |core| {
             core.set_limit("input_bytes", self.limits.replay.input_bytes)
         });
@@ -985,7 +981,7 @@ impl ReplayEnvelope<'_, '_> {
         }
         .obligation();
         let document =
-            quire_canonical::to_vec(self.document, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(self.document, filament_canonical::Limits::new(u64::MAX))
                 .map_err(|_| fault("hyper-evidence-bytes"))?;
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),

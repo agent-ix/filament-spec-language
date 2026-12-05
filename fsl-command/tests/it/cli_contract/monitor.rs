@@ -550,7 +550,7 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
 
 #[trace("TC-721", "FR-644-AC-16", "FR-644-AC-17", "FR-255-AC-24")]
 #[test]
-fn timed_target_reaches_driver_preparer_before_timed_trace_refusal() {
+fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
     let mut input = request();
     input["request"]["trace"]["kind"] = json!("timed");
     input["request"]["target"] = json!({
@@ -604,11 +604,14 @@ fn timed_target_reaches_driver_preparer_before_timed_trace_refusal() {
         fsl_command::command::MonitorPreparation::new(&caller, &mut preparer),
         &Cancel::new(),
     )
-    .expect_err("timed traces remain unsupported after target handoff");
+    .expect_err("an infinite-trace clause refuses a timed trace after target handoff");
+    // Timed traces run (QSL-3110); `StaysLow` reads a finite, lasso or model
+    // trace, so its admission names the supplied timed kind.
+    let text = error.to_string();
     assert!(
-        error
-            .to_string()
-            .contains("timed trace is read but not yet run"),
+        text.contains("trace-kind-mismatch")
+            && text.contains("\"supplied\": \"timed\"")
+            && text.contains("finite,lasso,model"),
         "{error}"
     );
     assert!(prepared.get(), "driver target preparation runs first");

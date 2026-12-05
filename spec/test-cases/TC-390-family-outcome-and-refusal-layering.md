@@ -72,11 +72,11 @@ table check `#[trace("FR-400-AC-1", "TC-390")]`.
   `filament-semantic-value`, and `fsl-cst` may name `fsl-foundation` and
   `filament-exact` (ADR-011 §6.1). `fsl-package`'s `[dependencies]` are
   exactly `ix-trace-rs`, `fsl-foundation`, `fsl-semantics`,
-  `quire-canonical`, `filament-contract-model`, `filament-exact`,
+  `filament-canonical`, `filament-contract-model`, `filament-exact`,
   `filament-semantic-value`, `serde` and `thiserror` (ADR-011 X-7), plus
   `filament-checked` once FR-400's X-13 lands; its `[dev-dependencies]` may also
   name `fsl-forms`. `fsl-eval`'s `[dependencies]` are exactly `ix-trace-rs`,
-  `fsl-foundation`, `fsl-package`, `fsl-semantics`, `quire-canonical`,
+  `fsl-foundation`, `fsl-package`, `fsl-semantics`, `filament-canonical`,
   `filament-exact`, `filament-semantic-value`, `serde` and `thiserror` (ADR-011
   X-8, FR-101), plus `filament-checked` once X-13 lands, `filament-eval` once
   X-14 lands and `filament-observation` once FR-861 lands (ADR-011 X-8); it has no `[build-dependencies]`, and its

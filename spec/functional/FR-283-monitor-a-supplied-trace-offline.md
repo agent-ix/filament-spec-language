@@ -182,7 +182,7 @@ with the closed member set `format`, `prefix` and `loop`:
   one observation that FR-106 admits from `snapshots` by its identity labels, as
   FR-330 admits a `Temporal` trace's positions.
 
-The document is read with `quire-canonical`'s shared reader (FR-261) at any
+The document is read with `filament-canonical`'s shared reader (FR-261) at any
 nesting depth, bounded by `observation.input_bytes`, `observation.objects`
 and `observation.values` (FR-106). A document defect refuses the whole
 request before any position is admitted, at the first defect in this order,

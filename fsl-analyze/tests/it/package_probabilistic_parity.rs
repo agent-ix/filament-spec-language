@@ -597,6 +597,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             bare.world().expect("the package world").types(),
             &objects,
             Some(over),
+            Vec::new(),
             &mut package_meter,
         )
         .expect("the package probability predicate evaluates");

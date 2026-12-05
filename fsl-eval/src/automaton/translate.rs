@@ -566,10 +566,13 @@ impl PropertyAutomaton {
     }
 }
 
-fn state_key_encoding_error(error: quire_canonical::Error, max_key_bytes: u64) -> AutomatonError {
+fn state_key_encoding_error(
+    error: filament_canonical::Error,
+    max_key_bytes: u64,
+) -> AutomatonError {
     match error {
-        quire_canonical::Error::Limit(limit)
-            if limit.kind == quire_canonical::LimitKind::CanonicalBytes =>
+        filament_canonical::Error::Limit(limit)
+            if limit.kind == filament_canonical::LimitKind::CanonicalBytes =>
         {
             AutomatonError::KeyEncodingLimit {
                 limit: max_key_bytes,
@@ -583,7 +586,7 @@ fn state_key_encoding_error(error: quire_canonical::Error, max_key_bytes: u64) -
 mod state_key_encoding_tests {
     use super::state_key_encoding_error;
     use crate::automaton::AutomatonError;
-    use quire_canonical::{Error, LimitExceeded, LimitKind};
+    use filament_canonical::{Error, LimitExceeded, LimitKind};
 
     #[test]
     fn only_the_canonical_byte_limit_is_reported_as_key_encoding_limit() {

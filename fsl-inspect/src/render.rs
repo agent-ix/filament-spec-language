@@ -302,7 +302,7 @@ pub fn render_view<S, T, F>(
 ) -> Result<Staged<Rendered>, Failure>
 where
     S: fmt::Debug,
-    T: fmt::Debug + quire_canonical::Encode,
+    T: fmt::Debug + filament_canonical::Encode,
     F: fmt::Debug,
 {
     render_view_observed(view, form, sources, limits, cancel, &mut |_| {})
@@ -319,7 +319,7 @@ fn render_view_observed<S, T, F>(
 ) -> Result<Staged<Rendered>, Failure>
 where
     S: fmt::Debug,
-    T: fmt::Debug + quire_canonical::Encode,
+    T: fmt::Debug + filament_canonical::Encode,
     F: fmt::Debug,
 {
     let mut writer = Writer::new(limits, cancel, observe);
@@ -1127,7 +1127,7 @@ struct ModelCheckGraphJson<'a> {
 
 fn view_json<S, T, F>(view: &View<'_, S, T, F>, encode_limit: usize) -> Result<String, Failure>
 where
-    T: quire_canonical::Encode,
+    T: filament_canonical::Encode,
 {
     let body = match view {
         View::Package(package) => JsonViewBody::Package(PackageJson {
@@ -1386,16 +1386,16 @@ fn simulation_graph_json<S, T, F>(
     encode_limit: usize,
 ) -> Result<SimulationGraphJson, Failure>
 where
-    T: quire_canonical::Encode,
+    T: filament_canonical::Encode,
 {
-    let limits = quire_canonical::Limits::new(u64::try_from(encode_limit).unwrap_or(u64::MAX));
+    let limits = filament_canonical::Limits::new(u64::try_from(encode_limit).unwrap_or(u64::MAX));
     let mut transitions = Vec::with_capacity(view.transitions.len());
     for edge in &view.transitions {
         let transition = view
             .transition_identities
             .get(edge.transition)
             .ok_or_else(|| fault("an edge has an interned transition identity"))?;
-        let bytes = quire_canonical::to_vec(transition, limits)
+        let bytes = filament_canonical::to_vec(transition, limits)
             .map_err(|_| fault("a transition identity has no canonical encoding"))?;
         transitions.push(SimulationEdgeJson {
             source: edge.source.index(),
@@ -1880,7 +1880,7 @@ mod tests {
     fn render_default<S, T, F>(view: &View<'_, S, T, F>, form: RenderForm) -> Rendered
     where
         S: fmt::Debug,
-        T: fmt::Debug + quire_canonical::Encode,
+        T: fmt::Debug + filament_canonical::Encode,
         F: fmt::Debug,
     {
         render_view(
@@ -1974,7 +1974,7 @@ mod tests {
     impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
         type Reconstruction = usize;
 
-        fn reconstruction(&self, state: &usize) -> Result<usize, quire_canonical::Error> {
+        fn reconstruction(&self, state: &usize) -> Result<usize, filament_canonical::Error> {
             Ok(*state)
         }
 

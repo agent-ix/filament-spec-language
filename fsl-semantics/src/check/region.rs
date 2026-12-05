@@ -133,7 +133,11 @@ fn resolve<'s, 'd>(
         // names one span, at its root only.
         Origin::TypeDeclaration { name } => match sites.get(name) {
             Some(spans) => span_at(spans, location)?,
-            None if location.depth() == 0 => *types.get(name)?,
+            None if location.depth() == 0
+                || super::lowering::is_type_invariant_expression_site(name) =>
+            {
+                *types.get(name)?
+            }
             None => return None,
         },
         Origin::ProtocolAttempt { protocol, attempt } if location.depth() == 0 => {
@@ -565,6 +569,25 @@ impl PackageDeclarations {
 }
 
 impl FslCheckedGraph {
+    /// Original source authenticated by this primary body's native embedding.
+    /// This does not add another declared source unit or infer ownership from
+    /// any caller-supplied emitted region.
+    #[implements("FR-107-AC-23", "FSpec-FR-322-AC-665")]
+    pub fn mapped_original_source(&self) -> Option<&RawSourceRef> {
+        self.embedding
+            .as_deref()
+            .filter(|mapping| mapping.body().reference() == &self.source)
+            .map(|mapping| mapping.original().reference())
+    }
+    /// The original-document region of a span of this primary body, through
+    /// the native embedding that authenticates the original source (FR-096-AC-1:
+    /// embedded locations resolve under the document, shifted by the offset).
+    /// `None` without such an embedding or when the map splits the span.
+    #[implements("FR-096-AC-1", "FSpec-FR-322-AC-665")]
+    pub fn mapped_body_region(&self, span: Span) -> Option<SourceRegion> {
+        self.mapped_original_source()?;
+        region(&self.source, self.embedding.as_deref(), span)
+    }
     /// FR-375: the full declaration occurrence of a checked refinement.
     /// Its source span is retained by the checker rather than reconstructed
     /// from the refinement's normalized body.
@@ -730,7 +753,7 @@ impl FslCheckedGraph {
     }
 
     #[implements("FR-096-AC-1")]
-    fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
+    pub(super) fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
         self.region_ref_with(location, |spans, location| at(None, spans, location))
     }
 

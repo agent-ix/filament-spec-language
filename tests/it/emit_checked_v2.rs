@@ -689,7 +689,7 @@ fn encode(read: &CheckedPackageV2) -> Vec<u8> {
         (!read.requirement_items().is_empty()).then_some(read.requirement_items()),
         read.capability_report(),
         read.diagnostics(),
-        quire_canonical::Limits::new(1 << 24),
+        filament_canonical::Limits::new(1 << 24),
     )
     .expect("the typed writer encodes an admitted package")
 }

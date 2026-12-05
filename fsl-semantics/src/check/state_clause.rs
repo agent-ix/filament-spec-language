@@ -544,6 +544,9 @@ pub(crate) fn check_type_invariant<'a>(
             parameters: typed.parameters,
             body: typed.body,
             slots: typed.slots,
+            slot_names: typed.slot_names,
+            clause_id: invariant.clause_id().map(str::to_owned),
+            lowered: None,
         },
         typed.nodes_used,
     ))
