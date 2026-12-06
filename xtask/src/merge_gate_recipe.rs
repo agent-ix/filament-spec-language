@@ -41,7 +41,7 @@ const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "fsl-analyze/tests/it_refinement_cx1.rs",
     ),
 ];
-const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected [--requirement-tests]] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
+const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected [--requirement-tests | --add-requirement-tests]] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -1402,9 +1402,10 @@ impl CommandRunner for SystemCommandRunner {
 /// fails closed.
 /// `--run` executes the recipe through bounded ix-build leases and resumes
 /// successful results for this head. `--affected` retains commands in the
-/// PR's dependency and trace closure; `--requirement-tests` further narrows
-/// test selectors to exact criterion verifier claims. Full selection remains
-/// the default.
+/// PR's dependency and trace closure; `--requirement-tests` narrows test
+/// selectors to exact criterion verifier claims, while
+/// `--add-requirement-tests` appends those exact verifier commands. Full
+/// selection remains the default.
 #[implements(
     "NFR-142-AC-1",
     "NFR-142-AC-11",

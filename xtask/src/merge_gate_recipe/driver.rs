@@ -19,6 +19,7 @@ use std::time::Instant;
 pub(super) struct Options {
     pub(super) affected: bool,
     pub(super) requirement_tests: bool,
+    pub(super) add_requirement_tests: bool,
     execute: bool,
     jobs: Option<usize>,
     owner: Option<String>,
@@ -38,6 +39,7 @@ impl Options {
                 Some("--run") => options.execute = true,
                 Some("--affected") => options.affected = true,
                 Some("--requirement-tests") => options.requirement_tests = true,
+                Some("--add-requirement-tests") => options.add_requirement_tests = true,
                 Some("--jobs") => {
                     let jobs = iter
                         .next()
@@ -81,6 +83,14 @@ impl Options {
         }
         if options.requirement_tests && !options.affected {
             return Err(refusal("--requirement-tests requires --affected"));
+        }
+        if options.add_requirement_tests && !options.affected {
+            return Err(refusal("--add-requirement-tests requires --affected"));
+        }
+        if options.requirement_tests && options.add_requirement_tests {
+            return Err(refusal(
+                "--requirement-tests and --add-requirement-tests are mutually exclusive",
+            ));
         }
         Ok((options, paths))
     }
@@ -295,7 +305,11 @@ fn trace_args(root: &Path, query: &[&str]) -> Vec<OsString> {
 
 #[implements("NFR-142-AC-14")]
 #[ix_trace_rs::string_edge]
-fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(String, TestTarget)> {
+fn verifier_target(
+    root: &Path,
+    path: &str,
+    packages: &[Package],
+) -> Option<(String, TestTarget, Vec<String>)> {
     let path = Path::new(path);
     let path = if path.is_absolute() {
         path.to_owned()
@@ -321,7 +335,12 @@ fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(Str
                 } else {
                     return None;
                 };
-                Some((parent.components().count(), package.name.clone(), kind))
+                Some((
+                    parent.components().count(),
+                    package.name.clone(),
+                    kind,
+                    target.required_features.clone(),
+                ))
             })
         })
         .collect::<Vec<_>>();
@@ -333,7 +352,7 @@ fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(Str
     {
         return None;
     }
-    Some((best.1.clone(), best.2.clone()))
+    Some((best.1.clone(), best.2.clone(), best.3.clone()))
 }
 
 #[implements("NFR-142-AC-14")]
@@ -411,8 +430,8 @@ fn requirement_tests(
             .iter()
             .filter(|claim| claim.trace_id == id)
         {
-            let (package, target) = verifier_target(root, &claim.path, &metadata.packages)
-                .ok_or_else(|| {
+            let (package, target, features) =
+                verifier_target(root, &claim.path, &metadata.packages).ok_or_else(|| {
                     refusal(format!(
                         "cannot map verifier {} to a Cargo test target",
                         claim.path
@@ -422,6 +441,7 @@ fn requirement_tests(
                 trace_id: id.clone(),
                 package,
                 target,
+                features,
                 symbol: claim.symbol.clone(),
             });
         }
@@ -472,6 +492,7 @@ struct VerifiedTest {
     trace_id: String,
     package: String,
     target: TestTarget,
+    features: Vec<String>,
     symbol: String,
 }
 
@@ -615,6 +636,66 @@ fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<Str
                 .collect::<Vec<_>>()
                 .join(", ")
         )));
+    }
+    Ok(output)
+}
+
+#[implements("NFR-142-AC-14")]
+fn add_requirement_tests(recipe: &str, tests: &[VerifiedTest]) -> Result<String> {
+    if tests.is_empty() {
+        return Err(refusal("quire returned no verifier tests"));
+    }
+    let mut additions = BTreeSet::new();
+    for test in tests {
+        let mut command = GateCommand {
+            program: "cargo".to_owned(),
+            arguments: vec!["test".to_owned(), "--locked".to_owned()],
+        };
+        command
+            .arguments
+            .extend(["-p".to_owned(), test.package.clone()]);
+        if !test.features.is_empty() {
+            command
+                .arguments
+                .extend(["--features".to_owned(), test.features.join(",")]);
+        }
+        match &test.target {
+            TestTarget::Library => command.arguments.push("--lib".to_owned()),
+            TestTarget::Integration(target) => {
+                command
+                    .arguments
+                    .extend(["--test".to_owned(), target.clone()]);
+            }
+        }
+        command.arguments.extend([
+            "--".to_owned(),
+            test.symbol.clone(),
+            "--exact".to_owned(),
+            "--test-threads=4".to_owned(),
+        ]);
+        additions.insert(command_line(&command));
+    }
+    let existing = recipe
+        .lines()
+        .filter_map(GateCommand::from_line)
+        .collect::<Vec<_>>();
+    let additions = additions
+        .into_iter()
+        .filter(|line| {
+            GateCommand::from_line(line).is_some_and(|command| !existing.contains(&command))
+        })
+        .collect::<Vec<_>>();
+    if additions.is_empty() {
+        return Ok(recipe.to_owned());
+    }
+    let mut output = recipe.to_owned();
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
+    output.push_str("# Added exact verifier tests for changed requirement ids:\n");
+    for line in additions {
+        output.push_str(&line);
+        output.push('\n');
     }
     Ok(output)
 }
@@ -1081,6 +1162,22 @@ pub(super) fn finish(
             }
         }
     }
+    if options.add_requirement_tests {
+        match requirement_tests(root, paths, base, &SystemCommandRunner)
+            .and_then(|tests| add_requirement_tests(&output, &tests))
+        {
+            Ok(selected) => {
+                (output, commands) = select_recipe(&selected, None);
+            }
+            Err(error) => {
+                (output, commands) = select_recipe(&recipe, None);
+                output.push_str(&format!(
+                    "NOTE: retaining full recipe: additive requirement selection unavailable: {error}\n"
+                ));
+                note = None;
+            }
+        }
+    }
     if let Some(note) = note {
         output.push_str(&note);
     }
@@ -1205,16 +1302,30 @@ mod tests {
     #[test]
     #[trace("NFR-142-AC-14")]
     fn requirement_test_selection_requires_affected_mode() {
-        let (options, paths) = Options::parse(&os_args(&[
+        let (options, _) = Options::parse(&os_args(&[
             "--affected",
             "--requirement-tests",
             "src/lib.rs",
         ]))
+        .expect("narrow requirement test selection options");
+        assert!(options.requirement_tests);
+        let (options, paths) = Options::parse(&os_args(&[
+            "--affected",
+            "--add-requirement-tests",
+            "src/lib.rs",
+        ]))
         .expect("requirement test selection options");
         assert!(options.affected);
-        assert!(options.requirement_tests);
+        assert!(options.add_requirement_tests);
         assert_eq!(paths, os_args(&["src/lib.rs"]));
         assert!(Options::parse(&os_args(&["--requirement-tests"])).is_err());
+        assert!(Options::parse(&os_args(&["--add-requirement-tests"])).is_err());
+        assert!(Options::parse(&os_args(&[
+            "--affected",
+            "--requirement-tests",
+            "--add-requirement-tests"
+        ]))
+        .is_err());
     }
 
     #[test]
@@ -1225,6 +1336,7 @@ mod tests {
             trace_id: "FR-001-AC-1".into(),
             package: "alpha".into(),
             target: TestTarget::Library,
+            features: vec![],
             symbol: "tests::required_behavior".into(),
         }];
         let selected = select_requirement_recipe(recipe, &tests).expect("selected tests");
@@ -1252,9 +1364,53 @@ mod tests {
             trace_id: "FR-001-AC-1".into(),
             package: "alpha".into(),
             target: TestTarget::Library,
+            features: vec![],
             symbol: "tests::a_100000_deep_body_checks_lowers_and_emits".into(),
         }];
         assert!(select_requirement_recipe(skip_recipe, &skipped_verifier).is_err());
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-14")]
+    fn additive_requirement_selection_preserves_recipe_and_appends_exact_verifiers() {
+        let recipe =
+            "cargo test --locked -p alpha --lib -- broad_filter\ncargo fmt --all -- --check\n";
+        let tests = [
+            VerifiedTest {
+                trace_id: "FR-001-AC-1".into(),
+                package: "alpha".into(),
+                target: TestTarget::Integration("it".into()),
+                features: vec!["probabilistic".into()],
+                symbol: "tests::required_behavior".into(),
+            },
+            VerifiedTest {
+                trace_id: "FR-002-AC-2".into(),
+                package: "alpha".into(),
+                target: TestTarget::Integration("it".into()),
+                features: vec!["probabilistic".into()],
+                symbol: "tests::required_behavior".into(),
+            },
+        ];
+
+        let selected = add_requirement_tests(recipe, &tests).expect("additive selection");
+        assert!(selected.starts_with(recipe));
+        assert!(selected.contains("cargo test --locked -p alpha --features probabilistic --test it -- tests::required_behavior --exact --test-threads=4"));
+        assert_eq!(selected.matches("tests::required_behavior").count(), 1);
+        assert_eq!(
+            select_recipe(&selected, None)
+                .1
+                .iter()
+                .filter(|command| {
+                    command
+                        .arguments
+                        .windows(2)
+                        .any(|pair| pair[0] == "--test" && pair[1] == "it")
+                        && command.arguments.iter().any(|arg| arg == "--exact")
+                })
+                .count(),
+            1
+        );
+        assert!(add_requirement_tests(recipe, &[]).is_err());
     }
 
     #[test]
@@ -1288,17 +1444,21 @@ mod tests {
                     name: "it".into(),
                     kind: vec![TargetKind::Test],
                     src_path: root.join("alpha/tests/it/main.rs"),
-                    required_features: vec![],
+                    required_features: vec!["it-feature".into()],
                 },
             ],
         }];
         assert_eq!(
             verifier_target(root, "alpha/src/module.rs", &packages),
-            Some(("alpha".into(), TestTarget::Library))
+            Some(("alpha".into(), TestTarget::Library, vec![]))
         );
         assert_eq!(
             verifier_target(root, "alpha/tests/it/case.rs", &packages),
-            Some(("alpha".into(), TestTarget::Integration("it".into())))
+            Some((
+                "alpha".into(),
+                TestTarget::Integration("it".into()),
+                vec!["it-feature".into()]
+            ))
         );
     }
 
