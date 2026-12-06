@@ -43,6 +43,7 @@ use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
 
 mod replay;
+mod diagnostic;
 #[cfg(test)]
 mod value;
 use fsl_foundation::value_wire::{
