@@ -89,11 +89,9 @@ impl PremiseResult {
 
     /// A premise result built in process from FSL's own terminal record: its
     /// certification, `certified` included, is the record's.
+    #[implements("FR-530-AC-12")]
     pub fn from_record(item: PremiseItem, record: TerminalRecord) -> Self {
-        let certification = match record.value() {
-            TerminalValue::Proved { certification, .. } => Some(*certification),
-            _ => None,
-        };
+        let certification = record.value().certification();
         Self {
             item,
             record,
