@@ -4602,7 +4602,7 @@ impl AnalyzeRecord {
     pub fn outcome_item(
         mut self,
         package: &CheckedPackage,
-        output_owner: &mut OutputAdmission,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         self.outcome_item_using(Some(package), output_owner)
     }
@@ -4611,7 +4611,7 @@ impl AnalyzeRecord {
     fn outcome_item_using(
         &mut self,
         package: Option<&CheckedPackage>,
-        output_owner: &mut OutputAdmission,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         let kind = self
             .counterexample()
@@ -5999,25 +5999,27 @@ fn settle(
             }
         }
         EngineReport::StateGraph(mut graph) => {
-            let original = std::mem::replace(&mut graph.record.value, TerminalValue::Failed);
-            let (native, terminal_value) = match original.try_split_for_retention(output_admission)
-            {
-                Ok(values) => values,
+            let terminal_record = match TerminalRecord::of_state_graph(
+                index,
+                backend,
+                graph.record,
+                output_admission,
+            ) {
+                Ok((terminal_record, original)) => {
+                    graph.record = original;
+                    terminal_record
+                }
                 Err((original, failure)) => {
-                    graph.record.value = original;
+                    graph.record = original;
                     return Err(AnalyzeRefusal::GraphValueRetention {
                         original: graph,
                         failure,
                     });
                 }
             };
-            graph.record.value = native;
-            let terminal_record =
-                TerminalRecord::of_state_graph_value(index, backend, terminal_value);
-            let settlement = terminal(terminal_record);
             AnalyzeRecord {
                 state_graph: Some(graph),
-                ..AnalyzeRecord::of(index, settlement)
+                ..AnalyzeRecord::of(index, terminal(terminal_record))
             }
         }
         EngineReport::Zone(mut zone, zone_over, output) => {
