@@ -1597,6 +1597,7 @@ mod tests {
     /// and the foreign state are the loci.
     #[test]
     fn an_uncovered_or_foreign_state_is_not_a_partition() {
+        let mut comparison = comparison_owner();
         let example = example();
         let mut uncovered = certificate();
         let dropped = uncovered[2].states.remove(0);
