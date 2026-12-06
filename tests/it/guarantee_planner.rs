@@ -156,7 +156,7 @@ fn positive(chain: &Chain) -> Value {
 }
 
 fn premise(result: &PlannerResult) -> Option<(u64, PremiseOutcome)> {
-    match &result.cause {
+    match result.cause.as_deref() {
         Some(PlannerCause::Inconclusive(InconclusiveCause::PremiseUnproved {
             premise,
             result,
@@ -185,7 +185,7 @@ fn sibling_settles_unchanged(source: &str) {
     let sibling = chain(source, "H");
     let result = sibling.settled(&positive(&sibling));
     assert_eq!(result.value, PlannerValue::Proved);
-    assert_eq!(result.cause, None);
+    assert!(result.cause.is_none());
 }
 
 // ---- FR-529-AC-1: the positive chain -----------------------------------------
@@ -347,7 +347,7 @@ fn a_fair_strong_clause_with_a_weak_scheduling_premise_fails_the_fairness_slot()
     let outcome = &result.slots[FAIRNESS];
     assert_eq!(outcome.role, SlotRole::FairnessCorrespondence);
     assert!(matches!(
-        &outcome.cause,
+        outcome.cause.as_deref(),
         Some(PlannerCause::Inconclusive(
             InconclusiveCause::TransferNotPreserving { .. }
         ))
