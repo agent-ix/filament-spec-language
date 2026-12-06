@@ -6436,9 +6436,12 @@ fn write_run(
         let disposed = record.settled_by_disposition();
         let accounting = match &detail {
             Some(detail) => detail.accounting.clone(),
-            None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record),
+            None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
+                record,
+                &mut output_admission,
+            ),
         }
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+        .map_err(accounting_document_error)?;
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -6683,6 +6686,17 @@ fn unavailable_graph_record(
     ))
 }
 
+fn accounting_document_error(
+    error: fsl_replay::outcome::accounting::AccountingError,
+) -> AnalyzeDocumentError {
+    match error {
+        fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
+            AnalyzeDocumentError::OutputAdmission(failure)
+        }
+        _ => AnalyzeDocumentError::Fault,
+    }
+}
+
 /// A graph stop carries no request locus or evidence requiring that graph.
 #[implements("FR-621-AC-30")]
 fn unavailable_graph_item(
@@ -6701,8 +6715,11 @@ fn unavailable_graph_item(
     item_document(
         document["items"][0].clone(),
         ItemMembers {
-            accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
-                .map_err(|_| AnalyzeDocumentError::Fault)?,
+            accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
+                record,
+                output_owner,
+            )
+            .map_err(accounting_document_error)?,
             claim_name: claim_name.as_str().map(str::to_owned),
             request: None,
             identity: None,
@@ -7433,10 +7450,12 @@ fn item_document(
 pub fn test_support_prove_item(
     record: &TerminalRecord,
     item: &fsl_replay::OutcomeItem,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<u8>, AnalyzeDocumentError> {
     let disposed = record.settled_by_disposition();
-    let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let accounting =
+        fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(record, output_owner)
+            .map_err(accounting_document_error)?;
     let entry = item_document(
         serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
         ItemMembers {
