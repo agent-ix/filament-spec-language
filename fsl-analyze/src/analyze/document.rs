@@ -5864,6 +5864,11 @@ fn analysis_failure(
     }
 }
 
+/// Observe a proof through its original basis while retaining the zero-check refusal.
+fn is_nonvacuous_proof(value: &TerminalValue) -> bool {
+    value.proof_view().is_some() && value.vacuous_proof_cause().is_none()
+}
+
 /// FR-1044, FSpec FR-331 "Result entries": the producer's proof guard. A
 /// routed composition's `proved` stands only when every `component-guarantee`
 /// entry of its `premises` is held by the same request and settled `proved`.
@@ -5883,7 +5888,7 @@ fn gate_compositions(
 ) {
     let proved: std::collections::BTreeSet<RequestIndex> = records
         .iter()
-        .filter(|record| matches!(record.value(), TerminalValue::Proved { .. }))
+        .filter(|record| is_nonvacuous_proof(record.value()))
         .map(TerminalRecord::request_index)
         .collect();
     for record in records.iter_mut() {
@@ -5891,7 +5896,7 @@ fn gate_compositions(
         let Some(required) = gates.get(&index) else {
             continue;
         };
-        if !matches!(record.value(), TerminalValue::Proved { .. }) {
+        if !is_nonvacuous_proof(record.value()) {
             continue;
         }
         let Some(unconfirmed) = required
@@ -5922,6 +5927,7 @@ fn gate_compositions(
 
 #[cfg(test)]
 mod composition_gate_tests {
+    use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 
     use fsl_foundation::{BackendId, RequestIndex};
@@ -5929,6 +5935,64 @@ mod composition_gate_tests {
 
     use super::composition_item::Guarantee;
     use super::gate_compositions;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-65", "FR-069-AC-1")]
+    fn capped_proof_sources_preserve_composition_guards_and_zero_checks() {
+        use std::sync::Arc;
+
+        for checks in [0, 1] {
+            let inline = TerminalRecord::proved(index(1), BackendId::new("fixture"), checks);
+            assert_eq!(super::is_nonvacuous_proof(inline.value()), checks > 0);
+            let (parts, value) = inline.into_parts();
+            let original = Arc::new(value);
+            let shared = parts.with_value(TerminalValue::Shared(Arc::clone(&original)));
+            assert_eq!(super::is_nonvacuous_proof(shared.value()), checks > 0);
+            let capped = shared.cap_certification_from_bytes();
+            assert_eq!(super::is_nonvacuous_proof(capped.value()), checks > 0);
+            let (basis, certification) = capped.value().proof_view().expect("original proof");
+            assert!(std::ptr::eq(
+                basis,
+                original.proof_view().expect("original fixture proof").0
+            ));
+            assert!(
+                matches!(basis, fsl_replay::ProofBasis::Checks { success_checks } if *success_checks == checks)
+            );
+            assert_eq!(certification, Certification::Uncertified);
+            assert_eq!(original.certification(), Some(Certification::Certified));
+
+            let composition = TerminalRecord::proved(index(0), BackendId::new("fixture"), 1);
+            let (parts, value) = composition.into_parts();
+            let composition_source = Arc::new(value);
+            let composition = parts
+                .with_value(TerminalValue::Shared(Arc::clone(&composition_source)))
+                .cap_certification_from_bytes();
+            let mut records = vec![composition, capped];
+            gate_compositions(&mut records, &BTreeMap::from([(index(0), entries(&[1]))]));
+            if checks > 0 {
+                let (basis, certification) =
+                    records[0].value().proof_view().expect("confirmed proof");
+                assert!(std::ptr::eq(
+                    basis,
+                    composition_source
+                        .proof_view()
+                        .expect("original composition proof")
+                        .0
+                ));
+                assert_eq!(certification, Certification::Uncertified);
+            } else {
+                assert!(matches!(
+                    records[0].value(),
+                    TerminalValue::Inconclusive(InconclusiveCause::ProviderAnswerUnconfirmed {
+                        premise: 0
+                    })
+                ));
+            }
+        }
+        assert!(!super::is_nonvacuous_proof(
+            TerminalRecord::failed(index(2), BackendId::new("fixture")).value()
+        ));
+    }
 
     fn index(position: usize) -> RequestIndex {
         RequestIndex::new(position)
@@ -6502,10 +6566,8 @@ fn write_run(
             unavailable.insert(index);
         }
         if required
-            && !matches!(
-                record.value(),
-                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-            )
+            && !(is_nonvacuous_proof(record.value())
+                || matches!(record.value(), TerminalValue::Measured(_)))
         {
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
@@ -7490,10 +7552,9 @@ pub fn test_support_prove_item(
         .with_empty_lifecycle_members(),
     )
     .map_err(|_| AnalyzeDocumentError::Fault)?;
-    let gaps = if matches!(
-        record.value(),
-        TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-    ) {
+    let gaps = if is_nonvacuous_proof(record.value())
+        || matches!(record.value(), TerminalValue::Measured(_))
+    {
         Vec::new()
     } else {
         vec![json!({
