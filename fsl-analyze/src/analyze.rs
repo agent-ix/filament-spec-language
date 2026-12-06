@@ -1623,6 +1623,8 @@ pub struct ItemDetail {
     >,
     /// The admitted recording identity, retained even if correspondence declines.
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
+    /// The original typed recording admission refusal, without inferred lifecycle authority.
+    pub recording_refusal: Option<Box<crate::protocol_analysis::recording::RecordingRefusal>>,
     /// The states, transitions and automaton states an explicit-state
     /// engine explored; `None` for an engine that explores no states.
     pub exploration: Option<fsl_replay::RunStats>,
@@ -1681,6 +1683,7 @@ impl ItemDetail {
             request_index: record.request_index,
             accounting: record.accounting.clone(),
             recording_identity: record.recording_identity.clone(),
+            recording_refusal: record.recording_refusal.clone(),
             exploration: model
                 .and_then(|model| model.exploration)
                 .or_else(|| {
@@ -2866,6 +2869,8 @@ impl EngineReport {
 pub(crate) enum Refusal {
     /// Canonical identity resource refusal, preserved through provider settlement.
     Identity(fsl_eval::simulation::EncodingRefusal),
+    /// The original recording owner's typed admission refusal and source chain.
+    Recording(Box<crate::protocol_analysis::recording::RecordingRefusal>),
     /// Original typed catalog/codec output refusal, retained through settlement.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// Original physical allocation evidence, with its producer-owned point when available.
@@ -3279,6 +3284,8 @@ pub struct AnalyzeRecord {
     >,
     /// The provisioned identity admitted before recording correspondence.
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
+    /// The original typed recording admission refusal, without inferred lifecycle authority.
+    pub recording_refusal: Option<Box<crate::protocol_analysis::recording::RecordingRefusal>>,
     /// Backend counterexample spelling prepared against the actual runtime.
     pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
     /// The original typed backend output refusal, when conversion stopped.
@@ -3408,6 +3415,7 @@ impl AnalyzeRecord {
                 settled_by,
             ),
             recording_identity: None,
+            recording_refusal: None,
             backend_counterexample: None,
             reference_output_error: None,
             hyper_check: None,
@@ -4784,6 +4792,35 @@ fn settle(
             );
             record.item_diagnostics.push(diagnostic);
             record
+        }
+        EngineReport::Refused(Refusal::Recording(error)) => {
+            use filament_semantic_value::catalog::CatalogCoded;
+            let terminal_record = match error.native_join().and_then(|failure| failure.limit()) {
+                Some(limit) => {
+                    let detail = limit
+                        .catalog_fields()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                        .collect();
+                    TerminalRecord::declined_with(
+                        index,
+                        backend,
+                        ProofRefusalCause::Refused,
+                        DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+                        limit.catalog_code(),
+                    )
+                    .with_diagnostic_detail(detail)
+                }
+                None => TerminalRecord::failed_with(
+                    index,
+                    backend,
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                ),
+            };
+            let mut settled = record(terminal(terminal_record), None);
+            settled.recording_refusal = Some(error);
+            settled
         }
         EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
             use fsl_eval::simulation::model::ModelKeyError;

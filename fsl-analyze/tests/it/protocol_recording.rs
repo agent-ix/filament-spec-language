@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::order_protocol;
 
+mod package;
+
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
         .unwrap()

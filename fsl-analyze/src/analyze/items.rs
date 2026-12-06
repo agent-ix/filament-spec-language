@@ -2118,6 +2118,16 @@ mod tests {
     fn code(refusal: &Refusal) -> Option<String> {
         match refusal {
             Refusal::ReferenceOutput(cause) => Some(cause.catalog_code().to_string()),
+            Refusal::Recording(cause) => Some(
+                cause
+                    .native_join()
+                    .and_then(|native| native.limit())
+                    .map_or_else(
+                        || cause.code(),
+                        filament_semantic_value::catalog::CatalogCoded::catalog_code,
+                    )
+                    .to_string(),
+            ),
             Refusal::Declined(_, _, code)
             | Refusal::DeclinedWithDetail(_, _, code, _)
             | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
