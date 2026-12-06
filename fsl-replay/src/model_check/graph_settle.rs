@@ -287,29 +287,28 @@ pub fn settle_state_graph(
             fingerprint_seed: *fingerprint_seed,
             fingerprint_key_inputs: *fingerprint_key_inputs,
         }),
-        StateGraphOutcome::WitnessedUnchecked {
-            paths,
-            end: run_end,
-            ..
-        } => {
-            let witness_sources = sources(paths);
-            let limit_reached = match run_end {
-                RunEnd::Stopped { limit, .. } => *limit,
-                RunEnd::Completed => None,
-            };
+        StateGraphOutcome::WitnessedUnchecked { .. } => {
             let replay_result = replay(&instance);
-            let StateGraphOutcome::WitnessedUnchecked { end: run_end, .. } = instance.outcome
+            let StateGraphOutcome::WitnessedUnchecked {
+                paths,
+                end: run_end,
+                ..
+            } = instance.outcome
             else {
                 unreachable!("the selected unchecked witness retains its run end")
             };
             replayed(replay_result, || {
+                let limit_reached = match &run_end {
+                    RunEnd::Stopped { limit, .. } => *limit,
+                    RunEnd::Completed => None,
+                };
                 // Only a `WellDefinednessUnchecked` record states the run's end
                 // and the limit that stopped it.
                 end = Some(run_end);
                 Row {
                     limit_reached,
                     ..Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
-                        sources: witness_sources,
+                        sources: sources(&paths),
                     })
                 }
             })?
