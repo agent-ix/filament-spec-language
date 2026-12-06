@@ -2078,6 +2078,7 @@ fn finish_recording_acquisition_headers(
                             use filament_canonical::ReadError as E;
                             match error {
                                 E::Limit(limit) => {
+                                    valid &= header.set_display("resource", limit.kind);
                                     valid &= header.set_u128("bound", u128::from(limit.bound));
                                     valid &= header.set_u128("actual", u128::from(limit.required));
                                 }

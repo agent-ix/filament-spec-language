@@ -505,6 +505,11 @@ impl RecordingRefusal {
         self.kind == RefusalKind::Limit
     }
 
+    /// An ordinary raw-input refusal, before any native evidence assessment.
+    pub(super) fn is_recording_input(&self) -> bool {
+        self.kind == RefusalKind::Recording
+    }
+
     /// Whether the evaluator, not the recording, is why it was refused.
     pub fn is_fault(&self) -> bool {
         self.kind == RefusalKind::Fault
@@ -1369,17 +1374,30 @@ fn admit_workflow_identity(
             )
             .at_selection("/execution_instance")
         })?;
-        if document.execution_instance.as_ref() != Some(selected) {
+        let Some(recorded) = document.execution_instance.as_ref() else {
             return Err(RecordingRefusal::new(
-                if document.execution_instance.is_none() {
-                    "missing-member"
-                } else {
-                    "invalid-value"
-                },
+                "missing-member",
                 "origin recording execution_instance must equal the selection",
                 None,
             )
             .at_recording("/execution_instance"));
+        };
+        // The kind is closed by the shared typed key reader. Compare its actual
+        // authority first, then its opaque bytes, without a second key walk.
+        let differing_member = if recorded.authority() != selected.authority() {
+            Some("/execution_instance/authority")
+        } else if recorded.identity() != selected.identity() {
+            Some("/execution_instance/identity")
+        } else {
+            None
+        };
+        if let Some(pointer) = differing_member {
+            return Err(RecordingRefusal::new(
+                "invalid-value",
+                "origin recording execution_instance must equal the selection",
+                None,
+            )
+            .at_recording(pointer));
         }
         for (position, observation) in document.observations.iter_mut().enumerate() {
             if observation
@@ -9459,26 +9477,26 @@ fn recording_clock_within(
     let lower = match lower {
         Ok(value) => value,
         Err(filament_exact::RationalReserveError::Reserve(error)) => {
-            return recording_clock_exact::<Option<bool>>(Err(error), &mut reservation)
+            return recording_clock_exact::<Option<bool>>(Err(error), &mut reservation);
         }
         Err(filament_exact::RationalReserveError::ZeroDenominator(_)) => {
             return Err(RecordingRefusal::fault(
                 "recording-clock-endpoint",
                 "an actual integer endpoint has denominator one",
-            ))
+            ));
         }
     };
     let upper = Rational::new_reserved(&upper, &one, &mut reservation);
     let upper = match upper {
         Ok(value) => value,
         Err(filament_exact::RationalReserveError::Reserve(error)) => {
-            return recording_clock_exact::<Option<bool>>(Err(error), &mut reservation)
+            return recording_clock_exact::<Option<bool>>(Err(error), &mut reservation);
         }
         Err(filament_exact::RationalReserveError::ZeroDenominator(_)) => {
             return Err(RecordingRefusal::fault(
                 "recording-clock-endpoint",
                 "an actual integer endpoint has denominator one",
-            ))
+            ));
         }
     };
     let mut before = |request| recording_clock_funding(request, reservation.charge);
