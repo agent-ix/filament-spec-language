@@ -131,6 +131,9 @@ impl From<ArenaError> for RealizabilityRefusal {
     fn from(error: ArenaError) -> Self {
         match error {
             ArenaError::WitnessComparison(refusal) => Self::Comparison(refusal),
+            ArenaError::WitnessCodec(error) => {
+                Self::Comparison(fsl_replay::ReplayRefusal::WitnessCodec(error))
+            }
             ArenaError::Protocol(refusal) => Self::Protocol(refusal),
             ArenaError::Admission(failure) => {
                 Self::Comparison(fsl_replay::ReplayRefusal::OutputAdmission(failure))
