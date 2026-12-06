@@ -116,7 +116,7 @@ fn serialize_retained_warning<S: serde::Serializer>(
     .serialize(serializer)
 }
 
-impl RecordedWarning {
+impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
     /// Whether this warning names the original load-buffering producer.
     #[implements("FR-226-AC-6")]
     pub fn is_load_buffering(&self) -> bool {
