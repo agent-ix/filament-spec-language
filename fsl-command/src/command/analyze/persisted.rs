@@ -45,6 +45,9 @@ pub enum AnalyzeReadError {
     /// Original recording read work/storage denial, preserving its native owner.
     #[error("{0}")]
     NativeJoin(#[from] fsl_package::NativeJoinFailure),
+    /// Original recording resource admission, preserving its exact typed source.
+    #[error("{0}")]
+    NativePrefix(#[from] fsl_replay::NativeProtocolPrefixRefusal),
     /// Native value replay exhausted the read's cumulative work allowance.
     #[error("analyze result replay exceeded its case allowance")]
     ReplayLimit,

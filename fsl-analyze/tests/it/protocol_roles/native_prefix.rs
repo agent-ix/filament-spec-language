@@ -1419,3 +1419,58 @@ fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
         ))
     ));
 }
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+fn native_prefix_recording_read_clone_preserves_owned_numeric_families_and_controls() {
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    // This is an already-owned immutable input. Its numbers were constructed
+    // by the original input owner, before resource-only materialization.
+    let original: Json = serde_json::from_str(r#"{"numbers":[0,-1,18446744073709551615,-9223372036854775808,123456789012345678901234567890.125e+99,1.2300e-99999,-0,1E+009],"plain":"original owned result"}"#).expect("actual owned numeric families");
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(6),
+        form: "recording-read-result",
+    };
+    let fresh = fsl_replay::clone_recording_read_json(&allowance, &cancel, &original, locus)
+        .expect("same admitted walker clones owned number buffers without parsing");
+    assert_eq!(fresh, original);
+    for (source, copied) in original["numbers"]
+        .as_array()
+        .expect("source array")
+        .iter()
+        .zip(fresh["numbers"].as_array().expect("fresh array"))
+    {
+        let (Json::Number(source), Json::Number(copied)) = (source, copied) else {
+            panic!("original/fresh numeric family")
+        };
+        assert_eq!(
+            copied.as_str(),
+            source.as_str(),
+            "the original owned spelling survives, including large/exponent/fractional forms"
+        );
+        assert_ne!(
+            copied.as_str().as_ptr(),
+            source.as_str().as_ptr(),
+            "fresh ownership copies the original buffer rather than aliasing it"
+        );
+    }
+    for (work, storage, expected) in [
+        (0, STORAGE, NativeJoinChargeKind::Work),
+        (WORK, 0, NativeJoinChargeKind::Storage),
+    ] {
+        let short = budget(work, storage);
+        let denied = fsl_replay::clone_recording_read_json(&short, &cancel, &original, locus)
+            .expect_err("original allowance before materialization");
+        assert!(
+            matches!(denied, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == expected && actual == locus)
+        );
+    }
+    cancel.cancel(CancelCause::Deadline);
+    assert!(matches!(
+        fsl_replay::clone_recording_read_json(&allowance, &cancel, &original, locus),
+        Err(NativeProtocolPrefixRefusal::Cancelled(
+            CancelCause::Deadline
+        ))
+    ));
+}

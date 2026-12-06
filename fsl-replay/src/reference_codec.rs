@@ -2007,6 +2007,9 @@ fn integer_text(text: &str) -> bool {
 
 /// Read native typed-value bytes using the caller's existing work and
 /// physical-reservation policy. Reference authentication remains the codec's.
+/// Its legacy parsed-number construction retains the historical unadmitted
+/// text parser. Strict bounded materialization uses original writer metadata
+/// or an already-owned original result's admitted number clone.
 ///
 /// # Errors
 /// The original caller/cancellation refusal or malformed typed JSON.
@@ -2216,7 +2219,7 @@ impl<'a> Admission<'a> {
         let bytes = self.encoded(filament_canonical::Limits::new(u64::MAX), |writer| {
             fsl_foundation::node_wire::encode_node_key(node, writer)
         })?;
-        self.json_value(&bytes)
+        self.written_json_value(&bytes)
     }
 
     fn finish<T>(self, result: Result<T, ModelKeyError>) -> Result<T, ModelKeyError> {
@@ -4323,14 +4326,28 @@ mod tests {
     }
 }
 
-/// Decode already bounded native codec bytes through the existing admitted reader.
+/// Materialize only bytes from the original sealed native/plain integer writer.
+/// The existing reader supplies parsed numeric metadata; no text-number parser
+/// runs on this strict route. Arbitrary input uses the legacy reader or original
+/// owned-value clone boundary, never this trusted-written mode.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub(crate) fn native_json_with_budget(
+pub(crate) fn written_native_json_with_budget(
     bytes: &[u8],
     budget: &mut dyn IntegerDecimalBudget,
     cancel: &Cancel,
 ) -> Result<Value, ModelKeyError> {
     let admission = Admission::new(budget, cancel, None);
-    let result = admission.json_value(bytes);
+    let result = admission.written_json_value(bytes);
+    admission.finish(result)
+}
+
+/// Clone an already-owned original result through the same admitted JSON walker.
+pub(crate) fn clone_recording_json_with_budget(
+    value: &Value,
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+) -> Result<Value, ModelKeyError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }

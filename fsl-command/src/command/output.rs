@@ -2602,6 +2602,138 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-57")]
+    fn recording_reader_prefix_denial_keeps_original_chunk_consumption_and_source_in_both_writers()
+    {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use std::{
+            error::Error,
+            sync::{Arc, Mutex},
+        };
+        for (kind, setting) in [
+            (NativeJoinChargeKind::Work, "i2.work_units"),
+            (NativeJoinChargeKind::Storage, "i2.native_join_storage"),
+        ] {
+            let original = (
+                Arc::new(Mutex::new(NativeJoinBudget::new(10, 10))),
+                IdentityLimits { input_bytes: 1_000 },
+            );
+            let cancel = filament_exact::Cancel::new();
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::PreparationOutput(7),
+                form: "recording-original-owned-view",
+            };
+            fsl_replay::admit_recording_read_charge(&original, &cancel, kind, 7, locus).unwrap();
+            let denied =
+                fsl_replay::admit_recording_read_charge(&original, &cancel, kind, 4, locus)
+                    .unwrap_err();
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            let later = fsl_replay::admit_recording_read_charge(
+                &original,
+                &cancel,
+                kind,
+                99,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(99),
+                    form: "later",
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                later, denied,
+                "the original first unpaid owner outranks later cancellation"
+            );
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
+                    denied,
+                )),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(legacy["code"], "stage_limit_exceeded");
+            assert_eq!(legacy["details"]["actual"], "4");
+            assert_eq!(legacy["details"]["consumed"], "7");
+            assert_eq!(legacy["details"]["bound"], "10");
+            assert_eq!(legacy["details"]["setting"], setting);
+            assert_eq!(legacy["details"]["native_form"], locus.form);
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+            let read = failure
+                .cause
+                .source()
+                .unwrap()
+                .downcast_ref::<crate::command::AnalyzeReadError>()
+                .unwrap();
+            let prefix = read
+                .source()
+                .unwrap()
+                .downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>()
+                .unwrap();
+            let fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                denied,
+                consumed,
+                locus: actual_locus,
+                ..
+            } = prefix
+            else {
+                panic!("original budget failure")
+            };
+            assert_eq!(denied.amount, 4);
+            assert_eq!(*actual_locus, Some(locus));
+            assert_eq!(
+                match kind {
+                    NativeJoinChargeKind::Work => consumed.work,
+                    NativeJoinChargeKind::Storage => consumed.storage,
+                },
+                7
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-57")]
+    fn recording_reader_prefix_nested_codec_limit_keeps_existing_limit_fields_without_native_counters(
+    ) {
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+        use fsl_eval::simulation::EncodingRefusal;
+        for expansion in [false, true] {
+            let canonical = filament_canonical::to_vec(
+                &"original-owned-output",
+                filament_canonical::Limits::new(1),
+            )
+            .unwrap_err();
+            let native = EncodingRefusal::of(&canonical, IdentityLimits { input_bytes: 1 });
+            let EncodingRefusal::Limit(expected) = &native else {
+                panic!("real canonical byte limit")
+            };
+            let expected_details = crate::command::package_read_limit_details(expected, None);
+            let key = ModelKeyError::Encoding(native);
+            let prefix = if expansion {
+                fsl_replay::NativeProtocolPrefixRefusal::Expansion(ModelKeyExpansionError::Key(key))
+            } else {
+                fsl_replay::NativeProtocolPrefixRefusal::Key(key)
+            };
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
+                    prefix,
+                )),
+                crate::Sources::default(),
+            );
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(
+                legacy["details"],
+                serde_json::Value::Object(expected_details)
+            );
+            assert_eq!(legacy["details"]["setting"], "identity.input_bytes");
+            assert!(legacy["details"].get("consumed").is_none());
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        }
+    }
+
+    #[test]
     #[trace("FR-621-AC-34", "FR-621-AC-36")]
     fn recording_reader_error_preserves_escaped_pointer_outer_locus_and_sources_in_both_writers() {
         use std::error::Error;

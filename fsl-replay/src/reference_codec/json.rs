@@ -95,7 +95,7 @@ impl<'d> Iterator for Object<'d> {
 enum Kind<'d> {
     Null,
     Bool(bool),
-    Number(&'d str),
+    Number(filament_canonical::Number<'d>),
     NativeNumber(&'d serde_json::Number),
     Text(&'d str),
     Array(Array<'d>),
@@ -107,7 +107,7 @@ impl<'d> Input<'d> {
             Self::Parsed(node) => match node.node() {
                 Node::Null => Kind::Null,
                 Node::Bool(value) => Kind::Bool(value),
-                Node::Number(value) => Kind::Number(value.text()),
+                Node::Number(value) => Kind::Number(value),
                 Node::String(value) => Kind::Text(value),
                 Node::Array(value) => Kind::Array(Array::Parsed(value)),
                 Node::Object(value) => Kind::Object(Object::Parsed(value)),
@@ -123,6 +123,14 @@ impl<'d> Input<'d> {
         }
     }
 }
+// Parsed legacy text and bytes from the original native writer have distinct
+// numeric ownership contracts. Borrowed original numbers always use clone.
+#[derive(Clone, Copy)]
+enum NumberPolicy {
+    LegacyText,
+    TrustedWrittenInteger,
+}
+
 enum Task<'d> {
     Read(Input<'d>, usize),
     Array(Array<'d>, DeepJson, usize),
@@ -145,6 +153,72 @@ impl Admission<'_> {
         Ok(())
     }
 
+    /// The configured arbitrary-precision owner exposes its existing storage spelling.
+    /// Admission precedes the one owned String clone; no numeric parser runs here.
+    pub(super) fn json_number_clone(
+        &self,
+        number: &serde_json::Number,
+    ) -> Result<serde_json::Number, ModelKeyError> {
+        let bytes = number.as_str().len();
+        self.work(bytes)?;
+        self.reserve(bytes)?;
+        Ok(number.clone())
+    }
+
+    /// Materialize only exact integral values from the original canonical writer.
+    /// Its integer owner admits magnitudes through 2^53 inclusive; tagged semantic
+    /// numeric values remain strings. This never parses arbitrary numeric text.
+    pub(super) fn json_written_integer(
+        &self,
+        number: filament_canonical::Number<'_>,
+    ) -> Result<serde_json::Number, ModelKeyError> {
+        self.work(1)?;
+        let value = number.value();
+        // Matches the pinned canonical integer writer's exact inclusive bound.
+        const MAX_EXACT_WRITTEN_INTEGER: f64 = 9_007_199_254_740_992.0;
+        if !value.is_finite() || value.fract() != 0.0 || value.abs() > MAX_EXACT_WRITTEN_INTEGER {
+            return Err(ModelKeyError::Unsupported(
+                "native-written integral JSON number",
+            ));
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "The finite integral magnitude is bounded by 2^53, inside u64."
+        )]
+        let magnitude = value.abs() as u64;
+        let negative = value < 0.0;
+        let digits = if magnitude == 0 {
+            1
+        } else {
+            magnitude.ilog10() as usize + 1
+        } + usize::from(negative);
+        self.work(
+            digits
+                .checked_add(number.text().len())
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
+        self.reserve(digits)?;
+        let materialized = if negative {
+            #[allow(
+                clippy::cast_possible_wrap,
+                reason = "Magnitude is at most 2^53, inside i64."
+            )]
+            let signed = -(magnitude as i64);
+            serde_json::Number::from(signed)
+        } else {
+            serde_json::Number::from(magnitude)
+        };
+        // No rounding, exponent respelling or negative-zero acceptance is granted
+        // to bytes that did not come from the original canonical integer writer.
+        if materialized.as_str() != number.text() {
+            return Err(ModelKeyError::Unsupported(
+                "native-written integer spelling",
+            ));
+        }
+        Ok(materialized)
+    }
+
     fn json_text(&self, text: &str) -> Result<String, ModelKeyError> {
         self.work(text.len())?;
         self.reserve(text.len())?;
@@ -159,6 +233,15 @@ impl Admission<'_> {
     }
 
     pub(super) fn json_value(&self, bytes: &[u8]) -> Result<Value, ModelKeyError> {
+        self.json_value_with(bytes, NumberPolicy::LegacyText)
+    }
+
+    /// Only original native/plain integer writer bytes enter this mode.
+    pub(super) fn written_json_value(&self, bytes: &[u8]) -> Result<Value, ModelKeyError> {
+        self.json_value_with(bytes, NumberPolicy::TrustedWrittenInteger)
+    }
+
+    fn json_value_with(&self, bytes: &[u8], policy: NumberPolicy) -> Result<Value, ModelKeyError> {
         self.work(bytes.len())?;
         let document =
             filament_canonical::read_with_reservation(bytes, u64::MAX, &mut Provision(self))
@@ -179,7 +262,7 @@ impl Admission<'_> {
                     | ReadError::DuplicateName { .. } => ModelKeyError::Unsupported(MALFORMED),
                     _ => ModelKeyError::Unsupported(MALFORMED),
                 })?;
-        self.build_json(Input::Parsed(document.root()), usize::MAX)
+        self.build_json(Input::Parsed(document.root()), usize::MAX, policy)
     }
 
     pub(super) fn borrowed_json(
@@ -187,10 +270,15 @@ impl Admission<'_> {
         value: &Value,
         max_depth: usize,
     ) -> Result<Value, ModelKeyError> {
-        self.build_json(Input::Borrowed(value), max_depth)
+        self.build_json(Input::Borrowed(value), max_depth, NumberPolicy::LegacyText)
     }
 
-    fn build_json(&self, input: Input<'_>, max_depth: usize) -> Result<Value, ModelKeyError> {
+    fn build_json(
+        &self,
+        input: Input<'_>,
+        max_depth: usize,
+        policy: NumberPolicy,
+    ) -> Result<Value, ModelKeyError> {
         let mut tasks = Vec::new();
         self.push(&mut tasks, Task::Read(input, 0))?;
         let mut result = DeepJson(None);
@@ -205,14 +293,19 @@ impl Admission<'_> {
                         Kind::Null => result.0 = Some(Value::Null),
                         Kind::Bool(value) => result.0 = Some(Value::Bool(value)),
                         Kind::NativeNumber(number) => {
-                            result.0 = Some(Value::Number(number.clone()))
+                            result.0 = Some(Value::Number(self.json_number_clone(number)?))
                         }
                         Kind::Number(number) => {
-                            result.0 = Some(Value::Number(
-                                number
+                            let number = match policy {
+                                NumberPolicy::LegacyText => number
+                                    .text()
                                     .parse()
                                     .map_err(|_| ModelKeyError::Unsupported(MALFORMED))?,
-                            ))
+                                NumberPolicy::TrustedWrittenInteger => {
+                                    self.json_written_integer(number)?
+                                }
+                            };
+                            result.0 = Some(Value::Number(number));
                         }
                         Kind::Text(text) => result.0 = Some(Value::String(self.json_text(text)?)),
                         Kind::Array(items) => {

@@ -486,8 +486,9 @@ pub(crate) use model_check::replay::{handoff_identities_refusal, handoff_join_re
 pub use model_check::replay::{
     admit_native_protocol_charge, admit_recording_read_charge,
     admit_native_protocol_json_ownership, project_native_protocol_output,
-    read_native_protocol_node_key, read_native_protocol_step_owned, with_native_protocol_prefix,
-    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    clone_recording_read_json, read_native_protocol_node_key, read_native_protocol_step_owned,
+    with_native_protocol_prefix, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+    NativeProtocolPrefixView,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,

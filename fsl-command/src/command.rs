@@ -1681,6 +1681,11 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
     match error {
+        Read::NativePrefix(native) => Code::from_code(
+            fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(native)
+                .code(),
+        )
+        .unwrap_or(Code::RuntimeInvariant),
         Read::NativeJoin(native) => native
             .limit()
             .and_then(|limit| {
@@ -1768,6 +1773,10 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&str> {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
     match error {
+        Read::NativePrefix(native) => Some(
+            fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(native)
+                .cause(),
+        ),
         Read::NativeJoin(native) => native.limit().map(|limit| limit.kind().catalog_cause()),
         Read::Outcome(fsl_replay::OutcomeReadError::Recording { cause, .. }) => {
             Some(cause.as_str())
@@ -1820,6 +1829,9 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
     use AnalyzeReadError as Read;
     let mut details = Map::new();
     match error {
+        Read::NativePrefix(native) => {
+            details = recording_native_prefix_details(native);
+        }
         Read::NativeJoin(native) => {
             if let Some(limit) = native.limit() {
                 details = package_read_limit_details(limit, None);
@@ -1920,6 +1932,80 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
         _ => {}
     }
     details
+}
+
+fn recording_native_prefix_encoding_limit(
+    error: &fsl_replay::NativeProtocolPrefixRefusal,
+) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    use fsl_eval::simulation::model::{ModelKeyError as Key, ModelKeyExpansionError as Expansion};
+    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
+    match error {
+        Prefix::Key(Key::Encoding(EncodingRefusal::Limit(limit)))
+        | Prefix::Expansion(Expansion::Key(Key::Encoding(EncodingRefusal::Limit(limit)))) => {
+            Some(limit)
+        }
+        _ => None,
+    }
+}
+
+fn recording_native_prefix_details(
+    error: &fsl_replay::NativeProtocolPrefixRefusal,
+) -> serde_json::Map<String, serde_json::Value> {
+    use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
+    use fsl_eval::simulation::model::{ModelKeyError as Key, ModelKeyExpansionError as Expansion};
+    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
+    use serde_json::{json, Map, Value};
+    if let Some((setting, amount, consumed, bound, locus)) =
+        RecordingRefusal::native_prefix_limit(error)
+    {
+        let mut fields = Map::from_iter([
+            ("kind".to_owned(), json!(setting.kind().catalog_cause())),
+            ("bound".to_owned(), json!(bound.to_string())),
+            // IR retains the original denied CHUNK, never consumed + amount.
+            ("actual".to_owned(), json!(amount.to_string())),
+            ("consumed".to_owned(), json!(consumed.to_string())),
+            ("setting".to_owned(), json!(setting.name())),
+        ]);
+        if let Some(locus) = locus {
+            fields.insert("native_form".to_owned(), json!(locus.form));
+        }
+        return fields;
+    }
+    if let Some(limit) = recording_native_prefix_encoding_limit(error) {
+        return package_read_limit_details(limit, None);
+    }
+    match error {
+        Prefix::Cancelled(source)
+        | Prefix::Key(Key::Cancelled(source))
+        | Prefix::Expansion(Expansion::Key(Key::Cancelled(source))) => Map::from_iter([(
+            "source".to_owned(),
+            json!(match source {
+                filament_exact::CancelCause::Requested => "requested",
+                filament_exact::CancelCause::Deadline => "deadline",
+            }),
+        )]),
+        Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
+        | Prefix::Expansion(Expansion::Key(Key::Encoding(EncodingRefusal::Allocation {
+            requested,
+        }))) => Map::from_iter([("requested".to_owned(), json!(requested))]),
+        Prefix::Expansion(Expansion::Expansion(stop)) => {
+            let mut fields = Map::new();
+            if let Some(requested) = stop.allocation_requested {
+                fields.insert("requested".to_owned(), json!(requested));
+            }
+            if let Some(limit) = stop.limit {
+                fields.insert("resource".to_owned(), json!(limit.limit_name()));
+            }
+            fields
+        }
+        Prefix::Fault(invariant) => Map::from_iter([(
+            "invariant".to_owned(),
+            Value::String((*invariant).to_owned()),
+        )]),
+        _ => Map::new(),
+    }
 }
 
 #[implements("FR-621-AC-35")]

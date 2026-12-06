@@ -402,3 +402,133 @@ fn reference_scalar_cancellation_and_checked_capacity_keep_the_original_cause() 
         assert_eq!(budget.spent_storage, 0);
     });
 }
+
+#[trace("FR-895-AC-58")]
+#[test]
+fn admitted_native_number_clone_charges_original_spelling_before_owned_copy() {
+    // Parsing creates this already-owned input before the measured clone boundary.
+    let number: serde_json::Number = "123456789012345678901234567890.125e+99".parse().unwrap();
+    let bytes = number.as_str().len();
+    let cancel = Cancel::new();
+    let mut exact = Budget::new(bytes as u64, bytes);
+    let actual = super::Admission::new(&mut exact, &cancel, None)
+        .json_number_clone(&number)
+        .unwrap();
+    assert_eq!(actual.as_str(), number.as_str());
+    assert_eq!((exact.work, exact.storage), (0, 0));
+    assert_eq!(
+        (exact.spent_work, exact.spent_storage),
+        (bytes as u64, bytes)
+    );
+
+    let mut work_short = Budget::new(bytes as u64 - 1, bytes);
+    assert!(matches!(
+        super::Admission::new(&mut work_short, &cancel, None).json_number_clone(&number),
+        Err(ModelKeyError::Denied)
+    ));
+    assert_eq!(work_short.spent_storage, 0);
+    let mut storage_short = Budget::new(bytes as u64, bytes - 1);
+    assert!(matches!(
+        super::Admission::new(&mut storage_short, &cancel, None).json_number_clone(&number),
+        Err(ModelKeyError::Denied)
+    ));
+    assert_eq!(storage_short.spent_work, bytes as u64);
+    assert_eq!(storage_short.spent_storage, 0);
+}
+
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+#[test]
+fn admitted_native_number_clone_preserves_deadline_before_storage() {
+    let text = format!("1{}", "0".repeat(4_000));
+    let number: serde_json::Number = text.parse().unwrap();
+    let cancel = Cancel::new();
+    let mut budget = Budget::new(10_000, 10_000);
+    budget.trip = Some(cancel.clone());
+    assert!(matches!(
+        super::Admission::new(&mut budget, &cancel, None).json_number_clone(&number),
+        Err(ModelKeyError::Cancelled(CancelCause::Deadline))
+    ));
+    assert_eq!(budget.spent_work, number.as_str().len() as u64);
+    assert_eq!(budget.spent_storage, 0);
+}
+
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+#[test]
+fn written_native_json_integer_boundaries_admit_exact_digits_before_construction() {
+    use filament_canonical::{Limits, Node};
+    let cancel = Cancel::new();
+    let limit = 1_i64 << 53;
+    for integer in [-limit, -limit + 1, -1, 0, limit - 1, limit] {
+        // The actual original integer writer, not an arbitrary text input,
+        // establishes the source representation before the measured boundary.
+        let bytes = filament_canonical::to_vec(&integer, Limits::new(128)).unwrap();
+        let document = filament_canonical::read(&bytes, 128).unwrap();
+        let Node::Number(number) = document.root().node() else {
+            panic!("integer writer emits a number")
+        };
+        let text = integer.to_string();
+        let digits = text.len();
+        let work = 1 + 2 * digits as u64;
+        let mut exact = Budget::new(work, digits);
+        let actual = super::Admission::new(&mut exact, &cancel, None)
+            .json_written_integer(number)
+            .unwrap();
+        assert_eq!(actual.as_str(), text);
+        assert_eq!(
+            (exact.work, exact.storage),
+            (0, 0),
+            "only actual owned digit bytes, no parser private growth tariff"
+        );
+        let mut storage_short = Budget::new(work, digits - 1);
+        assert!(matches!(
+            super::Admission::new(&mut storage_short, &cancel, None).json_written_integer(number),
+            Err(ModelKeyError::Denied)
+        ));
+        assert_eq!(
+            storage_short.spent_storage, 0,
+            "number construction follows its full digit reservation"
+        );
+        let mut work_short = Budget::new(work - 1, digits);
+        assert!(matches!(
+            super::Admission::new(&mut work_short, &cancel, None).json_written_integer(number),
+            Err(ModelKeyError::Denied)
+        ));
+        assert_eq!(work_short.spent_storage, 0);
+    }
+    assert!(
+        filament_canonical::to_vec(&(limit + 1), Limits::new(128)).is_err(),
+        "original integer writer refuses beyond its exact bound"
+    );
+    let fractional = filament_canonical::to_vec(&1.25_f64, Limits::new(128)).unwrap();
+    let document = filament_canonical::read(&fractional, 128).unwrap();
+    let Node::Number(number) = document.root().node() else {
+        panic!("number")
+    };
+    let mut budget = Budget::new(1000, 1000);
+    assert!(matches!(
+        super::Admission::new(&mut budget, &cancel, None).json_written_integer(number),
+        Err(ModelKeyError::Unsupported(
+            "native-written integral JSON number"
+        ))
+    ));
+    assert_eq!(
+        budget.spent_storage, 0,
+        "unsupported numeric source stops before number allocation"
+    );
+    for untrusted in ["9007199254740993", "1e2", "-0"] {
+        let document = filament_canonical::read(untrusted.as_bytes(), 128).unwrap();
+        let Node::Number(number) = document.root().node() else {
+            panic!("number")
+        };
+        let mut budget = Budget::new(1000, 1000);
+        assert!(
+            matches!(
+                super::Admission::new(&mut budget, &cancel, None).json_written_integer(number),
+                Err(ModelKeyError::Unsupported(
+                    "native-written integer spelling"
+                ))
+            ),
+            "no rounded/respelt untrusted number becomes output"
+        );
+    }
+}
