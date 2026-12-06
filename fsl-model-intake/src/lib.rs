@@ -726,7 +726,7 @@ mod conversion_tests {
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
 
-    #[trace("FR-056-AC-19", "FR-260-AC-2", "FR-260-AC-6", "FR-506-AC-2")]
+    #[trace("FR-056-AC-19", "FR-506-AC-2")]
     #[test]
     fn reader_cause_lists_preserve_valid_documents_and_single_failures() {
         let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
