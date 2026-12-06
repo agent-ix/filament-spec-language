@@ -44,6 +44,8 @@ mod cross_check;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
+#[cfg(test)]
+mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
 mod tool_failure;

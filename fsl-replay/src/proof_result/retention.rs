@@ -128,7 +128,7 @@ impl TerminalValue {
     /// Initialized retained storage under the existing header/payload policy;
     /// this is not a promise about an allocator's private reservation size.
     #[implements("FSpec-FR-331-AC-87")]
-    fn retention_bytes() -> usize {
+    pub(super) fn retention_bytes() -> usize {
         shared_storage_bytes::<Self>()
     }
 
