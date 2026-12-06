@@ -101,6 +101,7 @@ fn an_activation_list_of_the_other_kind_is_refused() {
     assert_eq!(
         call(&each, &each.subject(&[]), &asked)
             .expect("the matching list")
+            .result()
             .activation,
         ActivationState::Active
     );
@@ -313,9 +314,9 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
         &mut unlimited(),
     )
     .expect("an overflowing sum is a result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert_eq!(result.truth, None);
-    match result.incomplete {
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().truth, None);
+    match result.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::Limit(reached)) => {
             assert_eq!(reached.counter, EvidenceCounter::HistorySpan);
         }
@@ -537,10 +538,13 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
     // A progress assertion that contradicts the retained ledger.
     let mut first = delivered("t1");
     first.progress_ledger = Some(ProgressLedger::new());
-    let kept = call(&each, &subject, &first)
-        .expect("a result")
+    let first_result = call(&each, &subject, &first).expect("a result");
+    let kept = first_result
+        .result()
         .progress_ledger
-        .expect("a ledger");
+        .as_ref()
+        .expect("a ledger")
+        .clone();
     let mut regress = delivered("t1");
     regress.progress_ledger = Some(kept.clone());
     regress.decision_progress = Some(50);
