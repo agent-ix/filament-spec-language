@@ -3856,7 +3856,8 @@ fn package_clause_selection_outcomes(
                 serde_json::to_vec(&first).unwrap(),
             )
             .unwrap();
-            second["observation"] = json!("pre");
+            second["populations"][0]["objects"][0]["fields"]["versionNumber"] =
+                json!({"boolean": true});
         }
         SelectionObjects::UniverseOnly => {
             second["populations"][0]["objects"][0]["key"] = json!("b")
@@ -3870,7 +3871,7 @@ fn package_clause_selection_outcomes(
     .unwrap();
     let mut third = snapshot_of(directory.path(), &["a"], true);
     third["identity"]["identity"] = json!("selection-third");
-    third["observation"] = json!("pre");
+    third["populations"][0]["objects"][0]["fields"]["versionNumber"] = json!({"boolean": true});
     std::fs::write(
         directory.path().join("third.json"),
         serde_json::to_vec(&third).unwrap(),
@@ -3912,8 +3913,8 @@ fn package_clause_selection_outcomes(
                     panic!("{:?}", report.disposition);
                 };
                 if matches!(objects, SelectionObjects::MissingFirstThenBadSecond) {
-                    assert_eq!(refusal.catalog.code(), "wrong_snapshot");
-                    assert_eq!(refusal.catalog.cause(), "wrong-observation");
+                    assert_eq!(refusal.catalog.code(), "invalid_runtime_input");
+                    assert_eq!(refusal.catalog.cause(), "wrong-value-kind");
                 } else {
                     assert_eq!(refusal.catalog.code(), "invalid_runtime_input");
                     assert_eq!(refusal.catalog.cause(), "wrong-role-mapping");
