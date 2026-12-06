@@ -247,9 +247,19 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
     let full = certificate(&outcome);
     assert!(!full.states.is_empty());
     let request = each.request(&world, UNLIMITED);
-    assert!(matches!(check(&request, &full), TemporalCertificateCheck::Accepted));
     assert!(matches!(
-        settled(&world, &each, &outcome).value,
+        check(&request, &full),
+        TemporalCertificateCheck::Accepted
+    ));
+    let settled = settle_without_replay(
+        outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut fixture_output_admission(),
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        settled.record().value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -291,8 +301,15 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
         check(&guarded.request(&world, UNLIMITED), &full),
         TemporalCertificateCheck::Accepted
     ));
+    let settled = settle_without_replay(
+        outcome,
+        &ModelCheckLimits::default(),
+        &guarded.request(&world, UNLIMITED),
+        &mut fixture_output_admission(),
+        &Cancel::new(),
+    );
     assert!(matches!(
-        settled(&world, &guarded, &outcome).value,
+        settled.record().value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -327,7 +344,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         &check(&jump.request(&world, UNLIMITED), &prefix),
         &rejected(
             CertificateRule::BadState,
-            jump.rejecting(&world, &object, 2)
+            jump.rejecting(&world, &object, 2),
         ),
     );
 
@@ -348,7 +365,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         &check(&stutter.request(&world, UNLIMITED), &prefix),
         &rejected(
             CertificateRule::BadState,
-            stutter.rejecting(&world, &object, 3)
+            stutter.rejecting(&world, &object, 3),
         ),
     );
 
@@ -369,7 +386,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         &check(&older.request(&world, UNLIMITED), &prefix),
         &rejected(
             CertificateRule::BadState,
-            older.rejecting(&world, &object, 2)
+            older.rejecting(&world, &object, 2),
         ),
     );
 
@@ -417,7 +434,7 @@ fn a_tampered_on_each_tp3_certificate_is_rejected_at_the_tampered_state() {
         &check(&request, &other_activation),
         &rejected(
             CertificateRule::ShapeMismatch,
-            least(&other_activation.states)
+            least(&other_activation.states),
         ),
     );
 }
@@ -450,15 +467,25 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
             required: None,
         }),
     );
-    let record = settle_without_replay(&outcome, &limits, &request, &Cancel::new());
+    let mut output_owner = fixture_output_admission();
+    let record = settle_without_replay(
+        outcome,
+        &limits,
+        &request,
+        &mut output_owner,
+        &Cancel::new(),
+    );
     assert!(matches!(
-        record.value,
+        record.record().value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value,
             required: None,
-        }) if *value == below
+        }) if value == below
     ));
+    let outcome = record
+        .into_source()
+        .expect("the original holding proof source is retained");
 
     // Cancelled by the first charge the check makes, not before the call.
     let polls = Arc::new(AtomicU32::new(0));
@@ -474,15 +501,16 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     assert!(handle.set(cancel.clone()).is_ok());
     assert_eq!(cancel.cause(), None, "not cancelled before the check");
     let cancelled_record = settle_without_replay(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &cancel,
     );
     assert!(polls.load(Ordering::Relaxed) >= 1, "the check polled");
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(matches!(
-        cancelled_record.value,
+        cancelled_record.record().value,
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
@@ -519,7 +547,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &check(&undefined.request(&world, UNLIMITED), &prefix),
         &rejected(
             CertificateRule::BadState,
-            undefined.rejecting(&world, &object, 2)
+            undefined.rejecting(&world, &object, 2),
         ),
     );
 }
@@ -569,10 +597,11 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         other => panic!("expected the clause-root-unresolved refusal, got {other:?}"),
     }
     let record = settle_without_replay(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut fixture_output_admission(),
         &Cancel::new(),
     );
-    assert!(matches!(record.value, TerminalValue::Failed));
+    assert!(matches!(record.record().value, TerminalValue::Failed));
 }
