@@ -2428,6 +2428,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
     let source_ref = package.graph().source();
     let provision = SourceProvision::single(source_ref, &world.unit);
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let engines = Engines::fsl().expect("the layer-A engines register");
     let selections = items
         .as_array()
@@ -2483,7 +2484,9 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     method,
                 },
                 &filament_exact::Cancel::new(),
+                &mut output_admission,
             )
+            .expect("the state-graph analysis request admits its output")
             .expect("the selected state-graph claim builds an item")
         })
         .collect::<Vec<_>>();

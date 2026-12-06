@@ -442,12 +442,19 @@ fn run_in(
         max_cases: ask.max_cases.and_then(NonZeroU64::new),
         reported: ask.reported,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         engines,
         vec![value_item(index(), package, key, request)],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 
@@ -892,6 +899,11 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
     let only_deep_input =
         IntegerInterval::new(Integer::from(20_i64), Integer::from(20_i64)).unwrap();
     let target = target.bounded(node, &only_deep_input);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(
@@ -906,7 +918,9 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
         )],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(matches!(
         terminal(&record),
@@ -1010,6 +1024,11 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         target.parameters()[0].domain(),
         ParameterDomain::Integers(None)
     ));
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(
@@ -1024,7 +1043,9 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         )],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     // This is an inconclusive ValueValidity result, not a Kani proof with
     // zero SUCCESS checks.
@@ -1281,12 +1302,19 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
         max_cases: NonZeroU64::new(u64::MAX),
         reported: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let huge = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(index(), &package, &breaks, request)],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(
         matches!(terminal(&huge), TerminalValue::Refuted),
@@ -1313,12 +1341,19 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
         max_cases: None,
         reported: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(index(), &package, &key, request)],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert!(matches!(
         terminal(&records[0]),
         TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
@@ -1350,6 +1385,11 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         target.parameters()[0].domain(),
         ParameterDomain::Integers(Some(_))
     ));
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![value_item(
@@ -1364,7 +1404,9 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         )],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(matches!(
         terminal(&record),
@@ -1414,12 +1456,19 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         max_cases: None,
         reported: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::default(),
         vec![value_item(index(), &package, &key, request)],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let Settlement::Disposed(disposed) = &records[0].settlement else {
         panic!("a disposition")
     };
@@ -1511,12 +1560,19 @@ fn negotiated_refusals_run_no_arm() {
         });
         let item: AnalyzeItem<'_> =
             value_item(index(), &package, &key, request).disposed(disposition, None);
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![item],
             &guarded(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the explicit analysis request admits its output");
         let Settlement::Disposed(disposed) = &records[0].settlement else {
             panic!()
         };
@@ -1651,12 +1707,19 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     });
     let item: AnalyzeItem<'_> =
         value_item(index(), &package, &occurrence, request).disposed(disposition, None);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let Settlement::Disposed(disposed) = &records[0].settlement else {
         panic!("a requires-bound disposition is settled without evaluating a value arm");
     };
@@ -1996,6 +2059,11 @@ fn engines_under(
 
 fn provider_run(engines: &Engines, package: &CheckedPackage, key: &OccurrenceKey) -> AnalyzeRecord {
     let target = ValueTarget::select(package, "q", key);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         engines,
         vec![provider_item(
@@ -2019,7 +2087,9 @@ fn provider_run(engines: &Engines, package: &CheckedPackage, key: &OccurrenceKey
         )],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 
@@ -2034,6 +2104,11 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
     let key = only_scalar_key(&package, "q");
     let (engines, calls) = engines_with_provider(ProviderVerdict::Proved);
     let backend = fsl_foundation::BackendId::new(SMT);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![provider_item(
@@ -2057,7 +2132,9 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
         )],
         &guarded(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     let Settlement::Disposed(disposed) = &record.settlement else {
         panic!("expected a disposition: {:?}", record.settlement);
@@ -2170,6 +2247,11 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
         .expect("a new backend");
     let backend = fsl_foundation::BackendId::new(SMT);
     let at = RequestIndex::new(3);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &engines,
         vec![provider_item(
@@ -2193,7 +2275,9 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert_eq!(records[0].request_index, at);
     assert!(
         matches!(
@@ -2441,6 +2525,11 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let target = ValueTarget::select(&package, "q", &key);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![provider_item(
@@ -2464,7 +2553,9 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(matches!(
         terminal(&record),

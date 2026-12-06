@@ -233,16 +233,25 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
     let world = World::new(&prob_world::link(EACH));
     let captured = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&captured);
-    let record = analyze_items(
-        &Engines::fsl().expect("the analyzer engines are available"),
-        vec![exact_probabilistic_item_witness_tampered(
-            RequestIndex::new(0),
-            world.request("FalseEach", ModelCheckLimits::default()),
-            move |witness| *sink.lock().unwrap() = Some(witness.clone()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the analyzer engines are available"),
+            vec![exact_probabilistic_item_witness_tampered(
+                RequestIndex::new(0),
+                world.request("FalseEach", ModelCheckLimits::default()),
+                move |witness| *sink.lock().unwrap() = Some(witness.clone()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     assert_eq!(
         record.terminal().map(|terminal| terminal.value().clone()),

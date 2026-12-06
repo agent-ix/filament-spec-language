@@ -1958,12 +1958,18 @@ fn analyzed(
     items: Vec<fsl_analyze::analyze::AnalyzeItem<'_>>,
     diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
 ) -> Vec<AnalyzeRecord> {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items_with_diagnostics(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
         diagnostics,
+        &mut output_admission,
     )
     .expect("the native request states its applicable diagnostic policy")
 }

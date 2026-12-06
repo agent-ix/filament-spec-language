@@ -343,12 +343,23 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
         } else {
             input.limits.max_clock_cap = 2;
         }
+        let analysis_request = input;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &Engines::fsl().expect("engines"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), input)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                analysis_request,
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         assert!(matches!(record.terminal().unwrap().value(),
             TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. })
@@ -1365,13 +1376,21 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
             4 => input.limits.max_clocks = 0,
             _ => unreachable!(),
         }
-        let item = exact_probabilistic_item(RequestIndex::new(0), input);
+        let analysis_request = input;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         assert!(
             matches!(record.terminal().expect("terminal").value(),
@@ -1574,13 +1593,21 @@ fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
     );
     let engines = Engines::fsl().expect("engines");
     let run = |cancel: &Cancel| {
-        let item = exact_probabilistic_item(RequestIndex::new(0), request(&world, "Upper"));
+        let analysis_request = request(&world, "Upper");
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![item],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     };
     let live = Cancel::new();

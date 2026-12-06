@@ -640,6 +640,9 @@ fn timed_race_replays_the_maximum_and_minimum_free_delay_rows() {
             .probabilistic_model()
             .claim(name)
             .expect("the claim checks");
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             fsl_analyze::exact_probabilistic::ProductRequest {
@@ -651,12 +654,18 @@ fn timed_race_replays_the_maximum_and_minimum_free_delay_rows() {
                 limits: ExactProbLimits::default(),
             },
         );
-        let record = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )
+        let record = {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        }
         .remove(0);
         let evidence = record
             .probabilistic_counterexample
@@ -1367,6 +1376,9 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
         .probabilistic_model()
         .claim("Max")
         .expect("the claim checks");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         fsl_analyze::exact_probabilistic::ProductRequest {
@@ -1378,12 +1390,18 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
             limits: ExactProbLimits::default(),
         },
     );
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let replayed_witness = record
         .probabilistic_counterexample
@@ -1482,6 +1500,9 @@ fn timed_detour_scheduler_tampering_is_refused() {
         .claim("Max")
         .expect("the claim checks");
     let tampered = |tamper: fn(&mut fsl_replay::ProbabilisticCounterexample)| {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
             fsl_foundation::RequestIndex::new(0),
             fsl_analyze::exact_probabilistic::ProductRequest {
@@ -1494,12 +1515,18 @@ fn timed_detour_scheduler_tampering_is_refused() {
             },
             tamper,
         );
-        analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )
+        {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        }
         .remove(0)
     };
     let refusal = |record: fsl_analyze::analyze::AnalyzeRecord| {
@@ -1691,6 +1718,9 @@ fn a_witness_row_naming_b_alone_refuses() {
         .probabilistic_model()
         .claim("Max")
         .expect("the claim checks");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         fsl_analyze::exact_probabilistic::ProductRequest {
@@ -1702,12 +1732,18 @@ fn a_witness_row_naming_b_alone_refuses() {
             limits: ExactProbLimits::default(),
         },
     );
-    let admitted = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let admitted = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let evidence = admitted
         .probabilistic_counterexample
@@ -1746,6 +1782,9 @@ fn a_witness_row_naming_b_alone_refuses() {
     }));
 
     let c = schedule(&world, &built, "C");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         fsl_foundation::RequestIndex::new(0),
         fsl_analyze::exact_probabilistic::ProductRequest {
@@ -1772,12 +1811,18 @@ fn a_witness_row_naming_b_alone_refuses() {
             rows[0].free.retain(|(identity, _)| identity != &c);
         },
     );
-    let refused = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let refused = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     assert_eq!(
         refused.terminal().expect("terminal result").value(),

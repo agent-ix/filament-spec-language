@@ -410,12 +410,13 @@ fn package_state_graph_value(
         &Cancel::new(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let item = PackageStateGraphSubject::new(
         &input,
         &handoff.bytes,
         handoff.supply(),
         world.binding(),
-        AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        output_limits,
         occurrence,
     )
     .expect("the package route rebuilds this claim")
@@ -424,12 +425,16 @@ fn package_state_graph_value(
         ..TemporalItem::default()
     })
     .item(RequestIndex::new(0));
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines admit"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .into_iter()
     .next()
     .expect("one package-route record");
@@ -1501,11 +1506,12 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
     let bare = handoff.bare();
     let input = PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
         .expect("the package route reads the terminal nodes");
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let items = [
         deadlock_model_item(
             &RunInput::source(&world.package),
             &world.binding(),
-            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            output_limits,
             &world.source,
             &claim,
             &form,
@@ -1516,7 +1522,7 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
             &handoff.bytes,
             handoff.supply(),
             world.binding(),
-            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            output_limits,
             &claim,
             &form,
         )
@@ -1538,12 +1544,16 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
             .find(|(request, _)| request.item_kind() == Some(ItemKind::DeadlockFreedom))
             .expect("a subject that reads one identity has its deadlock item");
         let run = derived_model_item(request, obligation, item).expect("the deadlock-freedom run");
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![run],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     })
 }

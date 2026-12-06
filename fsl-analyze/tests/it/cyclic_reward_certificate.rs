@@ -181,15 +181,24 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
             at: ProbabilityCertificateLocus::ProductState(key.clone())
         })
     );
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            closed.request("Cost", ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                closed.request("Cost", ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     // The closed zero-cost class never reaches the target, so the expected
     // total is infinite and `<= 0` fails. It is refuted by a replayed finite
     // lower certificate, `(0/1 + 1) * Pr(never target) = 1 > 0`, not settled

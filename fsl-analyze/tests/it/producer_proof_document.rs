@@ -20,15 +20,23 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+    let analysis_request = world.request(name, fsl_replay::ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
-            world.request(name, fsl_replay::ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     records[0]
         .terminal()
         .and_then(|t| t.exact_certificate_document())

@@ -1540,13 +1540,21 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
         original.subject.simulation.meter,
     );
     let engines = Engines::fsl().unwrap();
-    let item = exact_probabilistic_item(RequestIndex::new(0), original);
+    let analysis_request = original;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert_eq!(proved_value(&record), ratio(1, 3));
     let proof = document(&record);
@@ -1674,12 +1682,23 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
             4 => input.limits.max_clocks = 0,
             _ => unreachable!(),
         }
+        let analysis_request = input;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), input)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                analysis_request,
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         let terminal = record.terminal().unwrap();
         assert!(

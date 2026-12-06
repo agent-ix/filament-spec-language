@@ -18,15 +18,24 @@ use ix_trace_rs::trace;
 
 /// The refuted record analysis settles claim `claim` of `world` to.
 fn refuted(world: &World, claim: &str) -> fsl_analyze::analyze::AnalyzeRecord {
-    let record = analyze_items(
-        &Engines::fsl().expect("the analyzer engines are available"),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request(claim, ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the analyzer engines are available"),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request(claim, ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     assert_eq!(
         record.terminal().expect("a terminal").value(),

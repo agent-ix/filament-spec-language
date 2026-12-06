@@ -75,6 +75,11 @@ fn run_over(
         abstract_subject: None,
         max_cases: max_cases.and_then(NonZeroU64::new),
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -85,7 +90,9 @@ fn run_over(
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 
@@ -123,6 +130,11 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
         abstract_subject: None,
         max_cases: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![
@@ -135,7 +147,9 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
         ],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
 
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].request_index, RequestIndex::new(0));
@@ -1017,6 +1031,11 @@ mod simulation {
             }),
             max_cases: None,
         });
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1027,7 +1046,9 @@ mod simulation {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     }
 
@@ -1266,6 +1287,11 @@ mod simulation {
             abstract_subject: None,
             max_cases: None,
         });
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1276,7 +1302,9 @@ mod simulation {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         let TerminalValue::Unsupported(UnavailabilityCause::ContractCrossModelState {
             form,
@@ -1617,6 +1645,11 @@ fn assert_no_per_step_reading(
             // A budget of one case: a check that ran would reach it.
             max_cases: NonZeroU64::new(1),
         });
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1627,7 +1660,9 @@ fn assert_no_per_step_reading(
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         let TerminalValue::Unsupported(cause) = terminal(&record) else {
             panic!(
@@ -1835,6 +1870,11 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         abstract_subject: None,
         max_cases: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -1845,7 +1885,9 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert_eq!(
         refuted(&record).obligation,
@@ -1929,6 +1971,11 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         abstract_subject: None,
         max_cases: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -1939,7 +1986,9 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     let wire = record
         .contract_check
@@ -2061,6 +2110,11 @@ fn source_populations_record(
         abstract_subject: None,
         max_cases: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2071,7 +2125,9 @@ fn source_populations_record(
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 

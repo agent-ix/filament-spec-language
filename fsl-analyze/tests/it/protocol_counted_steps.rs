@@ -533,12 +533,19 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
         case.replaying_protocol_item("Fill", &letters),
     )
     .expect("a clause run");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let (terminals, found) = split_records(records, &case.checked);
     assert_eq!(terminals[0].value(), &TerminalValue::Refuted);
     let [found] = found.as_slice() else {
@@ -577,12 +584,19 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
     let letters = CellV(at_least_two);
     let item = protocol_item(RequestIndex::new(0), case.protocol_item("Fill", &letters))
         .expect("a clause run");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(
         matches!(record.settlement, Settlement::Terminal(_)),

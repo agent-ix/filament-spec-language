@@ -1317,6 +1317,11 @@ fn analyzed_with_reference_budget(
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
         replay: Box::new(move |payload| replay_timed_refinement_trace(&replay, payload)),
     };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![timed_refinement_item(
@@ -1325,7 +1330,9 @@ fn analyzed_with_reference_budget(
         )],
         &replay_cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert_eq!(records.len(), 1);
     records.remove(0)
 }

@@ -3850,12 +3850,19 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         },
     );
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = fsl_analyze::analyze::analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::RequireCertified,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     let outcome = serde_json::to_value(
         record
@@ -5651,12 +5658,19 @@ mod time_window_exact {
     fn analyze(item: fsl_analyze::analyze::AnalyzeItem<'_>) -> AnalyzeRecord {
         let engines =
             fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         fsl_analyze::analyze::analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     }
 

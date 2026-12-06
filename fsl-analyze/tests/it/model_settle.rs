@@ -52,12 +52,21 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
         calls.set(calls.get() + 1);
         Err(allocation_refusal(7331))
     });
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![crate::derived_request_support::derived_deadlock(item)],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![crate::derived_request_support::derived_deadlock(item)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let (records, found) = split_records(records, case.checked());
     assert!(found.is_empty());
     assert_eq!(calls.get(), 1);
@@ -327,7 +336,7 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
 fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
     let case = case(CONTRACT, &[0]);
     let record = settle_model_check(
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample(&case)),
             stats: RunStats::default(),
         },
@@ -359,7 +368,7 @@ fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
     assert_eq!(record.counterexample, None);
 }
 
-fn settle(case: &Case, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckRecord {
+fn settle(case: &Case, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRecord {
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
@@ -383,9 +392,9 @@ fn settle(case: &Case, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckRec
 #[test]
 fn each_outcome_settles_its_row_of_the_map() {
     let case = case(CONTRACT, &[0]);
-    let settle = |outcome: &ModelCheckOutcome| settle(&case, outcome);
+    let settle = |outcome: ModelCheckOutcome| settle(&case, outcome);
     let stats = RunStats::default();
-    let bound = settle(&ModelCheckOutcome::BoundReached { depth: 2, stats });
+    let bound = settle(ModelCheckOutcome::BoundReached { depth: 2, stats });
     assert_eq!(
         bound.value,
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 2 })
@@ -419,7 +428,7 @@ fn each_outcome_settles_its_row_of_the_map() {
         ),
         (UndecidedCause::NoInstance, InconclusiveCause::NoInstance),
     ] {
-        let record = settle(&ModelCheckOutcome::Undecided { cause, stats });
+        let record = settle(ModelCheckOutcome::Undecided { cause, stats });
         assert_eq!(record.value, TerminalValue::Inconclusive(expected));
         assert_eq!(record.label, ResultLabel::Inconclusive);
         assert_eq!(record.basis, SettlementBasis::Unsettled);
@@ -429,7 +438,7 @@ fn each_outcome_settles_its_row_of_the_map() {
         limit: ModelCheckLimit::MaxStates,
         value: 2,
     };
-    let stopped = settle(&ModelCheckOutcome::Stopped {
+    let stopped = settle(ModelCheckOutcome::Stopped {
         cause: IncompleteCause::ResourceExhausted,
         limit: Some(reached),
         stats,
@@ -466,7 +475,7 @@ fn each_outcome_settles_its_row_of_the_map() {
     assert_eq!(stopped.value.category(), Category::Incomplete);
 
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let cancelled = settle(&ModelCheckOutcome::Stopped {
+        let cancelled = settle(ModelCheckOutcome::Stopped {
             cause: IncompleteCause::Cancelled { source },
             limit: None,
             stats,
@@ -544,7 +553,7 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
         let reached = ReachedLimit { limit, value };
         let record = settle(
             &case,
-            &ModelCheckOutcome::Stopped {
+            ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: Some(reached),
                 stats: RunStats::default(),
@@ -589,7 +598,8 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
     let case = case(CONTRACT, &[0]);
     let mut replayed = false;
     let record = settle_model_check(
-        &case.outcome,
+        check_model(case.model_item().request, &Cancel::new())
+            .expect("the original case request runs"),
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
@@ -636,7 +646,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     let mut truncated = counterexample(&case);
     truncated.prefix.pop();
     let parity = settle_model_check(
-        &violated(truncated),
+        violated(truncated),
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
@@ -669,7 +679,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         .expect("encodes");
     altered.prefix[0].post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
     let refused = settle_model_check(
-        &violated(altered),
+        violated(altered),
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
@@ -682,7 +692,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     );
 
     let failed = settle_model_check(
-        &violated(counterexample(&case)),
+        violated(counterexample(&case)),
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
@@ -748,7 +758,7 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
     };
     assert_eq!(value, witness);
     let record = settle_model_check(
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(deadlock),
             stats: RunStats::default(),
         },
@@ -1007,12 +1017,21 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
         if let Some(bound) = bound {
             assert!(item.engines.set(Setting::AnalysisRetainedBytes, bound));
         }
-        let records = analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![crate::derived_request_support::derived_deadlock(item)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
+        let records = {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &Engines::fsl().unwrap(),
+                vec![crate::derived_request_support::derived_deadlock(item)],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         let (mut records, found) = split_records(records, case.checked());
         assert_eq!(records.len(), 1);
         (records.remove(0), found.len())
@@ -1054,12 +1073,21 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
             supplied.cancel(cause);
             native_replay(payload, supplied)
         });
-        let records = analyze_items(
-            &Engines::fsl().expect("the actual source engines register"),
-            vec![crate::derived_request_support::derived_deadlock(item)],
-            &cancel,
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
+        let records = {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &Engines::fsl().expect("the actual source engines register"),
+                vec![crate::derived_request_support::derived_deadlock(item)],
+                &cancel,
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         assert!(
             called.get(),
             "the real engine reached automatic readmission"

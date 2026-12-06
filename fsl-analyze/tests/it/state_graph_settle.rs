@@ -2315,23 +2315,28 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
             .claim("ReachesTwo")
             .occurrence()
             .expect("claim occurrence");
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let item = PackageStateGraphSubject::new(
             &input,
             &handoff.bytes,
             handoff.supply(),
             world.binding(AB),
-            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            output_limits,
             occurrence,
         )
         .expect("the package route rebuilds the claim")
         .altering_evidence(altered)
         .item(RequestIndex::new(0));
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines admit"),
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .into_iter()
         .next()
         .expect("one record");
