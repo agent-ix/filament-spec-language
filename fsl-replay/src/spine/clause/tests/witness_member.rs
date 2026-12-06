@@ -291,6 +291,12 @@ fn history_path(report: &super::super::ClauseRunReport, identity: &str) -> Runti
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_a_member_domain_records_the_stored_member() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let report = run_current("MemberAll", &[0, 600, 700]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
@@ -301,7 +307,14 @@ fn tc_740_a_member_domain_records_the_stored_member() {
         ),
         Some(std::cmp::Ordering::Equal)
     );
-    assert_eq!(witness.value_path, history_path(&report, "member-current"));
+    assert!(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            &(witness.value_path),
+            &(history_path(&report, "member-current")),
+            &mut comparison_owner
+        )
+        .expect("the fixture path compares within the supplied owner")
+    );
 }
 
 /// TC-740 step 7 (FR-265-AC-7): a set conversion of the stored member keeps
@@ -311,10 +324,23 @@ fn tc_740_a_member_domain_records_the_stored_member() {
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_a_converted_member_keeps_the_stored_position() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let report = run_current("ConvertedAll", &[700, 0, 600]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(2));
-    assert_eq!(witness.value_path, history_path(&report, "member-current"));
+    assert!(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            &(witness.value_path),
+            &(history_path(&report, "member-current")),
+            &mut comparison_owner
+        )
+        .expect("the fixture path compares within the supplied owner")
+    );
 }
 
 /// TC-740 step 7 (FR-265-AC-7): a precondition reads the pre snapshot, so a
@@ -323,12 +349,29 @@ fn tc_740_a_converted_member_keeps_the_stored_position() {
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_a_precondition_names_the_pre_observation_in_both_forms() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let pre_call = run_pre_call(&[0, 600, 700]);
     let invocation = run_invocation(&[0, 600, 700]);
     let witness = pre_call.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
-    assert_eq!(witness.value_path, history_path(&pre_call, "member-pre"));
-    assert_eq!(invocation.witness, pre_call.witness);
+    assert!(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            &(witness.value_path),
+            &(history_path(&pre_call, "member-pre")),
+            &mut comparison_owner
+        )
+        .expect("the fixture path compares within the supplied owner")
+    );
+    assert!(super::witness::records_equal(
+        (invocation.witness).as_ref(),
+        (pre_call.witness).as_ref(),
+        &mut comparison_owner
+    ));
 }
 
 /// TC-740 step 7 (FR-265-AC-7): a `forall` over `value(self.maybeHistory)`,
@@ -338,6 +381,12 @@ fn tc_740_a_precondition_names_the_pre_observation_in_both_forms() {
 #[trace("TC-740", "FR-265-AC-7")]
 #[test]
 fn tc_740_an_optional_member_domain_records_the_option_value_step() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let report = run_current("MaybeAll", &[0, 600, 700]);
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
@@ -346,5 +395,12 @@ fn tc_740_an_optional_member_domain_records_the_option_value_step() {
         ValuePathStep::Member("maybeHistory".to_owned()),
         ValuePathStep::OptionValue,
     ];
-    assert_eq!(witness.value_path, expected);
+    assert!(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            &(witness.value_path),
+            &(expected),
+            &mut comparison_owner
+        )
+        .expect("the fixture path compares within the supplied owner")
+    );
 }
