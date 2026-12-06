@@ -337,7 +337,7 @@ fn retained_family_wire(
     })
 }
 
-#[implements("FR-090-AC-27")]
+#[implements("FR-090-AC-27", "FSpec-FR-331-AC-87")]
 fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -348,15 +348,11 @@ fn semantic_incomplete_fields(
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
             crate::projected_fields_json(fields, owner).map(Some)
         }
-        Err(state) => {
+        Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::incomplete_fields_json(cause, owner).map_err(|error| match error {
-                CauseCodecError::IncompleteProjection(_) => {
-                    CauseCodecError::IncompleteProjection(state)
-                }
-                other => other,
-            })
+            crate::incomplete_fields_json(cause, owner)
         }
+        Err(state) => Err(CauseCodecError::IncompleteProjection(state)),
     }
 }
 
