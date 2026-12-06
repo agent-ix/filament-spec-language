@@ -51,6 +51,10 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/tc-757-replay-cancellation".to_owned(),
+        }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),

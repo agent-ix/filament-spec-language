@@ -58,6 +58,10 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         CallerLimits::default(),
         invocation.clone(),
         invocation.clone(),
+        filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "call-replay-context-items".to_owned(),
+        },
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
