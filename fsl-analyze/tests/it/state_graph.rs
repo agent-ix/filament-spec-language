@@ -2205,7 +2205,9 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let counter = counter_kernel_world("", "");
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed");
-    let run = |spill_memory_ceiling_bytes, fingerprint, output_owner| {
+    let run = |spill_memory_ceiling_bytes,
+               fingerprint,
+               output_owner: &mut fsl_foundation::budget::OutputAdmission| {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
@@ -2543,7 +2545,8 @@ fn trace_indices_and_seeds_name_each_walk() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1)]);
-    let request = |seed, output_owner| {
+    let request = |seed,
+                   output_owner: &mut fsl_foundation::budget::OutputAdmission| {
         let mut request = world.request(
             AB,
             vec![world.item("ReachesTwo")],
@@ -2567,9 +2570,10 @@ fn trace_indices_and_seeds_name_each_walk() {
             provenance.trace
         );
     }
+    let repeated_unseeded = request(None, &mut graph_output_owner);
     crate::state_graph::assert_item_fields(
         &(unseeded.items),
-        &(request(None, &mut graph_output_owner).items),
+        &(repeated_unseeded.items),
         &mut graph_output_owner,
     );
     let seeded = request(Some(7), &mut graph_output_owner);
