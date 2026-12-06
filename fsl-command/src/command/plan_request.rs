@@ -1000,9 +1000,10 @@ mod tests {
             charge_point: filament_exact::ChargePoint::FunctionCall,
         };
         assert_eq!(
-            cause_member(fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(
-                meter_incomplete,
-            ))
+            cause_member(
+                fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(meter_incomplete),
+                Some(&mut owner),
+            )
             .unwrap(),
             json!({
                 "type": "limit-reached",
