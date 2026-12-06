@@ -265,10 +265,8 @@ fn unread_entry(entry: &Value) -> EngineReport {
                 Ok(read)
                     if matches!(
                         read.record.value(),
-                        TerminalValue::Unsupported(_)
-                            | TerminalValue::Inconclusive(_)
-                            | TerminalValue::Incomplete(_)
-                    ) =>
+                        TerminalValue::Unsupported(_) | TerminalValue::Inconclusive(_)
+                    ) || read.record.value().incomplete_cause().is_some() =>
                 {
                     report(read.record.into_value())
                 }

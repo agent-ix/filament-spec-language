@@ -79,7 +79,7 @@ fn item_instance(
     claim: &CheckedStateGraphClaim,
     over: Option<&ObjectReference>,
 ) -> Result<Option<fsl_replay::StateGraphInstance>, fsl_replay::CounterexampleWireError> {
-    if matches!(&record.value, TerminalValue::Proved { .. }) {
+    if matches!(record.value.native_value(), TerminalValue::Proved { .. }) {
         return Ok(None);
     }
     let (Some(parameter), Some(over)) = (claim.over(), over) else {
@@ -329,11 +329,11 @@ fn run_with_accounting(
     });
     let spelled = evidence_of(&system, claim, instance)
         .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref()));
-    let refuted = matches!(record.value, TerminalValue::Refuted);
+    let refuted = matches!(record.value.native_value(), TerminalValue::Refuted);
     // A refuted record and a proof by witnesses (FR-628 Outputs) each carry
     // their evidence; one that cannot be spelled is a fault of the engine, never
     // a record without it.
-    let witnessed = matches!(record.value, TerminalValue::Proved { .. })
+    let witnessed = matches!(record.value.native_value(), TerminalValue::Proved { .. })
         && matches!(
             instance.outcome,
             StateGraphOutcome::Witnessed { .. }

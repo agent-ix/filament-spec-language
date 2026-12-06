@@ -354,7 +354,6 @@ fn single(
             max_depth: form.max_depth,
             seed: form.seed,
             meter: limits.accounting,
-            output_owner,
         },
         output_owner,
         cancel,
@@ -400,7 +399,7 @@ fn single(
     for instance in run.instances {
         let exploration = instance.stats;
         let named = if clause.parameters().len() == 1 {
-            match item_binding(clause, system, &instance) {
+            match item_binding(clause, system, &instance.instance) {
                 Some(named) => named,
                 None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             }
@@ -480,8 +479,11 @@ fn single(
                 }
             }
         }
-        let refuted = matches!(settled.record.value, TerminalValue::Refuted);
-        let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
+        let refuted = matches!(settled.record.value.native_value(), TerminalValue::Refuted);
+        let proved = matches!(
+            settled.record.value.native_value(),
+            TerminalValue::Proved { .. }
+        );
         // FSpec FR-390: a non-proved record names its instance,
         // in the one typed form of the state-graph items (FR-621-AC-24).
         let named = if proved { None } else { named };

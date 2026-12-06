@@ -899,9 +899,11 @@ pub fn statistical_item<'a>(
                             }
                         }
                         if let Ok(record) = &settled {
-                            if let fsl_replay::TerminalValue::Incomplete(
-                                fsl_replay::IncompleteCause::LimitReached { limit, value, .. },
-                            ) = &record.value
+                            if let Some(fsl_replay::IncompleteCause::LimitReached {
+                                limit,
+                                value,
+                                ..
+                            }) = record.value.incomplete_cause()
                             {
                                 super::accounting::reached(
                                     &mut accounting,

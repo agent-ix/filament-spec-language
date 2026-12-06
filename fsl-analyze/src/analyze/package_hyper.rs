@@ -355,7 +355,6 @@ impl<'a> PackageHyperSubject<'a> {
                 max_depth: form.max_depth,
                 seed: form.seed,
                 meter: limits.accounting,
-                output_owner,
             },
             output_owner,
             cancel,
@@ -385,6 +384,7 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in run.instances {
+            let exploration = instance.stats;
             let settled = match fsl_replay::settle_package_existential(
                 certificate,
                 instance,
@@ -432,15 +432,18 @@ impl<'a> PackageHyperSubject<'a> {
             } else {
                 None
             };
-            let refuted = matches!(settled.record.value, TerminalValue::Refuted);
-            let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
+            let refuted = matches!(settled.record.value.native_value(), TerminalValue::Refuted);
+            let proved = matches!(
+                settled.record.value.native_value(),
+                TerminalValue::Proved { .. }
+            );
             reports.push(super::GraphReport {
                 backend_instance: None,
                 backend_counterexample: None,
                 backend_evidence: None,
                 record: settled.record,
                 instance: None,
-                exploration: instance.stats,
+                exploration,
                 counterexample: if refuted { wire.clone() } else { None },
                 evidence: if !refuted { wire } else { None },
                 certificate_document: None,

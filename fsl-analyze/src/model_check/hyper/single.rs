@@ -105,8 +105,6 @@ pub struct SingleExistentialRequest<'a> {
     pub seed: Option<u64>,
     /// The evaluation meter budget of each atom and each candidate's body.
     pub meter: ScalarLimits,
-    /// The request's shared output owner for retained run-stop causes.
-    pub output_owner: &'a mut OutputAdmission,
 }
 
 /// What one HP-5 run returns.

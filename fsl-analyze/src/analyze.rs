@@ -729,8 +729,7 @@ impl<'a> RunInput<'a> {
 /// model system before running any item.
 pub use fsl_replay::SubjectBinding;
 
-/// The package and model snapshots that formal replay can read, excluding
-/// descriptive receipt documents that are bound at the item layer.
+/// Formal replay premises exclude descriptive effect-decision receipts.
 fn replay_documents(
     binding: &SubjectBinding<'_>,
 ) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
@@ -1375,16 +1374,26 @@ impl AnalyzeLimits {
 #[implements("FR-1052-AC-8")]
 pub(crate) fn apply_certification_policy(
     certification: CertificationPolicy,
-    records: &mut [AnalyzeRecord],
-) {
-    match certification {
-        CertificationPolicy::AdmitAny => {}
-        CertificationPolicy::RequireCertified => {
-            records
-                .iter_mut()
-                .for_each(AnalyzeRecord::require_certified);
+    mut records: Vec<AnalyzeRecord>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
+    if certification == CertificationPolicy::RequireCertified {
+        for index in 0..records.len() {
+            let original = records.swap_remove(index);
+            let result = original.require_certified(output_owner);
+            let (record, failure) = match result {
+                Ok(record) => (record, None),
+                Err((record, failure)) => (record, Some(failure)),
+            };
+            let last = records.len();
+            records.push(record);
+            records.swap(index, last);
+            if let Some(failure) = failure {
+                return Err(AnalyzeRefusal::CertificationRetention { records, failure });
+            }
         }
     }
+    Ok(records)
 }
 
 /// The exploration and trace-length limits of a `model_based_test` plan step
@@ -1773,6 +1782,14 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The actual owner denied certification-policy retention; all original records remain in request order.
+    #[error("certification policy source retention refused: {failure:?}")]
+    CertificationRetention {
+        /// Original records, including the denied record's original terminal allocation.
+        records: Vec<AnalyzeRecord>,
+        /// The originating request's actual admission refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The original typed refusal of a request-funded protocol witness comparison.
     #[error(transparent)]
     ProtocolComparison(fsl_replay::ReplayRefusal),
@@ -2071,6 +2088,7 @@ impl AnalyzeRefusal {
     /// Prove shares the analyze preflight causes but writes its own operation
     /// identity and required empty aggregate/registry members.
     #[implements("FSpec-FR-833-AC-20")]
+    #[implements("FR-286-AC-43")]
     pub fn document_for(&self, operation: Operation) -> OutcomeDocument {
         self.refusal_document(operation)
             .with_empty_lifecycle_members()
@@ -2114,7 +2132,8 @@ impl AnalyzeRefusal {
                     )
                     .with_details(Some(details))])
             }
-            Self::TaskProofRetention { failure, .. }
+            Self::CertificationRetention { failure, .. }
+            | Self::TaskProofRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
             | Self::GraphStopRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. } => {
@@ -2159,7 +2178,39 @@ impl AnalyzeRefusal {
                     }
                 }
             }
-            Self::ZoneSourceKey { code, .. } => {
+            Self::ZoneSourceKey { original, code } => {
+                use filament_semantic_value::{
+                    model_transition::TransitionCause, semantic_node::IdentityRefusal,
+                };
+                use fsl_eval::simulation::model::ModelKeyError;
+                use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
+                let requested = match original {
+                    ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    )
+                    | ModelKeyError::Origins(ReferenceOriginProjectionError::Allocation {
+                        requested,
+                    })
+                    | ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation {
+                        requested,
+                    }) => Some(*requested),
+                    ModelKeyError::Transition(original) => match original.cause() {
+                        TransitionCause::Allocation { requested } => Some(*requested),
+                        TransitionCause::NotCanonicalJson
+                        | TransitionCause::NullReceiver
+                        | TransitionCause::InputBytes { .. } => None,
+                    },
+                    ModelKeyError::Denied
+                    | ModelKeyError::SizeOverflow
+                    | ModelKeyError::Cancelled(_)
+                    | ModelKeyError::Unsupported(_)
+                    | ModelKeyError::Encoding(_)
+                    | ModelKeyError::Origins(_)
+                    | ModelKeyError::TransitionIdentity(_) => None,
+                };
+                if let Some(requested) = requested {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         None::<&str>,
@@ -2410,8 +2461,8 @@ fn analyze_document_routed_with_conformance(
     // FR-286: a cancelled request names no stage.
     let cancelled = records.iter().any(|record| {
         matches!(
-            record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+            record.value().incomplete_cause(),
+            Some(IncompleteCause::Cancelled { .. })
         )
     });
     let stage = records
@@ -3976,25 +4027,40 @@ impl AnalyzeRecord {
     /// Apply [`CertificationPolicy::RequireCertified`] to the settled item:
     /// its terminal record and, unless that record is a certified proof, the
     /// conformance labels it writes beside it.
-    fn require_certified(&mut self, output_owner: &mut fsl_foundation::budget::OutputAdmission) {
-        let certified = match &mut self.settlement {
+    fn require_certified(
+        mut self,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, (Self, fsl_foundation::budget::OutputAdmissionFailure)> {
+        let certified = match self.settlement {
             Settlement::Terminal(record) => {
-                record.require_certified(output_owner);
-                matches!(
+                let record = match record.require_certified(output_owner) {
+                    Ok(record) => record,
+                    Err((original, failure)) => {
+                        self.settlement = Settlement::Terminal(original);
+                        return Err((self, failure));
+                    }
+                };
+                let certified = matches!(
                     record.value(),
                     TerminalValue::Proved {
                         certification: fsl_replay::Certification::Certified,
                         ..
                     }
-                )
+                );
+                self.settlement = Settlement::Terminal(record);
+                certified
             }
-            Settlement::Disposed(_) => false,
+            Settlement::Disposed(disposition) => {
+                self.settlement = Settlement::Disposed(disposition);
+                false
+            }
         };
         if !certified {
             if let Some(output) = &mut self.protocol_conformance {
                 output.withhold_proofs();
             }
         }
+        Ok(self)
     }
 
     /// The counterexample's FR-286 spelling, written where the run's
@@ -4467,7 +4533,7 @@ fn analyze_items_with_context(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     let mut settled = crate::provider::settle_items(engines, &items, cancel);
-    let mut records: Vec<AnalyzeRecord> = items
+    let records: Vec<AnalyzeRecord> = items
         .into_iter()
         .map(|item| {
             run(
@@ -4480,8 +4546,7 @@ fn analyze_items_with_context(
             )
         })
         .collect::<Result<_, _>>()?;
-    apply_certification_policy(certification, &mut records);
-    Ok(records)
+    apply_certification_policy(certification, records, output_admission)
 }
 
 /// The occurrence, request index, temporal form and method of one state-graph
@@ -6985,6 +7050,70 @@ mod tests {
         .expect("the declared fixture request admits");
         assert!(ran.get());
         assert!(records[0].terminal().is_some());
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-1052-AC-15")]
+    fn certification_retention_denial_preserves_the_original_record_vector() {
+        let mut records = Vec::with_capacity(7);
+        for index in 0..3 {
+            let index = RequestIndex::new(index);
+            let terminal = if index == RequestIndex::new(1) {
+                TerminalRecord::proved_by_provider(
+                    index,
+                    BackendId::new("original"),
+                    fsl_replay::Certification::Uncertified,
+                )
+            } else {
+                TerminalRecord::failed(index, BackendId::new("original"))
+            };
+            records.push(AnalyzeRecord::of(
+                index,
+                Settlement::Terminal(Box::new(terminal)),
+            ));
+        }
+        let storage = records.as_ptr();
+        let capacity = records.capacity();
+        let denied_terminal =
+            records[1].terminal().expect("original terminal") as *const TerminalRecord;
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 32,
+                output_bytes: 0,
+            },
+        );
+        let error =
+            apply_certification_policy(CertificationPolicy::RequireCertified, records, &mut owner)
+                .expect_err("the actual owner denies retaining the original uncertified proof");
+        let AnalyzeRefusal::CertificationRetention { records, failure } = error else {
+            panic!("policy admission must retain the original request records");
+        };
+        assert_eq!(records.as_ptr(), storage);
+        assert_eq!(records.capacity(), capacity);
+        assert_eq!(records.len(), 3);
+        for (index, record) in records.iter().enumerate() {
+            assert_eq!(record.request_index(), RequestIndex::new(index));
+        }
+        let original = records[1].terminal().expect("denied original terminal");
+        assert!(std::ptr::eq(original, denied_terminal));
+        assert!(matches!(
+            original.value(),
+            TerminalValue::Proved {
+                certification: fsl_replay::Certification::Uncertified,
+                ..
+            }
+        ));
+        assert!(matches!(
+            records[0].terminal().expect("first record").value(),
+            TerminalValue::Failed
+        ));
+        assert!(matches!(
+            records[2].terminal().expect("last record").value(),
+            TerminalValue::Failed
+        ));
+        assert!(
+            matches!(failure, fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
+        );
     }
 
     /// FR-1052 (TC-3240): the library batch entry settles an uncertified

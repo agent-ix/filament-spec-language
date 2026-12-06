@@ -62,7 +62,7 @@ pub(super) fn single_existential_item(mut reports: Vec<GraphReport>) -> EngineRe
     let chosen = decisive(&records);
     let proved = records
         .get(chosen)
-        .is_some_and(|record| matches!(record.value, TerminalValue::Proved { .. }));
+        .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Proved { .. }));
     if proved {
         // Every proof of an instance replayed a witness.
         let Some(arms) = reports

@@ -623,11 +623,9 @@ pub(crate) fn package_global_behavior_item<'a>(
                         return Ok(report);
                     };
                     consume_run_stats(&mut remaining.limits, report.stats);
-                    if matches!(
-                        report.terminal.value(),
-                        fsl_replay::TerminalValue::Incomplete(_)
-                            | fsl_replay::TerminalValue::Failed
-                    ) {
+                    if report.terminal.value().incomplete_cause().is_some()
+                        || matches!(report.terminal.value(), fsl_replay::TerminalValue::Failed)
+                    {
                         return Ok(crate::analyze::EngineReport::GlobalConformance(report));
                     }
                     let refuted =
@@ -878,11 +876,9 @@ pub(crate) fn global_behavior_item<'a>(
                         other => return Ok(other),
                     };
                     consume_run_stats(&mut remaining.limits, report.stats);
-                    if matches!(
-                        report.terminal.value(),
-                        fsl_replay::TerminalValue::Incomplete(_)
-                            | fsl_replay::TerminalValue::Failed
-                    ) {
+                    if report.terminal.value().incomplete_cause().is_some()
+                        || matches!(report.terminal.value(), fsl_replay::TerminalValue::Failed)
+                    {
                         return Ok(crate::analyze::EngineReport::GlobalConformance(report));
                     }
                     let refuted =
@@ -1117,7 +1113,7 @@ fn behavior_report(
         TerminalRecord,
     };
 
-    let label = if matches!(&record.value, fsl_replay::TerminalValue::Incomplete(_)) {
+    let label = if record.value.incomplete_cause().is_some() {
         "incomplete"
     } else {
         record.label.as_str()

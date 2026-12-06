@@ -452,7 +452,7 @@ pub fn settle_timed_refinement<S>(
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
             let safety = certified(check(certificate), None, output_owner)?;
-            if !matches!(safety.value, TerminalValue::Proved { .. }) {
+            if !matches!(safety.value.native_value(), TerminalValue::Proved { .. }) {
                 return Ok(safety);
             }
             liveness
@@ -589,7 +589,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-249-AC-1")]
+    #[trace("FR-286-AC-43")]
     fn source_key_refusals_keep_native_categories_and_original_payloads() {
         use filament_semantic_value::semantic_node::IdentityRefusal;
         use fsl_eval::simulation::model::ModelKeyError;
@@ -635,20 +635,35 @@ mod tests {
             };
             assert_eq!(code, expected_code);
             assert_eq!(std::mem::discriminant(&original), original_kind);
-            match original {
+            match &original {
                 ModelKeyError::Denied | ModelKeyError::SizeOverflow => {}
-                ModelKeyError::Unsupported(name) => assert_eq!(name, "retained-type"),
+                ModelKeyError::Unsupported(name) => assert_eq!(*name, "retained-type"),
                 ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical) => {}
                 ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {
                     bound,
                     required,
                 }) => {
-                    assert_eq!((bound, required), (17, 29));
+                    assert_eq!((*bound, *required), (17, 29));
                 }
                 ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { requested }) => {
-                    assert_eq!(requested, 43)
+                    assert_eq!(*requested, 43)
                 }
                 _ => panic!("fixture must preserve the exact original variant"),
+            }
+            let allocation = matches!(
+                &original,
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { .. })
+            );
+            let document = crate::analyze::AnalyzeRefusal::ZoneSourceKey { original, code }
+                .document_for(fsl_replay::Operation::Analyze)
+                .as_json();
+            assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
+            if allocation {
+                assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+                assert_eq!(
+                    document["diagnostics"][0]["details"],
+                    serde_json::json!({"requested": "43"})
+                );
             }
         }
         assert_eq!(owner.work_units(), 0);

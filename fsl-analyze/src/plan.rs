@@ -547,32 +547,37 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
         })
 }
 
+#[implements("FSpec-FR-192-AC-4")]
 fn status(record: &TerminalRecord) -> PlanStatus {
-    status_value(record.value())
-}
-
-fn status_value(value: &TerminalValue) -> PlanStatus {
-    match value {
-        TerminalValue::Shared(value) => status_value(value),
-        TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::Checks { success_checks: 0 },
-            ..
-        } => PlanStatus::Inconclusive,
-        TerminalValue::Proved { .. } => PlanStatus::Proved,
-        TerminalValue::Refuted => PlanStatus::Refuted,
-        TerminalValue::Tested => PlanStatus::Tested,
-        TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
-            fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
-            fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,
-            fsl_replay::statistical::Decision::Undecided(_) => PlanDecision::Undecided,
-        }),
-        TerminalValue::Declined { .. } => PlanStatus::Declined,
-        TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
-        TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => PlanStatus::Incomplete,
-        TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
-        TerminalValue::Failed
-        | TerminalValue::SpillStorageFailed(_)
-        | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+    let mut value = record.value();
+    loop {
+        return match value {
+            TerminalValue::Shared(original) => {
+                value = original;
+                continue;
+            }
+            TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::Checks { success_checks: 0 },
+                ..
+            } => PlanStatus::Inconclusive,
+            TerminalValue::Proved { .. } => PlanStatus::Proved,
+            TerminalValue::Refuted => PlanStatus::Refuted,
+            TerminalValue::Tested => PlanStatus::Tested,
+            TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
+                fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
+                fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,
+                fsl_replay::statistical::Decision::Undecided(_) => PlanDecision::Undecided,
+            }),
+            TerminalValue::Declined { .. } => PlanStatus::Declined,
+            TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
+                PlanStatus::Incomplete
+            }
+            TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+        };
     }
 }
 
@@ -1294,7 +1299,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
         | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }
-        | crate::analyze::AnalyzeRefusal::ZoneValueRetention { .. } => return None,
+        | crate::analyze::AnalyzeRefusal::ZoneValueRetention { .. }
+        | crate::analyze::AnalyzeRefusal::CertificationRetention { .. } => return None,
         crate::analyze::AnalyzeRefusal::EffectDecision(refusal) => refusal.cause().as_str(),
         crate::analyze::AnalyzeRefusal::Document(failure) => match failure {
             fsl_semantics::model::observation::AdmissionFailure::Refused(record)
