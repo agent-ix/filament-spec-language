@@ -34,6 +34,7 @@
 use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_exact::NodeKey;
 use letters::{replayed_letters, ReplayedLetters};
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
@@ -105,7 +106,7 @@ use crate::model_check::race_replay::reproduces;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
-use crate::witness::WitnessEnvelope;
+use crate::witness::{FamilyPayload, WitnessEnvelope};
 
 /// The subject members FR-128's request names beside FR-098's: the initial
 /// states (documents of the byte provision), the universes, and the
@@ -974,6 +975,8 @@ fn no_value() -> ModelTraceSettlement {
 /// not close, on a `terminal-stutter` loop at a state that is not terminal,
 /// and on an unfair lasso. An expansion that stops while replaying
 /// completes no value and settles `NoValue`.
+/// The envelope may retain the native payload by value or borrow it; replay
+/// reads the same original payload through either representation.
 ///
 /// # Errors
 ///
@@ -986,11 +989,11 @@ fn no_value() -> ModelTraceSettlement {
     "FR-128-AC-13"
 )]
 #[implements("FR-128-AC-20")]
-pub fn replay_model_trace(
+pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1433,12 +1436,12 @@ mod host_allocation_admission_tests {
 )]
 #[implements("FR-128-AC-20")]
 #[implements("FR-1051-AC-20")]
-pub fn replay_model_trace_from_package(
+pub fn replay_model_trace_from_package<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1458,13 +1461,13 @@ pub fn replay_model_trace_from_package(
 
 /// Replay an admitted model-derived item through its original typed selector.
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
-pub fn replay_model_subject_from_package(
+pub fn replay_model_subject_from_package<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     target: ModelSubjectTarget,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1485,13 +1488,15 @@ pub fn replay_model_subject_from_package(
 }
 
 #[implements("FR-940-AC-6", "FR-850-AC-2")]
-fn replay_model_trace_from_package_with_target(
+fn replay_model_trace_from_package_with_target<
+    P: FamilyPayload + Borrow<TemporalCounterexample>,
+>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     model_subject_target: Option<ModelSubjectTarget>,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1585,7 +1590,7 @@ fn replay_model_trace_from_package_with_target(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             ),
         };
-        let payload = envelope.family_payload();
+        let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         let (for_deadlock, for_race) = derived_items(payload);
         let invariant_row = input
             .state_clauses()
@@ -1757,11 +1762,13 @@ fn replay_model_trace_from_package_with_target(
 )]
 #[implements("FR-128-AC-20")]
 #[implements("FR-1051-AC-20")]
-pub fn replay_model_trace_with_temporal_selections(
+pub fn replay_model_trace_with_temporal_selections<
+    P: FamilyPayload + Borrow<TemporalCounterexample>,
+>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -1782,12 +1789,12 @@ pub fn replay_model_trace_with_temporal_selections(
 
 /// Replay a source model-derived item through its original typed selector.
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
-pub fn replay_model_subject(
+pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     target: ModelSubjectTarget,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
@@ -1805,12 +1812,12 @@ pub fn replay_model_subject(
     )
 }
 
-fn replay_model_trace_with_target(
+fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     model_target: Option<ModelSubjectTarget>,
     subject: &ModelTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -1820,6 +1827,7 @@ fn replay_model_trace_with_target(
     if let Some(target) = &model_target {
         validate_model_subject_target(target, envelope)?;
     }
+    let payload: &TemporalCounterexample = envelope.family_payload().borrow();
     let result = (|| {
         replay_on(
             wire,
@@ -1839,7 +1847,7 @@ fn replay_model_trace_with_target(
                         .map_err(ReplayRefusal::Admission)?;
                     system.cancel_plan_with(cancel);
                     poll_cancel(cancel)?;
-                    let settlement = invariant(&system, envelope.family_payload(), clause.name());
+                    let settlement = invariant(&system, payload, clause.name());
                     return settlement.map(|settlement| ModelTraceReplayResult {
                         settlement,
                         hints: Vec::new(),
@@ -1849,15 +1857,12 @@ fn replay_model_trace_with_target(
                 let clause = resolve_item(
                     envelope.clause_node(),
                     envelope.occurrence_key(),
-                    envelope.family_payload(),
+                    payload,
                     package.0,
                     DerivedAnchors::Model,
-                    |clause| {
-                        let payload = envelope.family_payload();
-                        admit_replay_fairness(&payload.fairness, clause.fairness())
-                    },
+                    |clause| admit_replay_fairness(&payload.fairness, clause.fairness()),
                 )?;
-                let system = if resolved_deadlock(envelope.family_payload(), clause.is_none()) {
+                let system = if resolved_deadlock(payload, clause.is_none()) {
                     ModelSystem::new_over_read_identities(simulation(subject))
                 } else {
                     ModelSystem::new_with_cancel(simulation(subject), cancel)
@@ -1881,17 +1886,12 @@ fn replay_model_trace_with_target(
                 let original = match &subject.timed {
                     Some(reading) => timed::settle(
                         &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
-                        envelope.family_payload(),
+                        payload,
                         formula,
                         &reading.exploration,
                         cancel,
                     ),
-                    None => settle(
-                        &system,
-                        envelope.family_payload(),
-                        formula,
-                        subject.stutter_closure,
-                    ),
+                    None => settle(&system, payload, formula, subject.stutter_closure),
                 }
                 .map(|(settlement, hints)| ModelTraceReplayResult {
                     settlement,
@@ -1920,9 +1920,9 @@ fn replay_model_trace_with_target(
     }
 }
 
-fn validate_model_subject_target(
+fn validate_model_subject_target<P: FamilyPayload>(
     target: &ModelSubjectTarget,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
 ) -> Result<(), ReplayRefusal> {
     let root = target.model_root();
     let occurrence = envelope.occurrence_key();
@@ -2045,9 +2045,9 @@ mod model_subject_selection_tests {
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
 #[implements("FR-128-AC-20")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-pub fn replay_checked_source_model_trace(
+pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     subject: &CheckedSubject<'_>,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     stutter_closure: bool,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     cancel: &Cancel,
@@ -2091,7 +2091,7 @@ pub fn replay_checked_source_model_trace(
         }
         let clause = node.clause();
         let evaluator_clause = clause.evaluator_view();
-        let payload = envelope.family_payload();
+        let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         admit_replay_fairness(&payload.fairness, clause.fairness())?;
         let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
             .map_err(ReplayRefusal::Admission)?
@@ -2145,10 +2145,10 @@ pub fn replay_checked_source_model_trace(
 #[doc(hidden)]
 #[implements("FR-1051-AC-4", "FR-237-AC-1", "FR-237-AC-2", "FR-237-AC-4")]
 #[implements("FR-237-AC-17")]
-pub fn replay_timed_counterexample(
+pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     subject: &CheckedSubject<'_>,
     reading: &TimedReplay,
-    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    envelope: &WitnessEnvelope<P>,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_cancel(cancel)?;
@@ -2158,7 +2158,7 @@ pub fn replay_timed_counterexample(
                 clause_node: envelope.clause_node().clone(),
             }));
         };
-        let payload = envelope.family_payload();
+        let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         let clause = resolve_item(
             envelope.clause_node(),
             envelope.occurrence_key(),
@@ -2254,11 +2254,13 @@ pub fn replay_timed_counterexample(
     "FR-217-AC-3",
     "FR-217-AC-10"
 )]
-pub fn replay_protocol_trace(
+pub fn replay_protocol_trace<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
@@ -2282,11 +2284,13 @@ pub fn replay_protocol_trace(
     "FR-217-AC-10"
 )]
 #[implements("FR-1051-AC-20")]
-pub fn replay_protocol_trace_with_temporal_selections(
+pub fn replay_protocol_trace_with_temporal_selections<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
@@ -2302,15 +2306,16 @@ pub fn replay_protocol_trace_with_temporal_selections(
         |package, simulation, meter| {
             // The fairness set depends on the protocol system, so it is
             // compared in `ProtocolReplay::settle`.
+            let payload: &TemporalCounterexample<ProtocolTransition> =
+                envelope.family_payload().borrow();
             let clause = resolve_item(
                 envelope.clause_node(),
                 envelope.occurrence_key(),
-                envelope.family_payload(),
+                payload,
                 package.0,
                 DerivedAnchors::Protocol(&subject.protocol),
                 |_| Ok(()),
             )?;
-            let payload = envelope.family_payload();
             let simulation = simulation(&subject.model);
             let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
             admit_protocol_capacities(&model, &simulation, subject)?;
@@ -2407,12 +2412,14 @@ pub fn replay_protocol_trace_with_temporal_selections(
 )]
 #[implements("FR-1051-AC-20")]
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
-pub fn replay_protocol_trace_from_package(
+pub fn replay_protocol_trace_from_package<
+    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
+>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
     supply: HandoffSupply<'_>,
     subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<TemporalCounterexample<ProtocolTransition>>,
+    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
@@ -2514,7 +2521,7 @@ pub fn replay_protocol_trace_from_package(
     let protocol_node = bare
         .node_key(protocol_form.protocol.clause())
         .ok_or_else(|| fault("package-protocol-identity"))?;
-    let payload = envelope.family_payload();
+    let payload: &TemporalCounterexample<ProtocolTransition> = envelope.family_payload().borrow();
     let (for_deadlock, for_race) = derived_items(payload);
     let for_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
     let loop_proof_target = match &payload.kind {
@@ -3235,8 +3242,8 @@ fn derived_items<T: SubjectTransition>(payload: &TemporalCounterexample<T>) -> (
 /// The `invariant` state clause the envelope's clause node names, when it
 /// names one (FR-128, FR-951): its occurrence key must be the clause's
 /// `state_clause` node and `claim` occurrence.
-fn resolve_invariant<'p, T: SubjectTransition>(
-    envelope: &WitnessEnvelope<TemporalCounterexample<T>>,
+fn resolve_invariant<'p, P: FamilyPayload>(
+    envelope: &WitnessEnvelope<P>,
     package: &'p CheckedPackage,
 ) -> Result<Option<&'p fsl_semantics::check::CheckedStateClause>, ReplayRefusal> {
     let Some(clause) = package
