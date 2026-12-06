@@ -397,6 +397,7 @@ impl<'a> ModelSystem<'a> {
     /// read from the admitted package. A package or clause node the system
     /// cannot resolve reads every step.
     #[must_use]
+    #[implements("FR-205-AC-17")]
     pub fn package_clause_step_reads(
         &self,
         key: &NodeKey,
