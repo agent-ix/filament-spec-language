@@ -241,10 +241,10 @@ fn quantity_types_check_in_every_position_over_the_one_unit_node() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal: {refusals:?}");
     };
-    assert_eq!(
+    assert!(matches!(
         refusal.cause.as_ref(),
-        &CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    ));
     let region = regions.refusal_region(refusal).expect("a region");
     assert_eq!(&text[region.start() as usize..region.end() as usize], "3 s");
 
@@ -1114,7 +1114,13 @@ fn check_over(
     };
     let region = regions.refusal_region(refusal).expect("a region");
     let at = text[region.start() as usize..region.end() as usize].to_owned();
-    Some((refusal.clone(), at))
+    Some((
+        refusals
+            .into_iter()
+            .next()
+            .expect("the sole unit-bound refusal"),
+        at,
+    ))
 }
 
 /// FSpec FR-154-AC-31 at one source position: each `accepted` function
@@ -1131,21 +1137,12 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
     for (function, constant) in refused.iter().zip(["4 ms", "2 ms + 2 ms", "2 ms * 2"]) {
         let (refusal, at) = check_against_alias_bound(function)
             .unwrap_or_else(|| panic!("{function}: a constant beyond the bound refuses"));
-        assert_eq!(
-            refusal.cause.as_ref(),
-            &CheckCause::UnitBound {
-                member: Box::new(DeclarationKey {
-                    package: "example/config-version".to_owned(),
-                    node: node("D"),
-                }),
-                constraint: Box::new(DeclarationKey {
-                    package: "example/config-version".to_owned(),
-                    node: node("D/max"),
-                }),
-                keyword: "max",
-                bound: "3".to_owned(),
-                expected: "Quantity<ms>[*, 3 ms]".to_owned(),
-            },
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::UnitBound {
+            member, constraint, keyword: "max", bound, expected }
+            if member.package == "example/config-version" && member.node == node("D")
+                && constraint.package == "example/config-version" && constraint.node == node("D/max")
+                && bound == "3" && expected == "Quantity<ms>[*, 3 ms]"),
             "{function}"
         );
         assert_eq!(refusal.cause.code(), Code::IllTyped, "{function}");
