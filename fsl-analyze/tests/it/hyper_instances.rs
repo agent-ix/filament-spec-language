@@ -213,8 +213,9 @@ fn claim() -> Json {
 #[trace("TC-3219", "FR-181-AC-8", "FR-125-AC-19")]
 #[test]
 fn the_single_existential_instances_are_the_admitted_keys() {
-    let parent_limits =
-        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
 
     let held = Pets::LAMP.initial();
@@ -1007,7 +1008,7 @@ fn accepted_members(
         &ModelCheckLimits::default(),
         &Cancel::new(),
     );
-    assert_eq!(checked, Ok(ProductClosureCheck::Accepted));
+    assert!(matches!(checked, Ok(ProductClosureCheck::Accepted)));
     let ProductClosure::Product(members) = &certificate.closure else {
         panic!("a product closure: {:?}", certificate.closure);
     };
@@ -1110,8 +1111,9 @@ fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-645", "FR-163-AC-1")]
 #[test]
 fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
-    let parent_limits =
-        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
 
     let held = Pets::LAMP.initial();
@@ -1168,8 +1170,9 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-3219", "FR-125-AC-21")]
 #[test]
 fn the_engine_reports_each_instancing_outcome_for_both_forms() {
-    let parent_limits =
-        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
 
     let one = Pets::LAMP.initial();
@@ -1313,8 +1316,9 @@ const MAKE_UNIT: &str = "pre Disabled using v on M::Counter::inc { false }\n";
 #[trace("TC-3219", "FR-125-AC-20")]
 #[test]
 fn a_key_only_an_operation_creates_is_no_hyper_instance() {
-    let parent_limits =
-        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
 
     let document = counter_with_make();
@@ -1653,13 +1657,18 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     }
     counterexample.kind = HyperCounterexampleKind::Lockstep { loop_entry: 0 };
     counterexample.trace_position = 0;
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let record = fsl_replay::settle_hyper_check(
-        &outcome,
+        outcome,
         &limits,
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| {
+        |counterexample, _| {
             let [(parameter, key)] = counterexample.instance.as_slice() else {
                 panic!("one binding: {:?}", counterexample.instance);
             };
@@ -1839,27 +1848,33 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         },
         meter: UNLIMITED,
     };
-    let settle = |outcome: &HyperOutcome| {
+    let mut unheld = certificates[0].clone();
+    unheld.instance = pair("z", "l");
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+    let mut settle = |outcome: HyperOutcome| {
         fsl_replay::settle_hyper_check(
             outcome,
             &ModelCheckLimits::default(),
             &[],
             Some(&request),
+            &mut output_owner,
             &Cancel::new(),
-            |_| unreachable!("a holding outcome has no counterexample"),
+            |_, _| unreachable!("a holding outcome has no counterexample"),
         )
     };
-    let record = settle(&outcome).expect("the checker's scope is the engine's");
+    let record = settle(outcome).expect("the checker's scope is the engine's");
     assert_eq!(record.label, ResultLabel::Proved);
 
-    let mut unheld = certificates[0].clone();
-    unheld.instance = pair("z", "l");
-    let mut swapped = outcome.clone();
+    let mut swapped =
+        run_universal(&held, &package, listed).expect("the same run produces the tampered scope");
     if let HyperOutcome::Holds { certificates, .. } = &mut swapped {
         certificates.swap(1, 2);
     }
     assert!(
-        !matches!(settle(&swapped), Ok(record) if record.label == ResultLabel::Proved),
+        !matches!(settle(swapped), Ok(record) if record.label == ResultLabel::Proved),
         "a scope out of FR-125 order"
     );
 
