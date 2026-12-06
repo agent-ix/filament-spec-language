@@ -29,12 +29,15 @@ pub(super) fn generic_pair_valid(
     )
 }
 
-#[implements("FSpec-FR-272-AC-35", "FSpec-FR-331-AC-84")]
+#[implements("FSpec-FR-272-AC-35", "FSpec-FR-331-AC-84", "FSpec-FR-331-AC-87")]
 pub(super) fn generic_pair_valid_with_fields(
     code: CatalogCode,
     has_fields: bool,
     refused: bool,
 ) -> bool {
+    if code.code() == "unavailable_observation" && code.cause() == "missing-required-valuation" {
+        return false;
+    }
     if code.code() == "invalid_model_transition" {
         refused && code.cause() == "noncanonical-identity" && !has_fields
     } else {

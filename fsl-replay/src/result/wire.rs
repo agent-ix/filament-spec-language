@@ -31,7 +31,7 @@ use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWi
 use fsl_foundation::witness::SeparationStep;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 

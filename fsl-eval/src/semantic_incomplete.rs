@@ -192,6 +192,25 @@ mod qsl4250_transport_probe {
     #[test]
     fn semantic_incomplete_reader_refuses_missing_forged_or_malformed_payloads() {
         let valid = serde_json::to_value(semantic_incomplete_transport_probe(3)).unwrap();
+        let admission_alias = json!({
+            "type":"refused",
+            "diagnostic":{"code":"unavailable_observation","cause":"missing-required-valuation"}
+        });
+        assert!(
+            serde_json::from_value::<DiagnosticCause<serde_json::Value>>(admission_alias).is_err()
+        );
+        assert!(DiagnosticCause::<serde_json::Value>::from_native(
+            DiagnosticStop::FamilyRefused {
+                code: filament_semantic_value::catalog::CatalogCode::new(
+                    "unavailable_observation",
+                    "missing-required-valuation"
+                ),
+                fields: None,
+            },
+            None,
+            &grant(),
+        )
+        .is_err());
         for member in ["code", "cause", "fields", "location", "value_path"] {
             let mut malformed = valid.clone();
             malformed.as_object_mut().unwrap().remove(member);
