@@ -1561,7 +1561,7 @@ pub enum InconclusiveCause {
         certification: Certification,
     },
     /// The original shared proof withheld by the certified-proof policy.
-    RetainedProofNotCertified(retention::RetainedUncertifiedProof),
+    RetainedProofNotCertified(RetainedUncertifiedProof),
     /// ADR-036 PA-20 (FSL FR-573): a protocol analysis that settled
     /// `inconclusive` for a cause other than its horizon, which settles
     /// `bound-reached`.
@@ -2776,6 +2776,10 @@ impl TerminalRecord {
     /// Settle a proof that is not `certified` `inconclusive`,
     /// `proof-not-certified`, for a request that requires certified proofs.
     /// Every other record is unchanged.
+    ///
+    /// # Errors
+    /// Return the same record box and original value if its actual output
+    /// owner cannot admit the inline proof's retained source.
     #[implements(
         "FR-1052-AC-1",
         "FR-1052-AC-2",
