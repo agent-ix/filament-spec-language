@@ -192,8 +192,8 @@ pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult
 
 mod state_clause;
 pub(crate) use state_clause::{
-    clone_witness_with_funding, prepare_state_clause, separation_refusal,
-    separating_records_equal_with_funding,
+    clone_witness_with_funding, prepare_state_clause, separating_records_equal_with_funding,
+    separation_refusal,
 };
 pub use state_clause::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
 #[cfg(test)]
@@ -1310,25 +1310,21 @@ fn runtime_value_path_comparison_catalog(
         CompareFailure::Admission(failure) => output_admission_catalog(failure),
         CompareFailure::ValueFunding(failure) => value_materialization_catalog(failure),
         CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
-        CompareFailure::InvalidStepRank => {
-            (Code::RuntimeInvariant, "established-invariant-broken")
-        }
+        CompareFailure::InvalidStepRank => (Code::RuntimeInvariant, "established-invariant-broken"),
     }
 }
 
 fn value_materialization_catalog(
-    failure: &filament_exact::ValueFundingError<
-        fsl_foundation::budget::OutputAdmissionFailure,
-    >,
+    failure: &filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
 ) -> (Code, &'static str) {
     match failure {
         filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
         filament_exact::ValueFundingError::Allocation { .. } => {
             replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
         }
-        filament_exact::ValueFundingError::Capacity { .. } => replay_materialization_catalog(
-            ReplayMaterializationFailure::ReservationSizeOverflow,
-        ),
+        filament_exact::ValueFundingError::Capacity { .. } => {
+            replay_materialization_catalog(ReplayMaterializationFailure::ReservationSizeOverflow)
+        }
     }
 }
 
