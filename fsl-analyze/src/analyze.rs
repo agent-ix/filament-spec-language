@@ -4059,6 +4059,7 @@ impl AnalyzeRecord {
     ///
     /// # Errors
     /// A terminal source link must resolve to an actual terminal diagnostic field.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
     pub fn protocol_load_buffering_diagnostics(
         &self,
     ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
