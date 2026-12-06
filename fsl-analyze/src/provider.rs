@@ -57,6 +57,27 @@ pub struct ProviderResults {
 }
 
 impl ProviderResults {
+    /// Project the requested original terminal item under this request's
+    /// existing output owner. An absent request index returns `None`.
+    ///
+    /// # Errors
+    /// Preserves the canonical item projection or output-admission refusal.
+    #[implements("FR-286-AC-14")]
+    pub fn item(
+        &mut self,
+        index: RequestIndex,
+    ) -> Result<Option<fsl_replay::OutcomeItem>, fsl_replay::OutcomeItemError> {
+        let Some(record) = self
+            .records
+            .iter_mut()
+            .find(|record| record.request_index() == index)
+        else {
+            return Ok(None);
+        };
+        let mut output_admission = self.output_admission.borrow_mut();
+        crate::analyze::analyze_item(record, &self.counterexamples, &mut output_admission).map(Some)
+    }
+
     /// The FR-286 document of these results: the one [`crate::analyze::analyze_document`]
     /// writes for the same records.
     ///
@@ -2443,4 +2464,64 @@ pub(crate) fn emit_selected_for_analysis(
         Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
     };
     emission
+}
+
+#[cfg(test)]
+mod item_projection_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::{Certification, ItemLabel, OutcomeItemError, ProofBasis};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-286-AC-14")]
+    fn provider_item_spends_one_request_owner_and_preserves_denial() {
+        let results = |bytes| ProviderResults {
+            records: vec![TerminalRecord::proved(
+                RequestIndex::new(0),
+                BackendId::new("provider-fixture"),
+                1,
+            )],
+            counterexamples: vec![],
+            diagnostics: vec![],
+            output_admission: std::cell::RefCell::new(OutputAdmission::new(
+                OutputAdmissionLimits {
+                    work_units: 100_000,
+                    output_bytes: bytes,
+                },
+            )),
+        };
+        let mut probe = results(100_000);
+        let item = probe.item(RequestIndex::new(0)).unwrap().unwrap();
+        assert_eq!(item.request_index(), RequestIndex::new(0));
+        assert_eq!(item.result(), ItemLabel::Proved);
+        assert_eq!(item.certification(), Some(Certification::Certified));
+        let cost = probe.output_admission.borrow().output_bytes();
+        assert!(cost > 0);
+
+        let mut exact = results(cost);
+        assert!(exact.item(RequestIndex::new(99)).unwrap().is_none());
+        assert_eq!(exact.output_admission.borrow().output_bytes(), 0);
+        let first = exact.item(RequestIndex::new(0)).unwrap().unwrap();
+        assert_eq!(first.result(), ItemLabel::Proved);
+        assert_eq!(exact.output_admission.borrow().output_bytes(), cost);
+        for _ in 0..2 {
+            let failure = exact.item(RequestIndex::new(0)).unwrap_err();
+            assert!(matches!(failure,
+                OutcomeItemError::CauseProjection(fsl_replay::CauseCodecError::OutputAdmission(
+                    OutputAdmissionFailure::OutputBytes { limit, consumed, requested }
+                )) if limit == cost && consumed == cost && requested > 0
+            ));
+            assert_eq!(exact.output_admission.borrow().output_bytes(), cost);
+            assert_eq!(exact.records[0].request_index(), RequestIndex::new(0));
+            assert!(matches!(
+                exact.records[0].value().proof_basis(),
+                Some(ProofBasis::Checks { success_checks: 1 })
+            ));
+            assert_eq!(
+                exact.records[0].value().certification(),
+                Some(Certification::Certified)
+            );
+        }
+    }
 }
