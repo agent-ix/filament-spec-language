@@ -707,11 +707,45 @@ impl SettlementBasis {
     }
 }
 
+/// A semantic-incomplete cause retained in its original predicate outcome.
+#[derive(Debug)]
+pub struct RetainedClauseSemanticIncomplete {
+    source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
+}
+
+impl RetainedClauseSemanticIncomplete {
+    /// Accept only a semantic-incomplete source, returning any other source unchanged.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn new(
+        source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
+    ) -> Result<Self, std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>> {
+        if matches!(
+            source.as_ref(),
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)
+        ) {
+            Ok(Self { source })
+        } else {
+            Err(source)
+        }
+    }
+
+    /// Borrow the native cause from the validated original outcome.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
+        match self.source.as_ref() {
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause,
+            _ => unreachable!("the retained source variant was checked before construction"),
+        }
+    }
+}
+
 /// FR-331's reason a run has no completed result.
 #[derive(Debug)]
 pub enum IncompleteCause {
     /// A family-specific semantic cause reported an incomplete result.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The same original cause retained by its shared predicate outcome.
+    RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -762,11 +796,25 @@ pub enum IncompleteCause {
 }
 
 impl IncompleteCause {
+    /// Borrow an owned or retained family cause without projecting its payload.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn semantic_cause(
+        &self,
+    ) -> Option<&fsl_foundation::semantic_incomplete::SemanticIncomplete> {
+        match self {
+            Self::FamilySemanticIncomplete(cause) => Some(cause),
+            Self::RetainedFamilySemanticIncomplete(cause) => Some(cause.cause()),
+            _ => None,
+        }
+    }
+
     /// The cause's FR-331 wire spelling.
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
+            Self::FamilySemanticIncomplete(_) | Self::RetainedFamilySemanticIncomplete(_) => {
+                "family-semantic-incomplete"
+            }
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -780,8 +828,8 @@ impl IncompleteCause {
     /// Bytes this cause adds beyond its fixed-size terminal value.
     #[implements("FR-069-AC-4")]
     pub(crate) fn measured_bytes(&self) -> usize {
-        match self {
-            Self::FamilySemanticIncomplete(cause) => cause
+        if let Some(cause) = self.semantic_cause() {
+            return cause
                 .code
                 .len()
                 .saturating_add(cause.cause.len())
@@ -791,7 +839,12 @@ impl IncompleteCause {
                             bytes.saturating_add(key.len()).saturating_add(value.len())
                         })
                     })
-                })),
+                }));
+        }
+        match self {
+            Self::FamilySemanticIncomplete(_) | Self::RetainedFamilySemanticIncomplete(_) => {
+                unreachable!("family causes returned above")
+            }
             Self::TimedOut
             | Self::Cancelled { .. }
             | Self::ResourceExhausted
@@ -3712,6 +3765,58 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[ix_trace_rs::trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    fn retained_family_cause_keeps_source_identity_and_funded_wire_parity() {
+        use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+        use std::sync::Arc;
+
+        let cause = || SemanticIncomplete {
+            code: "semantic_incomplete".to_owned(),
+            cause: "missing-value".to_owned(),
+            fields: IncompleteFields::Projected(None),
+            occurrence_index: Some(2),
+            value_path: None,
+            source: None,
+        };
+        let source =
+            Arc::new(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause()));
+        let original = match source.as_ref() {
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
+                cause as *const _
+            }
+            _ => unreachable!(),
+        };
+        let retained = RetainedClauseSemanticIncomplete::new(Arc::clone(&source))
+            .expect("the source is semantic incomplete");
+        assert!(std::ptr::eq(retained.cause(), original));
+        drop(source);
+        let retained = TerminalRecord::incomplete(
+            RequestIndex::new(0),
+            BackendId::new("en-1"),
+            IncompleteCause::RetainedFamilySemanticIncomplete(retained),
+        );
+        let owned = TerminalRecord::incomplete(
+            RequestIndex::new(0),
+            BackendId::new("en-1"),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause())),
+        );
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 64,
+                output_bytes: 65_536,
+            },
+        );
+        assert_eq!(
+            crate::OutcomeItem::wire_from_terminal_using(&retained, &mut owner).unwrap(),
+            crate::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
+        );
+        let other = Arc::new(fsl_eval::simulation::model::ClauseOutcome::NotBoolean);
+        let returned = RetainedClauseSemanticIncomplete::new(Arc::clone(&other))
+            .expect_err("another source variant cannot supply a family cause");
+        assert!(Arc::ptr_eq(&other, &returned));
+    }
 
     fn fairness(
         kind: filament_semantic_value::fairness::FairnessKind,

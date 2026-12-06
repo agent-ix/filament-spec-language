@@ -1925,7 +1925,8 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
-                    IncompleteCause::FamilySemanticIncomplete(_) => {}
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -1962,7 +1963,8 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
-                    IncompleteCause::FamilySemanticIncomplete(_) => {}
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -2158,20 +2160,17 @@ impl OutcomeItem {
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, crate::CauseCodecError> {
         let incomplete_cause = record.value().incomplete_cause();
-        let family_cause = match incomplete_cause {
-            Some(IncompleteCause::FamilySemanticIncomplete(cause)) => Some(cause.as_ref()),
-            _ => None,
-        };
+        let family_cause = incomplete_cause.and_then(IncompleteCause::semantic_cause);
         if let Some(cause) = incomplete_cause {
             let additional = std::mem::size_of::<ItemCause>()
-                .checked_add(match cause {
-                    IncompleteCause::FamilySemanticIncomplete(cause) => cause
+                .checked_add(match family_cause {
+                    Some(cause) => cause
                         .code
                         .len()
                         .checked_add(cause.cause.len())
                         .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<String>()))
                         .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
-                    _ => cause.measured_bytes(),
+                    None => cause.measured_bytes(),
                 })
                 .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
             owner
