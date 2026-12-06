@@ -247,6 +247,41 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 )),
             )
         }
+        RunCause::NativeConstructionRetained(source) => {
+            let fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            } = &**source
+            else {
+                return Err(serde::ser::Error::custom(
+                    "the retained plan source is not an allocation outcome",
+                ));
+            };
+            (
+                types::Stage::Native(fsl_foundation::Phase::Evaluate),
+                types::Details::Object(fsl_replay::outcome::native_allocation_details(
+                    *requested,
+                    location.as_ref(),
+                )),
+            )
+        }
+        RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            let diagnostic = fsl_replay::OutcomeDiagnostic::from_cause_codec_error(original);
+            let mut diagnostic = serde_json::to_value(diagnostic)?;
+            let details = match diagnostic
+                .as_object_mut()
+                .and_then(|members| members.remove("details"))
+            {
+                Some(serde_json::Value::Object(details)) => types::Details::Object(details),
+                Some(serde_json::Value::Null) | None => types::Details::Empty {},
+                Some(_) => {
+                    return Err(serde::ser::Error::custom(
+                        "the canonical codec diagnostic details must be an object or null",
+                    ))
+                }
+            };
+            (types::Stage::Output, details)
+        }
         RunCause::PlanOutputAdmission(_) | RunCause::AnalyzeAccounting(_) => {
             (types::Stage::Request, types::Details::Empty {})
         }
@@ -768,6 +803,15 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
                 _ => Some("established-invariant-broken"),
             },
+            RunCause::NativeConstructionRetained(source) => match &**source {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
+                    Some("allocation-failed")
+                }
+                _ => Some("established-invariant-broken"),
+            },
+            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+                Some(original.catalog().1)
+            }
             RunCause::SynthesisUnsupported { .. } => Some("not-yet-implemented"),
             RunCause::ExportOutput { .. } => Some("output-failure"),
             RunCause::TransferSelection { cause, .. } => Some(cause),
@@ -1596,6 +1640,131 @@ mod tests {
             .expect("small-stack worker starts")
             .join()
             .expect("wrapping, native encoding and normal cleanup complete");
+    }
+
+    #[test]
+    #[trace("FR-286-AC-21", "FR-621-AC-37")]
+    fn projected_item_denials_keep_the_original_codec_classification_and_counters() {
+        use fsl_foundation::budget::{
+            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+        };
+        for bytes in [false, true] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 3,
+                output_bytes: 5,
+            });
+            let failure = if bytes {
+                owner.admit_output_bytes(4).unwrap();
+                owner.admit_output_bytes(2).unwrap_err()
+            } else {
+                owner.admit_work(2).unwrap();
+                owner.admit_work(2).unwrap_err()
+            };
+            let cause = super::super::analyze::analyze_document_cause(
+                fsl_analyze::analyze::document::AnalyzeDocumentError::CauseCodec(
+                    fsl_replay::CauseCodecError::OutputAdmission(failure),
+                ),
+            );
+            let error = RunError {
+                cause,
+                sources: crate::Sources::default(),
+            };
+            let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) =
+                &error.cause
+            else {
+                panic!("the original codec source must survive the command boundary");
+            };
+            let original_failure = original
+                .output_admission_failure()
+                .expect("original policy denial");
+            let pointer = std::ptr::from_ref(original_failure);
+            let (code, cause, kind, limit, consumed) = if bytes {
+                assert!(matches!(
+                    original_failure,
+                    OutputAdmissionFailure::OutputBytes {
+                        limit: 5,
+                        consumed: 4,
+                        requested: 2
+                    }
+                ));
+                (
+                    "stage_limit_exceeded",
+                    "output-bytes-exceeded",
+                    "output_bytes",
+                    5,
+                    4,
+                )
+            } else {
+                assert!(matches!(
+                    original_failure,
+                    OutputAdmissionFailure::Work {
+                        limit: 3,
+                        consumed: 2,
+                        requested: 2
+                    }
+                ));
+                (
+                    "resource_exhausted",
+                    "insufficient-next-charge",
+                    "work",
+                    3,
+                    2,
+                )
+            };
+            assert_eq!(error.category(), Category::Incomplete);
+            let rendered = super::error(&error, false).expect("canonical command output");
+            assert_eq!(rendered["stage"], "output");
+            assert_eq!(rendered["code"], code);
+            assert_eq!(rendered["cause"], cause);
+            assert_eq!(
+                rendered["details"],
+                serde_json::json!({"limit_kind": kind, "limit": limit, "consumed": consumed})
+            );
+            let document =
+                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze))
+                    .unwrap();
+            assert!(document["last_stage"].is_null());
+            assert_eq!(document["category"], "incomplete");
+            assert_eq!(document["diagnostics"][0]["code"], code);
+            assert_eq!(document["diagnostics"][0]["cause"], cause);
+            assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
+            let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) =
+                &error.cause
+            else {
+                unreachable!()
+            };
+            assert!(std::ptr::eq(
+                original.output_admission_failure().unwrap(),
+                pointer
+            ));
+        }
+    }
+
+    #[test]
+    #[trace("FR-286-AC-21")]
+    fn malformed_codec_output_stays_an_output_failure_without_a_budget_or_native_request() {
+        let failure = RunError {
+            cause: RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
+                fsl_replay::CauseCodecError::Shape("record"),
+            )),
+            sources: crate::Sources::default(),
+        };
+        assert_eq!(failure.category(), Category::InternalFailure);
+        let rendered = error(&failure, false).unwrap();
+        assert_eq!(rendered["code"], "output_failure");
+        assert_eq!(rendered["cause"], "output-failure");
+        assert_eq!(rendered["details"], serde_json::json!({}));
+        let document =
+            serde_json::to_value(failure.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
+        assert!(document["last_stage"].is_null());
+        assert_eq!(document["category"], "internal-failure");
+        assert_eq!(document["diagnostics"][0]["code"], "output_failure");
+        let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
+            fsl_replay::CauseCodecError::Shape("record"),
+        )) = &failure.cause
+        else {
+            panic!("the original malformed source is retained");
+        };
     }
 
     fn formal_source() -> FormalSource {
