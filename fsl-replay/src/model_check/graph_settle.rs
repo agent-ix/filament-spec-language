@@ -563,10 +563,10 @@ mod stop_custody_tests {
         assert_eq!(row.truth, Truth::Unavailable);
         assert_eq!(row.basis, SettlementBasis::Unavailable);
         assert_eq!(row.limit_reached, None);
-        let TerminalValue::IncompleteShared(terminal) = row.value else {
+        let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
             panic!("family incompleteness forwards the source instead of reconstructing it")
         };
-        assert!(Arc::ptr_eq(&terminal, &held));
+        assert!(Arc::ptr_eq(terminal, &held));
         let IncompleteCause::FamilySemanticIncomplete(native) = terminal.as_ref() else {
             panic!("the original native family payload remains intact")
         };
@@ -584,7 +584,7 @@ mod stop_custody_tests {
         let row = Row::stopped_shared_run(&cause, Some(reached));
         assert_eq!(row.limit_reached, Some(reached));
         assert!(matches!(
-            row.value,
+            row.value.native_value(),
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: crate::ModelCheckLimit::MaxStates,
                 value: 3,
@@ -593,9 +593,9 @@ mod stop_custody_tests {
         ));
         assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
         let row = Row::stopped_shared_run(&cause, None);
-        let TerminalValue::IncompleteShared(terminal) = row.value else {
+        let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
             panic!("an unnamed resource stop preserves its original shared source")
         };
-        assert!(Arc::ptr_eq(&cause, &terminal));
+        assert!(Arc::ptr_eq(&cause, terminal));
     }
 }
