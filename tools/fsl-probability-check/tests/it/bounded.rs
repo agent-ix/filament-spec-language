@@ -434,7 +434,7 @@ fn requests_for(
     let Some(terminal) = record.terminal() else {
         return (Vec::new(), record.settlement);
     };
-    if terminal.value() == &fsl_replay::TerminalValue::Refuted {
+    if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted) {
         let token = record
             .probabilistic_counterexample
             .as_ref()
