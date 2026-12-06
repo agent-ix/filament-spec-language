@@ -4712,9 +4712,9 @@ impl<'a> WorkInputs<'_, 'a> {
                 built.diagnostic_grant_required = false;
                 built.work = Some(super::super::ItemWork::Engine(Box::new(
                     move |_, _, _, _, _| {
-                        super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
+                        Ok(super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
                             fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        ))
+                        )))
                     },
                 )));
             }

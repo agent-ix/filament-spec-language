@@ -1266,7 +1266,14 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
         crate::analyze::AnalyzeRefusal::EngineConflict { .. }
         | crate::analyze::AnalyzeRefusal::CallerBound { .. }
         | crate::analyze::AnalyzeRefusal::InvocationInvalid
-        | crate::analyze::AnalyzeRefusal::InvocationRequired => "invalid-value",
+        | crate::analyze::AnalyzeRefusal::InvocationRequired
+        | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
+        | crate::analyze::AnalyzeRefusal::ModelSettlement(_) => "invalid-value",
+        crate::analyze::AnalyzeRefusal::TaskProofRetention { .. }
+        | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
+        | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. } => "resource-exhausted",
     }
 }
 

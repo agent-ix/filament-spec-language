@@ -63,6 +63,9 @@ impl StepRecordVerdict {
     /// `operation-contract` obligation.
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
         Some(match value {
+            TerminalValue::Shared(value) => {
+                Self::Other(OtherBackendResult::Shared(value))
+            }
             TerminalValue::Proved { .. } => Self::Holds,
             TerminalValue::Refuted => Self::Counterexample,
             TerminalValue::Inconclusive(cause) => {

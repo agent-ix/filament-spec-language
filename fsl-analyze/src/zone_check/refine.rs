@@ -187,7 +187,7 @@ pub enum TimedLivenessHalf {
 
 /// The second phase's outcome over a timed concrete subject: only
 /// time-divergent concrete behaviours are read (ADR-026 TS-4).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum TimedLivenessOutcome {
     /// Every time-divergent behaviour of the concrete subject that is fair
     /// under `F_C` satisfies `F_A`. Each variant's counts are the liveness

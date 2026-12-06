@@ -817,7 +817,7 @@ pub enum ProviderVerdict {
 
 /// The typed owner input a provider supplies when its terminal is a refusal.
 /// FSL selects the terminal and associates it with the routed native item.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ProviderPluginInput {
     /// An owner-validated terminal value and its owner diagnostic, when one is present.
     Terminal {

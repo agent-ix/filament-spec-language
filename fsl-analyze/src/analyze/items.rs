@@ -2190,13 +2190,13 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
             package,
             node,
             ref failure,
-        }) => package_parameter_type_refusal(package, node, failure),
+        }) => package_parameter_type_refusal(&package, &node, failure),
         ModelCheckRefusal::Protocol(ProtocolRefusal::PackageNodeFootprint {
             package,
             node,
             ref failure,
         }) => package_projection_refusal(
-            package,
+            &package,
             "protocol-node-footprint",
             serde_json::json!(node),
             failure,
@@ -2221,6 +2221,7 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::Extent(_)
         | ModelCheckRefusal::Protocol(_)
         | ModelCheckRefusal::Key(_)
+        | ModelCheckRefusal::StepReadInstanceScope { .. }
         | ModelCheckRefusal::Item(_) => Refusal::Failed(BROKEN),
     }
 }
@@ -2939,6 +2940,27 @@ pub(crate) fn model_settlement_refusal(
             Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
         }
         refusal => Err(AnalyzeRefusal::ModelSettlement(refusal)),
+    }
+}
+
+/// Preserve product reconstruction's source failure and request-owner refusal.
+pub(crate) fn product_closure_refusal(
+    error: fsl_replay::ProductClosureRefusal,
+) -> Result<Refusal, AnalyzeRefusal> {
+    match error {
+        fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
+            Ok(native_construction(stop))
+        }
+        fsl_replay::ProductClosureRefusal::Stopped(cause) => Ok(Refusal::Incomplete(cause)),
+        fsl_replay::ProductClosureRefusal::FamilyIncomplete(cause) => Ok(Refusal::Incomplete(
+            fsl_replay::IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+        )),
+        fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } => {
+            Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
+        }
+        fsl_replay::ProductClosureRefusal::Input(_)
+        | fsl_replay::ProductClosureRefusal::Admission(_)
+        | fsl_replay::ProductClosureRefusal::Recompute(_) => Ok(Refusal::Failed(BROKEN)),
     }
 }
 

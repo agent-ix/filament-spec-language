@@ -2186,7 +2186,7 @@ impl ModelWalk<'_, '_, '_> {
             )
             .map_err(|_| broken())?;
         let key = (walk.binding, discrete.0.to_vec());
-        let readings = match truths.get(&key) {
+        let mut readings = match truths.get(&key) {
             Some(known) => known.clone(),
             None => {
                 let over = bindings

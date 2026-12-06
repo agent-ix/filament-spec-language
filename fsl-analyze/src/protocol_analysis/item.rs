@@ -28,7 +28,7 @@ use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 /// The result an analysis returned: its structural key, carried on the
 /// result, and its outcome with the witness or the counterexample and its
 /// FR-351 record (FR-572, FR-574).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolAnalysisArtifact {
     /// A projection's result.
     Projection(Box<ProjectionOutcome>),
@@ -39,17 +39,25 @@ pub enum ProtocolAnalysisArtifact {
 impl ProtocolAnalysisArtifact {
     /// The decisive counterexample, retaining the native decisive evidence.
     #[must_use]
-    pub fn counterexample(&self) -> Option<ProtocolAnalysisCounterexample> {
+    pub fn has_counterexample(&self) -> bool {
         match self {
-            Self::Projection(result) => match &result.outcome {
+            Self::Projection(result) => matches!(&result.outcome, AnalysisOutcome::Refuted(_)),
+            Self::Realizability(result) => matches!(&result.outcome, AnalysisOutcome::Refuted(_)),
+        }
+    }
+
+    /// Move the original native counterexample out of this result.
+    pub fn into_counterexample(self) -> Option<ProtocolAnalysisCounterexample> {
+        match self {
+            Self::Projection(result) => match result.outcome {
                 AnalysisOutcome::Refuted(found) => Some(
-                    ProtocolAnalysisCounterexample::Projection(Box::new(found.clone())),
+                    ProtocolAnalysisCounterexample::Projection(Box::new(found)),
                 ),
                 _ => None,
             },
-            Self::Realizability(result) => match &result.outcome {
+            Self::Realizability(result) => match result.outcome {
                 AnalysisOutcome::Refuted(found) => Some(
-                    ProtocolAnalysisCounterexample::Realizability(Box::new(found.clone())),
+                    ProtocolAnalysisCounterexample::Realizability(Box::new(found)),
                 ),
                 _ => None,
             },
@@ -390,7 +398,7 @@ pub(crate) fn settle(
         TerminalRecord::of_protocol_analysis(
             index,
             backend,
-            &artifact.settlement(),
+            artifact.settlement(),
             Some(key.clone()),
             artifact
                 .separating_witness()

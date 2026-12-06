@@ -759,7 +759,7 @@ fn replay_documents(
     let mut documents: Vec<Vec<u8>> = binding
         .packages
         .values()
-        .map(|bytes| bytes.as_ref().clone())
+        .map(|document| document.to_json_bytes())
         .collect();
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
@@ -1784,7 +1784,10 @@ pub enum AnalyzeRefusal {
         /// The original report, including its proof and all native certificate metadata.
         report: Box<task_product_item::TaskProductReport>,
         /// The original native accounting established before retention was requested.
-        accounting: fsl_replay::outcome::accounting::ItemAccounting,
+        accounting: Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
     },
     /// An original provider settlement refusal retained without changing its native source.
     #[error(transparent)]
@@ -1995,7 +1998,7 @@ pub enum Counterexample {
 
 /// What a state-graph engine run reports for one item (FR-628): the record of
 /// the instance that decides it and the spelling of its evidence.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GraphReport {
     /// Backend fields prepared while their original runtime was available.
     pub backend_instance: Option<fsl_replay::ReferenceOutput>,
@@ -3754,6 +3757,7 @@ impl<Record> AnalyzeRecord<Record> {
             region_cause,
             over_reference,
             refinement_steps,
+            refinement_replay,
             protocol_subject,
             protocol_analysis,
             protocol_conformance,
@@ -3802,6 +3806,7 @@ impl<Record> AnalyzeRecord<Record> {
                             region_cause,
                             over_reference,
                             refinement_steps,
+                            refinement_replay,
                             protocol_subject,
                             protocol_analysis,
                             protocol_conformance,
@@ -3850,6 +3855,7 @@ impl<Record> AnalyzeRecord<Record> {
             region_cause,
             over_reference,
             refinement_steps,
+            refinement_replay,
             protocol_subject,
             protocol_analysis,
             protocol_conformance,
@@ -4105,8 +4111,8 @@ impl AnalyzeRecord {
     fn take_counterexample(&mut self) -> Option<Counterexample> {
         if let Some(found) = self
             .protocol_analysis
-            .as_ref()
-            .and_then(|artifact| artifact.counterexample())
+            .take()
+            .and_then(|artifact| artifact.into_counterexample())
         {
             return Some(Counterexample::ProtocolAnalysis(Box::new(found)));
         }

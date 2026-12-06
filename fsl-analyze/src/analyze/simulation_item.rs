@@ -672,6 +672,9 @@ fn finding_value(
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));
     if let Some(evaluation) = evaluation {
+        let Some(evaluation) = std::sync::Arc::get_mut(evaluation) else {
+            return Err(SimulationFault::Fault);
+        };
         entry.insert("cause".to_owned(), clause_cause(evaluation, output_owner)?);
     }
     Ok(Some(Value::Object(entry)))
@@ -689,7 +692,10 @@ fn clause_cause(
     }
     Ok(match outcome {
         outcome @ ClauseOutcome::Allocation { .. } => {
-            return Err(SimulationFault::NativeConstruction(outcome.clone()))
+            return Err(SimulationFault::NativeConstruction(std::mem::replace(
+                outcome,
+                ClauseOutcome::NotBoolean,
+            )))
         }
         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
             json!({"kind": "undefined-evaluation"})
@@ -893,7 +899,7 @@ fn sample(
         document.insert("cause".to_owned(), cause);
     }
     let mut found = Vec::new();
-    for (index, trace) in draw.traces.iter().take(written.len()).enumerate() {
+    for (index, trace) in draw.traces.iter_mut().take(written.len()).enumerate() {
         let states = written
             .get(index)
             .and_then(|written| written["states"].as_array().map(Vec::len))

@@ -354,6 +354,7 @@ fn single(
             max_depth: form.max_depth,
             seed: form.seed,
             meter: limits.accounting,
+            output_owner,
         },
         cancel,
         &mut |seed, samples, max_walk_steps| {
@@ -396,13 +397,22 @@ fn single(
     };
     let mut reports = Vec::with_capacity(run.instances.len());
     for instance in run.instances {
+        let exploration = instance.stats;
+        let named = if clause.parameters().len() == 1 {
+            match item_binding(clause, system, &instance) {
+                Some(named) => named,
+                None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+            }
+        } else {
+            None
+        };
         let settled =
             match fsl_replay::settle_existential(&request, instance, &method, output_owner, cancel)
             {
                 Ok(settled) => settled,
                 Err(refusal) => {
                     return Ok(EngineReport::Refused(
-                        super::items::model_settlement_refusal(refusal)?,
+                        super::items::product_closure_refusal(refusal)?,
                     ));
                 }
             };
@@ -471,23 +481,16 @@ fn single(
         }
         let refuted = matches!(settled.record.value, TerminalValue::Refuted);
         let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
-        // FSpec FR-390: a non-proved record names its instance,
-        // in the one typed form of the state-graph items (FR-621-AC-24).
-        let named = if proved || clause.parameters().len() != 1 {
-            None
-        } else {
-            match item_binding(clause, system, instance) {
-                Some(named) => named,
-                None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-            }
-        };
+        // FSpec FR-390: a non-proved record names its instance, in the one
+        // typed form of the state-graph items (FR-621-AC-24).
+        let named = if proved { None } else { named };
         let report = super::GraphReport {
             backend_instance: None,
             backend_counterexample: None,
             backend_evidence: None,
             record: settled.record,
             instance: named,
-            exploration: instance.stats,
+            exploration,
             counterexample: if refuted { wire.clone() } else { None },
             evidence: if !refuted { wire } else { None },
             certificate_document: None,

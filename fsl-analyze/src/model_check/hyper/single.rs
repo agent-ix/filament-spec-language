@@ -64,6 +64,7 @@ use fsl_replay::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
 };
 use fsl_semantics::check::{CheckedHyperClause, HyperForm, TemporalProfile};
+use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use super::{
@@ -102,10 +103,12 @@ pub struct SingleExistentialRequest<'a> {
     pub seed: Option<u64>,
     /// The evaluation meter budget of each atom and each candidate's body.
     pub meter: ScalarLimits,
+    /// The request's shared output owner for retained run-stop causes.
+    pub output_owner: &'a mut OutputAdmission,
 }
 
 /// What one HP-5 run returns.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct SingleExistentialRun {
     /// Each instance's decision, in the canonical instance order of the
     /// clause's object parameters (ADR-023 HS-3); none for a clause with no

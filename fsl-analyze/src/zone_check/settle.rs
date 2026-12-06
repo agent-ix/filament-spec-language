@@ -402,6 +402,7 @@ fn certified<O>(
             | ZoneCertificateRefusal::UnsupportedItem
             | ZoneCertificateRefusal::Unbounded
             | ZoneCertificateRefusal::Undecided
+            | ZoneCertificateRefusal::SourceKey(_)
             | ZoneCertificateRefusal::Fault(_),
         ) => ZoneCheckRecord::failed(),
     };

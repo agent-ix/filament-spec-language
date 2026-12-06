@@ -728,7 +728,7 @@ impl SettledRun {
         }
         self.counterexamples
             .retain(|found| !failures.contains_key(&found.request_index));
-        let records: BTreeMap<_, _> = self
+        let mut records: BTreeMap<_, _> = self
             .records
             .iter_mut()
             .map(|record| (record.request_index(), record))

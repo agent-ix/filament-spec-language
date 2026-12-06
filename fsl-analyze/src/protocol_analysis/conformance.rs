@@ -1142,6 +1142,9 @@ fn behavior_report(
     let counterexample = refuted.then(|| {
         reported_counterexample.unwrap_or_else(|| serde_json::json!({"kind": "deadlock"}))
     });
+    let memory_bound = record.memory_bound;
+    let exploration = record.exploration;
+    let limit_reached = record.limit_reached;
     let terminal = record
         .into_terminal(
             index,
@@ -1217,25 +1220,21 @@ fn behavior_report(
                     None
                 },
             },
-            max_messages: record
-                .memory_bound
+            max_messages: memory_bound
                 .filter(|bound| bound.bound.member == fsl_replay::MemoryBoundMember::MaxMessages)
                 .map(|bound| fsl_replay::ConformanceMessageBoundOutput {
                     value: bound.bound.value,
                     reached: bound.reached
-                        || record
-                            .exploration
-                            .is_some_and(|stats| stats.message_bound_limited > 0),
+                        || exploration.is_some_and(|stats| stats.message_bound_limited > 0),
                 })
                 .or_else(|| {
                     (!protocol.channels.is_empty()).then_some(
                         fsl_replay::ConformanceMessageBoundOutput {
                             value: max_messages
                                 .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                            reached: record.limit_reached.is_some_and(|limit| {
+                            reached: limit_reached.is_some_and(|limit| {
                                 limit.limit == fsl_replay::ModelCheckLimit::ProtocolMaxMessages
-                            }) || record
-                                .exploration
+                            }) || exploration
                                 .is_some_and(|stats| stats.message_bound_limited > 0),
                         },
                     )

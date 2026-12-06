@@ -904,12 +904,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let closed_form = settled
-            .iter()
+            .iter_mut()
             .filter_map(|record| {
                 record
                     .closed_form
-                    .as_deref()
-                    .map(|outcome| (record.request_index, outcome.clone()))
+                    .take()
+                    .map(|outcome| (record.request_index, *outcome))
             })
             .collect();
         let item_diagnostics = settled
@@ -2024,10 +2024,10 @@ fn work<'a>(
     {
         if candidate.id().as_str() != expected {
             built.diagnostic_grant_required = false;
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _| {
-                super::EngineReport::Refused(super::Refusal::Unsupported(
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
+                Ok(super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                ))
+                )))
             })));
         }
     }
@@ -2091,8 +2091,8 @@ pub(super) fn contract_checker_bound<'a>(
         return built;
     }
     if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _| {
-            super::EngineReport::Refused(super::Refusal::RequiresBound)
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
+            Ok(super::EngineReport::Refused(super::Refusal::RequiresBound))
         })));
     }
     built.mode = fsl_route::Mode::Bounded;

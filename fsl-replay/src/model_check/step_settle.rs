@@ -67,6 +67,8 @@ pub enum StepBackendOutcome {
 /// FR-331 records for it.
 #[derive(Debug)]
 pub enum OtherBackendResult {
+    /// A terminal value shared by request-funded source retention.
+    Shared(Arc<TerminalValue>),
     /// `inconclusive`, such as a solver `unknown` (`solver-inconclusive`).
     Inconclusive(InconclusiveCause),
     /// `incomplete`: a timeout, a limit or a cancellation.
@@ -157,6 +159,7 @@ pub fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSett
                 truth: Truth::Pending,
             },
             OtherBackendResult::Incomplete(cause) => unavailable(TerminalValue::Incomplete(cause)),
+            OtherBackendResult::Shared(value) => unavailable(TerminalValue::Shared(value)),
             OtherBackendResult::IncompleteShared(cause) => {
                 unavailable(TerminalValue::IncompleteShared(cause))
             }

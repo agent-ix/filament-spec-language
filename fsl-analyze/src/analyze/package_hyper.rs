@@ -355,6 +355,7 @@ impl<'a> PackageHyperSubject<'a> {
                 max_depth: form.max_depth,
                 seed: form.seed,
                 meter: limits.accounting,
+                output_owner,
             },
             cancel,
             &mut |seed, samples, max_walk_steps| {
@@ -383,6 +384,7 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in run.instances {
+            let exploration = instance.stats;
             let settled = match fsl_replay::settle_package_existential(
                 certificate,
                 instance,
@@ -393,7 +395,7 @@ impl<'a> PackageHyperSubject<'a> {
                 Ok(settled) => settled,
                 Err(refusal) => {
                     return Ok(EngineReport::Refused(
-                        super::items::model_settlement_refusal(refusal)?,
+                        super::items::product_closure_refusal(refusal)?,
                     ));
                 }
             };
@@ -438,7 +440,7 @@ impl<'a> PackageHyperSubject<'a> {
                 backend_evidence: None,
                 record: settled.record,
                 instance: None,
-                exploration: instance.stats,
+                exploration,
                 counterexample: if refuted { wire.clone() } else { None },
                 evidence: if !refuted { wire } else { None },
                 certificate_document: None,
