@@ -1293,7 +1293,9 @@ fn types_consume_value_bits(
 #[implements("FSpec-FR-520-AC-11")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
-        crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
+        | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
+        | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)

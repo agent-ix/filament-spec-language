@@ -883,6 +883,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
 /// A refuted `finite-replay` claim settled as an EN-1 record over the
 /// protocol subject: the record carries the counterexample and its replay.
+#[derive(Debug)]
 pub(crate) struct RefutedClaim {
     pub(crate) record: Box<ModelCheckRecord<ProtocolTransition>>,
     pub(crate) subject: Option<ProtocolWire>,
@@ -890,13 +891,35 @@ pub(crate) struct RefutedClaim {
 
 /// FR-941's reading of a formula claim, beside the terminal record its kind
 /// settles.
-pub(crate) struct ClaimReport {
+#[derive(Debug)]
+pub struct ClaimReport {
     /// The number of steps replayed.
     pub(crate) steps: u64,
     /// The deciding clause's reading: `holds`, or the evaluator's result.
     pub(crate) evaluation: Result<TemporalOutcome, TemporalRefusal>,
     /// The refutation, for a violated or undefined reading.
     pub(crate) refuted: Option<RefutedClaim>,
+}
+
+impl ClaimReport {
+    /// The original replayed step count.
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+    /// Borrow the original deciding temporal reading.
+    pub fn evaluation(&self) -> &Result<TemporalOutcome, TemporalRefusal> {
+        &self.evaluation
+    }
+    /// Borrow the original native refutation, when present.
+    pub fn refuted_record(&self) -> Option<&ModelCheckRecord<ProtocolTransition>> {
+        self.refuted.as_ref().map(|refuted| refuted.record.as_ref())
+    }
+    /// Borrow the original protocol subject of a native refutation.
+    pub fn refuted_subject(&self) -> Option<&ProtocolWire> {
+        self.refuted
+            .as_ref()
+            .and_then(|refuted| refuted.subject.as_ref())
+    }
 }
 
 /// What a `finite-replay` item reports.

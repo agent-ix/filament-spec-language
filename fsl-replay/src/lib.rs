@@ -664,13 +664,14 @@ pub use proof_result::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
     Extremum, FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
-    PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
-    ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
-    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
-    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
-    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginReplayContext,
+    PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause,
+    ProofResultEnvelope, ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause,
+    RetainedUncertifiedProof, SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

@@ -1763,6 +1763,17 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The actual request owner refused retaining an original finite temporal cause.
+    #[error("finite replay source retention refused: {failure:?}")]
+    FiniteReplayRetention {
+        /// Original claim in its original allocation, including reading and refutation.
+        original: Box<crate::protocol_analysis::ClaimReport>,
+        /// Original request-owner refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// An owned finite claim reached its borrowed projection before source retention.
+    #[error("finite replay family cause was not retained before terminal projection")]
+    FiniteReplaySourcePhase(Box<crate::protocol_analysis::ClaimReport>),
     /// The actual request owner refused retaining the original closed-form stop.
     #[error("closed-form source retention refused: {failure:?}")]
     ClosedFormRetention {
@@ -2144,7 +2155,9 @@ impl AnalyzeRefusal {
                     )
                     .with_details(Some(details))])
             }
-            Self::HybridCertificationPhase(_) | Self::ProtocolCertificationPhase(_) => {
+            Self::HybridCertificationPhase(_)
+            | Self::ProtocolCertificationPhase(_)
+            | Self::FiniteReplaySourcePhase(_) => {
                 let code = fsl_foundation::Code::RuntimeInvariant;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -2154,7 +2167,8 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::ClosedFormRetention { failure, .. }
+            Self::FiniteReplayRetention { failure, .. }
+            | Self::ClosedFormRetention { failure, .. }
             | Self::CertificationRetention { failure, .. }
             | Self::TaskProofRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
@@ -5113,15 +5127,20 @@ fn terminal(record: TerminalRecord) -> Settlement {
 /// FR-941 "Formula claims": the terminal record the deciding required
 /// clause's reading `evaluation` settles when it refutes nothing. A reading
 /// that refutes carries its counterexample and settles through EN-1's record.
+#[derive(Debug)]
+enum ClaimTerminalRefusal {
+    UnretainedFamilyIncomplete,
+}
+
 fn claim_terminal(
     evaluation: &Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     index: RequestIndex,
     backend: BackendId,
     steps: u64,
-) -> TerminalRecord {
+) -> Result<TerminalRecord, ClaimTerminalRefusal> {
     use fsl_eval::temporal::TemporalOutcome as Outcome;
     use fsl_replay::{InconclusiveCause, ModelCheckLimit, UnavailabilityCause};
-    match evaluation {
+    Ok(match evaluation {
         Ok(Outcome::Holds) => TerminalRecord::proved_by_replay(index, backend, steps),
         Ok(Outcome::Pending) => {
             TerminalRecord::inconclusive(index, backend, InconclusiveCause::TemporalPending)
@@ -5161,10 +5180,13 @@ fn claim_terminal(
                 required: None,
             },
         ),
-        Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
+        Ok(Outcome::FamilyIncomplete(_)) => {
+            return Err(ClaimTerminalRefusal::UnretainedFamilyIncomplete)
+        }
+        Ok(Outcome::FamilyIncompleteShared(cause)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+            IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(cause)),
         ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
@@ -5178,7 +5200,7 @@ fn claim_terminal(
         Ok(Outcome::Violated { .. } | Outcome::Undefined(_)) => {
             TerminalRecord::failed(index, backend)
         }
-    }
+    })
 }
 
 /// The record names `engine`, the one `Engines` holds for the item's
@@ -5405,13 +5427,23 @@ fn settle(
                         declined.with_diagnostic_detail(detail)
                     }
                 }
-                FiniteReplayReport::Claim(claim) => {
-                    let crate::protocol_analysis::ClaimReport {
-                        steps,
-                        evaluation,
-                        refuted,
-                    } = *claim;
-                    let terminal = match refuted {
+                FiniteReplayReport::Claim(mut claim) => {
+                    if claim.refuted.is_none() {
+                        claim.evaluation = match claim.evaluation {
+                            Ok(outcome) => match outcome.try_share_family(output_admission) {
+                                Ok(outcome) => Ok(outcome),
+                                Err((original, failure)) => {
+                                    claim.evaluation = Ok(original);
+                                    return Err(AnalyzeRefusal::FiniteReplayRetention {
+                                        original: claim,
+                                        failure,
+                                    });
+                                }
+                            },
+                            Err(refusal) => Err(refusal),
+                        };
+                    }
+                    let terminal = match claim.refuted.take() {
                         Some(refuted) => {
                             let terminal = refuted
                                 .record
@@ -5422,15 +5454,22 @@ fn settle(
                             terminal
                         }
                         None => {
-                            if matches!(&evaluation, Ok(fsl_eval::temporal::TemporalOutcome::Holds))
-                            {
-                                replayed = Some(steps);
+                            if matches!(
+                                &claim.evaluation,
+                                Ok(fsl_eval::temporal::TemporalOutcome::Holds)
+                            ) {
+                                replayed = Some(claim.steps);
                             }
-                            claim_terminal(&evaluation, index, backend, steps)
+                            match claim_terminal(&claim.evaluation, index, backend, claim.steps) {
+                                Ok(terminal) => terminal,
+                                Err(ClaimTerminalRefusal::UnretainedFamilyIncomplete) => {
+                                    return Err(AnalyzeRefusal::FiniteReplaySourcePhase(claim))
+                                }
+                            }
                         }
                     };
                     finite_replay = Some(FiniteReplayDetail {
-                        evaluation: Some(evaluation),
+                        evaluation: Some(claim.evaluation),
                         undefined_where: None,
                         undefined_cause: None,
                     });
