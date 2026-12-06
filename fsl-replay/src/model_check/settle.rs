@@ -229,6 +229,10 @@ pub enum ModelCheckSettlementError {
         /// The original typed output-admission denial.
         failure: OutputAdmissionFailure,
     },
+    /// Replay could not materialize its request-owned output and did not
+    /// produce a terminal result.
+    #[error("replay output materialization failed: {0}")]
+    ReplayMaterialization(ReplayRefusal),
     /// The shared run-end record could not be retained under the request owner.
     #[error("request output admission refused run-end retention: {failure:?}")]
     RunEndAdmission {
@@ -238,6 +242,18 @@ pub enum ModelCheckSettlementError {
 }
 
 impl ModelCheckSettlementError {
+    /// Borrow the native replay refusal whose output materialization prevented
+    /// settlement, when one did.
+    pub fn replay_refusal(&self) -> Option<&ReplayRefusal> {
+        match self {
+            Self::ReplayMaterialization(refusal) => Some(refusal),
+            Self::NativeConstruction(_)
+            | Self::OutputAdmission { .. }
+            | Self::ReplayRetention { .. }
+            | Self::RunEndAdmission { .. } => None,
+        }
+    }
+
     /// Borrow the output-admission failure, when settlement stopped because
     /// retained output could not be admitted.
     pub fn admission_failure(&self) -> Option<&OutputAdmissionFailure> {
@@ -245,7 +261,22 @@ impl ModelCheckSettlementError {
             Self::OutputAdmission { failure, .. }
             | Self::ReplayRetention { failure, .. }
             | Self::RunEndAdmission { failure } => Some(failure),
+            Self::ReplayMaterialization(refusal) => refusal.output_admission_failure(),
             Self::NativeConstruction(_) => None,
+        }
+    }
+
+    /// The original host-allocation request, when settlement preserved one.
+    pub fn native_allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::ReplayMaterialization(
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested },
+            ) => Some(*requested),
+            Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
+            Self::OutputAdmission { .. }
+            | Self::ReplayRetention { .. }
+            | Self::RunEndAdmission { .. } => None,
         }
     }
 }
@@ -1367,7 +1398,7 @@ fn settle<T: SubjectTransition>(
             {
                 Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
             }
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         },
     };
     let checker = match (&outcome, &row.value) {
@@ -1550,11 +1581,24 @@ impl Row {
 
     /// A refused replay: `ReplayRefused` with its code, or `failed` for a
     /// fault.
-    pub(super) fn refused(refusal: &ReplayRefusal) -> Result<Self, ExpansionStop> {
-        if let Some(requested) = refusal.native_allocation_requested() {
-            return Err(ExpansionStop::allocation(requested));
+    pub(super) fn refused(
+        refusal: ReplayRefusal,
+    ) -> Result<Self, ModelCheckSettlementError> {
+        if refusal.output_admission_failure().is_some()
+            || matches!(
+                &refusal,
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+                    | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+            )
+        {
+            return Err(ModelCheckSettlementError::ReplayMaterialization(refusal));
         }
-        Ok(match refusal {
+        if let Some(requested) = refusal.native_allocation_requested() {
+            return Err(ModelCheckSettlementError::NativeConstruction(
+                ExpansionStop::allocation(requested),
+            ));
+        }
+        Ok(match &refusal {
             ReplayRefusal::Fault(_) => Self::failed(),
             refusal => Self::inconclusive(InconclusiveCause::from_replay_refusal(refusal)),
         })
@@ -1816,6 +1860,47 @@ fn unlimited_test_output_owner() -> OutputAdmission {
         work_units: u64::MAX,
         output_bytes: u64::MAX,
     })
+}
+
+#[cfg(test)]
+mod replay_materialization_settlement_tests {
+    use super::{ModelCheckSettlementError, ReplayRefusal, Row};
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-259-AC-7")]
+    fn replay_materialization_refusals_remain_typed_settlement_errors() {
+        let failure = OutputAdmissionFailure::OutputBytes {
+            limit: 12,
+            consumed: 8,
+            requested: 5,
+        };
+        let Err(ModelCheckSettlementError::ReplayMaterialization(
+            ReplayRefusal::OutputAdmission(actual),
+        )) = Row::refused(ReplayRefusal::OutputAdmission(failure))
+        else {
+            panic!("output admission must retain the original replay refusal")
+        };
+        assert_eq!(actual, failure);
+
+        assert!(matches!(
+            Row::refused(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                requested: 4096,
+            }),
+            Err(ModelCheckSettlementError::ReplayMaterialization(
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                    requested: 4096,
+                }
+            ))
+        ));
+        assert!(matches!(
+            Row::refused(ReplayRefusal::ReplayMaterializationReservationSizeOverflow),
+            Err(ModelCheckSettlementError::ReplayMaterialization(
+                ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+            ))
+        ));
+    }
 }
 
 #[cfg(test)]
