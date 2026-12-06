@@ -61,7 +61,13 @@ fn with_stream(record: TerminalRecord) -> TerminalRecord {
 }
 
 #[test]
-#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-621-AC-25", "FR-622-AC-3")]
+#[trace(
+    "FR-529-AC-12",
+    "FSpec-FR-492-AC-8",
+    "FR-621-AC-25",
+    "FR-622-AC-3",
+    "FR-226-AC-13"
+)]
 fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let mut output = owner(200_000);
     let (native, sibling) = proof(Certification::Certified)
@@ -161,7 +167,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
 }
 
 #[test]
-#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-226-AC-13")]
 fn read_proof_cap_denial_returns_original_record_and_metadata() {
     use crate::proof_result::warning_retention::TerminalWarnings;
     let original = with_stream(
