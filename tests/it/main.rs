@@ -112,6 +112,7 @@ mod outcome_diagnostic_details;
 mod package_run_route;
 mod plan_export_surface;
 mod planner_chain;
+mod planner_result_v1;
 mod port_role_identity;
 mod producer_unit_identity;
 mod quantity_negation_v2;
