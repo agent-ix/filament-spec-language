@@ -881,22 +881,30 @@ mod settlement {
 
         let kept = settle(&unit, "SlowEnough", &meets, u64::MAX).expect("settles");
         assert_eq!(kept.counterexample, None);
+        let TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
+            trace: Some(kept_trace),
+            replay: Some(replay),
+        }) = kept.value
+        else {
+            panic!("the original trace and replay are retained");
+        };
+        assert_eq!(*kept_trace, trace);
         assert_eq!(
-            kept.value,
-            TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
-                trace: Some(Box::new(trace.clone())),
-                replay: Some(Box::new(ReplayRecord {
-                    static_outcome: StaticReplay::Consistent,
-                    exact: Some(ExactRecord::NotReproduced {
-                        at: JsonPointer::root(),
-                        check: ExactCheck::Claim,
-                    }),
-                })),
-            })
+            *replay,
+            ReplayRecord {
+                static_outcome: StaticReplay::Consistent,
+                exact: Some(ExactRecord::NotReproduced {
+                    at: JsonPointer::root(),
+                    check: ExactCheck::Claim,
+                }),
+            }
         );
 
         let refuted = settle(&unit, "Positive", &meets, u64::MAX).expect("settles");
-        assert_eq!(refuted.value, TerminalValue::Refuted);
+        assert!(matches!(
+            refuted.value.native_value(),
+            TerminalValue::Refuted
+        ));
         let Some(counterexample) = refuted.counterexample else {
             panic!("a reproduced trace is the item's counterexample");
         };
@@ -910,13 +918,13 @@ mod settlement {
             u64::MAX,
         )
         .expect("settles");
-        assert_eq!(
+        assert!(matches!(
             untraced.value,
             TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
                 trace: None,
                 replay: None,
             })
-        );
+        ));
         assert_eq!(untraced.counterexample, None);
     }
 
@@ -976,7 +984,7 @@ mod settlement {
             0,
         )
         .expect("settles");
-        assert_eq!(
+        assert!(matches!(
             spent.value,
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::EvaluationMeter {
@@ -985,7 +993,7 @@ mod settlement {
                 value: 0,
                 required: None,
             })
-        );
+        ));
         assert_eq!(spent.counterexample, None);
     }
 
@@ -1048,14 +1056,16 @@ mod settlement {
             cause: ValueFault::InvalidValue,
         };
 
-        assert_eq!(
-            read(&cause_json(trace_json())),
-            Ok(InconclusiveCause::SolverInconclusive {
-                trace: Some(Box::new(braking_trace(10, 0))),
-                replay: None,
-            })
-        );
-        assert_eq!(
+        let read_cause = read(&cause_json(trace_json())).expect("the trace reads");
+        let InconclusiveCause::SolverInconclusive {
+            trace: Some(trace),
+            replay: None,
+        } = read_cause
+        else {
+            panic!("the native trace is retained without a provider replay");
+        };
+        assert_eq!(*trace, braking_trace(10, 0));
+        assert!(matches!(
             read_plugin_inconclusive_cause_over(
                 &json!({"type": "solver-inconclusive"}),
                 Some(model)
@@ -1064,17 +1074,18 @@ mod settlement {
                 trace: None,
                 replay: None,
             })
-        );
+        ));
         assert_eq!(
-            read_plugin_inconclusive_cause_over(&cause_json(trace_json()), None),
-            Err(malformed("/cause/trace"))
+            read_plugin_inconclusive_cause_over(&cause_json(trace_json()), None)
+                .expect_err("a model is required"),
+            malformed("/cause/trace")
         );
 
         let mut wrong_transition = trace_json();
         wrong_transition["jumps"][0]["transition"] = json!(1);
         assert_eq!(
-            read(&cause_json(wrong_transition)),
-            Err(malformed("/cause/trace/jumps/0/transition"))
+            read(&cause_json(wrong_transition)).expect_err("the transition is foreign"),
+            malformed("/cause/trace/jumps/0/transition")
         );
         let mut missing_variable = trace_json();
         missing_variable["start"]["enclosure"]
@@ -1082,31 +1093,31 @@ mod settlement {
             .expect("an object")
             .remove("t");
         assert_eq!(
-            read(&cause_json(missing_variable)),
-            Err(PluginResultRefusal::MissingMember {
+            read(&cause_json(missing_variable)).expect_err("the variable is required"),
+            PluginResultRefusal::MissingMember {
                 pointer: "/cause/trace/start/enclosure/t".to_owned()
-            })
+            }
         );
         let mut inverted = trace_json();
         inverted["start"]["time"] = json!({"lower": rational_json(3), "upper": rational_json(2)});
         assert_eq!(
-            read(&cause_json(inverted)),
-            Err(malformed("/cause/trace/start/time"))
+            read(&cause_json(inverted)).expect_err("time is inverted"),
+            malformed("/cause/trace/start/time")
         );
         let mut unknown_mode = trace_json();
         unknown_mode["start"]["mode"] = json!("Halted");
         assert_eq!(
-            read(&cause_json(unknown_mode)),
-            Err(malformed("/cause/trace/start/mode"))
+            read(&cause_json(unknown_mode)).expect_err("the mode is unknown"),
+            malformed("/cause/trace/start/mode")
         );
 
         let mut replayed = cause_json(trace_json());
         replayed["replay"] = json!({"static": {"outcome": "consistent"}});
         assert_eq!(
-            read(&replayed),
-            Err(PluginResultRefusal::UnknownMember {
+            read(&replayed).expect_err("provider replay is not admitted"),
+            PluginResultRefusal::UnknownMember {
                 pointer: "/cause/replay".to_owned()
-            })
+            }
         );
     }
 
@@ -1173,7 +1184,10 @@ mod settlement {
             &mut meter,
         )
         .expect("the provider's formula counterexample reproduces");
-        assert_eq!(refuted.value, TerminalValue::Refuted);
+        assert!(matches!(
+            refuted.value.native_value(),
+            TerminalValue::Refuted
+        ));
         assert_eq!(refuted.counterexample, Some(input.clone()));
 
         let not_reproduced_input = HybridCounterexample {
@@ -1187,14 +1201,15 @@ mod settlement {
             &mut HybridReplayMeter::new(u64::MAX),
         )
         .expect("a non-reproducing provider trace settles inconclusive");
-        assert_eq!(
-            not_reproduced.value,
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced {
-                    counterexample: Box::new(not_reproduced_input),
-                })
-            ))
-        );
+        let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+            DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced {
+                counterexample,
+            }),
+        )) = not_reproduced.value
+        else {
+            panic!("the original non-reproducing witness is retained");
+        };
+        assert_eq!(*counterexample, not_reproduced_input);
         assert_eq!(not_reproduced.counterexample, None);
 
         let changed_model = braking_unit("v' = -v; a' = 0; t' = 1;", "v = 0");
@@ -1205,14 +1220,13 @@ mod settlement {
             &mut HybridReplayMeter::new(u64::MAX),
         )
         .expect("a non-exact provider trace settles inconclusive");
-        assert_eq!(
-            not_exact.value,
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                DisagreementCause::HybridTrace(HybridTraceDisagreement::NotExact {
-                    counterexample: Box::new(input),
-                })
-            ))
-        );
+        let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+            DisagreementCause::HybridTrace(HybridTraceDisagreement::NotExact { counterexample }),
+        )) = not_exact.value
+        else {
+            panic!("the original inexact witness is retained");
+        };
+        assert_eq!(*counterexample, input);
         assert_eq!(not_exact.counterexample, None);
     }
 
@@ -1378,13 +1392,13 @@ mod settlement {
             let record =
                 TerminalRecord::from_plugin_proof(RequestIndex::new(2), plugin(), basis.clone())
                     .expect("admitted");
-            assert_eq!(
+            assert!(matches!(
                 record.value(),
-                &TerminalValue::Proved {
-                    basis,
+                TerminalValue::Proved {
+                    basis: actual,
                     certification: Certification::Trusted,
-                }
-            );
+                } if actual == &basis
+            ));
             assert_eq!(record.backend(), Some(&plugin()));
         }
 
@@ -1408,23 +1422,23 @@ mod settlement {
             json!({"denominator": "1", "numerator": "10"}),
         ));
         let proved = hybrid("SlowEnough", covering.clone());
-        assert_eq!(
+        assert!(matches!(
             proved.value(),
-            &TerminalValue::Proved {
-                basis: covering,
+            TerminalValue::Proved {
+                basis,
                 certification: Certification::Trusted,
-            }
-        );
+            } if basis == &covering
+        ));
         assert_eq!(proved.backend(), Some(&plugin()));
         let short = hybrid("SlowEnough", delta);
-        assert_eq!(
+        assert!(matches!(
             short.value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
-                horizon: horizon(q(5, 2)),
+            TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
+                horizon: actual,
                 jumps: 3,
-                exhaustive: BTreeSet::from([BoundDimension::Time]),
-            })
-        );
+                exhaustive,
+            }) if actual == &horizon(q(5, 2)) && exhaustive == &BTreeSet::from([BoundDimension::Time])
+        ));
     }
 
     fn invalid_basis_type() -> PluginResultRefusal {
@@ -2092,7 +2106,10 @@ mod settlement {
             )
             .expect("the claim replays")
         };
-        assert_eq!(settle(&found).value, TerminalValue::Refuted);
+        assert!(matches!(
+            settle(&found).value.native_value(),
+            TerminalValue::Refuted
+        ));
         let HybridCounterexampleKind::UndefinedEvaluation { at, cause } = &found.kind else {
             panic!("the kind is undefined-evaluation");
         };
