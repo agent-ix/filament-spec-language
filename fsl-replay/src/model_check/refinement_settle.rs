@@ -322,7 +322,7 @@ fn settle_liveness(
                 replay_settlement = Some(retained);
                 row
             }
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         },
         ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(match cause {
             UndecidedCause::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
@@ -528,7 +528,7 @@ fn settle_refinement_safety_retaining(
                 let record = record_of(row, limits, depth, counterexample);
                 return Ok((record, Some(retained)));
             }
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         },
         SafetyOutcome::BoundReached { depth: reached, .. } => {
             depth = Some(*reached);
@@ -614,7 +614,7 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
         Ok(ProtocolAssumptionReplaySettlement::Stopped(reached)) => {
             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
         }
-        Err(refusal) => Row::refused(&refusal)?,
+        Err(refusal) => Row::refused(refusal)?,
     };
     Ok((record_of(row, limits, None, None), None))
 }
