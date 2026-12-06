@@ -323,6 +323,12 @@ fn assert_command_replay(wire: ReplayRequestWire) {
     let packages =
         fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
             .expect("the replay fixture's model documents admit");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: wire.accounting_limits.projection_bytes,
+        },
+    );
     let in_process = fsl_replay::replay(
         wire.clone(),
         &packages,
@@ -331,7 +337,7 @@ fn assert_command_replay(wire: ReplayRequestWire) {
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
         &in_process
-            .to_function_json()
+            .to_function_json(Some(&mut output_owner))
             .expect("in-process result serializes"),
     )
     .expect("in-process result is JSON");
