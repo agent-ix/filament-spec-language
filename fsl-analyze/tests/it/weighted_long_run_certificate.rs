@@ -250,10 +250,10 @@ fn rebound(
 ) -> WeightedLongRunProbabilityDocument {
     let bytes = write_weighted_long_run_probability_certificate(document, limits(), &Cancel::new())
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         check(world, name, &bytes, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
     let mut rebound = document.clone();
     rebound.certificate.identity = claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &Cancel::new())
@@ -318,10 +318,10 @@ fn weighted_availability_checks_ratio_gain_bias_and_strict_objective() {
         bad.weight.name = filament_exact::Identifier::new("other").unwrap();
         let bytes = write_weighted_long_run_probability_certificate(&bad, limits(), &Cancel::new())
             .unwrap();
-        assert_eq!(
+        assert!(matches!(
             check(&world, name, &bytes, &Cancel::new(), limits()),
             Err(ProbabilityDocumentError::ObjectiveMismatch)
-        );
+        ));
     }
 }
 fn periodic(initial: i64, a_rewards: &str, b_reward: &str, terminal: bool) -> World {
@@ -548,7 +548,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
-            assert_eq!(
+            assert!(matches!(
                 subject.check_long_run_observing(
                     world.package.graph().probabilistic_model().claims(),
                     &identity,
@@ -557,8 +557,8 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                     &cancel,
                     &mut probe
                 ),
-                Err(ProbabilityDocumentError::Cancelled(cause))
-            );
+                Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause
+            ));
             assert!(probe.has_reached(phase));
         }
     }
@@ -726,13 +726,13 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    assert_eq!(
+    assert!(matches!(
         records[0]
             .terminal()
             .expect("no instance is a terminal record")
             .value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert!(records[0].exact_probabilistic.is_none());
 }
 
@@ -801,10 +801,10 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
             .expect("object-domain reward is deferred by FR187 admission");
         // The producer writes the objective it reads; the checker's own
         // subject refuses the negative reachable weight.
-        assert_eq!(
+        assert!(matches!(
             checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
         let analysis_request = world.request("Fraction", ModelCheckLimits::default());
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -933,10 +933,10 @@ fn checked_weight_units_and_equivalent_expressions_are_not_display_aliases() {
     wrong.weight.unit = other_doc.weight.unit;
     let bytes =
         write_weighted_long_run_probability_certificate(&wrong, limits(), &Cancel::new()).unwrap();
-    assert_eq!(
+    assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
-    );
+    ));
     let compound = quantity_availability("(1 ms) / (1 m)", "(3 ms) / (1 m)");
     let compound_bytes = produce(&compound, "Lower");
     let compound_doc =
@@ -997,13 +997,10 @@ fn zero_weight_certificate_checks() {
     let offered_bytes =
         write_weighted_long_run_probability_certificate(&offered, limits(), &Cancel::new())
             .unwrap();
-    assert_eq!(
+    assert!(matches!(
         check(&world, "Zero", &offered_bytes, &Cancel::new(), limits()),
-        Ok(ExactProbabilityCertificateCheck::Rejected(
-            ProbabilityCertificateRejection {
-                rule: ProbabilityCertificateRule::InequalityFails,
-                at: ProbabilityCertificateLocus::ProductState(component.bias[0].state.clone()),
-            }
-        ))
-    );
+        Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+            if rejection.rule == ProbabilityCertificateRule::InequalityFails
+                && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(state) if state == component.bias[0].state)
+    ));
 }
