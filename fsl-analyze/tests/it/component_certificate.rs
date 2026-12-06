@@ -75,7 +75,8 @@ fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificat
             else {
                 panic!("these component fixtures expect product-state loci");
             };
-            assert_eq!(actual, expected);
+            assert_eq!(actual.model_state, expected.model_state);
+            assert_eq!(actual.automaton_state, expected.automaton_state);
         }
         (
             TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
@@ -602,7 +603,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     };
     let proved = settle(&outcome);
     assert!(matches!(
-        proved.value,
+        proved.value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -1357,7 +1358,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         &fixture.certificate_request(&honest_letters, UNLIMITED),
     );
     assert!(matches!(
-        record.value,
+        record.value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -1439,7 +1440,7 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value,
+        record.value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
 }
