@@ -597,7 +597,7 @@ pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     rule: Option<CertificateRule>,
     #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
-    certificate_at: Option<CertificateLocus>,
+    certificate_at: Option<crate::proof_result::SharedCertificateLocus>,
     /// The `limit` member: a limit's name, or a byte-limit `tool-failure`
     /// cause's configured maximum. One field, so the two cannot collide.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1766,7 +1766,7 @@ impl OutcomeItem {
             return false;
         };
         match (&cause.rule, &cause.certificate_at) {
-            (Some(rule), Some(at)) => !rule.listed_at(at),
+            (Some(rule), Some(at)) => !rule.listed_at(at.as_locus()),
             _ => false,
         }
     }

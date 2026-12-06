@@ -37,7 +37,7 @@ use fsl_semantics::check::HyperUnsupported;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
 mod cross_check;
@@ -1214,6 +1214,61 @@ impl UnavailabilityCause {
     }
 }
 
+/// One original certificate locus retained by sibling settlements and output.
+/// Cloning this carrier shares the admitted storage without copying the locus.
+#[derive(Clone, Debug)]
+pub struct SharedCertificateLocus(std::sync::Arc<CertificateLocus>);
+
+impl SharedCertificateLocus {
+    /// The aligned allocation for the shared counters and original locus.
+    pub fn retained_bytes() -> usize {
+        std::alloc::Layout::new::<(
+            std::sync::atomic::AtomicUsize,
+            std::sync::atomic::AtomicUsize,
+        )>()
+        .extend(std::alloc::Layout::new::<CertificateLocus>())
+        .expect("Arc header and certificate locus fit address space")
+        .0
+        .pad_to_align()
+        .size()
+    }
+
+    /// Admit the shared storage through the existing request owner, then move
+    /// the original locus into it once. Denial returns that same owned locus.
+    #[implements("FR-146-AC-7", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original typed locus without allocation on admission denial"
+    )]
+    pub fn try_new(
+        locus: CertificateLocus,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Self,
+        (
+            CertificateLocus,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        ),
+    > {
+        if let Err(failure) = owner.admit_output_materialization(Self::retained_bytes()) {
+            return Err((locus, failure));
+        }
+        Ok(Self(std::sync::Arc::new(locus)))
+    }
+
+    /// Borrow the original typed locus retained by every handle.
+    #[implements("FR-146-AC-7", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
+    pub fn as_locus(&self) -> &CertificateLocus {
+        self.0.as_ref()
+    }
+}
+
+impl Serialize for SharedCertificateLocus {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_locus().serialize(serializer)
+    }
+}
+
 /// The cause of a `TerminalValue::Inconclusive`: a closed set that later
 /// causes extend (ADR-018 §1, ADR-020 RE-4, ADR-022, ADR-023 HV-4, ADR-025
 /// MV-1), with no vacuous-proof member, because a vacuous proof has basis
@@ -1308,7 +1363,7 @@ pub enum InconclusiveCause {
         /// The check rule that failed.
         rule: CertificateRule,
         /// Where the rule failed.
-        at: CertificateLocus,
+        at: SharedCertificateLocus,
     },
     /// `replay_parity`: the counterexample's E9 replay settled
     /// `inconclusive`, so the reason travels with the cause.
@@ -1881,7 +1936,7 @@ impl TerminalValue {
         matches!(
             self,
             Self::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
-                if !rule.listed_at(at)
+                if !rule.listed_at(at.as_locus())
         )
     }
 
@@ -3783,6 +3838,54 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[ix_trace_rs::trace("FR-146-AC-7", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
+    fn shared_certificate_locus_admits_once_and_returns_original_on_denial() {
+        use fsl_foundation::budget::{
+            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+        };
+
+        let point = "/proof/0".to_owned();
+        let original_text = point.as_ptr();
+        let bytes = SharedCertificateLocus::retained_bytes();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 8,
+            output_bytes: u64::try_from(bytes).unwrap(),
+        });
+        let shared = SharedCertificateLocus::try_new(
+            CertificateLocus::CertificatePointer(point),
+            &mut owner,
+        )
+        .expect("the owner admits exactly one shared locus");
+        let sibling = shared.clone();
+        assert!(std::ptr::eq(shared.as_locus(), sibling.as_locus()));
+        let CertificateLocus::CertificatePointer(point) = shared.as_locus() else {
+            panic!("the native locus kind is unchanged");
+        };
+        assert_eq!(point.as_ptr(), original_text);
+        assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
+
+        let second = "/proof/1".to_owned();
+        let second_text = second.as_ptr();
+        let (returned, failure) = SharedCertificateLocus::try_new(
+            CertificateLocus::CertificatePointer(second),
+            &mut owner,
+        )
+        .expect_err("the same owner cannot fund a second locus");
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes { consumed, requested, .. }
+                if consumed == u64::try_from(bytes).unwrap()
+                    && requested == u64::try_from(bytes).unwrap()
+        ));
+        let CertificateLocus::CertificatePointer(point) = returned else {
+            panic!("denial returns the original native locus");
+        };
+        assert_eq!(point.as_ptr(), second_text);
+        assert_eq!(point, "/proof/1");
+        assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
+    }
 
     #[test]
     #[ix_trace_rs::trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
