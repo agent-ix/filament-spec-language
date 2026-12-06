@@ -5,12 +5,14 @@ use filament_exact::{IntegerReserveError, ValueFundingError};
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
+use ix_trace_rs::implements;
 
 use super::{CauseCodecError, EnvironmentFailure, IncompleteProjectionNativeFailure};
 
 impl CauseCodecError {
     /// Borrow the actual request-owner denial, including nested native codecs.
     /// No native error is relabeled as a synthesized owner refusal.
+    #[implements("FR-286-AC-43")]
     pub fn output_admission_failure(&self) -> Option<&OutputAdmissionFailure> {
         match self {
             Self::OutputAdmission(failure)
@@ -24,6 +26,7 @@ impl CauseCodecError {
     /// The original physical allocator's byte request, if the native error
     /// supplies one. Capacity overflow, caller denial and element counts are
     /// not physical allocation requests and never acquire a fabricated size.
+    #[implements("FR-286-AC-43")]
     pub fn native_allocation_requested(&self) -> Option<usize> {
         if self.catalog() != (Code::ResourceExhausted, "allocation-failed") {
             return None;
@@ -48,6 +51,7 @@ impl CauseCodecError {
 
     /// The catalog pair for the original typed failure. Structural codec
     /// failures retain their existing output-failure classification.
+    #[implements("FR-286-AC-43")]
     pub fn catalog(&self) -> (Code, &'static str) {
         if let Some(failure) = self.output_admission_failure() {
             return crate::execute::output_admission_catalog(failure);
@@ -128,6 +132,7 @@ impl CauseCodecError {
 
     /// Borrow the original physical byte request, when the native error supplies
     /// one. Type-environment reservations retain their native units separately.
+    #[implements("FR-286-AC-43")]
     pub(crate) fn native_requested_bytes(&self) -> Option<usize> {
         match self {
             Self::ProofBasisIntegerCopy(IntegerReserveError::Allocation { requested })

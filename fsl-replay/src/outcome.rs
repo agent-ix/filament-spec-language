@@ -3476,6 +3476,7 @@ impl OutcomeDiagnostic {
     /// Project the original codec failure through its catalog pair and native
     /// detail helpers, borrowing its request-owner refusal without replacement.
     /// QSL-3899 requires this transport; no broader funding claim is made.
+    #[implements("FR-286-AC-43")]
     pub fn from_cause_codec_error(error: &crate::CauseCodecError) -> Self {
         let (code, cause) = error.catalog();
         let diagnostic = Self::new(Some(cause), code.as_str(), None, error.to_string());
@@ -5373,6 +5374,7 @@ impl OutcomeDocument {
     }
 
     /// The document of a refused replay with its request path and package binding.
+    #[implements("FR-286-AC-21")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
@@ -5832,6 +5834,7 @@ fn package_artifact_pointer(pointer: &str) -> String {
 /// The last stage a replay refusal reached: a recompile refusal's own spine
 /// stage, S8 for every other refusal (the replay itself refused), and none
 /// for a fault, whose stage is untyped.
+#[implements("FR-286-AC-21")]
 fn replay_row_output_failure(
     row_position: usize,
     error: &crate::result::CauseCodecError,
