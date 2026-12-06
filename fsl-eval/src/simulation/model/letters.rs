@@ -393,6 +393,36 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
+    /// The step identities the package clause at `key` reads (FSpec FR-828),
+    /// read from the admitted package. A package or clause node the system
+    /// cannot resolve reads every step.
+    #[must_use]
+    pub fn package_clause_step_reads(
+        &self,
+        key: &NodeKey,
+    ) -> crate::simulation::protocol::StepReads {
+        use crate::simulation::protocol::StepReads;
+        let Some(package) = self.input().admitted_package() else {
+            return StepReads::Unknown;
+        };
+        let bare = fsl_package::BarePackage::new(package);
+        let Some(clause) = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| bare.node_key(&node.node_id).as_ref() == Some(key))
+        else {
+            return StepReads::Unknown;
+        };
+        let reads = package.step_reads_of_clause(&clause.node_id);
+        StepReads::Package {
+            message: reads.message_targets().clone(),
+            delivery: reads.delivery_targets().clone(),
+            effect: reads.effect_targets().clone(),
+            exact: reads.is_exact(),
+        }
+    }
+
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,

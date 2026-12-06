@@ -484,8 +484,12 @@ pub(super) fn run_subject_observing(
             &BTreeMap::new(),
             usage,
         );
-        report.disposition =
-            super::temporal::refused_disposition(evaluation, package.graph(), run.sources);
+        report.disposition = super::temporal::refused_disposition(
+            evaluation,
+            package.graph(),
+            run.sources,
+            &mut meter,
+        );
         report.basis = super::undecided_basis(&report.disposition);
         report.refused_at = Some(at.index());
         return report;

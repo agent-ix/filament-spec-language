@@ -308,7 +308,6 @@ impl<'a, 'p> Context<'a, 'p> {
             evaluation,
             |_| region.clone(),
             self.sources,
-            meter,
         ) {
             Ok(outcome) => Ok(ClauseDisposition::Evaluate(outcome)),
             Err(mut refusal) => {
@@ -475,7 +474,6 @@ impl<'a, 'p> Context<'a, 'p> {
                                     evaluation,
                                     |_| None,
                                     &[],
-                                    meter,
                                 )
                                 .ok();
                         }
@@ -488,7 +486,6 @@ impl<'a, 'p> Context<'a, 'p> {
             evaluation,
             |_| selected.clone(),
             self.sources,
-            meter,
         ) {
             Ok(outcome) => Ok(ClauseDisposition::Evaluate(outcome)),
             Err(mut refusal) => {

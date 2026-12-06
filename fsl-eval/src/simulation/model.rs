@@ -263,7 +263,7 @@ pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
     OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
-pub(crate) use contracts::{verdict, Verdict};
+pub use contracts::{verdict, Verdict};
 use encode::declaration_text;
 pub use encode::{
     canonical_json, declaration_identity_text, encode_reference, package_value_json,
@@ -278,6 +278,7 @@ pub use frames::judge::{
 };
 pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
+pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{

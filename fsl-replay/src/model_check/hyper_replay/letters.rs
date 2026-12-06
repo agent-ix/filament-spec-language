@@ -277,7 +277,7 @@ impl ReplayLetters<'_, '_, '_> {
             CallFailure::Fault(internal) => AtomStop::Fault(internal),
             _ => broken("the-evaluation-is-admitted"),
         })?;
-        match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
+        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => Ok(AtomReading::True),
             Verdict::False => Ok(AtomReading::False),
             Verdict::Undecided(outcome) => {

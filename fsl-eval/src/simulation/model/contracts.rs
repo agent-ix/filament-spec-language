@@ -19,9 +19,12 @@ use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 
 /// How one clause evaluation decided.
-pub(crate) enum Verdict {
+pub enum Verdict {
+    /// The evaluated clause returned Boolean true.
     True,
+    /// The evaluated clause returned Boolean false.
     False,
+    /// The original non-Boolean, partial or incomplete outcome.
     Undecided(ClauseOutcome),
 }
 
@@ -29,7 +32,7 @@ pub(crate) enum Verdict {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only variant
 /// (FR-063), so the two real arms are tested in turn.
-pub(crate) fn verdict(
+pub fn verdict(
     outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
 ) -> Verdict {

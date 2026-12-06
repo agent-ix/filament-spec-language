@@ -1729,7 +1729,7 @@ fn package_refused_disposition(
     evaluation: filament_eval::Evaluation,
     meter: &mut Meter,
 ) -> ClauseDisposition {
-    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[], meter) {
+    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
@@ -3196,7 +3196,7 @@ pub(super) fn refused_disposition(
     sources: &[Source],
     meter: &mut Meter,
 ) -> ClauseDisposition {
-    match convert_outcome(evaluation, graph, sources, meter) {
+    match convert_outcome(evaluation, graph, sources) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
