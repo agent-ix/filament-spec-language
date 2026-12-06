@@ -666,12 +666,14 @@ impl Admission<'_> {
 /// Legacy/Trusted materialization keeps its original reservation owner.
 struct HintNumberProvision<'s, 'a>(&'s Admission<'a>);
 impl filament_canonical::Reservation for HintNumberProvision<'_, '_> {
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0.reserve(bytes).map_err(|error| {
             self.0.denied(error);
             filament_canonical::ReservationDenied
         })
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn request(
         &mut self,
         request: filament_canonical::ReservationRequest,
@@ -697,6 +699,7 @@ impl Admission<'_> {
     /// Compare exactly the original NativeResult scalar writer's bytes. Its
     /// public Number getters inspect the original owned token; no candidate
     /// numeric value participates in the comparison.
+    #[implements("FR-286-AC-26", "FR-286-AC-32", "FR-895-AC-57", "FR-895-AC-58")]
     fn json_canonical_hint(
         &self,
         original: &serde_json::Number,
@@ -749,6 +752,7 @@ impl Admission<'_> {
         }
     }
 
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn encode_hint_scalar(
         &self,
         scalar: &Value,

@@ -3948,7 +3948,7 @@ pub enum OutcomeReadError {
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
-#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19")]
+#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19", "FR-990-AC-20")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical = filament_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =
@@ -3965,6 +3965,7 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
 ///
 /// # Errors
 /// Returns the same typed shape and member errors as [`read_outcome_document`].
+#[implements("FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
 pub fn read_outcome_document_owned(
     wire: serde_json::Value,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
