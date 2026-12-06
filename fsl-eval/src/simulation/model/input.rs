@@ -1741,7 +1741,8 @@ mod sealed {
 
 /// The fault a source checked form handed to the package route's evaluator
 /// raises: a package-route input holds no source form, so none reaches it.
-const SOURCE_FORM: InternalFault = InternalFault::new("FR-940", "source-form-on-package-route");
+pub(super) const SOURCE_FORM: InternalFault =
+    InternalFault::new("FR-940", "source-form-on-package-route");
 
 /// The fault a package-route form handed to the source package's evaluator
 /// raises: a source-route input holds no package form, so none reaches it.
