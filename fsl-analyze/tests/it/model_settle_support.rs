@@ -33,8 +33,15 @@ pub(crate) fn allocation_refusal(requested: usize) -> ReplayRefusal {
     })))
 }
 
-pub(crate) fn assert_allocation_outcome(records: &[fsl_replay::TerminalRecord], requested: usize) {
-    let document = fsl_analyze::analyze::analyze_document(records, &[]).unwrap();
+pub(crate) fn assert_allocation_outcome(
+    records: &mut [fsl_replay::TerminalRecord],
+    requested: usize,
+) {
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let document = fsl_analyze::analyze::analyze_document(records, &[], &mut output_owner).unwrap();
     assert_eq!(document.category().exit_code(), 22);
     assert_eq!(
         records[0].diagnostic(),
@@ -112,7 +119,9 @@ impl Case {
             stutter_closure: false,
             certificate: self.request(),
             engines: Default::default(),
-            replay: Box::new(|payload, cancel| replay(self, payload.clone(), cancel)),
+            replay: Box::new(|payload, cancel, _output_owner| {
+                replay(self, payload.clone(), cancel)
+            }),
         }
     }
 
