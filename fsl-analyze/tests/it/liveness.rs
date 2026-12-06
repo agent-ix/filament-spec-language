@@ -160,15 +160,20 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
     assert!(
         matches!(&over_closure, TemporalCertificateCheck::Rejected(rejection)
             if rejection.rule == fsl_replay::CertificateRule::WitnessFails
-                && rejection.at == fsl_replay::CertificateLocus::ProductState(initial)),
+                && matches!(&rejection.at, fsl_replay::CertificateLocus::ProductState(actual) if actual == &initial)),
         "{over_closure:?}"
     );
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let settled = fsl_replay::settle_model_check_over_stutter_closure(
-        &fixture.decide(is_three).expect("the clause is decided"),
+        fixture.decide(is_three).expect("the clause is decided"),
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a holding outcome has no counterexample to replay"),
+        |_, _| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -221,7 +226,7 @@ fn positions_past_a_dead_automaton_are_still_read() {
     };
     let mut states = ModelCheckLimits::default();
     states.limits.max_states = 1;
-    assert_eq!(
+    assert!(matches!(
         stops(states),
         (
             IncompleteCause::ResourceExhausted,
@@ -230,10 +235,10 @@ fn positions_past_a_dead_automaton_are_still_read() {
                 value: 1
             })
         )
-    );
+    ));
     let mut edges = ModelCheckLimits::default();
     edges.limits.max_transitions = 0;
-    assert_eq!(
+    assert!(matches!(
         stops(edges),
         (
             IncompleteCause::ResourceExhausted,
@@ -242,7 +247,7 @@ fn positions_past_a_dead_automaton_are_still_read() {
                 value: 0
             })
         )
-    );
+    ));
 
     let (certificate, stats) = fixture.certified(|v| Some(v == 1));
     // The one edge leads to a model state with no product state.
@@ -516,34 +521,34 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
     };
     let mut states = defaults;
     states.limits.max_states = 2;
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(with(None, states, UNLIMITED, &live)),
-        reached(ModelCheckLimit::MaxStates, 2)
+        reached(ModelCheckLimit::MaxStates, 2),
     );
     let mut transitions = defaults;
     transitions.limits.max_transitions = 3;
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(with(None, transitions, UNLIMITED, &live)),
-        reached(ModelCheckLimit::MaxTransitions, 3)
+        reached(ModelCheckLimit::MaxTransitions, 3),
     );
     let mut automaton = defaults;
     automaton.max_automaton_states = 1;
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(with(None, automaton, UNLIMITED, &live)),
-        reached(ModelCheckLimit::MaxAutomatonStates, 1)
+        reached(ModelCheckLimit::MaxAutomatonStates, 1),
     );
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(with(None, defaults, ZERO, &live)),
         reached(
             ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits
+                counter: filament_exact::LimitKind::WorkUnits,
             },
-            0
-        )
+            0,
+        ),
     );
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
-    assert_eq!(
+    assert!(matches!(
         stopped(with(None, defaults, UNLIMITED, &cancelled)),
         (
             IncompleteCause::Cancelled {
@@ -551,7 +556,7 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
             },
             None
         )
-    );
+    ));
 }
 
 /// FR-126 "Determinism" for a TP-4 item: two runs of one request give equal
@@ -565,7 +570,21 @@ fn two_liveness_runs_give_equal_outcomes() {
         "always eventually holds(c.value = 3)",
     );
     let once = || fixture.decide(is_three).expect("checked");
-    assert_eq!(once(), once());
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: actual,
+            stats: actual_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: expected,
+            stats: expected_stats,
+        },
+    ) = (once(), once())
+    else {
+        panic!("both canonical liveness runs must refute the worked clause");
+    };
+    assert_eq!(actual, expected);
+    assert_eq!(actual_stats, expected_stats);
 }
 
 /// FR-126 "Bindings and ranking (TP-4)" and "Model-only pass (TP-4)": the
@@ -613,7 +632,7 @@ fn the_model_only_pass_spends_the_budget_the_next_instance_gets() {
     else {
         panic!("31 states do not cover both passes");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         limit,
         Some(ReachedLimit {
@@ -730,14 +749,14 @@ fn a_bounded_always_reads_past_closure_as_false_only_under_event_position_false_
         evaluated(&closed, closed_trace, &values, is_at_most_three),
         TemporalOutcome::Violated { .. }
     ));
-    assert_eq!(
+    assert!(matches!(
         evaluated(&infinite, stuttered, &values, is_at_most_three),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         evaluated(&reaches, stuttered, &values, is_three),
         TemporalOutcome::Holds
-    );
+    ));
     assert!(matches!(
         evaluated(&recurs, stuttered, &values, is_zero),
         TemporalOutcome::Violated { .. }
@@ -920,7 +939,7 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             stutter_closure: false,
             certificate: fixture.certificate_request(&letters, UNLIMITED),
             engines: Default::default(),
-            replay: Box::new(|_, _| panic!("a claim that holds has no counterexample")),
+            replay: Box::new(|_, _, _| panic!("a claim that holds has no counterexample")),
         };
         if let Some(bound) = bound {
             assert!(item.engines.set(Setting::AnalysisRetainedBytes, bound));
