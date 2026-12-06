@@ -7033,6 +7033,70 @@ mod tests {
         assert!(records[0].terminal().is_some());
     }
 
+    #[test]
+    #[ix_trace_rs::trace("FR-1052-AC-15")]
+    fn certification_retention_denial_preserves_the_original_record_vector() {
+        let mut records = Vec::with_capacity(7);
+        for index in 0..3 {
+            let index = RequestIndex::new(index);
+            let terminal = if index == RequestIndex::new(1) {
+                TerminalRecord::proved_by_provider(
+                    index,
+                    BackendId::new("original"),
+                    fsl_replay::Certification::Uncertified,
+                )
+            } else {
+                TerminalRecord::failed(index, BackendId::new("original"))
+            };
+            records.push(AnalyzeRecord::of(
+                index,
+                Settlement::Terminal(Box::new(terminal)),
+            ));
+        }
+        let storage = records.as_ptr();
+        let capacity = records.capacity();
+        let denied_terminal =
+            records[1].terminal().expect("original terminal") as *const TerminalRecord;
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 32,
+                output_bytes: 0,
+            },
+        );
+        let error =
+            apply_certification_policy(CertificationPolicy::RequireCertified, records, &mut owner)
+                .expect_err("the actual owner denies retaining the original uncertified proof");
+        let AnalyzeRefusal::CertificationRetention { records, failure } = error else {
+            panic!("policy admission must retain the original request records");
+        };
+        assert_eq!(records.as_ptr(), storage);
+        assert_eq!(records.capacity(), capacity);
+        assert_eq!(records.len(), 3);
+        for (index, record) in records.iter().enumerate() {
+            assert_eq!(record.request_index(), RequestIndex::new(index));
+        }
+        let original = records[1].terminal().expect("denied original terminal");
+        assert!(std::ptr::eq(original, denied_terminal));
+        assert!(matches!(
+            original.value(),
+            TerminalValue::Proved {
+                certification: fsl_replay::Certification::Uncertified,
+                ..
+            }
+        ));
+        assert!(matches!(
+            records[0].terminal().expect("first record").value(),
+            TerminalValue::Failed
+        ));
+        assert!(matches!(
+            records[2].terminal().expect("last record").value(),
+            TerminalValue::Failed
+        ));
+        assert!(
+            matches!(failure, fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
+        );
+    }
+
     /// FR-1052 (TC-3240): the library batch entry settles an uncertified
     /// proof as its policy says.
     #[ix_trace_rs::trace("TC-3240", "FR-1052-AC-15")]

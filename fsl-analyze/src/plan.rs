@@ -548,26 +548,35 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
 }
 
 fn status(record: &TerminalRecord) -> PlanStatus {
-    match record.value() {
-        TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::Checks { success_checks: 0 },
-            ..
-        } => PlanStatus::Inconclusive,
-        TerminalValue::Proved { .. } => PlanStatus::Proved,
-        TerminalValue::Refuted => PlanStatus::Refuted,
-        TerminalValue::Tested => PlanStatus::Tested,
-        TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
-            fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
-            fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,
-            fsl_replay::statistical::Decision::Undecided(_) => PlanDecision::Undecided,
-        }),
-        TerminalValue::Declined { .. } => PlanStatus::Declined,
-        TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
-        TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => PlanStatus::Incomplete,
-        TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
-        TerminalValue::Failed
-        | TerminalValue::SpillStorageFailed(_)
-        | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+    let mut value = record.value();
+    loop {
+        return match value {
+            TerminalValue::Shared(original) => {
+                value = original;
+                continue;
+            }
+            TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::Checks { success_checks: 0 },
+                ..
+            } => PlanStatus::Inconclusive,
+            TerminalValue::Proved { .. } => PlanStatus::Proved,
+            TerminalValue::Refuted => PlanStatus::Refuted,
+            TerminalValue::Tested => PlanStatus::Tested,
+            TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
+                fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
+                fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,
+                fsl_replay::statistical::Decision::Undecided(_) => PlanDecision::Undecided,
+            }),
+            TerminalValue::Declined { .. } => PlanStatus::Declined,
+            TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
+                PlanStatus::Incomplete
+            }
+            TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+        };
     }
 }
 
