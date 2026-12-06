@@ -1750,6 +1750,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 impl OutcomeItem {
     /// The FR-331 cause member of a terminal record, without copying its
     /// native cause or consuming the record's diagnostic fields.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     pub(crate) fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
         let item = Self::terminal_item(record);
         let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
