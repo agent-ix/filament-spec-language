@@ -182,7 +182,42 @@ fn compare(
     selected_limits: ProbabilityDocumentLimits,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let expected = prior_decode_key(text, selected_limits);
-    assert_eq!(decode_key(text, selected_limits), expected);
+    match (decode_key(text, selected_limits), &expected) {
+        (Ok(actual), Ok(expected)) => assert_eq!(&actual, expected),
+        (Err(ProbabilityDocumentError::Malformed), Err(ProbabilityDocumentError::Malformed))
+        | (
+            Err(ProbabilityDocumentError::Unsupported),
+            Err(ProbabilityDocumentError::Unsupported),
+        )
+        | (
+            Err(ProbabilityDocumentError::Noncanonical),
+            Err(ProbabilityDocumentError::Noncanonical),
+        ) => {}
+        (
+            Err(ProbabilityDocumentError::MalformedMember(actual)),
+            Err(ProbabilityDocumentError::MalformedMember(expected)),
+        ) => assert_eq!(&actual, expected),
+        (
+            Err(ProbabilityDocumentError::Limit {
+                limit,
+                bound,
+                actual,
+            }),
+            Err(ProbabilityDocumentError::Limit {
+                limit: expected_limit,
+                bound: expected_bound,
+                actual: expected_actual,
+            }),
+        ) => {
+            assert_eq!(
+                (limit, bound, actual),
+                (*expected_limit, *expected_bound, *expected_actual)
+            );
+        }
+        (actual, expected) => {
+            panic!("complete-key transport differs: actual={actual:?}, expected={expected:?}")
+        }
+    }
     expected
 }
 
@@ -210,10 +245,10 @@ fn key_transport_reset_controls_admit_the_complete_optional_root() {
             json!(0.5),
         ] {
             let malformed = offered(&key, |value| value.as_array_mut().unwrap().push(invalid));
-            assert_eq!(
+            assert!(matches!(
                 decode_key(&malformed, limits()),
                 Err(ProbabilityDocumentError::Malformed)
-            );
+            ));
         }
     }
 }
@@ -251,13 +286,8 @@ fn reset_key_controls_and_transport_limits_match_the_prior_body() {
         bytes: bytes - 1,
         ..limits()
     };
-    assert_eq!(
-        compare(&key_text(&endpoint), below),
-        Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::Bytes,
-            bound: bytes - 1,
-            actual: bytes,
-        })
+    assert!(
+        matches!(compare(&key_text(&endpoint), below), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::Bytes, bytes - 1, bytes))
     );
     let no_storage = ProbabilityDocumentLimits {
         storage_bytes: 0,
@@ -283,32 +313,26 @@ fn reset_key_prechild_and_postchild_refusals_keep_their_order() {
             value[slot] = json!("foreign");
             value[5][3] = json!(noncanonical_child);
         });
-        assert_eq!(
+        assert!(matches!(
             compare(&text, limits()),
-            Err(crate::fault::malformed_probability_document_member(
-                "values"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
     }
     for malformed_control in [json!(1), json!(["delay-long-run", "endpoint", false])] {
         let text = offered(&endpoint, |value| value[5] = malformed_control);
-        assert_eq!(
+        assert!(matches!(
             compare(&text, limits()),
-            Err(crate::fault::malformed_probability_document_member(
-                "values"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
     }
     let invalid_interval_type = offered(&endpoint, |value| {
         value[5][3] = json!(noncanonical_child);
         value[5][5]["lower"] = json!(1);
     });
-    assert_eq!(
+    assert!(matches!(
         compare(&invalid_interval_type, limits()),
-        Err(crate::fault::malformed_probability_document_member(
-            "values"
-        ))
-    );
+        Err(ProbabilityDocumentError::MalformedMember("values"))
+    ));
 
     for corrupt in 0..5 {
         let mutate = |value: &mut Value| match corrupt {
@@ -325,53 +349,51 @@ fn reset_key_prechild_and_postchild_refusals_keep_their_order() {
             mutate(value);
             value[5][3] = json!(noncanonical_child);
         });
-        assert_eq!(
+        assert!(matches!(
             compare(&child_first, limits()),
             Err(ProbabilityDocumentError::Noncanonical)
-        );
+        ));
     }
     let bad_child_then_timed = offered(&endpoint, |value| {
         value[5][3] = json!("not-base64!");
         value[5][5]["lower"] = json!("0");
     });
-    assert_eq!(
+    assert!(matches!(
         compare(&bad_child_then_timed, limits()),
         Err(ProbabilityDocumentError::Malformed)
-    );
+    ));
     let invalid_timed_interval = offered(&endpoint, |value| {
         value[5][5]["lower"] = json!("0");
     });
-    assert_eq!(
+    assert!(matches!(
         compare(&invalid_timed_interval, limits()),
-        Err(crate::fault::malformed_probability_document_member("timed"))
-    );
+        Err(ProbabilityDocumentError::MalformedMember("timed"))
+    ));
     for key in [state(0), wrap(state(0), false)] {
         let text = offered(&key, |value| value[7] = json!(["drawn", [], []]));
-        assert_eq!(
+        assert!(matches!(
             compare(&text, limits()),
-            Err(crate::fault::malformed_probability_document_member(
-                "values"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
     }
 
-    assert_eq!(
+    assert!(matches!(
         compare("not-base64!", limits()),
         Err(ProbabilityDocumentError::Malformed)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         compare(&URL_SAFE_NO_PAD.encode(b" []"), limits()),
         Err(ProbabilityDocumentError::Noncanonical)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         compare(&URL_SAFE_NO_PAD.encode(b"[]"), limits()),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
     let wrong_version = offered(&endpoint, |value| value[0] = json!("wrong"));
-    assert_eq!(
+    assert!(matches!(
         compare(&wrong_version, limits()),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
 }
 
 fn encoded_len(bytes: usize) -> usize {
