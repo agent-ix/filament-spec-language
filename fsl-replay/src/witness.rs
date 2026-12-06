@@ -436,7 +436,8 @@ pub struct CanonicalAssignment {
 /// carries the FR-331 counterexample for a `state_clause` target.
 /// `ClaimFree` explicitly marks a plain call whose completed value supplies
 /// the verdict used for settlement; an empty `Input` remains a counterexample.
-#[derive(Clone, Eq, PartialEq)]
+// Protocol analysis evidence retains native witness identity and is neither
+// cloned nor compared without its originating output owner.
 pub enum ReplaySource {
     /// Replay derives its input from a backend transcript.
     Witness(Witness),
