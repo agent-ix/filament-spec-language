@@ -74,7 +74,7 @@ pub fn runtime_value_path_json(
     let structure_bytes = structure_count
         .checked_mul(64)
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let structure_bound = fsl_foundation::runtime_value_path_wire::RuntimeValueRuntimeValuePathWire::materialized_structure_bytes(path)?
+    let structure_bound = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::materialized_structure_bytes(path)?
         .checked_add(structure_bytes)
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
     let materialization_bound = text_bound
@@ -91,7 +91,7 @@ pub fn runtime_value_path_json(
         .admit_output_bytes(materialization_bound)
         .map_err(CauseCodecError::OutputAdmission)?;
     let key_wire_bytes =
-        fsl_foundation::runtime_value_path_wire::RuntimeValueRuntimeValuePathWire::map_key_wire_bytes(path)?;
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::map_key_wire_bytes(path)?;
     let key_bound = path.steps.iter().try_fold(0_usize, |bytes, step| {
         let ValuePathStep::MapKey(key) = step else {
             return Ok(bytes);
@@ -113,7 +113,7 @@ pub fn runtime_value_path_json(
                 .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
         )
         .map_err(CauseCodecError::OutputAdmission)?;
-    let wire = fsl_foundation::runtime_value_path_wire::RuntimeValueRuntimeValuePathWire::of(path)?;
+    let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path)?;
     let output_bytes = wire.serialized_len()?;
     owner
         .admit_output_bytes(output_bytes)
