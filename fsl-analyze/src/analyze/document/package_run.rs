@@ -1535,7 +1535,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-39")]
 fn source_object_probability_route(
     package: &BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     items: &[ItemSelection],
 ) -> Result<bool, PackageRunError> {

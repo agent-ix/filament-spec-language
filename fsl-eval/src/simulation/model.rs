@@ -47,7 +47,7 @@ mod relation_input;
 pub use input::{
     BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal, ModelTerminalDeclaration,
     PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm, ProtocolDefinition,
-    ProtocolNodeReadError, StateClauseEntry, TerminalWhen,
+    ProtocolNodeReadError, ReferenceBudget, StateClauseEntry, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
@@ -276,7 +276,7 @@ pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
     operation_identity_text, AbstractApplication, Judged, Judgement, Rejection, ResolvedStep,
 };
-pub(crate) use reference_bindings::ReferenceBinding;
+pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
@@ -290,7 +290,7 @@ pub use probabilistic::{
 };
 pub use refine::{RowReading, StateObservation};
 pub use state_predicate::PredicateReading;
-pub(crate) use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
+pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
     delay_valuation, AutomatonClock, AutomatonDiagonal, BoundedSubtraction, CertificationRefusal,
     ClockAtom, ClockCarry, ClockReset, ClockRole, EdgeKind, Guard, JobPhase, LiveJob, LiveJobKey,

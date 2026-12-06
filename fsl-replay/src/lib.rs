@@ -156,6 +156,10 @@ mod request;
 mod result;
 mod scalar;
 pub mod shared_wire;
+pub use shared_wire::{
+    DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+    RecordedDiagnosticStream,
+};
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
@@ -470,9 +474,9 @@ pub use model_check::replay::{
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
     BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceRun, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -499,14 +503,14 @@ pub use model_check::step_settle::{
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;
+pub use model_check::trace_engine::{
+    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
+};
 pub use monitor_plan::{
     canonical_rational, plan_obligations, ActivationToken, AtomId, ClockBindingKey, FormulaToken,
     MonitorAtom, MonitorPlanRefusal, MonitorProgram, MonitorSubject, MonitorTarget, PlanId,
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
-};
-pub use model_check::trace_engine::{
-    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
 };
 
 // FR-492: the refinement simulation query, its request and kind, as
@@ -527,14 +531,13 @@ pub use refinement::{
     ObservationLabel, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
     PairedAssumptionPath, PairedAssumptionStep, PopulationMapping, ProtocolAssumptionFairness,
     ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolCandidate, ProtocolClassKey,
-    ProtocolPathNode,
-    ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView,
-    ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
-    RefinementPosition, RefinementRead, RefinementReplayRequest, RefinementSystems,
-    RefinementWitness, RefinementWitnessError, RefinementWorld, RequiredTemporalFairness,
-    SafetyOutcome, SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection,
-    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection,
-    Undetermined, UnsteppedConstruct,
+    ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
+    ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
+    RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
+    StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
+    TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -654,8 +657,8 @@ pub use proof_result::{
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
+    Extremum, FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
     ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,

@@ -787,7 +787,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     fixture_of(
         SOURCE,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         None,
     )
@@ -795,7 +795,7 @@ fn fixture() -> Fixture {
 
 fn fixture_of(
     source: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     check_mode: Option<filament_semantic_value::checking::CheckMode>,
 ) -> Fixture {
@@ -1096,7 +1096,7 @@ fn tc_774_an_undefined_application_item_is_refuted() {
     let source = format!("{SOURCE}function m using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
     let fixture = fixture_of(
         &source,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         Some(filament_semantic_value::checking::CheckMode::Kernel),
     );
@@ -1318,7 +1318,7 @@ fn tc_774_a_transitive_dependency_replays() {
         DependencyInput::new(vec![library("b", &b), library("c", &c)]).expect("supplied");
     let fixture = fixture_of(
         &a,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &supplied,
         None,
     );
@@ -1385,7 +1385,7 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
         .unwrap();
     let fixture = fixture_of(
         &root,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &dependencies,
         None,
     );

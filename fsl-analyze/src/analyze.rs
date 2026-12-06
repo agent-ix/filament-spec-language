@@ -1566,7 +1566,7 @@ impl DocumentGraphs {
     #[implements("FR-621-AC-31", "FR-960-AC-5")]
     pub fn of_package(
         package: &CheckedPackage,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
@@ -1580,7 +1580,7 @@ impl DocumentGraphs {
     #[implements("FR-621-AC-31", "FR-960-AC-5")]
     pub fn of_package_with_temporal_selections(
         package: &CheckedPackage,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
         selections: &[fsl_package::TemporalClockSelection],

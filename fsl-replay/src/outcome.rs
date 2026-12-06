@@ -37,13 +37,15 @@ pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
-    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
+    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
-    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
+    CounterexampleWireError, ModelCounterexampleWire, ProbabilisticValueSchema,
+    ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire, ReadCounterexample,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 
@@ -1301,6 +1303,8 @@ impl StateGraphInstance {
 #[serde(bound(serialize = "D: ProjectedDiagnosticEncoding"))]
 pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     request_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<OutcomeItemRecord>,
     /// The record's `result`; absent on a record settled by an
     /// `invalid-request` disposition, which carries no result (FSpec
     /// FR-331, FR-621).
@@ -1328,8 +1332,8 @@ pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    #[serde(flatten)]
-    accounting: accounting::FlatAccounting,
+    #[serde(skip_serializing_if = "accounting::OutcomeAccounting::is_empty")]
+    accounting: accounting::OutcomeAccounting,
     /// Completion remains present even for an incomplete empty prefix.
     #[serde(skip_serializing_if = "Option::is_none")]
     load_buffering_diagnostics: Option<D>,
@@ -1392,6 +1396,24 @@ pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     category: Category,
 }
 
+/// The settlement member of a terminal outcome item's `record` envelope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+struct OutcomeItemRecord {
+    settled_by: accounting::AccountingSettlement,
+}
+
+impl OutcomeItemRecord {
+    #[implements("FR-286-AC-3")]
+    fn from_terminal(record: &TerminalRecord) -> Self {
+        let settled_by = if record.settled_by_disposition() {
+            accounting::AccountingSettlement::Disposition
+        } else {
+            accounting::AccountingSettlement::Result
+        };
+        Self { settled_by }
+    }
+}
+
 mod diagnostic_encoding {
     pub trait Sealed {}
     impl Sealed for crate::RecordedDiagnosticStream {}
@@ -1424,6 +1446,7 @@ impl<D> OutcomeItem<D> {
     ) -> Result<OutcomeItem<E>, (Self, F)> {
         let Self {
             request_index,
+            record,
             result,
             label,
             cause,
@@ -1455,6 +1478,7 @@ impl<D> OutcomeItem<D> {
         match convert(load_buffering_diagnostics) {
             Ok(load_buffering_diagnostics) => Ok(OutcomeItem {
                 request_index,
+                record,
                 result,
                 label,
                 cause,
@@ -1486,6 +1510,7 @@ impl<D> OutcomeItem<D> {
             Err((load_buffering_diagnostics, original)) => Err((
                 Self {
                     request_index,
+                    record,
                     result,
                     label,
                     cause,
@@ -2050,6 +2075,7 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
+            record: Some(OutcomeItemRecord::from_terminal(record)),
             result: (!invalid_request).then_some(result),
             label: result,
             cause: if invalid_request
@@ -2070,7 +2096,7 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            accounting: accounting::FlatAccounting::from_terminal(record),
+            accounting: accounting::OutcomeAccounting::from_terminal(record),
             load_buffering_diagnostics: record.load_buffering_diagnostics().cloned(),
             measured,
             verdict,
@@ -2257,7 +2283,7 @@ impl OutcomeItem {
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
-        item.accounting = accounting::FlatAccounting::from_graph(record.request_index(), graph);
+        item.accounting = accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
         item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -2326,6 +2352,9 @@ impl OutcomeItem {
     ) -> Self {
         Self {
             request_index: request_index.get(),
+            record: Some(OutcomeItemRecord {
+                settled_by: accounting::AccountingSettlement::Result,
+            }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
             cause: ItemCauseMember::Present {
@@ -2336,7 +2365,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::FlatAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::from_identity(
+                request_index,
+                accounting::AccountingSettlement::Result,
+            ),
             load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
@@ -2396,6 +2428,7 @@ impl OutcomeItem {
         let record = item_record(report)?;
         Ok(Self {
             request_index: request_index.get(),
+            record: None,
             result: Some(result),
             label: result,
             diagnostic: clause_run_diagnostic(report),
@@ -2415,7 +2448,7 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::FlatAccounting::empty(),
+            accounting: accounting::OutcomeAccounting::empty(),
             load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
@@ -6479,7 +6512,7 @@ mod tests {
             .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &cancel,
         )
@@ -6664,7 +6697,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -8554,7 +8587,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &fsl_semantics::model::intake::PackageInput::new(),
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -8603,7 +8636,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -8638,7 +8671,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -8678,7 +8711,7 @@ mod tests {
             .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
             &live,
         )
@@ -8965,7 +8998,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {

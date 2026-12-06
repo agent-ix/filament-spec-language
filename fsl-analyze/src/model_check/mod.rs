@@ -33,6 +33,7 @@ mod product;
 mod quotient;
 mod reduce;
 mod refine;
+pub(crate) mod refinement_kernel;
 mod relation;
 mod request;
 mod scc;
@@ -43,29 +44,26 @@ mod spill;
 mod state_graph;
 #[cfg(test)]
 mod state_key_index;
+mod zero_progress;
 
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
 pub use check::check_model_with_probe_counters;
-#[cfg(feature = "test-support")]
-pub use check::choose_protocol_ample_for_test;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,
-    ModelCheckRefusal, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_protocol, protocol_certificate_request, ModelCheckRefusal,
+    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_finalizing,
-    check_protocol_retaining,
+    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
 };
 pub(crate) use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, check_protocol_retaining_with_accounting,
+    check_protocol_retaining_with_accounting,
 };
 #[cfg(feature = "test-support")]
 pub use check::{
-    check_protocol_finalizing_published, check_protocol_with_cycle_reads, ProtocolFinalizer,
+    check_protocol_with_cycle_reads, choose_protocol_ample_for_test,
+    every_protocol_step_is_visible_for_test,
 };
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
@@ -79,7 +77,7 @@ pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
-pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
+pub(crate) use hyper::{parameter_instances, ParameterRequest};
 #[cfg(feature = "test-support")]
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]

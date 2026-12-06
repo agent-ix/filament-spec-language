@@ -49,20 +49,19 @@
 //!   `Inconclusive`. A trace of a projected counterexample has no loop and no
 //!   fairness to check.
 //!
-//! The facade entry `replay_model_trace_tuple` recompiles the package and
-//! resolves the clause, which the S4 emission of a hyper clause will supply;
-//! this function takes the recompiled clause and the admitted systems it
-//! would hand over. A counterexample that breaks FSpec FR-400's reader rules
+//! The check entries resolve their clause and reconstruct their systems from
+//! the checked owner and native bindings. A counterexample that breaks FSpec FR-400's reader rules
 //! is refused here as the shape it breaks. The `step-tuple` arm joins with
 //! its replay. An `Undefined` counterexample of an `align skip` clause holds
 //! skipped steps, unmarked, and is refused as not yet implemented.
 
-use fsl_eval::automaton::translate_negation;
+use self::matcher::{has_existential_match, has_universal_match};
+use crate::certificate::automaton::translate_negation;
 use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
     ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep, Halt,
     HyperFinding, HyperLetters, HyperState, HyperTransition, MatchReading, ParameterBinding,
-    PartnerSearch, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
+    PartnerSearch, Property, StepLabel, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{
@@ -78,8 +77,7 @@ use std::collections::BTreeSet;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, HyperForm};
+use fsl_semantics::check::{CheckedHyperClause, HyperForm};
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -95,11 +93,20 @@ use crate::model_check::replay::{
     LoopState, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, Position,
 };
 
+pub(crate) mod letters;
+
+/// The seam through which a replay reads the `holds` atoms of its clause.
+pub(crate) type HyperAtoms<'a> = &'a dyn HyperLetters;
+
+pub(crate) mod matcher;
+pub(crate) mod subject;
+pub use subject::HyperReplayRequest;
+
 /// What replaying a hyper counterexample reads beside the traces: the
 /// recompiled clause, each trace variable's admitted system, the instance the
 /// counterexample binds, the seams to the clause's atoms and `match`, and the
 /// evaluation budget.
-pub struct HyperReplay<'a, 's> {
+pub(crate) struct HyperReplay<'a, 's> {
     /// The recompiled clause.
     pub clause: &'a CheckedHyperClause,
     /// Span-free evaluator projection of the checked clause.
@@ -111,14 +118,17 @@ pub struct HyperReplay<'a, 's> {
     /// order.
     pub instance: &'a [ParameterBinding],
     /// The seam to the body's `holds` atoms.
-    pub letters: &'a dyn HyperLetters,
-    /// The seam to `μ_U`.
-    pub matcher: &'a dyn StepMatch,
+    pub letters: HyperAtoms<'a>,
+    /// The checker-owned reader of `μ_U` and `μ_E`.
+    pub matcher: &'a matcher::MatchReader<'a, 's>,
     /// The budget of each atom or `μ_U` evaluation.
     pub meter: ScalarLimits,
     /// The most members one witness set may reach (FR-184) when a
     /// `WitnessExhausted` counterexample recomputes its sets.
     pub max_witness_set: u64,
+    /// The caller's effective identity limits, used for every state key the
+    /// replay re-derives.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The most closed executions one trace variable may range over (FR-126's
     /// `max_states`) when a `Closed` counterexample of an HP-3 clause
     /// recomputes the existential variables' executions.
@@ -127,22 +137,8 @@ pub struct HyperReplay<'a, 's> {
     pub cancel: &'a Cancel,
 }
 
-/// Inputs for replaying a FR-179 `step-tuple` counterexample.
-pub struct ModelRelationReplay<'a, 's> {
-    /// The recompiled relation.
-    pub relation: &'a CheckedModelRelation,
-    /// The package that owns the checked relation body.
-    pub package: &'a CheckedPackage,
-    /// One admitted model system per execution, in binding order.
-    pub systems: Vec<&'a ModelSystem<'s>>,
-    /// The relation body's evaluation budget.
-    pub meter: ScalarLimits,
-    /// The replay cancellation handle.
-    pub cancel: &'a Cancel,
-}
-
 /// Source-free inputs for replaying the same HP-1 execution tuple.
-pub struct ModelRelationReplayInput<'a, 's> {
+pub(crate) struct ModelRelationReplayInput<'a, 's> {
     /// The admitted relation's execution facts.
     pub relation: &'a ModelRelationDescriptor,
     /// The route's evaluator, keyed by the claim occurrence.
@@ -159,22 +155,14 @@ pub struct ModelRelationReplayInput<'a, 's> {
 /// Each trace establishes a reachable pre-state and ends in one transition of
 /// the execution's named operation. The relation body is then recomputed over
 /// those transitions.
+#[implements("FR-1051-AC-4", "FR-179-AC-2", "FR-183-AC-2")]
 pub fn replay_model_relation_tuple(
-    replay: &ModelRelationReplay<'_, '_>,
+    request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    let relation = ModelRelationDescriptor::of_source(replay.package, replay.relation)
-        .map_err(|_| fault("relation-descriptor-owned-by-package"))?;
-    replay_model_relation_input(
-        &ModelRelationReplayInput {
-            relation: &relation,
-            evaluator: replay.package,
-            systems: replay.systems.clone(),
-            meter: replay.meter,
-            cancel: replay.cancel,
-        },
-        counterexample,
-    )
+    subject::with_relation(request, |replay| {
+        replay_model_relation_on(replay, counterexample)
+    })
 }
 
 /// Replay an HP-1 tuple through its route's evaluator without source inputs.
@@ -182,7 +170,8 @@ pub fn replay_model_relation_tuple(
 /// # Errors
 ///
 /// Refuses malformed execution traces or inconsistent admitted inputs.
-pub fn replay_model_relation_input(
+#[implements("FR-179-AC-2", "FR-183-AC-2")]
+fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
@@ -349,7 +338,18 @@ pub fn replay_model_relation_input(
 /// # Errors
 ///
 /// [`ReplayRefusal`] as above.
+#[implements("FR-1051-AC-4", "FR-183-AC-1")]
 pub fn replay_hyper_trace_tuple(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    subject::with_replay(request, |replay| {
+        replay_hyper_trace_on(replay, counterexample)
+    })
+}
+
+#[implements("FR-183-AC-1")]
+fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
@@ -423,7 +423,25 @@ pub fn replay_hyper_trace_tuple(
 
 /// Check an HP-2 candidate witness using the same trace, `μ_U` and fairness
 /// checks as counterexample replay, without reading the clause body.
+#[implements("FR-1051-AC-4", "FR-183-AC-8")]
 pub fn check_match_witness(
+    request: &HyperReplayRequest<'_, '_>,
+    witness: &MatchWitness,
+    replay_limits: ReplayLimits,
+) -> MatchWitnessCheck {
+    if let Err(bound) = BoundExceeded::check(witness.measured_bytes(), replay_limits) {
+        return MatchWitnessCheck::Refused(ReplayRefusal::Request(
+            crate::request::ReplayRequestRefusal::BoundExceeded(bound),
+        ));
+    }
+    subject::with_replay(request, |replay| {
+        Ok(check_match_witness_on(replay, witness, replay_limits))
+    })
+    .unwrap_or_else(MatchWitnessCheck::Refused)
+}
+
+#[implements("FR-183-AC-8")]
+fn check_match_witness_on(
     replay: &HyperReplay<'_, '_>,
     witness: &MatchWitness,
     replay_limits: ReplayLimits,
@@ -859,7 +877,7 @@ fn states(executed: &[Vec<Position>], joint: usize) -> Result<Vec<&ModelSimState
 /// The body's atoms on the re-executed lasso: component `c` at joint position
 /// `p` reads its own position's state (FR-175 "Indexed atoms").
 struct Reexecuted<'a> {
-    letters: &'a dyn HyperLetters,
+    letters: HyperAtoms<'a>,
     instance: &'a [ParameterBinding],
     executed: &'a [Vec<Position>],
 }
@@ -999,6 +1017,7 @@ fn lockstep(
 /// them by the witness product (FR-177's rule, under `max_witness_set`). The
 /// counterexample reproduces when `X_position` is empty and every earlier set
 /// is not.
+#[implements("FR-183-AC-1", "FR-183-AC-4")]
 fn witness_exhausted(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -1010,7 +1029,7 @@ fn witness_exhausted(
         return Ok(no_value());
     }
     let evaluator_clause = &replay.evaluator_clause;
-    let mut product = WitnessProduct::new(WitnessInputs {
+    let mut product = match WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
         universal: evaluator_clause
             .quantifiers()
@@ -1023,16 +1042,20 @@ fn witness_exhausted(
         body: evaluator_clause.formula(),
         profile: evaluator_clause.profile(),
         letters: replay.letters,
-        universal_match: fsl_eval::hyper::has_universal_match(evaluator_clause)
-            .then_some(replay.matcher),
-        existential_match: fsl_eval::hyper::has_existential_match(evaluator_clause)
-            .then_some(replay.matcher),
+        universal_match: has_universal_match(evaluator_clause).then_some(replay.matcher),
+        existential_match: has_existential_match(evaluator_clause).then_some(replay.matcher),
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
         cancel: replay.cancel,
-    })
-    .map_err(|_| fault("the-recompiled-body-translates"))?;
+    }) {
+        Ok(product) => product,
+        Err(
+            fsl_eval::automaton::AutomatonError::Work { .. }
+            | fsl_eval::automaton::AutomatonError::Cancelled(_),
+        ) => return Ok(no_value()),
+        Err(_) => return Err(fault("the-recompiled-body-translates")),
+    };
     if product.start().is_err() {
         return halted(replay, &product);
     }
@@ -1485,7 +1508,8 @@ fn closed_undefined(
         ) else {
             return Err(fault("an-undefined-component-is-traced"));
         };
-        let Some(key) = closed_found_key(system, aligned, execution, &found)? else {
+        let Some(key) = closed_found_key(system, replay.identity, aligned, execution, &found)?
+        else {
             return Err(fault("an-undefined-position-is-a-state"));
         };
         state_keys.push(key);
@@ -1664,6 +1688,7 @@ fn first_closed_undefined(
 #[implements("FR-173-AC-7")]
 fn closed_found_key(
     system: &ModelSystem<'_>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     aligned: bool,
     execution: &ClosedExecution,
     found: &ClosedFound,
@@ -1694,10 +1719,7 @@ fn closed_found_key(
         return Ok(None);
     };
     system
-        .state_key(
-            state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+        .state_key(state, identity)
         .map(|(_, key)| Some(key))
         .map_err(|_| fault("an-undefined-position-is-a-state"))
 }
@@ -1905,7 +1927,7 @@ fn visible_steps(
 /// position `p` reads the state its `p`-th visible step entered, which is
 /// `entered[c][p]` of its re-executed positions (FR-178 "Projection").
 struct ProjectedLetters<'a> {
-    letters: &'a dyn HyperLetters,
+    letters: HyperAtoms<'a>,
     instance: &'a [ParameterBinding],
     executed: &'a [Vec<Position>],
     entered: &'a [Vec<usize>],

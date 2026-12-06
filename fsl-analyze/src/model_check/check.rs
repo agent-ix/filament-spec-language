@@ -86,6 +86,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -93,9 +94,10 @@ use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
-    closure_shape, invariant_atom, is_safety_translated, translate, translate_counted, Atom,
-    AutomatonError, AutomatonKind, BoundedState, BoundedTranslation, Gba, GbaBuilder, Guard,
-    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, StateId, SubjectKind,
+    capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
+    translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
+    BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard,
+    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
@@ -105,19 +107,20 @@ use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
     ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
+#[cfg(feature = "test-support")]
+use fsl_eval::simulation::protocol::CycleReads;
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    visible as protocol_visible, AnchorName, Capacities, ClaimReads, CycleReads, DataRace,
-    MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
+    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     UnboundCapacity, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
-    ExpansionStop, FairLoop, InitialStateRefusal, Location, NotSimulated, OfferedReductions,
-    Permutation, RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
-    ZeroProgress, ZeroProgressError,
+    ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
+    RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -138,6 +141,7 @@ use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
+mod lanes;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
@@ -149,6 +153,7 @@ use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
 use crate::analyze::EngineBounds;
 use fsl_route::reductions::Reductions;
+use lanes::{keyable, LaneStore};
 
 pub(super) use fsl_eval::simulation::BOUND_POSITIONS;
 
@@ -381,6 +386,16 @@ pub enum ModelCheckRefusal {
         /// The first capture, in source order, that a `holds` condition reads.
         capture: String,
     },
+    /// A clause that reads a protocol step identity runs over an
+    /// `activation on each` subject (FSpec FR-828 "Instance scope of an
+    /// obligation"): its reads are evaluated inside one obligation instance
+    /// bound to one protocol instance lifetime, which FR-338's instance
+    /// bookkeeping does not provide yet, so the engine returns no verdict.
+    #[error("clause `{clause}` reads a step identity over an `activation on each` subject")]
+    StepReadInstanceScope {
+        /// The clause's name.
+        clause: String,
+    },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
     #[error("the clause has no property automaton: {0}")]
@@ -493,6 +508,18 @@ enum Item<'a> {
         /// run follows beside the monitor's to key a TP-2 proof's closure
         /// certificate (FR-338); empty for every other run.
         canonical: Vec<BoundedTranslation>,
+        /// The captures a `holds` condition reads, ascending (FR-337 "Capture
+        /// observation"): non-empty for a clause the run keys by capture
+        /// vectors (FR-338 "Capture vectors and bound instances"), whose monitor
+        /// component is a set of obligation lanes (`lanes.rs`).
+        capture_reads: Vec<usize>,
+        /// Whether the subject is a protocol that activates `on each`: an
+        /// obligation is then bound to one protocol instance (FSpec FR-828
+        /// "Instance scope of an obligation").
+        each_activated: bool,
+        /// How the clause activates (FR-325): a run keyed by lanes forks its
+        /// lanes by it.
+        activation: Activation,
     },
     Deadlock,
     /// FR-224's derived race-freedom item: `always holds(not raced)`, read
@@ -517,6 +544,18 @@ enum Item<'a> {
 }
 
 impl Item<'_> {
+    /// Whether the run keys the clause's obligations by lanes (`lanes.rs`):
+    /// the clause reads a capture, or reads a step identity over a protocol
+    /// that activates `on each` (FSpec FR-828 "Instance scope of an
+    /// obligation").
+    fn keys_by_lanes(&self) -> bool {
+        matches!(
+            self,
+            Item::Clause { capture_reads, each_activated, .. }
+                if !capture_reads.is_empty() || *each_activated
+        )
+    }
+
     /// The item's authored fairness set: empty for the derived deadlock-
     /// and race-freedom items.
     fn fairness(&self) -> &[FairnessConstraint] {
@@ -909,23 +948,57 @@ enum Counting {
 }
 
 /// FR-337 "Capture observation": refuse a clause whose `holds` condition
-/// reads a capture, before any state is explored or charged.
-pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelCheckRefusal> {
+/// reads a capture the engine cannot key, before any state is explored or
+/// charged. A clause that reads only keyable captures (a step identity, a
+/// Boolean, a bounded integer, an enumeration, a reference) is decided by
+/// the safety engine through its obligation lanes (FR-338 "Capture vectors
+/// and bound instances"). `lanes` is false for a route that keeps no lanes
+/// (liveness, reductions), which refuses every capture read.
+pub(super) fn refuse_capture_read(
+    item: ModelCheckItem<'_>,
+    lanes: bool,
+) -> Result<(), ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    let Some(index) = letters.captured_read() else {
+    let declared: Vec<_> = clause.captures().collect();
+    // The first capture, in source order, that a condition reads and that the
+    // route cannot key.
+    let refused = letters.captured_reads().into_iter().find(|index| {
+        !lanes
+            || declared
+                .get(*index)
+                .is_none_or(|(_, declared)| !keyable(declared))
+    });
+    let Some(index) = refused else {
         return Ok(());
     };
-    let capture = clause
-        .captures()
-        .nth(index)
-        .map(|(name, _)| name.to_owned())
+    let capture = declared
+        .get(index)
+        .map(|(name, _)| (*name).to_owned())
         .ok_or_else(|| fault("a-read-capture-is-declared"))?;
     Err(ModelCheckRefusal::CaptureRead {
         clause: clause.name().to_owned(),
         capture,
     })
+}
+
+/// FSpec FR-828 "Instance scope of an obligation": refuse a clause that reads
+/// a step identity over an `activation on each` subject, before any state is
+/// explored.
+pub(super) fn refuse_instance_scoped_step_read(
+    item: ModelCheckItem<'_>,
+    on_each: bool,
+) -> Result<(), ModelCheckRefusal> {
+    let ModelCheckItem::Clause { clause, letters } = item else {
+        return Ok(());
+    };
+    if on_each && letters.step_reads().reads_any() {
+        return Err(ModelCheckRefusal::StepReadInstanceScope {
+            clause: clause.name().to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// FR-126: decide `request`'s item over every behaviour of its subject,
@@ -1377,8 +1450,16 @@ fn check_safety<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    let (mut item, automaton, certified) =
-        prepare(request.item, max_automaton_states, Counting::Every)?;
+    let (mut item, automaton, certified) = match prepare(
+        request.item,
+        max_automaton_states,
+        Counting::Every,
+        false,
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
+    };
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -1406,6 +1487,9 @@ fn check_safety<'a>(
                 Ok(instances) => (instances, None),
                 Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
                     (Vec::new(), Some(cause))
+                }
+                Err(refusal @ ItemRefusal::Automaton(_)) => {
+                    return prepare_stop(ModelCheckRefusal::Item(refusal));
                 }
                 Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
                 Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
@@ -1444,7 +1528,7 @@ fn check_safety<'a>(
                 canonical.truncate(cap);
             }
         }
-        refuse_capture_read(request.item)?;
+        refuse_capture_read(request.item, true)?;
         if let Some(cap) = cap {
             instances.truncate(cap);
         }
@@ -1485,6 +1569,8 @@ fn check_safety<'a>(
             shared_names: BTreeSet::new(),
             monitor: Monitor::bad_prefix(automaton, max_automaton_states)
                 .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            lanes: LaneStore::default(),
+            lane_limit: max_automaton_states,
             group: SymmetryGroup::default(),
             constraint: None,
             boundary: 0,
@@ -1642,25 +1728,6 @@ pub fn check_protocol(
     check_protocol_retaining(request, &Reductions::default(), cancel, &retained)
 }
 
-/// [`check_protocol`] under the state constraint `constraint` (FR-158, FSL
-/// FR-225-AC-4): a state where the constraint is false is stored and read but
-/// never expanded, and a run that reached one settles `ConstraintReached`
-/// before any memory bound it also reached, for a liveness clause as for a
-/// safety item.
-///
-/// # Errors
-///
-/// As [`check_protocol`], and [`ModelCheckRefusal::UnknownConstraint`] when the
-/// package declares no `at current` state clause named `constraint`.
-#[implements("FR-225-AC-4")]
-pub fn check_protocol_constrained(
-    request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
-    cancel: &Cancel,
-) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol_finalizing_published(request, constraint, cancel, &mut OutcomeOnly)
-}
-
 /// [`check_protocol`] storing its states on the item's allowance
 /// `retained`.
 pub(crate) fn check_protocol_retaining(
@@ -1669,15 +1736,8 @@ pub(crate) fn check_protocol_retaining(
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    let constraint = request.constraint;
-    check_protocol_finalizing(
-        request,
-        constraint,
-        reductions,
-        cancel,
-        retained,
-        &mut OutcomeOnly,
-    )
+    let reads = super::cycle_reads::of_item(&request.item);
+    check_protocol_reading(request, reductions, &reads, cancel, retained, None)
 }
 
 /// Decide a protocol while retaining actual entered-search metadata through native failures.
@@ -1689,14 +1749,13 @@ pub(crate) fn check_protocol_retaining_with_accounting(
     retained: &Budget,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    let constraint = request.constraint;
-    check_protocol_finalizing_with_accounting(
+    let reads = super::cycle_reads::of_item(&request.item);
+    check_protocol_reading(
         request,
-        constraint,
         reductions,
+        &reads,
         cancel,
         retained,
-        &mut OutcomeOnly,
         Some(accounting),
     )
 }
@@ -1714,170 +1773,29 @@ pub fn check_protocol_with_cycle_reads(
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let retained = published_budget(&request.subject.model, cancel);
-    let constraint = request.constraint;
-    check_protocol_prepared(
+    check_protocol_reading(
         request,
-        constraint,
         &Reductions::default(),
-        reads,
+        &StepReads::Explicit(reads.clone()),
         cancel,
         &retained,
-        &mut OutcomeOnly,
         None,
     )
-    .and_then(|output| output)
 }
 
-/// Settle a protocol outcome while its exact admitted native system is alive.
-/// An implementation performs all work that borrows the system before returning;
-/// the output cannot retain this check's local subject borrow.
-pub trait ProtocolFinalizer {
-    /// The settlement owned after this one original native check.
-    type Output;
-
-    /// Whether this request retains its actual constructor products for the
-    /// independent diagnostic phase. The ordinary route keeps its model-only
-    /// callback and does not request any additional preparation.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn retains_diagnostic_preparation(&self) -> bool {
-        false
-    }
-
-    /// Continue inside the original constructor lifetime, with one opaque owner
-    /// binding its model and actual optional execution products together. The
-    /// caller forwards its original selected live-instance policy explicitly.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn construction_prepared(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-        preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
-        _max_live_instances: u64,
-    ) -> Self::Output {
-        self.model_prepared(result, preparation.into_model())
-    }
-
-    /// No protocol system was constructed. The original result remains intact.
-    fn unprepared(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-    ) -> Self::Output;
-
-    /// Construction stopped after model admission. Preserve that same model
-    /// for the independent phase instead of normalizing the subject again.
-    fn model_prepared(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-        model: ModelSystem<'_>,
-    ) -> Self::Output;
-
-    /// Move the actual system after its semantic run, without rebuilding its
-    /// model, program, initial context or package authority.
-    fn prepared<M: MemoryModel>(
-        &mut self,
-        result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-        system: ProtocolSystem<'_, M>,
-    ) -> Self::Output;
-}
-
-/// Run the original protocol check under its original published verdict
-/// allowance, preserving its admitted system through the one-shot finalizer.
-/// Ordinary checking immediately shares this same budget and dispatch policy.
-/// The test-support export exposes this native lifetime seam, not an evaluator
-/// or a diagnostic completion callback.
-#[implements("FR-226-AC-13", "FR-225-AC-4")]
-pub fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
-    request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
-    cancel: &Cancel,
-    finalizer: &mut F,
-) -> F::Output {
-    if let Err(original) = reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes) {
-        return finalizer.unprepared(Err(original));
-    }
-    let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_finalizing(
-        request,
-        constraint,
-        &Reductions::default(),
-        cancel,
-        &retained,
-        finalizer,
-    )
-}
-
-struct OutcomeOnly;
-
-impl ProtocolFinalizer for OutcomeOnly {
-    type Output = Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>;
-
-    #[implements("FR-226-AC-13")]
-    fn unprepared(&mut self, result: Self::Output) -> Self::Output {
-        result
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn model_prepared(&mut self, result: Self::Output, _model: ModelSystem<'_>) -> Self::Output {
-        result
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn prepared<M: MemoryModel>(
-        &mut self,
-        result: Self::Output,
-        _system: ProtocolSystem<'_, M>,
-    ) -> Self::Output {
-        result
-    }
-}
-
-#[implements("FR-226-AC-13")]
-pub(crate) fn check_protocol_finalizing<F: ProtocolFinalizer>(
-    request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
-    reductions: &Reductions,
-    cancel: &Cancel,
-    retained: &Budget,
-    finalizer: &mut F,
-) -> F::Output {
-    check_protocol_finalizing_with_accounting(
-        request, constraint, reductions, cancel, retained, finalizer, None,
-    )
-}
-
-#[implements("FR-226-AC-13", "FR-621-AC-37")]
-pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
-    request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
-    reductions: &Reductions,
-    cancel: &Cancel,
-    retained: &Budget,
-    finalizer: &mut F,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> F::Output {
-    let reads = super::cycle_reads::of_item(&request.item);
-    match check_protocol_prepared(
-        request, constraint, reductions, &reads, cancel, retained, finalizer, accounting,
-    ) {
-        Ok(output) => output,
-        Err(refusal) => finalizer.unprepared(Err(refusal)),
-    }
-}
-
-#[implements("FR-226-AC-13", "FR-621-AC-37")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
-#[implements("FR-226-AC-9")]
-fn check_protocol_prepared<F: ProtocolFinalizer>(
+#[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-828-AC-3")]
+fn check_protocol_reading(
     request: ProtocolCheckRequest<'_>,
-    constraint: Option<&str>,
     reductions: &Reductions,
-    reads: &CycleReads,
+    reads: &StepReads,
     cancel: &Cancel,
     retained: &Budget,
-    finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<F::Output, ModelCheckRefusal> {
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     reject_unsupported_search_options(
         request.item,
@@ -1891,7 +1809,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         return Err(ModelCheckRefusal::InvariantOverProtocol);
     }
     if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
-        return Ok(finalizer.unprepared(Ok(outcome)));
+        return Ok(outcome);
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
@@ -1903,14 +1821,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 reads,
                 cancel,
                 retained,
-                finalizer,
                 accounting.as_deref_mut(),
             );
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
-    let (mut item, automaton, certified) =
-        prepare(request.item, max_automaton_states, Counting::ByKind)?;
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
     let meter = simulation.meter;
@@ -1934,6 +1849,22 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         .simulation
         .input
         .protocol_activates_on_each(&definition);
+    let (mut item, automaton, certified) = match prepare(
+        request.item,
+        max_automaton_states,
+        Counting::ByKind,
+        on_each,
+        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal),
+    };
+    // A step read scoped to one protocol instance is keyed by lanes, which the
+    // closure certificate does not spell (QSL-4258).
+    let certified = certified
+        && !(on_each
+            && matches!(request.item, ModelCheckItem::Clause { letters, .. }
+                if letters.step_reads().reads_any() && letters.captured_reads().is_empty()));
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1967,7 +1898,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     let instance_bound = on_each.then_some(InstanceBound {
         value: live_instances,
     });
-    let (instances, root_cancelled) = if certified {
+    let (mut instances, root_cancelled) = if certified {
         let instances = request.item.instances_for_with_limits(
             &subject.model,
             &model,
@@ -1981,12 +1912,25 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
                 (Vec::new(), Some(cause))
             }
+            Err(refusal @ ItemRefusal::Automaton(_)) => {
+                return prepare_stop(ModelCheckRefusal::Item(refusal));
+            }
             Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
             Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
         }
     } else {
         (Vec::new(), None)
     };
+    if on_each
+        && matches!(request.item, ModelCheckItem::Clause { clause, letters }
+        if matches!(clause.activation(), Activation::Origin) && letters.step_reads().reads_any())
+    {
+        for instance in &mut instances {
+            if let Translation::Monitored(translation) = &mut instance.translation {
+                *translation = translation.clone().with_each_activate()?;
+            }
+        }
+    }
     let mut empty = None;
     if let (
         Item::Clause {
@@ -2011,7 +1955,15 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             claim.into_instances()
         };
     }
-    refuse_capture_read(request.item)?;
+    refuse_capture_read(request.item, true)?;
+    // FSpec FR-828 "Instance scope of an obligation": a step read over an
+    // `activation on each` protocol is read by one obligation lane per
+    // activation (`lanes.rs`), so the safety engine refuses none of them.
+    if let Item::Clause { each_activated, .. } = &mut item {
+        *each_activated = on_each
+            && matches!(request.item, ModelCheckItem::Clause { letters, .. }
+                if letters.step_reads().reads_any());
+    }
     let mut protocol_run = ProtocolRun {
         accounting,
         item: &item,
@@ -2038,175 +1990,94 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         request.max_store_buffer,
         request.max_messages,
     );
-    let built = match memory {
-        SubjectMemory::Sc => finish_protocol_system(
-            model,
-            subject,
-            Sc,
-            protocol_run.loop_proof_target(),
-            finalizer,
-            (&meter, max_candidates, live_instances),
-            |system, finalizer| {
-                let bound = system.has_channels().then_some(MemoryBound {
-                    member: MemoryBoundMember::MaxMessages,
-                    value: request
-                        .max_messages
-                        .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                });
-                let system = system
-                    .with_channel_message_bound(
-                        request
-                            .max_messages
-                            .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                    )
-                    .with_max_live_instances(live_instances)
-                    .with_cycle_reads(reads.clone());
-                let outcome = protocol_run.decide(&system, automaton, bound);
-                finalizer.prepared(outcome, system)
-            },
-        ),
-        SubjectMemory::Tso(tso) => {
-            let bound = MemoryBound {
-                member: MemoryBoundMember::MaxStoreBuffer,
-                value: tso.max_store_buffer(),
-            };
-            finish_protocol_system(
-                model,
-                subject,
-                tso,
-                protocol_run.loop_proof_target(),
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                |system, finalizer| {
-                    let system = system
-                        .with_channel_message_bound(
-                            request
+    let built =
+        match memory {
+            SubjectMemory::Sc => {
+                new_protocol_system(model, subject, Sc, protocol_run.loop_proof_target()).map(
+                    |system| {
+                        let bound = system.has_channels().then_some(MemoryBound {
+                            member: MemoryBoundMember::MaxMessages,
+                            value: request
                                 .max_messages
                                 .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+                        });
+                        protocol_run.decide(
+                            &system
+                                .with_channel_message_bound(request.max_messages.unwrap_or(
+                                    fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
+                                ))
+                                .with_max_live_instances(live_instances)
+                                .with_step_reads(reads),
+                            automaton,
+                            bound,
                         )
-                        .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone());
-                    let outcome = protocol_run.decide(&system, automaton, Some(bound));
-                    finalizer.prepared(outcome, system)
-                },
-            )
-        }
-        SubjectMemory::Ra(ra) => {
-            let bound = MemoryBound {
-                member: MemoryBoundMember::MaxMessages,
-                value: ra.max_messages(),
-            };
-            let channel_bound = ra.max_messages();
-            finish_protocol_system(
-                model,
-                subject,
-                ra,
-                protocol_run.loop_proof_target(),
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                |system, finalizer| {
-                    let system = system
-                        .with_channel_message_bound(channel_bound)
-                        .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone());
-                    let outcome = protocol_run.decide(&system, automaton, Some(bound));
-                    finalizer.prepared(outcome, system)
-                },
-            )
-        }
-    };
-    Ok(built)
+                    },
+                )
+            }
+            SubjectMemory::Tso(tso) => {
+                let bound = MemoryBound {
+                    member: MemoryBoundMember::MaxStoreBuffer,
+                    value: tso.max_store_buffer(),
+                };
+                new_protocol_system(model, subject, tso, protocol_run.loop_proof_target()).map(
+                    |system| {
+                        protocol_run.decide(
+                            &system
+                                .with_channel_message_bound(request.max_messages.unwrap_or(
+                                    fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
+                                ))
+                                .with_max_live_instances(live_instances)
+                                .with_step_reads(reads),
+                            automaton,
+                            Some(bound),
+                        )
+                    },
+                )
+            }
+            SubjectMemory::Ra(ra) => {
+                let bound = MemoryBound {
+                    member: MemoryBoundMember::MaxMessages,
+                    value: ra.max_messages(),
+                };
+                let channel_bound = ra.max_messages();
+                new_protocol_system(model, subject, ra, protocol_run.loop_proof_target()).map(
+                    |system| {
+                        protocol_run.decide(
+                            &system
+                                .with_channel_message_bound(channel_bound)
+                                .with_max_live_instances(live_instances)
+                                .with_step_reads(reads),
+                            automaton,
+                            Some(bound),
+                        )
+                    },
+                )
+            }
+        };
+    built.unwrap_or_else(|refusal| construction_refusal(refusal, &meter, max_candidates))
 }
 
-#[implements("FR-226-AC-13")]
-fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
+fn new_protocol_system<'a, M: MemoryModel>(
     model: ModelSystem<'a>,
     subject: &'a ProtocolSubject<'a>,
     memory: M,
     loop_proof_target: Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget>,
-    finalizer: &mut F,
-    policy: (&filament_exact::ScalarLimits, u64, u64),
-    success: impl FnOnce(ProtocolSystem<'a, M>, &mut F) -> F::Output,
-) -> F::Output {
-    let (meter, max_candidates, live_instances) = policy;
-    let Some(definition) = subject
+) -> Result<ProtocolSystem<'a, M>, ProtocolRefusal> {
+    match subject
         .model
         .simulation
         .input
         .protocol_definition(&subject.protocol)
-    else {
-        return finalizer.model_prepared(
-            construction_refusal(
-                ProtocolRefusal::UnknownProtocol {
-                    protocol: subject.protocol.clone(),
-                },
-                meter,
-                max_candidates,
-            ),
-            model,
-        );
-    };
-    if finalizer.retains_diagnostic_preparation() {
-        let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
-                      recovered: Option<
-            fsl_eval::simulation::protocol::ProtocolPreparation<'a>,
-        >| match result {
-            Ok(system) => success(system, finalizer),
-            Err(refusal) => finalizer.construction_prepared(
-                construction_refusal(refusal, meter, max_candidates),
-                recovered.expect("failed construction retains its same original model owner"),
-                live_instances,
-            ),
-        };
-        match definition {
-            fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
-                ProtocolSystem::new_with_preparation_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
-            fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
-                ProtocolSystem::new_package_with_preparation_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
+    {
+        Some(fsl_eval::simulation::model::ProtocolDefinition::Source(_)) => {
+            ProtocolSystem::new_with_loop_proof(model, subject, memory, loop_proof_target)
         }
-    } else {
-        let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
-                      recovered: Option<ModelSystem<'a>>| match result {
-            Ok(system) => success(system, finalizer),
-            Err(refusal) => finalizer.model_prepared(
-                construction_refusal(refusal, meter, max_candidates),
-                recovered.expect("failed construction retains its original admitted model"),
-            ),
-        };
-        match definition {
-            fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
-                ProtocolSystem::new_with_model_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
-            fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
-                ProtocolSystem::new_package_with_model_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
+        Some(fsl_eval::simulation::model::ProtocolDefinition::Package(_)) => {
+            ProtocolSystem::new_package_with_loop_proof(model, subject, memory, loop_proof_target)
         }
+        None => Err(ProtocolRefusal::UnknownProtocol {
+            protocol: subject.protocol.clone(),
+        }),
     }
 }
 
@@ -2219,21 +2090,17 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-34")]
-#[implements("FR-226-AC-9")]
 #[implements("FR-621-AC-37")]
-fn check_protocol_liveness<F: ProtocolFinalizer>(
+fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     partial_order: bool,
-    reads: &CycleReads,
+    reads: &StepReads,
     cancel: &Cancel,
     retained: &Budget,
-    finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<F::Output, ModelCheckRefusal> {
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let subject = &request.subject;
-    let meter = subject.model.simulation.meter;
-    let max_candidates = subject.model.simulation.expansion.max_candidates;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let definition = subject
@@ -2298,117 +2165,14 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 member: MemoryBoundMember::MaxMessages,
                 value: ra.max_messages(),
             };
-            finish_protocol_system(
-                model,
-                subject,
-                ra,
-                None,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                |system, finalizer| {
-                    let system = system
-                        .with_channel_message_bound(channel_bound)
-                        .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone());
-                    let outcome = super::liveness::check_protocol(
-                        subject,
-                        &system,
-                        Some(bound),
-                        request.item,
-                        request.temporal_clock_selections,
-                        request.max_depth,
-                        super::liveness::ProtocolLivenessOptions {
-                            workers: request.workers,
-                            limits: request.limits,
-                            fingerprint: request.fingerprint,
-                            spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                            ignore_memory_constraints: request.ignore_memory_constraints,
-                            instance_bound,
-                            partial_order,
-                            constraint,
-                            retained,
-                        },
-                        cancel,
-                        accounting.as_deref_mut(),
-                    );
-                    let outcome = match outcome {
-                        Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
-                            refusal,
-                            &subject.model.simulation.meter,
-                            subject.model.simulation.expansion.max_candidates,
-                        ),
-                        outcome => outcome,
-                    };
-                    finalizer.prepared(outcome, system)
-                },
-            )
-        }
-        SubjectMemory::Tso(tso) => {
-            let bound = MemoryBound {
-                member: MemoryBoundMember::MaxStoreBuffer,
-                value: tso.max_store_buffer(),
-            };
-            finish_protocol_system(
-                model,
-                subject,
-                tso,
-                None,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                |system, finalizer| {
-                    let system = system
-                        .with_channel_message_bound(channel_bound)
-                        .with_max_live_instances(live_instances)
-                        .with_cycle_reads(reads.clone());
-                    let outcome = super::liveness::check_protocol(
-                        subject,
-                        &system,
-                        Some(bound),
-                        request.item,
-                        request.temporal_clock_selections,
-                        request.max_depth,
-                        super::liveness::ProtocolLivenessOptions {
-                            workers: request.workers,
-                            limits: request.limits,
-                            fingerprint: request.fingerprint,
-                            spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-                            ignore_memory_constraints: request.ignore_memory_constraints,
-                            instance_bound,
-                            partial_order,
-                            constraint,
-                            retained,
-                        },
-                        cancel,
-                        accounting.as_deref_mut(),
-                    );
-                    let outcome = match outcome {
-                        Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
-                            refusal,
-                            &subject.model.simulation.meter,
-                            subject.model.simulation.expansion.max_candidates,
-                        ),
-                        outcome => outcome,
-                    };
-                    finalizer.prepared(outcome, system)
-                },
-            )
-        }
-        SubjectMemory::Sc => finish_protocol_system(
-            model,
-            subject,
-            Sc,
-            None,
-            finalizer,
-            (&meter, max_candidates, live_instances),
-            |system, finalizer| {
-                let system = system
-                    .with_channel_message_bound(channel_bound)
-                    .with_max_live_instances(live_instances)
-                    .with_cycle_reads(reads.clone());
-                let outcome = super::liveness::check_protocol(
+            new_protocol_system(model, subject, ra, None).map(|system| {
+                super::liveness::check_protocol(
                     subject,
-                    &system,
-                    None,
+                    &system
+                        .with_channel_message_bound(channel_bound)
+                        .with_max_live_instances(live_instances)
+                        .with_step_reads(reads),
+                    Some(bound),
                     request.item,
                     request.temporal_clock_selections,
                     request.max_depth,
@@ -2419,26 +2183,82 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
-                        partial_order,
                         constraint,
+                        partial_order,
                         retained,
                     },
                     cancel,
                     accounting.as_deref_mut(),
-                );
-                let outcome = match outcome {
-                    Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
-                        refusal,
-                        &subject.model.simulation.meter,
-                        subject.model.simulation.expansion.max_candidates,
-                    ),
-                    outcome => outcome,
-                };
-                finalizer.prepared(outcome, system)
-            },
-        ),
+                )
+            })
+        }
+        SubjectMemory::Tso(tso) => {
+            let bound = MemoryBound {
+                member: MemoryBoundMember::MaxStoreBuffer,
+                value: tso.max_store_buffer(),
+            };
+            new_protocol_system(model, subject, tso, None).map(|system| {
+                super::liveness::check_protocol(
+                    subject,
+                    &system
+                        .with_channel_message_bound(channel_bound)
+                        .with_max_live_instances(live_instances)
+                        .with_step_reads(reads),
+                    Some(bound),
+                    request.item,
+                    request.temporal_clock_selections,
+                    request.max_depth,
+                    super::liveness::ProtocolLivenessOptions {
+                        workers: request.workers,
+                        limits: request.limits,
+                        fingerprint: request.fingerprint,
+                        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                        ignore_memory_constraints: request.ignore_memory_constraints,
+                        instance_bound,
+                        constraint,
+                        partial_order,
+                        retained,
+                    },
+                    cancel,
+                    accounting.as_deref_mut(),
+                )
+            })
+        }
+        SubjectMemory::Sc => new_protocol_system(model, subject, Sc, None).map(|system| {
+            super::liveness::check_protocol(
+                subject,
+                &system
+                    .with_channel_message_bound(channel_bound)
+                    .with_max_live_instances(live_instances)
+                    .with_step_reads(reads),
+                None,
+                request.item,
+                request.temporal_clock_selections,
+                request.max_depth,
+                super::liveness::ProtocolLivenessOptions {
+                    workers: request.workers,
+                    limits: request.limits,
+                    fingerprint: request.fingerprint,
+                    spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                    ignore_memory_constraints: request.ignore_memory_constraints,
+                    instance_bound,
+                    constraint,
+                    partial_order,
+                    retained,
+                },
+                cancel,
+                accounting,
+            )
+        }),
     };
-    Ok(decided)
+    match decided {
+        Ok(Err(ModelCheckRefusal::Protocol(refusal))) | Err(refusal) => construction_refusal(
+            refusal,
+            &subject.model.simulation.meter,
+            subject.model.simulation.expansion.max_candidates,
+        ),
+        Ok(outcome) => outcome,
+    }
 }
 
 /// What a refusal of `ProtocolSystem::new` settles, before any state is
@@ -2590,6 +2410,8 @@ impl ProtocolRun<'_, '_> {
             shared_names: BTreeSet::new(),
             monitor: Monitor::bad_prefix(automaton, self.max_automaton_states)
                 .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            lanes: LaneStore::default(),
+            lane_limit: self.max_automaton_states,
             group: SymmetryGroup::default(),
             constraint: self.constraint,
             boundary: 0,
@@ -2766,7 +2588,15 @@ fn check_reduced<'a>(
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    prepare(request.item, max_automaton_states, Counting::Every)?;
+    if let Err(refusal) = prepare(
+        request.item,
+        max_automaton_states,
+        Counting::Every,
+        false,
+        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        return prepare_stop(refusal).map(ModelCheckRun::without_system);
+    }
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -2837,15 +2667,23 @@ fn check_reduced<'a>(
                 return Err(ModelCheckRefusal::LoopProofOverModel);
             }
         };
-        refuse_capture_read(request.item)?;
+        refuse_capture_read(request.item, false)?;
         let mut total = RunStats::default();
         let mut fingerprint_key_inputs = 0_u64;
         let mut boundary: usize = 0;
         let mut horizon = false;
         let mut applied = Vec::new();
         for plan in plans {
-            let (mut item, automaton, _) =
-                prepare(request.item, max_automaton_states, Counting::Every)?;
+            let (mut item, automaton, _) = match prepare(
+                request.item,
+                max_automaton_states,
+                Counting::Every,
+                false,
+                Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+            ) {
+                Ok(prepared) => prepared,
+                Err(refusal) => return prepare_stop(refusal),
+            };
             if let Item::Clause { bindings, .. } = &mut item {
                 *bindings = plan.bindings;
             }
@@ -2891,6 +2729,8 @@ fn check_reduced<'a>(
                 shared_names: BTreeSet::new(),
                 monitor: Monitor::bad_prefix(automaton, max_automaton_states)
                     .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+                lanes: LaneStore::default(),
+                lane_limit: max_automaton_states,
                 group: plan.group.clone(),
                 constraint: reductions.constraint.as_deref(),
                 boundary: 0,
@@ -3489,7 +3329,13 @@ where
 pub(super) fn protocol_anchor_reads(
     clause: &CheckedTemporalClause,
     atoms: &[FormulaNodeId],
+    step_reads: &StepReads,
 ) -> Option<BTreeSet<AnchorName>> {
+    // The value read at a position is the incoming step's, so a claim that
+    // reads a step identity sees every protocol step (FSL FR-894 "Visibility").
+    if step_reads.reads_any() {
+        return None;
+    }
     atoms
         .iter()
         .all(|atom| {
@@ -3673,12 +3519,48 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
     }
 }
 
+/// The outcome of a run whose translation was stopped by the caller's
+/// cancellation or by the work limit, which settles as the run's own stop and
+/// not as a refusal of the clause; any other refusal stays one.
+fn prepare_stop<T: SubjectTransition>(
+    refusal: ModelCheckRefusal,
+) -> Result<ModelCheckOutcome<T>, ModelCheckRefusal> {
+    match refusal {
+        ModelCheckRefusal::Translation(AutomatonError::Cancelled(source))
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(source))) => {
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+                stats: RunStats::default(),
+            })
+        }
+        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit })
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+            limit_kind,
+            limit,
+        })) => Ok(ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                value: limit,
+            }),
+            stats: RunStats::default(),
+        }),
+        other => Err(other),
+    }
+}
+
 /// Read the item: a TP-1, TP-2 or TP-3 clause's translation, or the
 /// deadlock-freedom item's monitor of `always holds(not deadlocked)`.
+#[implements("FR-337-AC-12", "FR-338-AC-27")]
 fn prepare(
     item: ModelCheckItem<'_>,
     max_automaton_states: u64,
     counting: Counting,
+    on_each: bool,
+    meter: Meter,
 ) -> Result<Prepared<'_>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = item else {
         // The derived items read one atom, true at every position, so they
@@ -3716,11 +3598,26 @@ fn prepare(
         }
     };
     let evaluator_clause = clause.evaluator_view();
-    let automaton = match counting {
-        Counting::Every => translate(&evaluator_clause, max_automaton_states),
-        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states),
-    }
-    .map_err(ModelCheckRefusal::Translation)?;
+    // Translate once, retaining one work ledger. Rebuilding after `prepare`
+    // would give the lane automaton a fresh WorkUnits allowance.
+    let lanes = !letters.captured_reads().is_empty() || on_each && letters.step_reads().reads_any();
+    let automaton =
+        if lanes && matches!(clause.activation(), Activation::Each { guarded: false }) {
+            translate_per_activation(
+                &evaluator_clause,
+                counting == Counting::ByKind,
+                max_automaton_states,
+                meter,
+            )
+        } else {
+            match counting {
+                Counting::Every => translate(&evaluator_clause, max_automaton_states, meter),
+                Counting::ByKind => {
+                    translate_counted(&evaluator_clause, max_automaton_states, meter)
+                }
+            }
+        }
+        .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
         return Err(fault("a-safety-form-translates-to-a-safety-automaton"));
     }
@@ -3746,6 +3643,14 @@ fn prepare(
         && clause.profile() == TemporalProfile::InfiniteTrace)
         || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
+    // Capture lanes with the obligation suffix algebra carry certificates.
+    // TP-2 capture certification and capture-bearing past/window forms stay
+    // uncertified until their distinct state algebras carry the vector.
+    let certified = if letters.captured_reads().is_empty() {
+        certified
+    } else {
+        clause.profile() == TemporalProfile::InfiniteTrace
+    };
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
         Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
@@ -3756,7 +3661,7 @@ fn prepare(
         .iter()
         .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
         .collect();
-    let anchor_reads = protocol_anchor_reads(clause, &atoms);
+    let anchor_reads = protocol_anchor_reads(clause, &atoms, &letters.step_reads());
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
@@ -3772,6 +3677,9 @@ fn prepare(
         bounded,
         last_read,
         canonical: Vec::new(),
+        capture_reads: letters.captured_reads(),
+        each_activated: false,
+        activation: clause.activation(),
     };
     Ok((prepared, Box::new(automaton), certified))
 }
@@ -3927,6 +3835,11 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// Names that EN-1 classified shared in any reachable state (FR-220).
     shared_names: BTreeSet<Location>,
     monitor: Monitor<Box<dyn SafetyAutomaton>>,
+    /// The interned sets of obligation lanes a clause keyed by capture
+    /// vectors reads (QSL-4251); empty for every other run.
+    lanes: LaneStore,
+    /// `max_automaton_states`, which the distinct lane sets count against.
+    lane_limit: u64,
     /// The group states are canonicalised under (FR-152); trivial with no
     /// symmetry.
     group: SymmetryGroup,
@@ -4237,6 +4150,85 @@ where
         }
     }
 
+    /// The configurations and independently encoded capture values of each
+    /// activation represented by one lane-set handle.
+    #[implements("FR-338-AC-27")]
+    fn captured_configurations(
+        &self,
+        handle: StateId,
+        translation: &SafetyStates,
+    ) -> Result<Vec<CapturedLane>, ModelCheckRefusal> {
+        let Item::Clause { letters, .. } = self.item else {
+            return Err(fault("only-a-clause-has-captured-configurations"));
+        };
+        let lanes = self
+            .lanes
+            .lanes(handle)
+            .ok_or_else(|| fault("a-lane-handle-names-a-lane-set"))?;
+        lanes
+            .iter()
+            .map(|lane| {
+                let values = letters
+                    .capture_vector_values(
+                        &lane.values,
+                        lane.bound.is_some_and(|bound| bound.removed),
+                    )
+                    .map_err(|stop| {
+                        atom_refusal(stop).unwrap_or_else(|_| {
+                            fault("capture-values-encode-within-their-admitted-limits")
+                        })
+                    })?;
+                if values.len() != translation.capture_nodes().len() {
+                    return Err(fault("read-capture-values-match-their-parameter-nodes"));
+                }
+                Ok(CapturedLane {
+                    branches: self
+                        .monitor
+                        .configurations(lane.state, translation.max_key_bytes())
+                        .map_err(ModelCheckRefusal::Translation)?,
+                    captures: CaptureVector {
+                        values: translation
+                            .capture_nodes()
+                            .iter()
+                            .cloned()
+                            .zip(values)
+                            .collect(),
+                        bound: lane.bound.map(|bound| CaptureBound {
+                            instance: bound.instance,
+                            removed: bound.removed,
+                        }),
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// Whether every reached captured configuration has the currently
+    /// supported obligation suffix encoding. Other forms stay uncertified.
+    fn capture_certificate_supported(
+        &self,
+        instances: &[Instance],
+    ) -> Result<bool, ModelCheckRefusal> {
+        if instances.is_empty() {
+            return Ok(false);
+        }
+        for node in &self.nodes {
+            for (index, instance) in instances.iter().enumerate() {
+                let Translation::Monitored(translation) = &instance.translation else {
+                    return Ok(false);
+                };
+                let handle = *node
+                    .monitor
+                    .get(index)
+                    .ok_or_else(|| fault("a-monitored-node-has-a-monitor-state"))?;
+                if !capture_lanes_supported(&self.captured_configurations(handle, translation)?) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// The closure certificate of a run that proved its item: for a TP-1
     /// clause or the deadlock-freedom item, every explored model state under
     /// each instance's carried root; for a bounded clause, every explored
@@ -4244,11 +4236,15 @@ where
     /// TP-3 clause, under the key of its monitor's viable configurations.
     /// Sorted by model state then key. With no instance translation (a clause
     /// of another shape) it is empty.
+    #[implements("FR-338-AC-27")]
     fn certificate(
         &mut self,
         instances: &[Instance],
     ) -> Result<ClosureCertificate, ModelCheckRefusal> {
-        if self.spill_memory_ceiling_bytes.is_some() && instances.len() == 1 {
+        if self.spill_memory_ceiling_bytes.is_some()
+            && instances.len() == 1
+            && !self.item.keys_by_lanes()
+        {
             return self.certificate_spilled_single(instances);
         }
         if instances.is_empty() {
@@ -4281,6 +4277,14 @@ where
                             .monitor
                             .get(instance_index)
                             .ok_or_else(|| fault("a-monitored-node-has-a-monitor-state"))?;
+                        if self.item.keys_by_lanes() {
+                            let lanes = self.captured_configurations(*state, translation)?;
+                            states.push(ProductStateRef {
+                                model_state: model_state.clone(),
+                                automaton_state: translation.key_lanes(&lanes)?,
+                            });
+                            continue;
+                        }
                         let configurations = self
                             .monitor
                             .configurations(*state, translation.max_key_bytes())
@@ -4484,6 +4488,16 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
+            AutomatonError::Work { limit_kind, limit } => Self::stopped(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                limit,
+            )
+            .into(),
+            AutomatonError::Cancelled(source) => {
+                Finish::Stopped(IncompleteCause::Cancelled { source }, None).into()
+            }
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
             | AutomatonError::NotSafetyAutomaton { .. }
@@ -4682,6 +4696,14 @@ where
                     }],
                     stats: self.stats(),
                 }
+            } else if self.item.keys_by_lanes() && !self.capture_certificate_supported(instances)? {
+                // An activation whose past/window or bounded form is outside
+                // the suffix algebra retains its exhaustive verdict without
+                // claiming a closure certificate.
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: Vec::new(),
+                    stats: self.stats(),
+                }
             } else {
                 let stats = self.stats();
                 let certificate = self.certificate(instances)?;
@@ -4769,7 +4791,11 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
-        let start = self.monitor.initial().map_err(Self::automaton)?;
+        let start = if self.item.keys_by_lanes() {
+            self.no_lanes()?
+        } else {
+            self.monitor.initial().map_err(Self::automaton)?
+        };
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
         let initial = admit_initial(
@@ -4904,7 +4930,7 @@ where
                         }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
-                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
                                 None,
                             )
                             .into());
@@ -5298,7 +5324,12 @@ where
                 graph.edge(self.system, *from, *to, transition)?;
             }
             let found = graph
-                .fair_loop(self.system, self.item.fairness(), self.cancel)
+                .fair_loop(
+                    self.system,
+                    self.item.fairness(),
+                    self.item.protocol_fairness(),
+                    self.cancel,
+                )
                 .map_err(|error| self.progress_stop(error))?;
             let Some(found) = found else {
                 continue;
@@ -5318,6 +5349,12 @@ where
             let Some(state) = node.monitor.get(instance) else {
                 continue;
             };
+            if self.item.keys_by_lanes() {
+                if let Some(slot) = owing.get_mut(index) {
+                    *slot = self.lanes_owe(*state)?;
+                }
+                continue;
+            }
             let members = self
                 .monitor
                 .members(*state)
@@ -5706,6 +5743,11 @@ where
                     .saturating_add(sequence(product_identity.len(), 1)),
             );
         }
+        self.charge_retained(bytes)
+    }
+
+    /// Charge `bytes` against the run's retained-bytes allowance.
+    pub(super) fn charge_retained(&self, bytes: u64) -> Step<()> {
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => Ok(()),
             Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
@@ -5818,6 +5860,9 @@ where
         from: StateId,
         counted: bool,
     ) -> Step<(StateId, Option<CounterexampleKind>, Option<bool>, bool)> {
+        if self.item.keys_by_lanes() {
+            return self.read_lanes(node, instance, from, counted);
+        }
         let Item::Clause {
             bindings,
             letters,
@@ -5841,6 +5886,21 @@ where
         }
         let reads_position = last_read.is_none_or(|last| widen(node.distance) <= last);
         let read: &[FormulaNodeId] = if reads_position { atoms } else { &[] };
+        // FSpec FR-828: a clause that reads step identities reads them at the
+        // step into this node. An exact-spill node creates its edge before its
+        // parent becomes `Reconstruct`, so that edge's read is evaluated with
+        // its step; a node reached only by reconstruction has no position and
+        // its read stays refused rather than guessed.
+        let reads_steps = letters.step_reads().reads_any();
+        if reads_steps {
+            letters.at_step(match &node.parent {
+                Some((_, ParentStep::Stored(transition))) => {
+                    self.system.step_position(Some(transition))
+                }
+                Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
+                Some((_, ParentStep::Reconstruct { .. })) => None,
+            });
+        }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;
@@ -5926,7 +5986,7 @@ where
             // disk-backed seen set. Avoid retaining another full exact key
             // per model state as an atom-reading cache key; reads are pure
             // and can be recomputed for the spilled run.
-            let cached = if self.spill_memory_ceiling_bytes.is_none() {
+            let cached = if self.spill_memory_ceiling_bytes.is_none() && !reads_steps {
                 node.identity
                     .memory()
                     .and_then(|identity| self.atom_readings.get(identity))
@@ -5966,7 +6026,9 @@ where
                             )
                             .into(),
                         })?;
-                    if self.spill_memory_ceiling_bytes.is_some() {
+                    // A step read depends on the step into the node, which the
+                    // state-keyed cache does not hold.
+                    if self.spill_memory_ceiling_bytes.is_some() || reads_steps {
                         reading
                     } else {
                         self.retain_atom_reading(
@@ -6012,7 +6074,12 @@ where
         }
         let reached = self.nodes[at].monitor.clone();
         for (instance, state) in reached.into_iter().enumerate() {
-            if false_extension_rejects(&mut self.monitor, state).map_err(Self::automaton)? {
+            let rejects = if self.item.keys_by_lanes() {
+                self.lanes_reject_at_close(state)?
+            } else {
+                false_extension_rejects(&mut self.monitor, state).map_err(Self::automaton)?
+            };
+            if rejects {
                 let binding = self.binding_of(instance);
                 return Err(Finish::violated(CounterexampleKind::Formula, at, binding).into());
             }
@@ -7037,6 +7104,7 @@ mod atom_reading_cache_tests {
                 value_occurrences: u64::MAX,
                 work_units: u64::MAX,
                 result_units: u64::MAX,
+                projection_bytes: u64::MAX,
             },
             &cancel,
         );
@@ -7060,5 +7128,58 @@ mod atom_reading_cache_tests {
         ));
         assert!(readings.is_empty());
         assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
+    }
+}
+
+/// Whether EN-1's partial-order reduction treats every protocol step as
+/// visible to `item`'s claim (FSL FR-894 "Visibility"): the claim names no
+/// bounded set of anchors it reads. Used by focused integration tests.
+///
+/// # Errors
+/// The refusal `prepare` gives the item.
+#[cfg(feature = "test-support")]
+pub fn every_protocol_step_is_visible_for_test(
+    item: ModelCheckItem<'_>,
+) -> Result<bool, ModelCheckRefusal> {
+    let meter = Meter::new(fsl_replay::spine::default_accounting(u64::MAX));
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
+    Ok(matches!(
+        prepared,
+        Item::Clause {
+            anchor_reads: None,
+            ..
+        }
+    ))
+}
+
+#[cfg(test)]
+mod prepare_stop_tests {
+    use super::*;
+
+    /// QSL-4271 FND-007: a cancel or work stop of a TP-4 instance translation
+    /// settles as the run's own stop, like `prepare`'s. No owning AC.
+    #[test]
+    fn an_instance_translation_stop_settles_as_the_runs_stop() {
+        let cancelled = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested,
+        )));
+        assert!(matches!(
+            prepare_stop::<ModelTransition>(cancelled),
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { .. },
+                ..
+            })
+        ));
+        let work = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 3,
+        }));
+        assert!(matches!(
+            prepare_stop::<ModelTransition>(work),
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                ..
+            })
+        ));
     }
 }
