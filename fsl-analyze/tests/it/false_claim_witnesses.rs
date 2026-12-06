@@ -37,9 +37,15 @@ fn refuted(world: &World, claim: &str) -> fsl_analyze::analyze::AnalyzeRecord {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
-        record.terminal().expect("a terminal").value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record
+                .terminal()
+                .expect("a terminal")
+                .value()
+                .native_value(),
+            TerminalValue::Refuted
+        ),
         "{claim}"
     );
     record
