@@ -1496,6 +1496,9 @@ fn closed_undefined(
         ClosedFirst::FamilyIncomplete(cause) => {
             return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
         }
+        ClosedFirst::FamilyIncompleteShared(cause) => {
+            return Ok(ModelTraceSettlement::FamilyIncompleteShared(cause));
+        }
     };
     let quantifiers = clause.quantifiers();
     let mut state_keys = Vec::with_capacity(found.components.len());
@@ -1557,6 +1560,10 @@ enum ClosedFirst {
     NoValue,
     /// A semantic family incomplete result.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// A semantic family incomplete result retained in its original Arc.
+    FamilyIncompleteShared(
+        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    ),
 }
 
 /// FR-183 "Undefined evaluation" over closed executions, re-derived by the
@@ -1610,6 +1617,9 @@ fn first_closed_undefined(
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
             return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
+        }
+        ClosedVerdict::FamilyIncompleteShared(cause) => {
+            return Ok(Some(ClosedFirst::FamilyIncompleteShared(cause)));
         }
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => None,
     };
@@ -2108,6 +2118,9 @@ fn closed(
             | ClosedVerdict::Undefined(_)
             | ClosedVerdict::Incomplete { .. } => no_value(),
             ClosedVerdict::FamilyIncomplete(cause) => ModelTraceSettlement::FamilyIncomplete(cause),
+            ClosedVerdict::FamilyIncompleteShared(cause) => {
+                ModelTraceSettlement::FamilyIncompleteShared(cause)
+            }
         });
     }
     let mut lists = Vec::new();
