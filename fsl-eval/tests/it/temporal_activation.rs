@@ -1138,7 +1138,12 @@ fn an_instance_bound_atom_reads_only_its_own_instance() {
     asked.trigger = Some(id("t1"));
     let t1 = call(&env, &subject, &asked).expect("a result");
     assert_eq!(t1.result().truth, None);
-    match t1.indeterminate.expect("an indeterminate reason") {
+    match t1
+        .result()
+        .indeterminate
+        .as_ref()
+        .expect("an indeterminate reason")
+    {
         Indeterminate::MissingValuation {
             atom,
             instance,
@@ -1237,7 +1242,7 @@ fn each_counter_completes_at_its_usage_and_one_below_is_incomplete() {
     asked.trigger = Some(id("t1"));
     let full = call(&env, &subject, &asked).expect("a result");
     assert_eq!(full.result().truth, Some(Truth::True));
-    let measured = full.usage;
+    let measured = full.result().usage;
     assert!(measured.get(EvidenceCounter::Positions) > 0);
     for counter in EvidenceCounter::ALL {
         let used = measured.get(counter);
@@ -1256,7 +1261,7 @@ fn each_counter_completes_at_its_usage_and_one_below_is_incomplete() {
         below.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
         let stopped = call(&env, &subject, &below).expect("a result");
         assert_eq!(stopped.result().truth, None, "{counter:?} one below stops");
-        match stopped.incomplete {
+        match stopped.result().incomplete.as_ref() {
             Some(EvidenceIncomplete::Limit(reached)) => {
                 assert_eq!(reached.counter, counter);
             }
