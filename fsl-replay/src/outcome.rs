@@ -2201,7 +2201,7 @@ impl OutcomeItem {
             diagnostics: Vec::new(),
             basis,
             certification,
-            cross_check: matches!(value, TerminalValue::Proved { .. })
+            cross_check: value.proof_view().is_some()
                 .then(|| record.cross_check().cloned())
                 .flatten(),
             accounting: accounting::OutcomeAccounting::from_terminal(record),
