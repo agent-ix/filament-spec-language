@@ -23,7 +23,7 @@ pub fn is_clock_type(target: &filament_exact::EffectiveId) -> bool {
 /// # Errors
 /// The caller refuses an actual inspection or text comparison.
 #[implements("FR-230-AC-45", "FR-226-AC-13")]
-fn is_clock_type_with(
+pub fn is_clock_type_with(
     target: &filament_exact::EffectiveId,
     budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
 ) -> Result<bool, filament_exact::ReservationDenied> {
@@ -397,4 +397,47 @@ pub fn encode_identity(
         crate::check::clock_reference_target(),
         object,
     ))
+}
+
+/// Encode the original place text for the actual owner using the caller's
+/// existing work/storage admission. The caller retains that owner's K2
+/// universe when constructing a Clock value; this function clones no owner
+/// or target identity and does not substitute transport validation.
+///
+/// # Errors
+/// The original malformed/canonical identity refusal, including a caller
+/// denial. Native work and initialized lengths use their original native
+/// events; physical-capacity permission is not a logical retained debit.
+#[implements("FR-230-AC-43", "FR-226-AC-13")]
+pub fn encode_identity_text_with(
+    owner: &ObjectReference,
+    identity: &identity::PlaceIdentity,
+    limits: filament_canonical::Limits,
+    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+) -> Result<String, identity::IdentityError> {
+    validate_identity_owner(owner, identity, &mut || {
+        budget.work(1).map_err(|_| {
+            identity::IdentityError::Canonical(filament_canonical::Error::ReservationDenied {
+                requested: 0,
+            })
+        })
+    })?;
+    identity.encode_with_preparation(limits, budget)
+}
+
+#[implements("FR-230-AC-43", "FR-226-AC-13")]
+fn validate_identity_owner(
+    owner: &ObjectReference,
+    identity: &identity::PlaceIdentity,
+    work: &mut impl FnMut() -> Result<(), identity::IdentityError>,
+) -> Result<(), identity::IdentityError> {
+    let (mut authored, mut actual) = (identity.owner.bytes(), owner.object().as_str().bytes());
+    loop {
+        work()?;
+        match (authored.next(), actual.next()) {
+            (Some(authored), Some(actual)) if authored == actual => {}
+            (None, None) => return Ok(()),
+            _ => return Err(identity::IdentityError::Malformed),
+        }
+    }
 }

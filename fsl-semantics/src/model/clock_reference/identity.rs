@@ -10,6 +10,8 @@ use ix_trace_rs::implements;
 
 mod decoding;
 mod encoding;
+mod population;
+pub use population::PopulationProjectionError;
 
 /// A canonical nonnegative decimal string. No JSON number conversion occurs.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,6 +27,32 @@ impl Decimal {
             return Err(IdentityError::Malformed);
         }
         Ok(Self(text.to_owned()))
+    }
+
+    /// Copy the original admitted spelling under the caller's existing owner.
+    /// No selector parsing, normalization or numeric conversion is repeated.
+    ///
+    /// # Errors
+    /// The original caller denial or allocation failure before owned growth.
+    #[implements("FR-230-AC-43", "FR-226-AC-13")]
+    pub fn try_clone_with_budget(
+        &self,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, IdentityError> {
+        encoding::copy_text(self.as_str(), &std::cell::RefCell::new(budget)).map(Self)
+    }
+
+    /// Format an actual native selector through the same original decimal
+    /// writer, with its output admitted before allocation.
+    ///
+    /// # Errors
+    /// The original caller denial or allocation failure before owned growth.
+    #[implements("FR-230-AC-43", "FR-226-AC-13")]
+    pub fn from_u64_with_budget(
+        value: u64,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, IdentityError> {
+        encoding::unsigned(value, Some(&std::cell::RefCell::new(budget))).map(Self)
     }
 
     /// The canonical decimal spelling.
@@ -267,6 +295,17 @@ impl PlaceIdentity {
         encoding::encode::<dyn filament_exact::IntegerDecimalBudget>(self, limits, None)
     }
 
+    /// Encode through the SAME original writer under the actual preparation
+    /// owner's native work / initialized LEN / physical permission schedule.
+    #[implements("FR-230-AC-43", "FR-226-AC-13")]
+    pub(super) fn encode_with_preparation(
+        &self,
+        limits: Limits,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<String, IdentityError> {
+        encoding::encode_prepared(self, limits, &std::cell::RefCell::new(budget))
+    }
+
     /// Decode only v2, preserving exact decimal strings and requiring a byte
     /// equal canonical round trip. Declaration admission is a separate check.
     #[ix_trace_rs::string_edge]
@@ -375,27 +414,57 @@ fn string<'d>(node: NodeRef<'d>) -> Result<&'d str, IdentityError> {
 }
 
 impl DeclarationScope {
-    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read<A: Access>(
+    #[implements("FR-230-AC-45")]
+    fn read<A: decoding::Access>(
         node: NodeRef<'_>,
-        decoder: &Decoder<A>,
+        reader: &Decoder<A>,
     ) -> Result<Self, IdentityError<A::Error>> {
-        decoder.work(1)?;
-        let parts = decoder.array(node)?;
-        match parts.as_slice() {
-            [tag, authority, identity, declaration] if decoder.string(*tag)? == "source" => {
+        let parts = reader.array(node)?;
+        Self::read_parts_using(
+            &parts,
+            |text| reader.copy(text),
+            |left, right| reader.equal(left, right),
+            |node| reader.string(node),
+            || IdentityError::Malformed,
+        )
+    }
+
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn read_parts_with<E: From<IdentityError>>(
+        parts: &[NodeRef<'_>],
+        copy: impl FnMut(&str) -> Result<String, E>,
+    ) -> Result<Self, E> {
+        Self::read_parts_using(
+            parts,
+            copy,
+            |left, right| Ok(left == right),
+            |node| string(node).map_err(Into::into),
+            || IdentityError::<core::convert::Infallible>::Malformed.into(),
+        )
+    }
+
+    #[implements("FR-230-AC-45")]
+    fn read_parts_using<'d, E>(
+        parts: &[NodeRef<'d>],
+        mut copy: impl FnMut(&str) -> Result<String, E>,
+        mut equal: impl FnMut(&str, &str) -> Result<bool, E>,
+        mut text: impl FnMut(NodeRef<'d>) -> Result<&'d str, E>,
+        malformed: impl FnOnce() -> E,
+    ) -> Result<Self, E> {
+        match parts {
+            [tag, authority, identity, declaration] if equal(text(*tag)?, "source")? => {
                 Ok(Self::Source {
-                    authority: decoder.copy(decoder.string(*authority)?)?,
-                    identity: decoder.copy(decoder.string(*identity)?)?,
-                    declaration: decoder.copy(decoder.string(*declaration)?)?,
+                    authority: copy(text(*authority)?)?,
+                    identity: copy(text(*identity)?)?,
+                    declaration: copy(text(*declaration)?)?,
                 })
             }
-            [tag, identity, declaration] if decoder.string(*tag)? == "model" => Ok(Self::Model {
-                identity: decoder.copy(decoder.string(*identity)?)?,
-                declaration: decoder.copy(decoder.string(*declaration)?)?,
+            [tag, identity, declaration] if equal(text(*tag)?, "model")? => Ok(Self::Model {
+                identity: copy(text(*identity)?)?,
+                declaration: copy(text(*declaration)?)?,
             }),
-            _ => Err(IdentityError::Malformed),
+            _ => Err(malformed()),
         }
     }
 }

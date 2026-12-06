@@ -205,8 +205,20 @@ pub(crate) fn source_object_node_key(key: &DeclarationKey, package_name: &str) -
 /// # Errors
 ///
 /// As [`model_node_key`].
+#[implements("FR-226-AC-13")]
 pub fn population_node_key(key: &DeclarationKey) -> Result<NodeKey, InvalidNodeKey> {
-    model_node_key(&key.package, "relation", "population", &key.node)
+    population_node_identity(key)?.to_node_key()
+}
+
+/// Borrow the same original population declaration identity without retaining a key.
+///
+/// # Errors
+/// The original empty-package validation refusal.
+#[implements("FR-226-AC-13")]
+pub fn population_node_identity(
+    key: &DeclarationKey,
+) -> Result<ModelNodeIdentity<'_>, InvalidNodeKey> {
+    ModelNodeIdentity::new(&key.package, "relation", "population", &key.node)
 }
 
 /// The structural effective identity of `original` under `owner`.
