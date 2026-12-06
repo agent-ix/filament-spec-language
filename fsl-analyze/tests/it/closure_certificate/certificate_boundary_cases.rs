@@ -14,7 +14,7 @@ fn noncanonical_instance_bindings_are_rejected_at_the_offered_product_state() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let full = certificate(&invariant.run(&world));
     let request = invariant.request(&world, UNLIMITED);
-    assert_eq!(check(&request, &full), TemporalCertificateCheck::Accepted);
+    super::assert_temporal_check(&check(&request, &full), &TemporalCertificateCheck::Accepted);
     let original = &full.states[0];
     let key: serde_json::Value =
         serde_json::from_slice(original.automaton_state.as_bytes()).expect("engine JSON key");
@@ -31,10 +31,9 @@ fn noncanonical_instance_bindings_are_rejected_at_the_offered_product_state() {
             serde_json::to_vec(&changed_key).expect("canonical array-only key"),
         );
         let at = changed.states[0].clone();
-        assert_eq!(
-            check(&request, &changed),
-            rejected(CertificateRule::ShapeMismatch, at),
-            "an admitted model state cannot authenticate an invalid instance context"
+        super::assert_temporal_check(
+            &check(&request, &changed),
+            &rejected(CertificateRule::ShapeMismatch, at),
         );
     }
 }
@@ -67,9 +66,8 @@ fn replacing_one_instances_contexts_by_another_does_not_certify_both() {
         .states
         .retain(|state| context_of(state) == json!(["instance", "a"]));
     assert_eq!(only_a.states.len() * 2, full.states.len());
-    assert_eq!(
-        check(&request, &only_a),
-        rejected(CertificateRule::InitialMissing, missing),
-        "all model states under a's context leave b's initial instance uncertified"
+    super::assert_temporal_check(
+        &check(&request, &only_a),
+        &rejected(CertificateRule::InitialMissing, missing),
     );
 }
