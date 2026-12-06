@@ -5,6 +5,7 @@
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use ix_trace_rs::implements;
 
 use crate::certificate::closed_form::outcome::ClosedFormOutcome;
 use crate::certificate::closed_form::recompute::{recompute, ClosedFormCheck};
@@ -24,6 +25,7 @@ mod retention_tests;
 /// SufficientTestFailed)` for a failed sufficient test it agrees with,
 /// `Inconclusive(ReplayParity)` for any outcome it disagrees with, and
 /// `Incomplete` for a stop of EN-7's or of the check.
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
 pub fn settle(
     subject: &ScheduleSubject,
     outcome: ClosedFormOutcome,
@@ -49,6 +51,7 @@ pub fn settle(
     clippy::result_large_err,
     reason = "Preserve the original native outcome on denial"
 )]
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FSpec-FR-331-AC-87")]
 pub fn settle_retaining(
     subject: &ScheduleSubject,
     outcome: ClosedFormOutcome,
@@ -81,6 +84,7 @@ pub fn settle_retaining(
     }
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn stopped_outcome(value: TerminalValue) -> ClosedFormOutcome {
     match value {
         TerminalValue::Incomplete(cause) => ClosedFormOutcome::Stopped(cause),
@@ -96,6 +100,7 @@ enum Claim {
 }
 
 /// Both owning routes use the same claimed-verdict and checker mapping.
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
 fn check_claim(
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,

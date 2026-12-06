@@ -6,6 +6,7 @@ use filament_exact::{Identifier, Rational};
 use serde::Serialize;
 
 use crate::proof_result::IncompleteCause;
+use ix_trace_rs::implements;
 
 /// ADR-026 RT-7's analysis, FSpec FR-419's spelling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -131,6 +132,7 @@ pub enum ClosedFormOutcome {
 
 impl ClosedFormOutcome {
     /// Borrow the original cause from either stop storage form.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn stopped_cause(&self) -> Option<&IncompleteCause> {
         match self {
             Self::Stopped(cause) => Some(cause),
