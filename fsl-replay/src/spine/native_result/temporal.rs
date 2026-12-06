@@ -133,7 +133,7 @@ pub(crate) enum TemporalWire {
         code: String,
         cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        fields: Option<std::collections::BTreeMap<String, String>>,
+        fields: Option<Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
         occurrence_index: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -318,6 +318,7 @@ pub(crate) fn replay_outcome_wire(
     Ok(value)
 }
 
+#[implements("FR-090-AC-27")]
 fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -326,7 +327,7 @@ fn semantic_incomplete_fields(
         Ok(None) => Ok(None),
         Ok(Some(fields)) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::projected_fields_json(fields, owner)
+            crate::projected_fields_json(fields, owner).map(Some)
         }
         Err(state) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
@@ -2057,7 +2058,21 @@ pub(super) fn validate_temporal(
             fields: read_fields,
             locus: None,
             location: None,
-        }) if read_code == code && read_cause == cause && read_fields.as_ref() == fields => Ok(()),
+        }) if read_code == code
+            && read_cause == cause
+            && match (read_fields.as_ref(), fields) {
+                (None, None) => true,
+                (Some(Value::Object(read)), Some(expected)) => {
+                    read.len() == expected.len()
+                        && expected.iter().all(|(name, text)| {
+                            read.get(name).and_then(Value::as_str) == Some(text.as_str())
+                        })
+                }
+                _ => false,
+            } =>
+        {
+            Ok(())
+        }
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",

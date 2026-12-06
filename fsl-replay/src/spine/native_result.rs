@@ -553,7 +553,7 @@ pub enum NativeRunOutcome<'a> {
         /// The catalog cause.
         cause: &'a str,
         /// Cause-specific fields, when assigned.
-        fields: Option<&'a BTreeMap<String, String>>,
+        fields: Option<&'a serde_json::Value>,
         /// The source locus, when assigned.
         locus: Option<&'a CallLocusRecord>,
         /// The expression location, when assigned.
@@ -577,7 +577,7 @@ pub enum NativeRunOutcome<'a> {
         /// The catalog cause assigned to the code.
         cause: &'a str,
         /// Catalog-defined cause fields.
-        fields: Option<&'a BTreeMap<String, String>>,
+        fields: Option<&'a serde_json::Value>,
         /// The source occurrence index, when supplied by the cause.
         occurrence_index: Option<usize>,
         /// Exact typed FR-207 source path in its canonical wire form.
@@ -732,6 +732,7 @@ pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static 
     kernel_fields(code)
 }
 
+#[implements("FSpec-FR-331-AC-80")]
 fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError> {
     let Outcome::Refused {
         code,
@@ -753,13 +754,20 @@ fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError>
             reason: "kernel refusal cause disagrees with catalog code",
         });
     }
-    let Some(fields) = fields else {
+    let Some(fields) = fields.as_ref().and_then(serde_json::Value::as_object) else {
         return Err(NativeRunReadError::Invalid {
             member: "disposition.outcome.fields",
             reason: "kernel refusal needs its catalog fields",
         });
     };
-    if fields.len() != required.len() || required.iter().any(|key| !fields.contains_key(*key)) {
+    if fields.len() != required.len()
+        || required.iter().any(|key| {
+            fields
+                .get(*key)
+                .and_then(serde_json::Value::as_str)
+                .is_none()
+        })
+    {
         return Err(NativeRunReadError::Invalid {
             member: "disposition.outcome.fields",
             reason: "kernel refusal catalog fields disagree",
