@@ -1109,13 +1109,17 @@ fn an_every_scheduler_expected_total_carries_its_scheduler_and_a_proper_upper_ce
     });
     // Never calling with `ok` no longer reaches `up`: the upper certificate's
     // values no longer cover exactly the rebuilt chain.
-    assert_eq!(
-        changed.terminal().expect("a terminal record").value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+    assert!(matches!(
+        changed
+            .terminal()
+            .expect("a terminal record")
+            .value()
+            .native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::Malformed,
-            at: CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values),
-        })
-    );
+            at,
+        }) if matches!(at.as_locus(), CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values))
+    ));
     assert!(changed.probabilistic_counterexample.is_none());
     let mut equal = doc.clone();
     set_value(&mut equal, &down, q(2, 1));
