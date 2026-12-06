@@ -153,6 +153,11 @@ fn temporal_provider_host_stop_preserves_the_original_subject_and_limits() {
     assert_eq!(item["accounting"]["request_index"], 1);
     assert_eq!(run.exit, 30);
     let sent_item = &sent[0]["items"][0];
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("RequestItem"),
+        sent_item,
+        "the temporal provider item produced by the shared request writer",
+    );
     assert_eq!(sent_item["request_index"], 0, "provider-local indexing");
     assert_eq!(sent_item["extent"]["classification"], "unbounded");
     assert_eq!(
