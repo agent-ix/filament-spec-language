@@ -2315,6 +2315,7 @@ mod tests {
 }
 
 impl AccessShape {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2329,6 +2330,7 @@ impl AccessShape {
     }
 }
 impl WeakAccessFailure {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2343,6 +2345,7 @@ impl WeakAccessFailure {
     }
 }
 impl WeakAccessShape {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,

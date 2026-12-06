@@ -619,6 +619,7 @@ impl Encode for MemoryChoice {
 
 impl Sc {
     /// The selected Sc component is an inline marker with no dynamic owner.
+    #[implements("FR-895-AC-59")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,

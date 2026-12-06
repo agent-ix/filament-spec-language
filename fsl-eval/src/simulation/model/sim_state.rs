@@ -54,6 +54,7 @@ impl ModelSimState {
     #[implements("FR-226-AC-9")]
     /// Admit directly owned model state/provenance for its containing native
     /// state row. Shared populations and the key memo terminate at handles.
+    #[implements("FR-895-AC-54", "FR-895-AC-55")]
     pub(crate) fn admit_prefix_ownership(
         &self,
         scope: &super::key_budget::OwnershipScope<'_>,

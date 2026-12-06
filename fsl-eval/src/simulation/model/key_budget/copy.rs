@@ -428,6 +428,7 @@ pub(in crate::simulation::model) fn admit_object_mut(
 
 use super::OwnershipScope;
 
+#[implements("FR-895-AC-55")]
 pub(crate) fn own_value(value: &Value, scope: &OwnershipScope<'_>) -> Result<(), ModelKeyError> {
     scope.visit()?;
     match shallow_value(value) {
@@ -477,6 +478,7 @@ pub(crate) fn own_value(value: &Value, scope: &OwnershipScope<'_>) -> Result<(),
     }
 }
 
+#[implements("FR-895-AC-55")]
 pub(crate) fn own_rational(
     value: &Rational,
     scope: &OwnershipScope<'_>,
@@ -486,6 +488,7 @@ pub(crate) fn own_rational(
     scope.integer(rational_denominator(value))
 }
 
+#[implements("FR-895-AC-55")]
 pub(crate) fn own_unit(value: &UnitId, scope: &OwnershipScope<'_>) -> Result<(), ModelKeyError> {
     scope.visit()?;
     match shallow_unit(value) {
@@ -500,6 +503,7 @@ pub(crate) fn own_unit(value: &UnitId, scope: &OwnershipScope<'_>) -> Result<(),
     }
 }
 
+#[implements("FR-895-AC-55")]
 pub(crate) fn own_effective(
     value: &filament_exact::EffectiveId,
     scope: &OwnershipScope<'_>,
@@ -519,6 +523,7 @@ pub(crate) fn own_effective(
     Ok(())
 }
 
+#[implements("FR-895-AC-55")]
 pub(crate) fn own_reference(
     value: &ObjectReference,
     scope: &OwnershipScope<'_>,
@@ -530,6 +535,7 @@ pub(crate) fn own_reference(
     scope.text(|| reference_text(value))
 }
 
+#[implements("FR-895-AC-54")]
 pub(crate) fn own_declaration(
     value: &DeclarationKey,
     scope: &OwnershipScope<'_>,
@@ -539,6 +545,7 @@ pub(crate) fn own_declaration(
     scope.text(|| &value.node)
 }
 
+#[implements("FR-895-AC-54")]
 pub(crate) fn own_transition(
     value: &filament_semantic_value::model_transition::ModelTransition,
     scope: &OwnershipScope<'_>,
@@ -560,6 +567,7 @@ pub(crate) fn own_transition(
     Ok(())
 }
 
+#[implements("FR-895-AC-54")]
 pub(crate) fn own_effect(
     value: &super::super::StepEffect,
     scope: &OwnershipScope<'_>,
@@ -590,6 +598,7 @@ pub(crate) fn own_effect(
     })
 }
 
+#[implements("FR-895-AC-54", "FR-895-AC-55")]
 pub(crate) fn own_model_state(
     value: &fsl_semantics::model::state::ModelState,
     scope: &OwnershipScope<'_>,
@@ -611,6 +620,7 @@ pub(crate) fn own_model_state(
     })
 }
 
+#[implements("FR-895-AC-54")]
 pub(crate) fn own_semantic_incomplete(
     value: &crate::semantic_incomplete::SemanticIncomplete,
     scope: &OwnershipScope<'_>,
@@ -627,6 +637,7 @@ pub(crate) fn own_semantic_incomplete(
     Ok(())
 }
 
+#[implements("FR-895-AC-55")]
 fn own_integer_interval(
     value: &filament_exact::IntegerInterval,
     scope: &OwnershipScope<'_>,
@@ -635,6 +646,7 @@ fn own_integer_interval(
     scope.integer(value.lower())?;
     scope.integer(value.upper())
 }
+#[implements("FR-895-AC-55")]
 fn own_decimal_type(
     value: &filament_exact::DecimalType,
     scope: &OwnershipScope<'_>,
@@ -643,6 +655,7 @@ fn own_decimal_type(
     scope.integer(value.lower())?;
     scope.integer(value.upper())
 }
+#[implements("FR-895-AC-55")]
 fn own_rational_domain(
     value: &filament_exact::RationalDomain,
     scope: &OwnershipScope<'_>,
@@ -651,6 +664,7 @@ fn own_rational_domain(
     own_integer_interval(value.numerator(), scope)?;
     own_integer_interval(value.denominator(), scope)
 }
+#[implements("FR-895-AC-55")]
 fn own_refusal(
     value: &filament_exact::Refusal,
     scope: &OwnershipScope<'_>,
@@ -704,6 +718,7 @@ fn own_refusal(
     }
 }
 
+#[implements("FR-895-AC-54", "FR-895-AC-55")]
 pub(crate) fn own_clause_outcome(
     value: &super::super::ClauseOutcome,
     scope: &OwnershipScope<'_>,

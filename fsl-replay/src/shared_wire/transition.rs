@@ -1161,6 +1161,7 @@ fn respelled_collection(kind: Option<&str>) -> Option<(&'static str, Option<&'st
 }
 
 /// Fund the original native transition projection and its existing wire spelling.
+#[implements("FR-286-AC-41")]
 pub(crate) fn protocol_transition_wire_with_budget(
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -1174,6 +1175,7 @@ pub(crate) fn protocol_transition_wire_with_budget(
 }
 
 /// Fund the original native send projection and its existing wire spelling.
+#[implements("FR-286-AC-41")]
 pub(crate) fn protocol_send_record_wire_with_budget(
     record: &fsl_eval::simulation::protocol::SendRecord,
     identity: filament_semantic_value::identity_limits::IdentityLimits,

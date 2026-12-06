@@ -2647,6 +2647,7 @@ impl IdentityProjection for ProtocolTransition {
 }
 
 impl ThreadPath {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2665,6 +2666,7 @@ impl ThreadPath {
     }
 }
 impl MessageOccurrence {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2675,6 +2677,7 @@ impl MessageOccurrence {
     }
 }
 impl RegistrationKey {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2685,6 +2688,7 @@ impl RegistrationKey {
     }
 }
 impl SendRecord {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2709,6 +2713,7 @@ impl SendRecord {
     }
 }
 impl Members {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2801,6 +2806,7 @@ impl Members {
     }
 }
 impl ProtocolTransition {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2880,6 +2886,7 @@ impl ProtocolTransition {
 
 /// The location owner has only one recursive child, followed without a task
 /// allocation. Each Box and enum visit remains separately admitted.
+#[implements("FR-895-AC-54")]
 pub(super) fn own_location(
     mut value: &crate::simulation::footprint::Location,
     scope: &crate::simulation::model::OwnershipScope<'_>,

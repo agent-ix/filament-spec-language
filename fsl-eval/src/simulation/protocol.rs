@@ -5610,6 +5610,7 @@ impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
     /// This currently supports the actual selected Sc owner only. It does not
     /// encode memory, substitute a memory model, or inspect shared descendants.
     /// Physical engine, identity and retained-exploration policies are separate.
+    #[implements("FR-895-AC-54", "FR-895-AC-59")]
     pub fn admit_prefix_ownership(
         &self,
         state: &ProtocolState<M>,
@@ -5633,6 +5634,7 @@ impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
     }
 }
 
+#[implements("FR-895-AC-54")]
 fn own_bound(
     value: &Bound,
     scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -5644,6 +5646,7 @@ fn own_bound(
     value.enc.admit_prefix_ownership(scope)
 }
 
+#[implements("FR-895-AC-54")]
 fn own_registered(
     value: &Registered,
     scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -5653,6 +5656,7 @@ fn own_registered(
 }
 
 impl Thread {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -5690,6 +5694,7 @@ impl Thread {
 }
 
 impl Instance {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -5792,6 +5797,7 @@ impl Instance {
 }
 
 impl<M: MemoryModel> ProtocolState<M> {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -5810,6 +5816,7 @@ impl<M: MemoryModel> ProtocolState<M> {
     }
 }
 
+#[implements("FR-895-AC-54")]
 fn own_finding(
     value: &ModelFinding,
     scope: &crate::simulation::model::OwnershipScope<'_>,
