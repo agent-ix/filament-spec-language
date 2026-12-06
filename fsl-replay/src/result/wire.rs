@@ -809,7 +809,7 @@ pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option
 /// refuses), a `deciding_element` holding a node id's canonical text, a
 /// `value_path` at the assessed root with no steps, and a canonical decimal
 /// `trace_position`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProtocolWitnessWire {
     deciding_element: String,

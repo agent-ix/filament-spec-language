@@ -1880,6 +1880,7 @@ impl TerminalValue {
     }
 
     /// The typed cause of a vacuous proof, if this value is one.
+    #[implements("FR-069-AC-1")]
     pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self {
             Self::Proved {
@@ -1893,6 +1894,7 @@ impl TerminalValue {
     /// The typed cause of this value's `inconclusive` category: a vacuous
     /// proof's `KaniVacuousProof`, or an `Inconclusive` value's own cause;
     /// `None` for every other value.
+    #[implements("FR-069-AC-1")]
     pub fn inconclusive_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self {
             Self::Inconclusive(InconclusiveCause::KaniVacuousProof) => {
@@ -2263,6 +2265,7 @@ impl TerminalRecord {
     ///
     /// let _ = TerminalRecord::proved(RequestIndex::new(0), BackendId::new("backend"), 1);
     /// ```
+    #[implements("FR-072-AC-2")]
     pub fn new(
         request_index: RequestIndex,
         backend: BackendId,
