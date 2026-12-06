@@ -30,15 +30,24 @@ pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Mode
 #[test]
 fn native_mixed_infinity_exact_minimum_is_certified() {
     let world = World::new(&model(0, "x.phase = 1", ">= 1", true));
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            fsl_foundation::RequestIndex::new(0),
-            world.request("Cost", fsl_replay::ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                world.request("Cost", fsl_replay::ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0].terminal().expect("the finite minimum is proved");
     let TerminalValue::Proved {
         basis: ProofBasis::ExactValue { value, .. },

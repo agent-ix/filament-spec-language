@@ -833,12 +833,23 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
     let mut item = request(&world, "Win");
     item.limits.max_clocks = 40;
     let engines = Engines::fsl().expect("the linked engines are admitted");
+    let analysis_request = item;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), item)],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+        )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 

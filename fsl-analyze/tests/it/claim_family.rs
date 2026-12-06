@@ -72,12 +72,21 @@ fn settle(
         .at_claim(package, item_kind, claim);
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     Settled {
         record,
@@ -104,12 +113,21 @@ fn settle_many(
         .collect();
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
-    let records = analyze_items(
-        &engines,
-        items,
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            items,
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     assert_eq!(records.len(), requests.len(), "one record per item");
     records
         .into_iter()
@@ -353,17 +371,26 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
         abstract_subject: None,
         max_cases: None,
     });
-    let record = analyze_items(
-        &Engines::fsl().expect("the linked engines register"),
-        vec![contract_item(
-            RequestIndex::new(0),
-            &world.package,
-            &code,
-            request,
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the linked engines register"),
+            vec![contract_item(
+                RequestIndex::new(0),
+                &world.package,
+                &code,
+                request,
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let terminal = record.terminal().expect("the arm settles the item");
     assert_eq!(

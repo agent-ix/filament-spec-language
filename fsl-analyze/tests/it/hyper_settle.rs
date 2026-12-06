@@ -46,13 +46,13 @@ use crate::hyper_witness::{ExhaustedExistential, KERNEL_MOD_FUNCTION};
 use crate::hyper_world::{non_interference, opaque, Vault, World, EQUAL_INPUTS, STARTS};
 
 /// `outcome` settled with `world`'s own replay under the default limits.
-fn settle(world: &World, outcome: &HyperOutcome) -> HyperRecord {
+fn settle(world: &World, outcome: HyperOutcome) -> HyperRecord {
     settle_under(world, outcome, &ModelCheckLimits::default(), &[])
 }
 
 fn settle_under(
     world: &World,
-    outcome: &HyperOutcome,
+    outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
 ) -> HyperRecord {
@@ -111,8 +111,11 @@ fn row(record: &HyperRecord) -> (ResultLabel, SettlementBasis, Execution, Truth,
 fn a_counterexample_that_replays_settles_refuted_and_is_carried() {
     for world in [leaky_lockstep(), leaky_opaque()] {
         let outcome = run(&world, ModelCheckLimits::default());
-        let counterexample = refuted(outcome.clone());
-        let record = settle(&world, &outcome);
+        let counterexample = match &outcome {
+            HyperOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+            other => panic!("expected a violation, got {other:?}"),
+        };
+        let record = settle(&world, outcome);
         assert_eq!(record.value, TerminalValue::Refuted);
         assert_eq!(
             row(&record),
@@ -146,7 +149,7 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
 
     // The secure vault does not empty the set: the replay disagrees.
     let secure = World::new(Vault::Secure, false, &STARTS, &opaque(""));
-    let parity = settle(&secure, &outcome);
+    let parity = settle(&secure, run(&world, ModelCheckLimits::default()));
     assert!(matches!(
         parity.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
@@ -169,7 +172,12 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
         max_witness_set: 0,
         ..ModelCheckLimits::default()
     };
-    let stopped = settle_under(&world, &outcome, &tight, &[ModelCheckLimit::MaxWitnessSet]);
+    let stopped = settle_under(
+        &world,
+        run(&world, ModelCheckLimits::default()),
+        &tight,
+        &[ModelCheckLimit::MaxWitnessSet],
+    );
     let reached = ReachedLimit {
         limit: ModelCheckLimit::MaxWitnessSet,
         value: 0,
@@ -189,10 +197,13 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
     assert_eq!(stopped.counterexample, None);
 
     // A counterexample of one trace more than the clause has is refused.
-    let mut extra = refuted(outcome.clone());
+    let mut extra = match &outcome {
+        HyperOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        other => panic!("expected a violation, got {other:?}"),
+    };
     extra.traces.push(extra.traces[0].clone());
     let refused = settle_hyper_check(
-        &HyperOutcome::Violated {
+        HyperOutcome::Violated {
             counterexample: Box::new(extra),
             stats: RunStats::default(),
         },
@@ -210,7 +221,7 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
     assert_eq!(refused.counterexample, None);
 
     let failed = settle_hyper_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
@@ -248,7 +259,7 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
         &opaque(divided),
         KERNEL_MOD_FUNCTION,
     );
-    let record = settle(&world, &run(&world, ModelCheckLimits::default()));
+    let record = settle(&world, run(&world, ModelCheckLimits::default()));
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(
         row(&record),
@@ -297,7 +308,7 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
         )
         .expect("the run is not refused");
     for (world, outcome) in [(&secure, existential), (&projected, projected_outcome)] {
-        let record = settle(world, &outcome);
+        let record = settle(world, outcome);
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::MatchUndetermined)
@@ -340,7 +351,7 @@ fn a_run_that_decided_nothing_settles_by_its_cause() {
     ] {
         let record = settle(
             &world,
-            &HyperOutcome::Undecided {
+            HyperOutcome::Undecided {
                 cause,
                 stats: RunStats::default(),
             },
@@ -373,7 +384,7 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
     };
     let record = settle_under(
         &world,
-        &run(&world, limits),
+        run(&world, limits),
         &limits,
         &[ModelCheckLimit::MaxWitnessSet],
     );
@@ -409,7 +420,7 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     let cancelled = settle(
         &world,
-        &world
+        world
             .run(ModelCheckLimits::default(), &cancel)
             .expect("the run is not refused"),
     );
@@ -439,7 +450,7 @@ fn a_horizon_settles_inconclusive_and_the_record_states_what_it_covers() {
         (&witness, BoundCovers::ProductDepth),
         (&projected, BoundCovers::Moves),
     ] {
-        let record = settle(world, &run(world, ModelCheckLimits::default()));
+        let record = settle(world, run(world, ModelCheckLimits::default()));
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
@@ -466,14 +477,14 @@ fn a_horizon_settles_inconclusive_and_the_record_states_what_it_covers() {
 fn a_record_states_each_limit_with_where_its_value_came_from() {
     let world = leaky_opaque();
     let defaults = ModelCheckLimits::default();
-    let refuted_record = settle(&world, &run(&world, defaults));
+    let refuted_record = settle(&world, run(&world, defaults));
     let tight = ModelCheckLimits {
         max_witness_set: 0,
         ..defaults
     };
     let stopped_record = settle_under(
         &world,
-        &run(&world, tight),
+        run(&world, tight),
         &tight,
         &[ModelCheckLimit::MaxWitnessSet],
     );
@@ -532,7 +543,7 @@ fn a_holds_outcome_settles_no_record_until_the_product_closure_checker_exists() 
     // FR-174-AC-7: a run that proves its claim reports `HoldsReduced`.
     assert!(matches!(outcome, HyperOutcome::HoldsReduced { .. }));
     let result = settle_hyper_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
@@ -554,7 +565,7 @@ fn a_plain_holds_outcome_settles_no_record_until_the_product_closure_checker_exi
         stats: RunStats::default(),
     };
     let result = settle_hyper_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
@@ -576,7 +587,7 @@ fn a_plain_holds_outcome_settles_no_record_until_the_product_closure_checker_exi
 #[trace("TC-607")]
 #[test]
 fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_checker() {
-    let settle = |outcome: &HyperOutcome| {
+    let settle = |outcome: HyperOutcome| {
         settle_hyper_check(
             outcome,
             &ModelCheckLimits::default(),
@@ -586,7 +597,7 @@ fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_che
             |_| panic!("a reduction outcome replays nothing"),
         )
     };
-    let record = settle(&HyperOutcome::Reduction {
+    let record = settle(HyperOutcome::Reduction {
         cause: HyperReductionCause::Unsupported {
             reduction: ReductionKind::StateConstraint,
         },
@@ -601,7 +612,7 @@ fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_che
     );
     assert_eq!(record.counterexample, None);
 
-    let refused = settle(&HyperOutcome::Reduction {
+    let refused = settle(HyperOutcome::Reduction {
         cause: HyperReductionCause::NotPreserving {
             reduction: ReductionKind::PartialOrder,
             form: fsl_semantics::check::HyperForm::ProjectionAligned,
@@ -613,7 +624,7 @@ fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_che
         Err(HyperSettleRefusal::ReductionFormNotRepresentable)
     );
 
-    let reduced = settle(&HyperOutcome::HoldsReduced {
+    let reduced = settle(HyperOutcome::HoldsReduced {
         certificates: Vec::new(),
         scope: fsl_replay::HyperReducedScope::Product,
         reductions: Vec::new(),
@@ -757,12 +768,21 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
 
     let analyze_item =
         hyper_form_item(&world.package, item, &form).expect("HP-4 settles at negotiation");
-    let results = analyze_items(
-        &Engines::default(),
-        vec![analyze_item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let results = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::default(),
+            vec![analyze_item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let [result] = results.as_slice() else {
         panic!("one analysis result");
     };
@@ -799,7 +819,7 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
         let outcome = world
             .run_selecting(Reductions::default())
             .expect("the run is not refused");
-        let record = settle(world, &outcome);
+        let record = settle(world, outcome);
         assert_eq!(
             record.value,
             TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
@@ -872,7 +892,7 @@ fn a_step_relation_proof_is_never_certified_without_a_checked_certificate() {
         stats: RunStats::default(),
     };
     let record = settle_hyper_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
@@ -901,7 +921,7 @@ fn clean_fingerprint_completion_settles_inconclusive_without_evidence() {
         stats: RunStats::default(),
     };
     let record = settle_hyper_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
@@ -933,7 +953,7 @@ fn an_undecided_relation_run_settles_inconclusive_not_failed() {
         stats: RunStats::default(),
     };
     let record = settle_hyper_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,

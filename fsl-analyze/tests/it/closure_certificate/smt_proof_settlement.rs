@@ -207,6 +207,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         request,
     )
     .expect("the proof request is bound to the exact temporal claim");
+    let request_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&request_limits);
     let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
         Ok(&cg_settlement.outcome),
@@ -215,6 +218,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Refuted,
         })],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -289,7 +293,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })),
         ],
         engines: &engines,
-        limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        limits: request_limits,
         certification: Default::default(),
         invocation: None,
     };
@@ -297,16 +301,16 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        &[],
+        Vec::new(),
     )
     .expect("the base FSL records settle before SMT outcomes are applied");
-    let duplicated = [evidence[0].clone(), evidence[0].clone()];
+    let duplicated = vec![evidence[0].clone(), evidence[0].clone()];
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &duplicated,
+            duplicated,
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -329,6 +333,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             }),
         ],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -337,7 +342,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[multiple_runs],
+            vec![multiple_runs],
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -354,6 +359,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Proved,
         })],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -362,7 +368,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[wrong_tool],
+            vec![wrong_tool],
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -400,6 +406,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Err(fsl_analyze::model_check::smt::SolverStatus::Unknown),
         Vec::new(),
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -408,7 +415,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[unknown_evidence],
+            vec![unknown_evidence],
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -436,7 +443,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             unrouted: false,
         }))],
         engines: &engines,
-        limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        limits: request_limits,
         certification: Default::default(),
         invocation: None,
     };
@@ -487,6 +494,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 verdict,
             })],
             &CertificateCheckLimits::default(),
+            &mut output_admission,
             &cancel,
         )
         .expect("the fixture native construction succeeds");
@@ -494,7 +502,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[evidence],
+            vec![evidence],
         )
         .expect("certified proof settles beside each Z3 verdict");
         assert_item_round_trip(&settled, 0);
@@ -530,6 +538,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 verdict,
             })],
             &CertificateCheckLimits::default(),
+            &mut output_admission,
             &cancel,
         )
         .expect("the fixture native construction succeeds");
@@ -537,7 +546,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[evidence],
+            vec![evidence],
         )
         .expect("FSL derives the uncertified SMT proof then applies the AC-16 table");
         assert_item_round_trip(&settled, 0);
@@ -590,6 +599,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 verdict,
             })],
             &CertificateCheckLimits::default(),
+            &mut output_admission,
             &cancel,
         )
         .expect("the fixture native construction succeeds");
@@ -597,7 +607,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[evidence],
+            vec![evidence],
         )
         .expect("the FSL refutation settles through the AC-16 table");
         assert_item_round_trip(&settled, 1);
@@ -635,6 +645,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Proved,
         })],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -643,7 +654,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[sat_without_replay],
+            vec![sat_without_replay],
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -663,6 +674,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Proved,
         })],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -671,7 +683,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[missing_tool],
+            vec![missing_tool],
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -699,6 +711,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 verdict,
             })],
             &CertificateCheckLimits::default(),
+            &mut output_admission,
             &cancel,
         )
         .expect("the fixture native construction succeeds");
@@ -706,7 +719,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[evidence],
+            vec![evidence],
         )
         .expect("NonProof(Unknown) settles through the FR-621 writer");
         assert_item_round_trip(&settled, 0);
@@ -754,6 +767,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 verdict,
             })],
             &CertificateCheckLimits::default(),
+            &mut output_admission,
             &cancel,
         )
         .expect("the fixture native construction succeeds");
@@ -761,7 +775,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &[evidence],
+            vec![evidence],
         )
         .expect("StoppedAtMemoryLimit maps to SolverInconclusive at the FR-621 writer");
         assert_item_round_trip(&settled, 0);
@@ -814,6 +828,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Err(fsl_analyze::model_check::smt::SolverStatus::Unknown),
         Vec::new(),
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -821,7 +836,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        &[inconclusive_absent],
+        vec![inconclusive_absent],
     )
     .expect("NonProof(Unknown) keeps the FR-290 absent warning");
     assert_item_round_trip(&settled, 0);
@@ -877,15 +892,16 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Ok(&cg_settlement.outcome),
         Vec::new(),
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
-    let absent_evidence = [absent_evidence];
+    let absent_evidence = vec![absent_evidence];
     let settled = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        &absent_evidence,
+        absent_evidence,
     )
     .expect("the full FR-621 writer settles the absent Z3 handoff");
     assert_item_round_trip(&settled, 0);
@@ -926,6 +942,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Refuted,
         })],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -933,7 +950,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        &[rejected_evidence],
+        vec![rejected_evidence],
     )
     .expect("the rejected certificate remains the terminal cause");
     assert!(matches!(
@@ -984,6 +1001,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Proved,
         })],
         &CertificateCheckLimits::default(),
+        &mut output_admission,
         &cancel,
     )
     .expect("the fixture native construction succeeds");
@@ -991,7 +1009,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        &[agreement_evidence],
+        vec![agreement_evidence],
     )
     .expect("the certificate rejection remains terminal when solver verdicts agree");
     assert!(matches!(

@@ -37,6 +37,9 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
         .min()
         .expect("the one-loss state and its predecessor");
     let engines = Engines::fsl().expect("linked engines");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item_tampered(
         RequestIndex::new(0),
         world.request("Likely", ModelCheckLimits::default()),
@@ -49,12 +52,18 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
             row.value = ratio(9, 10);
         },
     );
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     assert_eq!(
         record.terminal().expect("terminal").value(),

@@ -26,13 +26,22 @@ fn settle_under(world: &World, work_units: u64) -> fsl_analyze::analyze::Analyze
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("Up", ModelCheckLimits::default());
     request.subject.simulation.meter.work_units = work_units;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0)
 }
 
@@ -203,13 +212,22 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("Up", ModelCheckLimits::default());
     request.limits.max_rational_bits = 1;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let TerminalValue::Proved {
         basis: ProofBasis::ValueBounds { lower, upper, .. },

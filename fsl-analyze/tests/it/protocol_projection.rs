@@ -1693,12 +1693,19 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let admitted = admitted_source(&text);
         let mut request = request(&admitted, role);
         request.profile = Some(profile.to_owned());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![projection_item(RequestIndex::new(0), &admitted, request)],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the explicit analysis request admits its output");
         let artifact = records[0].protocol_analysis.as_ref().unwrap();
         let ProtocolAnalysisArtifact::Projection(result) = artifact.as_ref() else {
             panic!("a projection result");
@@ -1710,7 +1717,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let record: serde_json::Value =
             serde_json::from_slice(&artifact.record().unwrap().to_bytes().unwrap()).unwrap();
         assert!(record.get("counterexample").is_none());
-        let (terminals, found) = split_records(records, &checked);
+        let (mut terminals, found) = split_records(records, &checked);
         assert_eq!(found.len(), 1);
         let Counterexample::ProtocolAnalysis(typed) = &found[0].counterexample else {
             panic!("typed protocol counterexample");
@@ -1801,7 +1808,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                 assert_eq!(decision["maximum"], "18446744073709551615");
             }
         }
-        let document = analyze_document(&terminals, &found).unwrap();
+        let document = analyze_document(&mut terminals, &found, &mut output_admission).unwrap();
         let wire: serde_json::Value =
             serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
         assert_eq!(wire["items"][0]["result"], "refuted");
@@ -1832,12 +1839,19 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
     let (cancel, polls) = cancel_after_polls(usize::MAX);
     cancel.cancel(CancelCause::Requested);
 
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![projection_item(RequestIndex::new(0), &package, request)],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
 
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert!(records[0].protocol_analysis.is_none());
@@ -1865,12 +1879,19 @@ fn projection_stops_at_the_cancelled_work_poll() {
     let request = request(&package, "Seller");
     let (cancel, polls) = cancel_after_polls(3);
 
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![projection_item(RequestIndex::new(0), &package, request)],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
 
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 3);
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));

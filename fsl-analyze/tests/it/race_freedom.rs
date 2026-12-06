@@ -1889,7 +1889,7 @@ fn protocol_run<'c>(
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(move |payload| {
+        replay: Box::new(move |payload, _owner| {
             if race {
                 case.replay_race(selection, payload.clone())
             } else {
@@ -1957,15 +1957,22 @@ fn written_item(
 fn analyzed(
     items: Vec<fsl_analyze::analyze::AnalyzeItem<'_>>,
     diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
-) -> Vec<AnalyzeRecord> {
-    analyze_items_with_diagnostics(
+) -> (Vec<AnalyzeRecord>, fsl_foundation::budget::OutputAdmission) {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let records = analyze_items_with_diagnostics(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
         diagnostics,
+        &mut output_admission,
     )
-    .expect("the native request states its applicable diagnostic policy")
+    .expect("the native request states its applicable diagnostic policy");
+    (records, output_admission)
 }
 
 /// FR-281-AC-2 over a protocol subject's derived items (FSpec FR-429,
@@ -2010,7 +2017,7 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
             .expect("the derived run")
         })
         .collect();
-        let records = analyzed(
+        let (records, _output_admission) = analyzed(
             items,
             Some(crate::analyze_cli_support::zero_diagnostic_grant()),
         );
@@ -2106,16 +2113,17 @@ fn a_refuted_protocol_item_without_a_subject_settles_failed() {
         ),
     )
     .expect("the derived run");
-    let mut records = analyzed(
+    let (mut records, mut output_admission) = analyzed(
         vec![item],
         Some(crate::analyze_cli_support::zero_diagnostic_grant()),
     );
     assert!(records[0].protocol_counterexample().is_some());
     records[0].protocol_subject = None;
-    let (terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
+    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
     assert!(found.is_empty());
     assert_eq!(terminals[0].value(), &TerminalValue::Failed);
-    fsl_analyze::analyze::analyze_document(&terminals, &found).expect("the document survives");
+    fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut output_admission)
+        .expect("the document survives");
 }
 
 /// FR-411-AC-6 for a protocol subject: the public `protocol_item` refuses a
@@ -2163,6 +2171,7 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
             vec![derived_protocol_item(&derived, &obligation, item).expect("the race-freedom run")],
             Some(crate::analyze_cli_support::zero_diagnostic_grant()),
         )
+        .0
         .remove(0)
     };
 
@@ -2340,6 +2349,7 @@ fn a_protocol_derived_items_max_store_buffer_reaches_the_run_and_the_check() {
                 .expect("the deadlock-freedom run")],
             None,
         )
+        .0
         .remove(0)
     };
     let stated = |record: &AnalyzeRecord| {

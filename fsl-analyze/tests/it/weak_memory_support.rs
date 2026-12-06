@@ -73,6 +73,7 @@ impl Case {
     pub(crate) fn diagnostic_terminal<'s>(
         &'s self,
         mut subject: impl FnMut() -> ProtocolSubject<'s>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_replay::TerminalRecord,
         fsl_foundation::budget::DiagnosticGrant,
@@ -110,14 +111,20 @@ impl Case {
                 value_occurrences: 16_777_216,
                 work_units: 1_000_000_000,
                 result_units: 16_777_216,
+                projection_bytes: 16_777_216,
             },
             max_candidates: 1_000_000,
         };
         let owner = grant.budget(&cancel);
         let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
         let terminal = if applicable {
-            let original =
-                self.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+            let original = self.scoped_diagnostic_record(
+                subject(),
+                certificate,
+                &cancel,
+                &diagnostics,
+                output_owner,
+            );
             assert!(
                 original.2.is_none(),
                 "native verdict sibling never runs the legacy collector"
@@ -150,8 +157,9 @@ impl Case {
                 certificate: &certificate,
                 cancel: &cancel,
                 diagnostics: &diagnostics,
+                output_owner,
             };
-            let (_, terminal) = fsl_analyze::model_check::check_protocol_finalizing_published(
+            let terminal = fsl_analyze::model_check::check_protocol_finalizing_published(
                 ProtocolCheckRequest {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
@@ -186,6 +194,7 @@ impl Case {
         certificate: fsl_replay::ProtocolCertificateRequest<'s>,
         cancel: &Cancel,
         diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_analyze::analyze::AnalyzeRecord<
             fsl_replay::TerminalRecord<
@@ -215,11 +224,14 @@ impl Case {
                     ignore_memory_constraints: false,
                 },
                 certificate,
-                replay: Box::new(|_| panic!("depth-zero fixture has no counterexample replay")),
+                replay: Box::new(|_, _owner| {
+                    panic!("depth-zero fixture has no counterexample replay")
+                }),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
             },
             None,
             &fsl_route::reductions::Reductions::default(),
+            output_owner,
             cancel,
             (
                 fsl_foundation::RequestIndex::new(0),
@@ -232,6 +244,7 @@ impl Case {
                 input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
             },
         )
+        .expect("the declared parent request admits native protocol settlement")
     }
 
     pub(crate) fn new(body: &str) -> Self {
@@ -894,16 +907,17 @@ struct DiagnosticFinalizer<'borrow, 'subject> {
     certificate: &'borrow fsl_replay::ProtocolCertificateRequest<'subject>,
     cancel: &'borrow Cancel,
     diagnostics: &'borrow fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'borrow>,
+    output_owner: &'borrow mut fsl_foundation::budget::OutputAdmission,
+}
+
+#[derive(Debug)]
+enum DiagnosticFinalizerError {
+    Check(fsl_analyze::model_check::ModelCheckRefusal),
+    Settlement(fsl_replay::ModelCheckSettlementError),
 }
 
 impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_> {
-    type Output = Result<
-        (
-            ModelCheckRecord<ProtocolTransition>,
-            fsl_replay::TerminalRecord,
-        ),
-        fsl_analyze::model_check::ModelCheckRefusal,
-    >;
+    type Output = Result<fsl_replay::TerminalRecord, DiagnosticFinalizerError>;
 
     fn unprepared(
         &mut self,
@@ -913,7 +927,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         >,
     ) -> Self::Output {
         match result {
-            Err(original) => Err(original),
+            Err(original) => Err(DiagnosticFinalizerError::Check(original)),
             Ok(_) => panic!("this fixture requires the real retained protocol system"),
         }
     }
@@ -940,17 +954,18 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         system: ProtocolSystem<'_, M>,
     ) -> Self::Output {
         use fsl_replay::{DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticStream};
-        let outcome = result?;
-        let mut record = fsl_replay::settle_protocol_verdict_before_diagnostics(
-            &outcome,
+        let outcome = result.map_err(DiagnosticFinalizerError::Check)?;
+        let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
+            outcome,
             &ModelCheckLimits::default(),
             self.certificate,
+            self.output_owner,
             self.cancel,
-            |_| panic!("this depth-zero fixture does not replay a counterexample"),
+            |_, _owner| panic!("this depth-zero fixture does not replay a counterexample"),
         )
-        .map_err(fsl_analyze::model_check::ModelCheckRefusal::StateUnobservable)?;
+        .map_err(DiagnosticFinalizerError::Settlement)?;
         let terminal = record
-            .to_terminal(
+            .into_terminal(
                 fsl_foundation::RequestIndex::new(0),
                 fsl_foundation::BackendId::new("en-1"),
             )
@@ -995,7 +1010,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 "the actual non-RA frontier emits no load-buffering pair"
             );
             assert!(reservation.flatten().is_none());
-            return Ok((record, terminal));
+            return Ok(terminal);
         }
         let stream = match RecordedDiagnosticStream::from_inline(complete) {
             Ok(inline) => inline,
@@ -1004,15 +1019,13 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 .expect("the original producer reserved this non-inline output before work")
                 .finish(original),
         };
-        // The original reservation admits the model and terminal references.
-        // Main fields were prepared before H; only these original handles move.
-        record.load_buffering_diagnostics = Some(stream.clone());
+        // This caller observes only the original terminal; move its stream once.
         let terminal = terminal
             .try_map_load_buffering_diagnostics(|previous| {
                 assert!(previous.is_none());
                 Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(Some(stream))
             })
             .expect("the original diagnostic stream moves into the existing terminal");
-        Ok((record, terminal))
+        Ok(terminal)
     }
 }

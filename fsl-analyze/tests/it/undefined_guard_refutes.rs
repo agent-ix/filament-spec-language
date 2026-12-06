@@ -183,10 +183,17 @@ fn timed_fixture_control() {
 #[trace("TC-710", "FR-235-AC-9")]
 #[test]
 fn zone_refutation_settles_refuted_after_replay() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     let world = timed(&temporal("always holds(c.phase <= 3)"));
     let outcome = crate::zone_search::claim(&world, ZoneCheckLimits::default(), &Cancel::new());
     let record = settle_zone_check(
         ZoneItem::Outcome(&outcome),
+        &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |payload| {
