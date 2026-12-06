@@ -160,6 +160,9 @@ pub(super) fn recheck_model(
                 code: incomplete.code,
                 cause: incomplete.cause,
             },
+            ModelTraceSettlement::FamilyIncompleteShared(incomplete) => {
+                refused(&incomplete.code, &incomplete.cause)
+            }
             ModelTraceSettlement::Stopped { reached, .. } => Recheck::Refused {
                 code: "resource_exhausted".to_owned(),
                 cause: reached.limit.setting().to_owned(),
