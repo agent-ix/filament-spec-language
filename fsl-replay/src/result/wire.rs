@@ -797,6 +797,7 @@ pub(crate) struct ProtocolWitnessWire {
 impl ProtocolWitnessWire {
     /// Representation-only recording projection. The caller retains the actual
     /// typed witness and native facts; no shape or supplied root grants authority.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
     pub(crate) fn recording_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         record: &SeparatingWitnessRecord,
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -915,6 +916,7 @@ impl ProtocolWitnessWire {
     /// Encode the same existing protocol witness field table without a Serde
     /// Value roundtrip. Valid protocol witnesses already have an object root
     /// and empty steps; recording's optional position is representation only.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
     pub(crate) fn encode_recording_into<S: filament_canonical::Sink + ?Sized>(
         &self,
         writer: &mut filament_canonical::Writer<'_, S>,
@@ -996,6 +998,7 @@ impl ProtocolWitnessWire {
     /// Refuse a deciding element that is not a node id's canonical text, a
     /// value path whose root subject is not `object` or that has a step, and
     /// a trace position that is not a canonical decimal string.
+    #[implements("FSpec-FR-351-AC-5", "FR-574-AC-2")]
     pub(crate) fn validate(&self) -> Result<(), CauseCodecError> {
         self.trace_position
             .as_ref()
@@ -1005,6 +1008,7 @@ impl ProtocolWitnessWire {
 
     /// Recording syntax may omit an absent observation position. This is
     /// representation only; the original recording owner proves applicability.
+    #[implements("FR-895-AC-60", "FR-895-AC-61")]
     pub(crate) fn validate_recording(&self) -> Result<(), CauseCodecError> {
         crate::protocol_analysis::read_node_text(&self.deciding_element)
             .map_err(|_| CauseCodecError::Shape("deciding_element"))?;

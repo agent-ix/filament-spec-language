@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::ObjectReference;
 use fsl_package::protocol_view::PortRef;
+use ix_trace_rs::implements;
 
 use super::{
     node_text, Action, BranchMerge, ChoiceBasis, DecisionKind, GlobalStructure, MissingMember,
@@ -279,6 +280,7 @@ impl AssessedRootDraft {
     /// # Errors
     ///
     /// Returns the original resource refusal or a failure to allocate the copy.
+    #[implements("FR-896-AC-12", "FR-895-AC-58")]
     pub fn recording_copy_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         &self,
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -441,6 +443,7 @@ impl AssessedRoot {
     /// # Errors
     ///
     /// Returns the original resource refusal, encoding failure or size overflow.
+    #[implements("FR-896-AC-12", "FR-895-AC-60", "FR-895-AC-61")]
     pub fn recording_record_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         self,
         deciding: &filament_exact::NodeKey,

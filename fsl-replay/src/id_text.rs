@@ -9,6 +9,7 @@ use filament_exact::{
     EffectiveId, Integer, NodeKey, OriginalDeclarationKey, UnitId, UniverseId, VariantId,
 };
 use fsl_foundation::node_wire::{discard_node_json, node_key_from_json, node_key_to_json};
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 fn node_json(node: &NodeKey) -> Option<Value> {
@@ -93,10 +94,12 @@ pub(crate) fn universe_from_text(text: &str) -> Option<UniverseId> {
 /// depth does not depend on the declaration chain and it invokes no ID serializer.
 pub(crate) struct EffectiveText<'a>(pub(crate) &'a EffectiveId);
 impl serde::Serialize for EffectiveText<'_> {
+    #[implements("FR-896-AC-12")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::{SerializeMap, SerializeSeq};
         struct Original<'a>(&'a OriginalDeclarationKey);
         impl serde::Serialize for Original<'_> {
+            #[implements("FR-896-AC-12")]
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("node", self.0.node())?;
@@ -117,6 +120,7 @@ impl filament_canonical::FixedShape for EffectiveText<'_> {
 }
 
 /// An effective declaration identity: its owner chain, root type first.
+#[implements("FR-896-AC-12")]
 pub(crate) fn effective_text(id: &EffectiveId) -> Option<String> {
     serde_json::to_string(&EffectiveText(id)).ok()
 }
