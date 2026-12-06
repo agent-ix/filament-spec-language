@@ -265,6 +265,10 @@ impl Fixture {
                 revision_namespace: "test-revisions".to_owned(),
                 revision: "test-revision-1".to_owned(),
             }),
+            observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "ix://test/observations/replay-request-file".to_owned(),
+            }),
             source_invocation: None,
             obligation_identity: site.site.obligation_identity().clone(),
             backend: "fr-862-ac-2".to_owned(),
