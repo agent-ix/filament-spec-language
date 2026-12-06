@@ -227,7 +227,9 @@ pub enum ProtocolSettlementEntry {
 }
 
 impl ProtocolSettlementEntry {
+    #[implements("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
     fn of(value: &TerminalValue, max_depth: u64) -> Result<Self, ProtocolRecordError> {
+        let value = value.native_value();
         Ok(match value {
             TerminalValue::Proved {
                 basis: ProofBasis::Exhaustive,
@@ -259,7 +261,12 @@ impl ProtocolSettlementEntry {
                     },
                 }
             }
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value, .. }) => {
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
+                let Some(IncompleteCause::LimitReached { limit, value, .. }) =
+                    value.incomplete_cause()
+                else {
+                    return Err(ProtocolRecordError::NotProtocolSettlement);
+                };
                 Self::Incomplete {
                     cause: ProtocolIncompleteCause::LimitReached {
                         limit: limit.as_str().to_owned(),
