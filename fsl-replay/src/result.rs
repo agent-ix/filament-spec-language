@@ -1294,6 +1294,10 @@ impl InputArmResult {
     pub fn settlement(&self) -> InputSettlement {
         self.settlement
     }
+    /// Move the original disagreement from a completed input replay.
+    pub fn into_disagreement(self) -> Option<DisagreementCause> {
+        self.disagreement
+    }
     /// The typed disagreement cause, present only when settlement went
     /// `Inconclusive`.
     pub fn disagreement(&self) -> Option<&DisagreementCause> {
