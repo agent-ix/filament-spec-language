@@ -132,15 +132,24 @@ pub(crate) fn derived_subjects<S: Clone + Eq>(
 }
 
 /// The backend and value `record` settled.
-pub(crate) fn settled(record: &AnalyzeRecord) -> (String, TerminalValue) {
+pub(crate) fn settled(record: &AnalyzeRecord) -> (String, &TerminalValue) {
     let terminal = record.terminal().expect("a terminal record");
     (
         terminal
             .backend()
             .map(|backend| backend.as_str().to_owned())
             .expect("a backend"),
-        terminal.value().clone(),
+        terminal.value(),
     )
+}
+
+/// Consume the completed request when its native value must leave this scope.
+pub(crate) fn settled_owned(record: AnalyzeRecord) -> (String, TerminalValue) {
+    let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+        panic!("a terminal record");
+    };
+    let backend = terminal.backend().expect("a backend").as_str().to_owned();
+    (backend, (*terminal).into_value())
 }
 
 /// The request over `subject` holding the item of its package's first
