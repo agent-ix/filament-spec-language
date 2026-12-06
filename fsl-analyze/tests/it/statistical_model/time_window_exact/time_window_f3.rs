@@ -172,7 +172,7 @@ fn document_keys(document: &Json) -> Vec<fsl_replay::ProbabilityProductKey> {
 
 /// The accepted certificate document of `world`'s proof.
 fn proof_document(world: &crate::timed_world::World) -> Json {
-    let record = settle(world);
+    let (record, _output_owner) = settle(world);
     let bytes = record
         .terminal()
         .and_then(|terminal| terminal.exact_certificate_document())
@@ -312,7 +312,7 @@ fn d2_timed_quantile_keys_are_the_checker_digital_key() {
     }
 
     let censored = "quantile 0.5 of (steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) <= 5";
-    let record = settle(&send(censored));
+    let (record, _output_owner) = settle(&send(censored));
     let witness = record
         .probabilistic_counterexample
         .as_ref()
