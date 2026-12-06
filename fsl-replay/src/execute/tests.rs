@@ -645,6 +645,17 @@ fn typed_input(parameter: NodeKey, value: WitnessValue) -> ReplaySource {
     ReplaySource::Input(vec![CanonicalAssignment { parameter, value }])
 }
 
+fn value_identity_matches(left: &ValueIdentity, right: &ValueIdentity) -> bool {
+    matches!((&left.source, &right.source), (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right)
+        && left.obligation == right.obligation
+        && left.package == right.package
+        && left.function == right.function
+        && left.occurrence_key == right.occurrence_key
+        && left.limits == right.limits
+        && left.supplied == right.supplied
+        && left.generated.same_as(&right.generated)
+}
+
 /// A request replaying `small(x)` against the proved unit.
 fn small(x: i64) -> ReplayRequestWire {
     let source = proved();
@@ -752,7 +763,7 @@ fn a_claim_free_nullary_entry_reproduces_its_value() {
     );
     assert_eq!(result.category(), Category::Success);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
-    assert_eq!(result.disagreement(), None);
+    assert!(result.disagreement().is_none());
 }
 
 /// An empty stored Input is still a counterexample source, not a plain call.
@@ -781,12 +792,8 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
     assert_eq!(result.category(), Category::Success);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
-    assert_eq!(
-        result.disagreement(),
-        Some(&crate::DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
 }
 
@@ -825,7 +832,7 @@ fn tc_444_an_input_counterexample_replays_and_agrees() {
     );
     assert_eq!(result.category(), Category::Violation);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(result.disagreement(), None);
+    assert!(result.disagreement().is_none());
     assert!(result.charges().work_units > 0);
 }
 
@@ -1066,12 +1073,8 @@ fn tc_444_a_disagreement_settles_inconclusive() {
         panic!("Input arm");
     };
     assert_eq!(holds.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(
-        holds.disagreement(),
-        Some(&crate::DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(holds.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
     assert_eq!(holds.value(), Some(EvaluatedValue::Boolean(true)));
 
@@ -1117,7 +1120,7 @@ fn tc_444_a_nested_function_call_replays_and_agrees() {
     );
     assert_eq!(result.category(), Category::Violation);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(result.disagreement(), None);
+    assert!(result.disagreement().is_none());
 }
 
 /// `p(5)` is `f(5) > 3` = `6 > 3` = `true`, which disagrees with
@@ -1134,12 +1137,8 @@ fn tc_444_a_nested_function_call_disagreement_settles_inconclusive() {
         panic!("an Input-sourced request settles on the Input arm");
     };
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(
-        result.disagreement(),
-        Some(&crate::DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
 }
@@ -2861,13 +2860,19 @@ fn tc_921_a_split_accounting_limit_gives_the_same_claim_settlement_and_charges()
         }
         let sent_whole = ValueIdentity::sent(&whole, &value_claim(integer(4)));
         let sent_split = ValueIdentity::sent(&split, &value_claim(integer(4)));
-        assert_eq!(sent_whole, sent_split, "work_units {work_units}");
+        assert!(
+            value_identity_matches(&sent_whole, &sent_split),
+            "work_units {work_units}"
+        );
         assert_eq!(sent_split.limits, effective);
         let whole = replay_generated(whole, integer(4), ReplayLimits::default());
         let split = replay_generated(split, integer(4), ReplayLimits::default());
-        assert_eq!(whole.claim(), &sent_whole);
-        assert_eq!(split.claim(), &sent_split);
-        assert_eq!(whole.claim(), split.claim(), "work_units {work_units}");
+        assert!(value_identity_matches(whole.claim(), &sent_whole));
+        assert!(value_identity_matches(split.claim(), &sent_split));
+        assert!(
+            value_identity_matches(whole.claim(), split.claim()),
+            "work_units {work_units}"
+        );
         assert_eq!(whole.claim().limits, effective);
         assert_eq!(
             format!("{:?}", whole.result()),
@@ -3067,10 +3072,10 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
         matches!(report.result(), ValueParityResult::PreCallIncomplete(_)),
         "{report:?}"
     );
-    assert_eq!(
+    assert!(matches!(
         report.terminal_value(),
         TerminalValue::Incomplete(crate::IncompleteCause::ResourceExhausted)
-    );
+    ));
 }
 
 /// The identity a function-level report must carry for `wire` and
@@ -3126,7 +3131,11 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         let sent = sent_value_claim(&wire, &generated);
         let report = replay_generated(wire, generated, ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind, "{:?}", report.result());
-        assert_eq!(report.claim(), &sent, "{kind}: {:?}", report.result());
+        assert!(
+            value_identity_matches(report.claim(), &sent),
+            "{kind}: {:?}",
+            report.result()
+        );
     }
     let sent = sent_value_claim(&parity("inc", 3), &integer(4));
     for other in [
@@ -3134,15 +3143,14 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         sent_value_claim(&parity("inc", 4), &integer(4)),
         sent_value_claim(&parity("dec", 3), &integer(4)),
     ] {
-        assert_ne!(sent, other);
+        assert!(!value_identity_matches(&sent, &other));
     }
     let agrees = replay_generated(parity("inc", 3), integer(4), ReplayLimits::default());
     let ValueParityResult::Agrees { agreement, .. } = agrees.result() else {
         panic!("inc(3) is 4");
     };
-    assert_eq!(
-        agreement.claim(),
-        &crate::ScalarClaim::Function(Box::new(agrees.claim().clone()))
+    assert!(
+        matches!(agreement.claim(), crate::ScalarClaim::Function(identity) if value_identity_matches(identity, agrees.claim()))
     );
 }
 
@@ -3448,7 +3456,7 @@ mod operator_arm {
                 panic!("expected a divergence: {:?}", report.result());
             };
             assert!(found.same_as(&exact), "{found:?}");
-            assert_eq!(report.terminal_value(), TerminalValue::Failed);
+            assert!(matches!(report.terminal_value(), TerminalValue::Failed));
         }
     }
 
@@ -3500,7 +3508,7 @@ mod operator_arm {
             assert!(
                 matches!(report.result(), OperatorParityResult::GeneratedFault(found) if *found == fault)
             );
-            assert_eq!(report.terminal_value(), TerminalValue::Failed);
+            assert!(matches!(report.terminal_value(), TerminalValue::Failed));
         }
     }
 
@@ -3519,12 +3527,12 @@ mod operator_arm {
             "{:?}",
             report.result()
         );
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::InvalidRuntimeInput
             ))
-        );
+        ));
         // The compiled `x + 1` holds the literal `1`, so a singleton-range
         // literal of that value agrees, and the constructor's range is the
         // singleton.
@@ -3610,9 +3618,9 @@ mod operator_arm {
         };
         assert!(agreement.outcome().same_as(&exact_value(42)));
         let diverged = replayed(claim(add(41, 1), completed(43)));
-        assert_eq!(diverged.terminal_value(), TerminalValue::Failed);
-        assert_ne!(agrees.terminal_value(), TerminalValue::Refuted);
-        assert_ne!(diverged.terminal_value(), TerminalValue::Refuted);
+        assert!(matches!(diverged.terminal_value(), TerminalValue::Failed));
+        assert!(!matches!(agrees.terminal_value(), TerminalValue::Refuted));
+        assert!(!matches!(diverged.terminal_value(), TerminalValue::Refuted));
     }
 
     /// FR-357-AC-10: an exact evaluation starved of its limits has no outcome.
@@ -3629,10 +3637,10 @@ mod operator_arm {
             report.result(),
             OperatorParityResult::Incomplete(_)
         ));
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Incomplete(crate::IncompleteCause::ResourceExhausted)
-        );
+        ));
     }
 
     /// `replay.input_bytes` is the caller's on the operator entry: an S1
@@ -3706,7 +3714,9 @@ mod operator_arm {
             let (text, code, settled, report) = refusal_of(wire, claim);
             assert!(text.contains("content-mismatch"), "{text}");
             assert_eq!(code, Code::StaleDependency);
-            assert_eq!(settled, stale_code);
+            assert!(
+                matches!((&settled, &stale_code), (TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(left)), TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(right))) if left == right)
+            );
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 unreachable!()
             };
@@ -3736,10 +3746,10 @@ mod operator_arm {
         let (text, code, settled, report) = refusal_of(unknown, add_claim());
         assert!(text.contains("missing-name"), "{text}");
         assert_eq!(code, Code::MissingDeclaration);
-        assert_eq!(
+        assert!(matches!(
             settled,
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::MissingDeclaration))
-        );
+        ));
         assert!(matches!(
             report.result(),
             OperatorParityResult::Refused(refusal)
