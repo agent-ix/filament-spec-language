@@ -69,9 +69,18 @@ fn graph_run(
     crate::graph_world::World,
     fsl_analyze::model_check::StateGraphRun,
 ) {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let body = format!("{extra}possible AtThree using v over (c: C::Counter) {{ c.value = 3 }}\n");
     let world = counter_kernel_world("", &body);
-    let result = run(world.request(&["c"], vec![world.item("AtThree")], no_samples()));
+    let mut result = run(
+        world.request(&["c"], vec![world.item("AtThree")], no_samples()),
+        &mut graph_output_owner,
+    );
     (world, result)
 }
 
@@ -121,6 +130,12 @@ fn ue6_state_graph_undefined_postcondition_refutes() {
 #[trace("FR-187-AC-7")]
 #[test]
 fn ue6_state_graph_first_undefined_is_a_postcondition_before_a_guard() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::config_kernel_world_over(
         "pre Guard using v on Config::ConfigVersion::attemptUpdate { \
          quotient(2 - self.versionNumber) >= 0 }\n\
@@ -130,7 +145,10 @@ fn ue6_state_graph_first_undefined_is_a_postcondition_before_a_guard() {
         &["a", "b"],
         &[vec![1, 2]],
     );
-    let result = run(world.request(&["a", "b"], vec![world.item("ReachesThree")], no_samples()));
+    let mut result = run(
+        world.request(&["a", "b"], vec![world.item("ReachesThree")], no_samples()),
+        &mut graph_output_owner,
+    );
     let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
         panic!("UE-6: {:?}", result.items[0][0].outcome);
     };

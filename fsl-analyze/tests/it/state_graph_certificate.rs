@@ -145,7 +145,16 @@ pub(crate) fn with_ranks(
 /// `ReachesTwo`'s instance for `c = a` with phase 0 off: its binding and
 /// the certificate of its `Witnessed`.
 fn reaches_two(world: &World) -> (Option<ObjectReference>, StateGraphCertificate) {
-    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
+    let mut result = run(
+        world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Witnessed { certificate, .. } = &instance.outcome else {
         panic!("witnessed: {:?}", instance.outcome);
@@ -164,6 +173,12 @@ pub(crate) const GUARDED: &str =
 #[trace("TC-643", "FR-169-AC-9")]
 #[test]
 fn the_checker_accepts_the_engines_rank_certificates() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let (over, certificate) = reaches_two(&world);
     let states = reachable(&world, AB).0;
@@ -199,7 +214,10 @@ fn the_checker_accepts_the_engines_rank_certificates() {
     );
 
     let game = game_world(false, false, GUARDED);
-    let result = run(game.request(&["g"], vec![game.item("Guarded")], no_samples()));
+    let mut result = run(
+        game.request(&["g"], vec![game.item("Guarded")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Holds { certificate } = &instance.outcome else {
         panic!("holds: {:?}", instance.outcome);
@@ -261,8 +279,17 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
 #[trace("TC-643", "FR-169-AC-9")]
 #[test]
 fn the_checker_accepts_the_engines_count_certificate() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = job_world(true, false);
-    let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
+    let mut result = run(
+        world.request(&["j"], vec![world.item("InOneWay")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Holds { certificate } = &instance.outcome else {
         panic!("holds: {:?}", instance.outcome);
@@ -375,6 +402,12 @@ fn the_checker_rejects_altered_rank_certificates() {
 #[trace("TC-1197", "FR-169-AC-14")]
 #[test]
 fn malformed_state_graph_certificate_members_have_typed_loci() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let (over, certificate) = reaches_two(&world);
     let check_reaches = |candidate: &StateGraphCertificate| {
@@ -432,7 +465,10 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
     );
 
     let world = job_world(true, false);
-    let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
+    let mut result = run(
+        world.request(&["j"], vec![world.item("InOneWay")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Holds { certificate } = &instance.outcome else {
         panic!("the sequenced count claim holds: {:?}", instance.outcome);
@@ -459,6 +495,12 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
 #[trace("TC-644", "FR-169-AC-15")]
 #[test]
 fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let (over, certificate) = reaches_two(&world);
     let mut wrong_counts = certificate.clone();
@@ -503,7 +545,10 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
     );
 
     let world = job_world(true, false);
-    let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
+    let mut result = run(
+        world.request(&["j"], vec![world.item("InOneWay")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Holds { certificate } = &instance.outcome else {
         panic!("the sequenced count claim holds: {:?}", instance.outcome);
@@ -585,6 +630,12 @@ fn the_checker_rejects_a_certificate_over_an_undefined_target() {
 #[trace("TC-644", "FR-169-AC-10")]
 #[test]
 fn the_checker_rejects_altered_count_certificates() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = job_world(false, false);
     let flags = |state: &ModelSimState| {
         (
@@ -629,7 +680,10 @@ fn the_checker_rejects_altered_count_certificates() {
     );
 
     let world = job_world(true, false);
-    let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
+    let mut result = run(
+        world.request(&["j"], vec![world.item("InOneWay")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Holds { certificate } = &instance.outcome else {
         panic!("holds: {:?}", instance.outcome);
@@ -780,11 +834,20 @@ fn an_undetermined_contract_at_a_reached_state_is_bad() {
 #[trace("TC-643", "TC-644")]
 #[test]
 fn a_count_two_cycle_certifies_only_where_no_from_node_sits() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = fork_world(
         "unique path FromTwo using v over (x: F::Fork) from (x.pos = 2) to (x.pos = 4);\n\
          unique path FromZero using v over (x: F::Fork) from (x.pos = 0) to (x.pos = 4);\n",
     );
-    let result = run(world.request(&["f"], vec![world.item("FromTwo")], no_samples()));
+    let mut result = run(
+        world.request(&["f"], vec![world.item("FromTwo")], no_samples()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Holds { certificate } = &instance.outcome else {
         panic!("holds: {:?}", instance.outcome);

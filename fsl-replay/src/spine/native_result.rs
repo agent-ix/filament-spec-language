@@ -3515,7 +3515,7 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
 /// [`NativeRunResultError::Counterexample`] when a violated or undefined row
 /// has no counterexample, or the refusal is an internal fault, which has no
 /// `temporal` member.
-#[implements("FR-941-AC-8")]
+#[implements("FR-941-AC-8", "FSpec-FR-331-AC-87")]
 pub fn temporal_disposition_json(
     result: Result<
         crate::spine_eval_api::SpineEvalTemporalOutcome,

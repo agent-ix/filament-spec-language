@@ -252,8 +252,17 @@ fn the_remaining_validation_rules_refuse_before_replay() {
 #[trace("FSpec-FR-393-AC-1", "FR-170-AC-3")]
 #[test]
 fn a_written_path_pair_reads_back_and_replays() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::job_world(false, false);
-    let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
+    let mut result = run(
+        world.request(&["j"], vec![world.item("InOneWay")], no_samples()),
+        &mut graph_output_owner,
+    );
     let [instance] = result.items[0].as_slice() else {
         panic!("one job instance")
     };

@@ -213,6 +213,10 @@ fn claim() -> Json {
 #[trace("TC-3219", "FR-181-AC-8", "FR-125-AC-19")]
 #[test]
 fn the_single_existential_instances_are_the_admitted_keys() {
+    let parent_limits =
+        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let held = Pets::LAMP.initial();
     for body in [GUARD, READ] {
         let declaration = exists("Thing", &always(body));
@@ -245,12 +249,14 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 seed: None,
                 meter: UNLIMITED,
             },
+            &mut output_owner,
             &Cancel::new(),
         )
         .expect("the run is not refused");
-        let [decided] = run.instances.as_slice() else {
-            panic!("one instance: {:?}", run.instances.len());
-        };
+        let [decided]: [fsl_replay::ExistentialInstanceOutcome; 1] = run
+            .instances
+            .try_into()
+            .expect("one original native instance");
         assert_eq!(decided.instance, [("v".to_owned(), "l".to_owned())]);
         assert!(
             matches!(decided.outcome, ExistentialOutcome::Witnessed { .. }),
@@ -284,13 +290,33 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             seed: run.seed,
             state_constraint: false,
         };
-        let settled = settle_existential(&request, decided, &method, &Cancel::new())
-            .expect("the admitted instance settles");
+        // This independent malformed Witnessed fixture must fail binding validation
+        // before its deliberately absent witness/certificate evidence is examined.
+        let unadmitted = fsl_replay::ExistentialInstanceOutcome {
+            certificate: None,
+            instance: vec![("v".to_owned(), "m".to_owned())],
+            outcome: ExistentialOutcome::Witnessed { lassos: Vec::new() },
+            sampled: Vec::new(),
+            walks_stopped: decided.walks_stopped,
+            stats: decided.stats,
+        };
+        let settled = settle_existential(
+            &request,
+            decided,
+            &method,
+            &mut output_owner,
+            &Cancel::new(),
+        )
+        .expect("the admitted instance settles");
         assert_eq!(settled.record.label, ResultLabel::Proved, "{body}");
-        let mut unadmitted = decided.clone();
-        unadmitted.instance = vec![("v".to_owned(), "m".to_owned())];
         assert!(matches!(
-            settle_existential(&request, &unadmitted, &method, &Cancel::new()),
+            settle_existential(
+                &request,
+                unadmitted,
+                &method,
+                &mut output_owner,
+                &Cancel::new()
+            ),
             Err(ProductClosureRefusal::Input("HP-5-instance"))
         ));
         assert_eq!(
@@ -885,6 +911,7 @@ fn run_single(
     held: &World,
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     let [clause] = package.graph().hyper_clauses() else {
         panic!("one hyper clause");
@@ -908,6 +935,7 @@ fn run_single(
             seed: None,
             meter: UNLIMITED,
         },
+        output_owner,
         &Cancel::new(),
     )
 }
@@ -1082,10 +1110,14 @@ fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-645", "FR-163-AC-1")]
 #[test]
 fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
+    let parent_limits =
+        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let held = Pets::LAMP.initial();
     let package = checked(&held, &exists("Thing", WINDOW));
-    let run =
-        run_single(&held, &package, &[("pets", &["l", "m"])]).expect("the run is not refused");
+    let run = run_single(&held, &package, &[("pets", &["l", "m"])], &mut output_owner)
+        .expect("the run is not refused");
     let [decided] = run.instances.as_slice() else {
         panic!("one instance: {}", run.instances.len());
     };
@@ -1136,13 +1168,17 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-3219", "FR-125-AC-21")]
 #[test]
 fn the_engine_reports_each_instancing_outcome_for_both_forms() {
+    let parent_limits =
+        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let one = Pets::LAMP.initial();
     let single = checked(&one, &exists("Thing", &always(READ)));
     let pair = checked(&one, &universal("Thing", &always(READ)));
     let listed: &[(&str, &[&str])] = &[("pets", &["l"])];
 
     for refusal in [
-        run_single(&one, &single, &[]).map(|_| ()),
+        run_single(&one, &single, &[], &mut output_owner).map(|_| ()),
         run_universal(&one, &pair, &[]).map(|_| ()),
     ] {
         let Err(ModelCheckRefusal::RequiresBound(bound)) = refusal else {
@@ -1153,7 +1189,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
 
     let mut empty = Pets::LAMP.initial();
     empty.initial.clear();
-    let run = run_single(&empty, &single, listed).expect("not a fault");
+    let run = run_single(&empty, &single, listed, &mut output_owner).expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&empty, &pair, listed).expect("not a fault"),
@@ -1164,7 +1200,8 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
     ));
 
     let unadmitted = world(&[("pets", &["Thing"])], &[("pets", &[])]);
-    let run = run_single(&unadmitted, &single, &[("pets", &["m"])]).expect("not a fault");
+    let run = run_single(&unadmitted, &single, &[("pets", &["m"])], &mut output_owner)
+        .expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&unadmitted, &pair, &[("pets", &["m"])]).expect("not a fault"),
@@ -1179,8 +1216,13 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         &[("P1", &[("l", "Lamp")]), ("P2", &[("l", "Switch")])],
     );
     let package = checked(&two, &exists("Thing", &always(READ)));
-    let refusal = run_single(&two, &package, &[("P1", &["l"]), ("P2", &["l"])])
-        .expect_err("one key has two types");
+    let refusal = run_single(
+        &two,
+        &package,
+        &[("P1", &["l"]), ("P2", &["l"])],
+        &mut output_owner,
+    )
+    .expect_err("one key has two types");
     let ModelCheckRefusal::Admission(failure) = refusal else {
         panic!("an admission refusal: {refusal:?}");
     };
@@ -1271,6 +1313,10 @@ const MAKE_UNIT: &str = "pre Disabled using v on M::Counter::inc { false }\n";
 #[trace("TC-3219", "FR-125-AC-20")]
 #[test]
 fn a_key_only_an_operation_creates_is_no_hyper_instance() {
+    let parent_limits =
+        fsl_analyze::AnalyzeLimits::published(fsl_analyze::DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let document = counter_with_make();
     let existential = "hyper H using t0 over behaviours (v: M::Counter) \
         exists trace a of M { always holds((v.value = 0) @ a) }\n";
@@ -1338,6 +1384,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             seed: None,
             meter: UNLIMITED,
         },
+        &mut output_owner,
         &Cancel::new(),
     )
     .expect("the run is not refused");

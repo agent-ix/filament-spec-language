@@ -237,6 +237,19 @@ pub enum ModelCheckSettlementError {
     },
 }
 
+impl ModelCheckSettlementError {
+    /// Borrow the output-admission failure, when settlement stopped because
+    /// retained output could not be admitted.
+    pub fn admission_failure(&self) -> Option<&OutputAdmissionFailure> {
+        match self {
+            Self::OutputAdmission { failure, .. }
+            | Self::ReplayRetention { failure, .. }
+            | Self::RunEndAdmission { failure } => Some(failure),
+            Self::NativeConstruction(_) => None,
+        }
+    }
+}
+
 impl From<ExpansionStop> for ModelCheckSettlementError {
     fn from(stop: ExpansionStop) -> Self {
         Self::NativeConstruction(stop)
@@ -603,10 +616,10 @@ impl SmtProofSettlement {
         self.cross_check.as_ref()
     }
 
-    /// The FR-331 terminal result.
+    /// The native FR-331 terminal result, borrowing through any shared storage.
     #[must_use]
     pub fn value(&self) -> &TerminalValue {
-        &self.value
+        self.value.native_value()
     }
 
     /// The qualified-core checker that accepted the certificate, if any.
@@ -917,7 +930,7 @@ fn settle_protocol_check_using(
         reached: stats.bound_limited > 0
             || (bound.member == MemoryBoundMember::MaxMessages && stats.message_bound_limited > 0)
             || matches!(
-                record.value,
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
             ),
     });
@@ -935,7 +948,7 @@ fn settle_protocol_check_using(
         },
         reached: stats.instance_limited > 0
             || matches!(
-                record.value,
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
     });

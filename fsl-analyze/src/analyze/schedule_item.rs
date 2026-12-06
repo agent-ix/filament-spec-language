@@ -95,43 +95,47 @@ pub(super) fn subject_item<'a>(
     unit: String,
     max_demand_points: u64,
 ) -> AnalyzeItem<'a> {
-    item(request_index, move |cancel| {
-        let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
-            request_index,
-            fsl_replay::outcome::accounting::AccountingSettlement::Result,
-        );
-        super::accounting::update(&mut accounting, |record| {
-            record.set_limit("max_demand_points", max_demand_points)
-        });
-        let outcome =
-            schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
-        let miss = miss_wire(&name, &unit, &subject, &outcome);
-        let settlement_outcome = match &outcome {
-            ClosedFormOutcome::Schedulable(evidence) => {
-                ClosedFormOutcome::Schedulable(evidence.clone())
-            }
-            ClosedFormOutcome::Miss(evidence) => ClosedFormOutcome::Miss(evidence.clone()),
-            ClosedFormOutcome::SufficientTestFailed(evidence) => {
-                ClosedFormOutcome::SufficientTestFailed(evidence.clone())
-            }
-            // The original stop remains in the retained report. Its terminal
-            // category is incomplete; the non-cloneable source stays owned by
-            // the report rather than being copied or discarded.
-            ClosedFormOutcome::Stopped(_) => ClosedFormOutcome::Stopped(
-                fsl_replay::IncompleteCause::ResourceExhausted,
-            ),
-        };
-        let value = fsl_replay::settle(&subject, settlement_outcome, cancel);
-        super::accounting::update(&mut accounting, |record| {
-            super::accounting::value_stop(record, &value)
-        });
-        EngineReport::ClosedForm(Box::new(ClosedFormReport {
-            value,
-            outcome,
-            miss,
-        }))
-        .with_accounting(accounting)
-    })
+    AnalyzeItem::new_with_output_admission(
+        request_index,
+        Capability::Schedulability,
+        Some(DeclarationFamily::RealTime),
+        Mode::Unbounded,
+        manifest::BACKEND_ID,
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+                request_index,
+                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+            );
+            super::accounting::update(&mut accounting, |record| {
+                record.set_limit("max_demand_points", max_demand_points)
+            });
+            let outcome =
+                schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
+            let miss = miss_wire(&name, &unit, &subject, &outcome);
+            let (value, outcome) =
+                match fsl_replay::settle_retaining(&subject, outcome, output_owner, cancel) {
+                    Ok(pair) => pair,
+                    Err((original, failure)) => {
+                        return Err(super::AnalyzeRefusal::ClosedFormRetention {
+                            subject,
+                            original,
+                            miss,
+                            accounting,
+                            failure,
+                        })
+                    }
+                };
+            super::accounting::update(&mut accounting, |record| {
+                super::accounting::value_stop(record, &value)
+            });
+            Ok(EngineReport::ClosedForm(Box::new(ClosedFormReport {
+                value,
+                outcome,
+                miss,
+            }))
+            .with_accounting(accounting))
+        },
+    )
 }
 
 fn item<'a>(

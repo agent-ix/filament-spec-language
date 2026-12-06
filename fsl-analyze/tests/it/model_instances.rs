@@ -2476,6 +2476,12 @@ fn state_graph_refuses_at_max_states_before_keying_the_later_initial_states() {
 #[trace("TC-3219", "FR-181-AC-8")]
 #[test]
 fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = world(
         &[("P1", &["Dog", "Lamp"]), ("Q", &["Animal"])],
         &[("P1", &[("l", "Lamp")]), ("Q", &[("a", "Animal")])],
@@ -2513,6 +2519,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             seed: None,
             meter: UNLIMITED,
         },
+        &mut graph_output_owner,
         &Cancel::new(),
     )
     .expect("the HP-5 run is not refused");

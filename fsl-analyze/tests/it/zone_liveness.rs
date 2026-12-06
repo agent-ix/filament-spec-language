@@ -476,11 +476,15 @@ fn a_drifting_violation_has_no_periodic_counterexample() {
 }
 
 /// FR-235-AC-7's settled record of `world`'s claim, through the core
-/// checker and FR-237's replay, in its `Debug` spelling.
-fn settled_non_zeno(world: &World) -> String {
+/// checker and FR-237's replay, retaining its typed premise.
+fn settled_non_zeno(
+    world: &World,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Option<fsl_replay::NonZeno> {
     let outcome = decide(world);
     let record = fsl_analyze::zone_check::settle_zone_check(
         fsl_analyze::zone_check::ZoneItem::Outcome(&outcome),
+        output_admission,
         &Cancel::new(),
         |certificate| {
             crate::zone_search::check(
@@ -498,7 +502,7 @@ fn settled_non_zeno(world: &World) -> String {
         },
     )
     .expect("the fixture native construction succeeds");
-    format!("{record:?}")
+    record.non_zeno
 }
 
 /// FR-235-AC-7: every record EN-6 settles on its liveness product states
@@ -508,10 +512,15 @@ fn settled_non_zeno(world: &World) -> String {
 #[trace("FSpec-TC-2041", "FSpec-FR-416-AC-10")]
 #[test]
 fn a_liveness_record_states_its_non_zeno_premise() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let cases = [
-        (response(4, ""), "non_zeno: Some(NotRequired)"),
-        (rpc_reply_loop(), "non_zeno: Some(Assumed)"),
-        (rpc_echo(), "non_zeno: Some(Checked)"),
+        (response(4, ""), Some(fsl_replay::NonZeno::NotRequired)),
+        (rpc_reply_loop(), Some(fsl_replay::NonZeno::Assumed)),
+        (rpc_echo(), Some(fsl_replay::NonZeno::Checked)),
         (
             windowed(
                 &["x"],
@@ -519,14 +528,14 @@ fn a_liveness_record_states_its_non_zeno_premise() {
                 "time invariant Stall when { true } { self.x <= 1 ms }\n",
                 "always eventually holds(true)",
             ),
-            "non_zeno: Some(Refuted)",
+            Some(fsl_replay::NonZeno::Refuted),
         ),
-        (crate::zone_search::rpc(4), "non_zeno: None"),
-        (crate::zone_search::ticker(false), "non_zeno: None"),
+        (crate::zone_search::rpc(4), None),
+        (crate::zone_search::ticker(false), None),
     ];
     for (world, expected) in cases {
-        let record = settled_non_zeno(&world);
-        assert!(record.contains(expected), "{expected}: {record}");
+        let record = settled_non_zeno(&world, &mut output_admission);
+        assert_eq!(record, expected);
     }
 }
 
@@ -554,36 +563,31 @@ fn a_liveness_certificate_states_its_non_zeno() {
         let ZoneCheckOutcome::Holds { certificate, .. } = decide(&world) else {
             panic!("a proof");
         };
-        let stated = format!("{certificate:?}");
-        assert!(
-            stated.contains(&format!("non_zeno: Some({expected:?})")),
-            "{stated}"
-        );
+        assert_eq!(certificate.non_zeno, Some(expected));
         let verdict = crate::zone_search::check(
             &world,
             &certificate,
             fsl_replay::CertificateCheckLimits::default(),
         )
         .expect("the check runs");
-        assert_eq!(
-            verdict,
-            fsl_replay::ZoneCertificateVerdict::Accepted,
-            "{verdict:?}"
+        crate::zone_certificate::assert_verdict(
+            &(verdict),
+            &(fsl_replay::ZoneCertificateVerdict::Accepted),
         );
         for non_zeno in [None, Some(wrong)] {
             let mut tampered = certificate.clone();
             tampered.non_zeno = non_zeno;
-            assert_eq!(
-                crate::zone_search::check(
+            crate::zone_certificate::assert_verdict(
+                &(crate::zone_search::check(
                     &world,
                     &tampered,
                     fsl_replay::CertificateCheckLimits::default(),
                 )
-                .expect("the check runs"),
-                fsl_replay::ZoneCertificateVerdict::Rejected(CertificateRejection {
+                .expect("the check runs")),
+                &(fsl_replay::ZoneCertificateVerdict::Rejected(CertificateRejection {
                     rule: CertificateRule::NonZenoMismatch,
                     at: CertificateLocus::NonZenoMember,
-                }),
+                })),
             );
         }
         if expected == fsl_replay::NonZeno::NotRequired {
@@ -594,18 +598,17 @@ fn a_liveness_certificate_states_its_non_zeno() {
                 .as_mut()
                 .expect("a liveness component list")
                 .reasons[0] = ComponentReason::Lacks(AcceptanceSet::Divergence);
-            assert_eq!(
-                crate::zone_search::check(
+            crate::zone_certificate::assert_verdict(
+                &(crate::zone_search::check(
                     &world,
                     &forged,
                     fsl_replay::CertificateCheckLimits::default(),
                 )
-                .expect("the check runs"),
-                fsl_replay::ZoneCertificateVerdict::Rejected(CertificateRejection {
+                .expect("the check runs")),
+                &(fsl_replay::ZoneCertificateVerdict::Rejected(CertificateRejection {
                     rule: CertificateRule::NonZenoMismatch,
                     at: CertificateLocus::NonZenoMember,
-                }),
-                "a divergence-missing acyclic component is not an accepting cycle",
+                })),
             );
         }
     }

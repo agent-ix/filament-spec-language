@@ -198,7 +198,10 @@ fn zone_refutation_settles_refuted_after_replay() {
         },
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        (record.value).native_value(),
+        TerminalValue::Refuted
+    ));
 }
 
 /// FR-243-AC-9: the digital counterexample replays, the guarded transition

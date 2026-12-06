@@ -729,25 +729,6 @@ impl<'a> RunInput<'a> {
 /// model system before running any item.
 pub use fsl_replay::SubjectBinding;
 
-/// Formal replay premises exclude descriptive effect-decision receipts.
-fn replay_documents(
-    binding: &SubjectBinding<'_>,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<Vec<u8>> = binding
-        .packages
-        .values()
-        .map(|document| document.to_json_bytes())
-        .collect();
-    for bytes in binding.snapshots.values() {
-        if !document::effect_decision::is_receipt(bytes)
-            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
-        {
-            documents.push(bytes.clone());
-        }
-    }
-    Ok(documents)
-}
-
 /// The run-side builders of a checked subject: one mapping from a run's
 /// simulation request to the checker's plain-data subject (QSL-3501).
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
@@ -1782,6 +1763,40 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The actual request owner refused retaining an original finite temporal cause.
+    #[error("finite replay source retention refused: {failure:?}")]
+    FiniteReplayRetention {
+        /// Original claim in its original allocation, including reading and refutation.
+        original: Box<crate::protocol_analysis::ClaimReport>,
+        /// Original request-owner refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// An owned finite claim reached its borrowed projection before source retention.
+    #[error("finite replay family cause was not retained before terminal projection")]
+    FiniteReplaySourcePhase(Box<crate::protocol_analysis::ClaimReport>),
+    /// The actual request owner refused retaining the original closed-form stop.
+    #[error("closed-form source retention refused: {failure:?}")]
+    ClosedFormRetention {
+        /// Original checked scheduling subject.
+        subject: fsl_replay::ScheduleSubject,
+        /// Original native outcome, restored before returning denial.
+        original: fsl_replay::ClosedFormOutcome,
+        /// Native miss projection established before source retention.
+        miss: Option<serde_json::Value>,
+        /// Native accounting retained without substituting a successful record.
+        accounting: Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+        /// Original request admission failure.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// A provider returned a shared proof before the trust policy's owning phase.
+    #[error("hybrid trust certification encountered a prematurely shared proof")]
+    HybridCertificationPhase(fsl_replay::HybridSettlement),
+    /// A protocol proof was shared before unchecked-premise certification was applied.
+    #[error("protocol premise certification encountered a prematurely shared proof")]
+    ProtocolCertificationPhase(ModelCheckRecord<ProtocolTransition>),
     /// The actual owner denied certification-policy retention; all original records remain in request order.
     #[error("certification policy source retention refused: {failure:?}")]
     CertificationRetention {
@@ -1814,20 +1829,19 @@ pub enum AnalyzeRefusal {
         /// The classification supplied by the original checker.
         code: fsl_foundation::Code,
     },
+    /// The request could not retain a graph value for both native and terminal output.
+    #[error("state graph value retention refused: {failure:?}")]
+    GraphValueRetention {
+        /// The original report in its original allocation, including evidence and native metadata.
+        original: Box<GraphReport>,
+        /// The originating request's actual admission refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The request could not retain a zone value for both native and terminal output.
     #[error("zone value retention refused: {failure:?}")]
     ZoneValueRetention {
         /// The original native record, restored before returning the failure.
         original: Box<ZoneCheckRecord>,
-        /// The actual originating request admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
-    },
-    /// The request owner refused sharing one native terminal value with its
-    /// terminal output row; the exact original value remains in the refusal.
-    #[error("terminal value retention refused: {failure:?}")]
-    TerminalValueRetention {
-        /// The original native terminal value returned unchanged on denial.
-        original: fsl_replay::TerminalValue,
         /// The actual originating request admission refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
@@ -2141,12 +2155,26 @@ impl AnalyzeRefusal {
                     )
                     .with_details(Some(details))])
             }
-            Self::CertificationRetention { failure, .. }
+            Self::HybridCertificationPhase(_)
+            | Self::ProtocolCertificationPhase(_)
+            | Self::FiniteReplaySourcePhase(_) => {
+                let code = fsl_foundation::Code::RuntimeInvariant;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some("established-invariant-broken"),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
+            Self::FiniteReplayRetention { failure, .. }
+            | Self::ClosedFormRetention { failure, .. }
+            | Self::CertificationRetention { failure, .. }
             | Self::TaskProofRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
             | Self::GraphStopRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
-            | Self::TerminalValueRetention { failure, .. } => {
+            | Self::GraphValueRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -3196,14 +3224,6 @@ pub(crate) enum Refusal {
     /// `incomplete`: the request's subject exhausted a resource bound before
     /// the engine ran.
     Incomplete(fsl_replay::IncompleteCause),
-    /// `incomplete` after request output admission refused, with the original
-    /// native catalog pair and counters retained as diagnostic detail.
-    IncompleteWithDiagnostic {
-        /// The output owner's code and cause.
-        catalog: CatalogCode,
-        /// The original limit, consumed amount, request, and source locus.
-        detail: Box<serde_json::Map<String, serde_json::Value>>,
-    },
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
     /// `unsupported` with structured details naming the unavailable package fact.
@@ -5107,15 +5127,21 @@ fn terminal(record: TerminalRecord) -> Settlement {
 /// FR-941 "Formula claims": the terminal record the deciding required
 /// clause's reading `evaluation` settles when it refutes nothing. A reading
 /// that refutes carries its counterexample and settles through EN-1's record.
+#[derive(Debug)]
+enum ClaimTerminalRefusal {
+    UnretainedFamilyIncomplete,
+}
+
+#[implements("FR-941-AC-8")]
 fn claim_terminal(
     evaluation: &Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     index: RequestIndex,
     backend: BackendId,
     steps: u64,
-) -> TerminalRecord {
+) -> Result<TerminalRecord, ClaimTerminalRefusal> {
     use fsl_eval::temporal::TemporalOutcome as Outcome;
     use fsl_replay::{InconclusiveCause, ModelCheckLimit, UnavailabilityCause};
-    match evaluation {
+    Ok(match evaluation {
         Ok(Outcome::Holds) => TerminalRecord::proved_by_replay(index, backend, steps),
         Ok(Outcome::Pending) => {
             TerminalRecord::inconclusive(index, backend, InconclusiveCause::TemporalPending)
@@ -5155,19 +5181,13 @@ fn claim_terminal(
                 required: None,
             },
         ),
-        Ok(Outcome::FamilyIncomplete(cause)) => TerminalRecord::incomplete(
+        Ok(Outcome::FamilyIncomplete(_)) => {
+            return Err(ClaimTerminalRefusal::UnretainedFamilyIncomplete)
+        }
+        Ok(Outcome::FamilyIncompleteShared(cause)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::new(
-                fsl_foundation::semantic_incomplete::SemanticIncomplete {
-                    code: cause.code.clone(),
-                    cause: cause.cause.clone(),
-                    fields: cause.fields.clone(),
-                    occurrence_index: cause.occurrence_index,
-                    value_path: cause.value_path.clone(),
-                    source: None,
-                },
-            )),
+            IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(cause)),
         ),
         Err(refusal) => TerminalRecord::declined_with(
             index,
@@ -5181,49 +5201,7 @@ fn claim_terminal(
         Ok(Outcome::Violated { .. } | Outcome::Undefined(_)) => {
             TerminalRecord::failed(index, backend)
         }
-    }
-}
-
-fn model_terminal<T, D>(
-    record: &mut fsl_replay::ModelCheckRecord<T, D>,
-    index: RequestIndex,
-    backend: BackendId,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<TerminalRecord, AnalyzeRefusal>
-where
-    T: fsl_eval::simulation::SubjectTransition,
-{
-    let original = std::mem::replace(&mut record.value, fsl_replay::TerminalValue::Failed);
-    let (native, terminal_value) = match original.try_split_for_retention(output_admission) {
-        Ok(split) => split,
-        Err((original, failure)) => {
-            return Err(AnalyzeRefusal::TerminalValueRetention { original, failure });
-        }
-    };
-    record.value = native;
-    Ok(TerminalRecord::of_model_settlement(
-        index,
-        backend.clone(),
-        terminal_value,
-        record.counterexample.as_ref(),
-    )
-    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)))
-}
-
-fn split_terminal_value(
-    value: &mut fsl_replay::TerminalValue,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<fsl_replay::TerminalValue, AnalyzeRefusal> {
-    let original = std::mem::replace(value, fsl_replay::TerminalValue::Failed);
-    match original.try_split_for_retention(output_admission) {
-        Ok((native, terminal)) => {
-            *value = native;
-            Ok(terminal)
-        }
-        Err((original, failure)) => {
-            Err(AnalyzeRefusal::TerminalValueRetention { original, failure })
-        }
-    }
+    })
 }
 
 /// The record names `engine`, the one `Engines` holds for the item's
@@ -5296,28 +5274,24 @@ fn settle(
             original
         }
         EngineReport::Hyper(hyper, wire) => {
-            let mut hyper = *hyper;
-            let terminal_value = split_terminal_value(&mut hyper.value, output_admission)?;
-            let terminal_record = TerminalRecord::of_hyper_value(
-                index,
-                backend.clone(),
-                terminal_value,
-                hyper.counterexample.is_some(),
-            )
+            let terminal_record = TerminalRecord::of_hyper(index, backend.clone(), &hyper)
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend));
             AnalyzeRecord {
-                hyper_check: Some(Box::new(hyper)),
+                hyper_check: Some(hyper),
                 backend_counterexample: wire,
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             }
         }
-        EngineReport::Model(model) => {
-            let mut model = *model;
+        EngineReport::Model(model) => record(
             // A refuted value without its reproduced counterexample is an
             // engine fault, never a verdict.
-            let settlement = model_terminal(&mut model, index, backend.clone(), output_admission)?;
-            record(terminal(settlement), Some(Box::new(model)))
-        }
+            terminal(
+                model
+                    .to_terminal(index, backend.clone())
+                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
+            ),
+            Some(model),
+        ),
         EngineReport::Clause(model, over, non_zeno, wire) => {
             let mut settled = settle(
                 index,
@@ -5385,7 +5359,14 @@ fn settle(
             settled
         }
         EngineReport::Protocol(protocol, subject) => {
-            let mut protocol = match (*protocol).try_map_load_buffering_diagnostics(|original| {
+            // A refuted value without its reproduced counterexample is an
+            // engine fault, never a verdict.
+            let settlement = terminal(
+                protocol
+                    .to_terminal(index, backend.clone())
+                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
+            );
+            let protocol = match (*protocol).try_map_load_buffering_diagnostics(|original| {
                 Ok::<
                     _,
                     (
@@ -5397,14 +5378,6 @@ fn settle(
                 Ok(protocol) => protocol,
                 Err((_, never)) => match never {},
             };
-            // A refuted value without its reproduced counterexample is an
-            // engine fault, never a verdict.
-            let settlement = terminal(model_terminal(
-                &mut protocol,
-                index,
-                backend.clone(),
-                output_admission,
-            )?);
             AnalyzeRecord {
                 protocol_check: Some(Box::new(protocol)),
                 protocol_subject: subject.map(|subject| *subject),
@@ -5455,48 +5428,49 @@ fn settle(
                         declined.with_diagnostic_detail(detail)
                     }
                 }
-                FiniteReplayReport::Claim(claim) => {
-                    let crate::protocol_analysis::ClaimReport {
-                        steps,
-                        evaluation,
-                        refuted,
-                    } = *claim;
-                    let terminal = match refuted {
+                FiniteReplayReport::Claim(mut claim) => {
+                    if claim.refuted.is_none() {
+                        claim.evaluation = match claim.evaluation {
+                            Ok(outcome) => match outcome.try_share_family(output_admission) {
+                                Ok(outcome) => Ok(outcome),
+                                Err((original, failure)) => {
+                                    claim.evaluation = Ok(original);
+                                    return Err(AnalyzeRefusal::FiniteReplayRetention {
+                                        original: claim,
+                                        failure,
+                                    });
+                                }
+                            },
+                            Err(refusal) => Err(refusal),
+                        };
+                    }
+                    let terminal = match claim.refuted.take() {
                         Some(refuted) => {
-                            let mut protocol = match (*refuted.record)
-                                .try_map_load_buffering_diagnostics(|original| {
-                                    Ok::<
-                                        _,
-                                        (
-                                            Option<fsl_replay::RecordedDiagnosticStream>,
-                                            core::convert::Infallible,
-                                        ),
-                                    >(original.map(ProtocolDiagnosticSource::Owned))
-                                })
-                            {
-                                Ok(protocol) => protocol,
-                                Err((_, never)) => match never {},
-                            };
-                            let terminal = model_terminal(
-                                &mut protocol,
-                                index,
-                                backend.clone(),
-                                output_admission,
-                            )?;
-                            protocol_check = Some(Box::new(protocol));
+                            let terminal = refuted
+                                .record
+                                .to_terminal(index, backend.clone())
+                                .unwrap_or_else(|_| TerminalRecord::failed(index, backend));
+                            protocol_check = Some(refuted.record);
                             protocol_subject = refuted.subject;
                             terminal
                         }
                         None => {
-                            if matches!(&evaluation, Ok(fsl_eval::temporal::TemporalOutcome::Holds))
-                            {
-                                replayed = Some(steps);
+                            if matches!(
+                                &claim.evaluation,
+                                Ok(fsl_eval::temporal::TemporalOutcome::Holds)
+                            ) {
+                                replayed = Some(claim.steps);
                             }
-                            claim_terminal(&evaluation, index, backend, steps)
+                            match claim_terminal(&claim.evaluation, index, backend, claim.steps) {
+                                Ok(terminal) => terminal,
+                                Err(ClaimTerminalRefusal::UnretainedFamilyIncomplete) => {
+                                    return Err(AnalyzeRefusal::FiniteReplaySourcePhase(claim))
+                                }
+                            }
                         }
                     };
                     finite_replay = Some(FiniteReplayDetail {
-                        evaluation: Some(evaluation),
+                        evaluation: Some(claim.evaluation),
                         undefined_where: None,
                         undefined_cause: None,
                     });
@@ -5512,27 +5486,11 @@ fn settle(
                                 _ => None,
                             }
                         });
-                    let mut protocol = match (*refuted.record)
-                        .try_map_load_buffering_diagnostics(|original| {
-                            Ok::<
-                                _,
-                                (
-                                    Option<fsl_replay::RecordedDiagnosticStream>,
-                                    core::convert::Infallible,
-                                ),
-                            >(original.map(ProtocolDiagnosticSource::Owned))
-                        })
-                    {
-                        Ok(protocol) => protocol,
-                        Err((_, never)) => match never {},
-                    };
-                    let terminal = model_terminal(
-                        &mut protocol,
-                        index,
-                        backend.clone(),
-                        output_admission,
-                    )?;
-                    protocol_check = Some(Box::new(protocol));
+                    let terminal = refuted
+                        .record
+                        .to_terminal(index, backend.clone())
+                        .unwrap_or_else(|_| TerminalRecord::failed(index, backend));
+                    protocol_check = Some(refuted.record);
                     protocol_subject = refuted.subject;
                     finite_replay = Some(FiniteReplayDetail {
                         evaluation: None,
@@ -5693,17 +5651,28 @@ fn settle(
                 ..AnalyzeRecord::of(index, terminal(settlement))
             }
         }
-        EngineReport::StateGraph(graph) => {
-            let mut graph = *graph;
-            let terminal_value =
-                split_terminal_value(&mut graph.record.value, output_admission)?;
-            let settlement = terminal(TerminalRecord::of_state_graph_value(
+        EngineReport::StateGraph(mut graph) => {
+            let terminal_record = match TerminalRecord::of_state_graph(
                 index,
                 backend,
-                terminal_value,
-            ));
+                graph.record,
+                output_admission,
+            ) {
+                Ok((terminal, original)) => {
+                    graph.record = original;
+                    terminal
+                }
+                Err((original, failure)) => {
+                    graph.record = original;
+                    return Err(AnalyzeRefusal::GraphValueRetention {
+                        original: graph,
+                        failure,
+                    });
+                }
+            };
+            let settlement = terminal(terminal_record);
             AnalyzeRecord {
-                state_graph: Some(Box::new(graph)),
+                state_graph: Some(graph),
                 ..AnalyzeRecord::of(index, settlement)
             }
         }
@@ -5846,14 +5815,6 @@ fn settle(
         }
         EngineReport::Refused(Refusal::Incomplete(cause)) => record(
             terminal(TerminalRecord::incomplete(index, backend, cause)),
-            None,
-        ),
-        EngineReport::Refused(Refusal::IncompleteWithDiagnostic { catalog, detail }) => record(
-            terminal(
-                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
-                    .with_diagnostic(Some(catalog))
-                    .with_diagnostic_detail(*detail),
-            ),
             None,
         ),
         EngineReport::Refused(Refusal::Allocation {

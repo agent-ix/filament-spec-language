@@ -280,6 +280,7 @@ fn false_position<L: TupleLetters>(
             TemporalOutcome::Violated { .. } => Ok(true),
             stopped @ (TemporalOutcome::Incomplete(_)
             | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::FamilyIncompleteShared(_)
             | TemporalOutcome::WindowLimitReached(_)) => Err(stopped),
             _ => Ok(false),
         })

@@ -4864,7 +4864,7 @@ fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis {
 }
 
 /// The spine's own form of the evaluator's outcome (FR-100-AC-8).
-/// The spine's own form of the evaluator's outcome (FR-100-AC-8).
+#[implements("FR-100-AC-8", "FSpec-FR-331-AC-87")]
 pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
     match outcome {
         TemporalOutcome::Holds => TemporalVerdict::Holds,
@@ -4899,6 +4899,9 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
         TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            TemporalVerdict::SharedFamilyIncomplete(cause)
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,

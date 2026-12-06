@@ -255,7 +255,7 @@ pub use certificate::closed_form::outcome::{
     HighModeMiss, JobIterates, MissEvidence, TaskFixpoint,
 };
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::settle;
+pub use certificate::closed_form::settle::{settle, settle_retaining};
 pub use certificate::closed_form::task_set::{
     Arrival, Criticality, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskSet,
     TaskSetRefusal, TimeMember, Wcet,
@@ -664,13 +664,14 @@ pub use proof_result::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
     Extremum, FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
-    PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
-    ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
-    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
-    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
-    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginReplayContext,
+    PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause,
+    ProofResultEnvelope, ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause,
+    RetainedUncertifiedProof, SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

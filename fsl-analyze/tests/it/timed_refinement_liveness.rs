@@ -929,7 +929,10 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     ));
     let record = analyzed(&violated);
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(*terminal.value(), TerminalValue::Refuted);
+    assert!(matches!(
+        (*terminal.value()).native_value(),
+        TerminalValue::Refuted
+    ));
     let counterexample = record.counterexample().expect("the replayed lasso");
     assert!(counterexample.lasso.is_some(), "{counterexample:?}");
     assert!(matches!(
@@ -938,13 +941,13 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     ));
 
     let holds = analyzed(&polling(false, true));
-    assert_eq!(
-        *holds.terminal().expect("a terminal record").value(),
+    assert!(matches!(
+        (*holds.terminal().expect("a terminal record").value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
         }
-    );
+    ));
 }
 
 /// FR-144's settlement of the item from both halves (TC-1170), over the
@@ -956,6 +959,12 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
 #[trace("TC-1170", "FR-430-AC-5")]
 #[test]
 fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     use fsl_analyze::zone_check::settle_timed_refinement;
     use fsl_replay::{
         CertificateLocus, CertificateRejection, CertificateRule, InconclusiveCause, TerminalValue,
@@ -980,18 +989,22 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
     };
     let record = settle_timed_refinement(
         &outcome,
+        &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Rejected(rejection.clone())),
+        |_| Ok(ZoneCertificateVerdict::Rejected(rejection)),
         no_replay,
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: rejection.rule,
-            at: rejection.at.clone(),
-        })
-    );
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        record.value.native_value()
+    else {
+        panic!("the safety rejection must retain its original typed locus: {record:?}");
+    };
+    assert_eq!(*rule, CertificateRule::BadState);
+    assert!(matches!(
+        at.as_locus(),
+        CertificateLocus::ZoneNode { node: 0 }
+    ));
 }
 
 /// A timed abstract `A` (clock `y`, reset by `poll`) refined by `M` (clock

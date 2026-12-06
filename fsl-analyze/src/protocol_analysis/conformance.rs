@@ -1577,6 +1577,16 @@ fn every_behavior_result(
                 == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
         });
     if unchecked_premise {
+        if matches!(&record.value, fsl_replay::TerminalValue::Shared(_))
+            && matches!(
+                record.value.native_value(),
+                fsl_replay::TerminalValue::Proved { .. }
+            )
+        {
+            return Err(crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(
+                record,
+            ));
+        }
         if let fsl_replay::TerminalValue::Proved { certification, .. } = &mut record.value {
             *certification = fsl_replay::Certification::Uncertified;
         }

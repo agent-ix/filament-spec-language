@@ -3821,17 +3821,23 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut constrained = self.dead_constrained.take();
         let mut instance_limited = StateKeySet::default();
         for state in run.graph.states() {
-            if state.findings.iter().any(|finding| matches!(finding, Finding::BoundLimited)) {
-                limited.insert(state.reconstruction.model_key.clone());
-            }
-            if state.findings.iter().any(|finding| matches!(finding, Finding::MessagesBoundLimited)) {
-                message_limited.insert(state.reconstruction.model_key.clone());
-            }
-            if state.findings.iter().any(|finding| matches!(finding, Finding::ConstraintBoundary)) {
-                constrained.insert(state.reconstruction.model_key.clone());
-            }
-            if state.findings.iter().any(|finding| matches!(finding, Finding::InstanceBoundLimited)) {
-                instance_limited.insert(state.reconstruction.model_key.clone());
+            for (finding, set) in [
+                (&Finding::BoundLimited, &mut limited),
+                (&Finding::MessagesBoundLimited, &mut message_limited),
+                (&Finding::ConstraintBoundary, &mut constrained),
+                (&Finding::InstanceBoundLimited, &mut instance_limited),
+            ] {
+                if state.findings.iter().any(|actual| {
+                    matches!(
+                        (actual, finding),
+                        (Finding::BoundLimited, Finding::BoundLimited)
+                            | (Finding::MessagesBoundLimited, Finding::MessagesBoundLimited)
+                            | (Finding::ConstraintBoundary, Finding::ConstraintBoundary)
+                            | (Finding::InstanceBoundLimited, Finding::InstanceBoundLimited)
+                    )
+                }) {
+                    set.insert(state.reconstruction.model_key.clone());
+                }
             }
         }
         totals

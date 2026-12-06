@@ -76,6 +76,19 @@ impl RetainedUncertifiedProof {
     }
 }
 
+#[implements("FSpec-FR-331-AC-87")]
+fn shared_storage_bytes<T>() -> usize {
+    std::alloc::Layout::new::<(
+        std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicUsize,
+    )>()
+    .extend(std::alloc::Layout::new::<T>())
+    .expect("shared header and native payload fit address space")
+    .0
+    .pad_to_align()
+    .size()
+}
+
 impl TerminalValue {
     /// Split native result custody without duplicating any owned payload.
     /// Inline scalars and existing shared handles need no new storage. A new
@@ -93,6 +106,18 @@ impl TerminalValue {
         if let Some(other) = self.retention_handle_or_scalar() {
             return Ok((self, other));
         }
+        if let Self::Incomplete(cause) = self {
+            if let Err(failure) =
+                owner.admit_output_materialization(shared_storage_bytes::<IncompleteCause>())
+            {
+                return Err((Self::Incomplete(cause), failure));
+            }
+            let original = Arc::new(cause);
+            return Ok((
+                Self::IncompleteShared(Arc::clone(&original)),
+                Self::IncompleteShared(original),
+            ));
+        }
         if let Err(failure) = owner.admit_output_materialization(Self::retention_bytes()) {
             return Err((self, failure));
         }
@@ -104,15 +129,7 @@ impl TerminalValue {
     /// this is not a promise about an allocator's private reservation size.
     #[implements("FSpec-FR-331-AC-87")]
     fn retention_bytes() -> usize {
-        std::alloc::Layout::new::<(
-            std::sync::atomic::AtomicUsize,
-            std::sync::atomic::AtomicUsize,
-        )>()
-        .extend(std::alloc::Layout::new::<Self>())
-        .expect("shared header and terminal value fit address space")
-        .0
-        .pad_to_align()
-        .size()
+        shared_storage_bytes::<Self>()
     }
 
     /// Duplicate only fixed scalars or previously admitted source handles.
@@ -826,6 +843,8 @@ mod tests {
                 certification: Certification::Certified,
             },
         ] {
+            let category = value.category();
+            let certification = value.certification();
             let original = Box::new(TerminalRecord::with_backend(
                 RequestIndex::new(1),
                 BackendId::new("backend"),
@@ -836,7 +855,44 @@ mod tests {
                 .require_certified(&mut empty)
                 .expect("non-withheld records do not allocate");
             assert!(std::ptr::eq(returned.as_ref(), address));
+            assert_eq!(returned.value().category(), category);
+            assert_eq!(returned.value().certification(), certification);
         }
         assert_eq!(empty.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    fn retained_certification_source_rejects_certified_and_nonproof_unchanged() {
+        let TerminalValue::Proved { basis, .. } = uncertified_proof() else {
+            unreachable!()
+        };
+        let certified = TerminalValue::Proved {
+            basis,
+            certification: Certification::Certified,
+        };
+        let mut output = owner(65536);
+        for value in [certified, original()] {
+            let (value, sibling) = value
+                .try_split_for_retention(&mut output)
+                .expect("admit actual source once");
+            let TerminalValue::Shared(source) = value else {
+                panic!("the dynamic fixture retains its original source")
+            };
+            let identity = Arc::as_ptr(&source);
+            let used = output.output_bytes();
+            let returned = RetainedUncertifiedProof::new(source)
+                .expect_err("only a withheld proof yields this cause");
+            assert!(std::ptr::eq(returned.as_ref(), identity));
+            assert!(std::ptr::eq(
+                returned.native_value(),
+                sibling.native_value()
+            ));
+            assert_eq!(
+                output.output_bytes(),
+                used,
+                "validation neither allocates nor resets admission"
+            );
+        }
     }
 }

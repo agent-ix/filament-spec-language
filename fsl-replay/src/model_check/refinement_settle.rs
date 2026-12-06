@@ -86,17 +86,23 @@ pub enum RefinementHalfValue {
 impl RefinementRecord {
     /// The safety half's value, borrowing the selected item record when it owns it.
     pub fn safety(&self) -> Option<&TerminalValue> {
-        self.safety.as_ref().map(|value| match value {
-            RefinementHalfValue::InRecord => &self.record.value,
-            RefinementHalfValue::Value(value) => value,
+        self.safety.as_ref().map(|value| {
+            (match value {
+                RefinementHalfValue::InRecord => &self.record.value,
+                RefinementHalfValue::Value(value) => value,
+            })
+            .native_value()
         })
     }
 
     /// The liveness half's value, borrowing the selected item record when it owns it.
     pub fn liveness(&self) -> Option<&TerminalValue> {
-        self.liveness.as_ref().map(|value| match value {
-            RefinementHalfValue::InRecord => &self.record.value,
-            RefinementHalfValue::Value(value) => value,
+        self.liveness.as_ref().map(|value| {
+            (match value {
+                RefinementHalfValue::InRecord => &self.record.value,
+                RefinementHalfValue::Value(value) => value,
+            })
+            .native_value()
         })
     }
 }
@@ -221,7 +227,7 @@ fn refinement_record(
     replay_settlement: Option<RetainedRefinementTraceSettlement>,
 ) -> RefinementRecord {
     match liveness {
-        Some(liveness) if matches!(safety.value, TerminalValue::Proved { .. }) => {
+        Some(liveness) if matches!(safety.value.native_value(), TerminalValue::Proved { .. }) => {
             RefinementRecord {
                 safety: Some(RefinementHalfValue::Value(safety.into_value())),
                 liveness: Some(RefinementHalfValue::InRecord),

@@ -506,6 +506,8 @@ pub enum ClosedVerdict {
     },
     /// A semantic family result was incomplete independently of the meter.
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    /// The same original incomplete family cause retained by its request owner.
+    FamilyIncompleteShared(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     /// An invariant of the evaluation broke.
     Fault(InternalFault),
 }
@@ -822,6 +824,9 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
             limit: incomplete.limit_kind,
         },
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
+        Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
+            ClosedVerdict::FamilyIncompleteShared(cause)
+        }
         Ok(
             TemporalOutcome::WindowLimitReached(_)
             | TemporalOutcome::Pending
@@ -975,7 +980,8 @@ pub fn search_partner(
             }
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
             | ClosedVerdict::Incomplete { .. }
-            | ClosedVerdict::FamilyIncomplete(_)) => {
+            | ClosedVerdict::FamilyIncomplete(_)
+            | ClosedVerdict::FamilyIncompleteShared(_)) => {
                 let at = stop_position(&stopped);
                 if undecided
                     .as_ref()
@@ -1009,7 +1015,7 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
     match verdict {
         ClosedVerdict::MatchUndetermined { position }
         | ClosedVerdict::Incomplete { position, .. } => *position,
-        ClosedVerdict::FamilyIncomplete(_) => 0,
+        ClosedVerdict::FamilyIncomplete(_) | ClosedVerdict::FamilyIncompleteShared(_) => 0,
         _ => 0,
     }
 }

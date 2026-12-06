@@ -257,7 +257,7 @@ pub fn dispositions(
     outcome
         .dispositions
         .into_iter()
-        .map(|(name, mut disposition)| {
+        .map(|(name, disposition)| {
             let status = status(&disposition);
             Ok(StepDisposition {
                 name,
@@ -267,7 +267,7 @@ pub fn dispositions(
                 blocked_by: disposition.blocked_by,
                 result: disposition
                     .result
-                    .as_mut()
+                    .as_ref()
                     .map(|result| result_value(result, package))
                     .transpose()?,
             })
@@ -300,10 +300,10 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
 #[implements("FR-262-AC-14")]
-fn result_value(result: &mut PlanResult, package: &str) -> Result<Value, serde_json::Error> {
+fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json::Error> {
     Ok(match result {
         PlanResult::Analysis(record) => {
-            let mut entry = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(record.as_mut()))?;
+            let mut entry = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(record))?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -320,7 +320,7 @@ fn result_value(result: &mut PlanResult, package: &str) -> Result<Value, serde_j
         PlanResult::NativeEvaluation(original) => native_evaluation_value(original)?,
         PlanResult::NativeEvaluationShared(original) => native_evaluation_value(original.as_ref())?,
         PlanResult::AnalyzeRefused(refusal) => {
-            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Prove))?
+            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Analyze))?
         }
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();

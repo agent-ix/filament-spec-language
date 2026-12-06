@@ -64,6 +64,13 @@ pub enum StepRecordVerdict {
 #[derive(Debug)]
 pub struct SharedOtherBackendResult(Arc<TerminalValue>);
 
+enum BackendTerminalKind {
+    Holds,
+    Counterexample,
+    Other,
+    NotBackendResult,
+}
+
 impl StepRecordVerdict {
     /// The verdict of the FR-331 result `value` a backend returned for a
     /// per-step simulation record: `proved` holds, `refuted` is a
@@ -73,45 +80,53 @@ impl StepRecordVerdict {
     /// `operation-contract` obligation.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
-        Some(match value {
-            TerminalValue::Shared(original) => match original.native_value() {
-                TerminalValue::Proved { .. } => Self::Holds,
-                TerminalValue::Refuted => Self::Counterexample,
-                TerminalValue::Tested
-                | TerminalValue::Measured(_)
-                | TerminalValue::Declined { .. } => return None,
-                TerminalValue::Inconclusive(_)
-                | TerminalValue::Incomplete(_)
-                | TerminalValue::IncompleteShared(_)
-                | TerminalValue::Unsupported(_)
-                | TerminalValue::Failed
-                | TerminalValue::SpillStorageFailed(_)
-                | TerminalValue::ToolFailed(_) => {
+        let kind = match value.native_value() {
+            TerminalValue::Proved { .. } => BackendTerminalKind::Holds,
+            TerminalValue::Refuted => BackendTerminalKind::Counterexample,
+            TerminalValue::Tested
+            | TerminalValue::Measured(_)
+            | TerminalValue::Declined { .. } => BackendTerminalKind::NotBackendResult,
+            TerminalValue::Inconclusive(_)
+            | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
+            | TerminalValue::Unsupported(_)
+            | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => BackendTerminalKind::Other,
+            TerminalValue::Shared(_) => unreachable!("native_value resolves shared wrappers"),
+        };
+        match kind {
+            BackendTerminalKind::Holds => Some(Self::Holds),
+            BackendTerminalKind::Counterexample => Some(Self::Counterexample),
+            BackendTerminalKind::NotBackendResult => None,
+            BackendTerminalKind::Other => Some(match value {
+                TerminalValue::Shared(original) => {
                     Self::SharedOther(SharedOtherBackendResult(original))
                 }
-                TerminalValue::Shared(_) => {
-                    unreachable!("native_value resolves shared wrappers")
+                TerminalValue::Inconclusive(cause) => {
+                    Self::Other(OtherBackendResult::Inconclusive(cause))
                 }
-            },
-            TerminalValue::Proved { .. } => Self::Holds,
-            TerminalValue::Refuted => Self::Counterexample,
-            TerminalValue::Inconclusive(cause) => {
-                Self::Other(OtherBackendResult::Inconclusive(cause))
-            }
-            TerminalValue::Incomplete(cause) => Self::Other(OtherBackendResult::Incomplete(cause)),
-            TerminalValue::IncompleteShared(cause) => {
-                Self::Other(OtherBackendResult::IncompleteShared(cause))
-            }
-            TerminalValue::Unsupported(cause) => {
-                Self::Other(OtherBackendResult::Unsupported(cause))
-            }
-            TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
-            TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
-                return None
-            }
-        })
+                TerminalValue::Incomplete(cause) => {
+                    Self::Other(OtherBackendResult::Incomplete(cause))
+                }
+                TerminalValue::IncompleteShared(cause) => {
+                    Self::Other(OtherBackendResult::IncompleteShared(cause))
+                }
+                TerminalValue::Unsupported(cause) => {
+                    Self::Other(OtherBackendResult::Unsupported(cause))
+                }
+                TerminalValue::Failed
+                | TerminalValue::SpillStorageFailed(_)
+                | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
+                TerminalValue::Proved { .. }
+                | TerminalValue::Refuted
+                | TerminalValue::Tested
+                | TerminalValue::Measured(_)
+                | TerminalValue::Declined { .. } => {
+                    unreachable!("the borrowed terminal classification remains unchanged")
+                }
+            }),
+        }
     }
 }
 
@@ -421,6 +436,7 @@ pub fn settle_step_records(
     })
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSettlement {
     let value = TerminalValue::Shared(original.0);
     let (basis, truth) = match value.native_value() {
@@ -478,7 +494,9 @@ fn safety_of(
     Ok(
         match records
             .iter()
-            .position(|record| !matches!(record.value, TerminalValue::Proved { .. }))
+            .position(|record| {
+                !matches!(record.value.native_value(), TerminalValue::Proved { .. })
+            })
         {
             Some(index) => StepSafety::Record(index),
             None => StepSafety::Settlement(settled(proof_row(records, hypotheses))),
@@ -495,7 +513,7 @@ fn decisive_row(
 ) -> Result<Option<Row>, fsl_eval::simulation::ExpansionStop> {
     if records
         .first()
-        .is_some_and(|record| matches!(record.value, TerminalValue::Refuted))
+        .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
     {
         return Ok(Some(match replay_initial() {
             Ok(RefinementTraceSettlement::Reproduced { .. }) => {
@@ -525,7 +543,7 @@ fn decisive_row(
     if records
         .iter()
         .skip(1)
-        .any(|record| matches!(record.value, TerminalValue::Refuted))
+        .any(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
     {
         return Ok(Some(Row::inconclusive(
             InconclusiveCause::InductionNotClosed {
@@ -552,7 +570,7 @@ fn proof_row(records: &[StepSimulationSettlement], hypotheses: &[(NodeKey, Termi
         .chain(hypotheses.iter().map(|(_, value)| value))
         .all(|value| {
             matches!(
-                value,
+                value.native_value(),
                 TerminalValue::Proved {
                     certification: Certification::Certified,
                     ..

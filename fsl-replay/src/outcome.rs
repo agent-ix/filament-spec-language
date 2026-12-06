@@ -5794,6 +5794,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
         ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
         ReplayRefusal::CertificateRetention { .. } => Some(OutcomeStage::S8),
+        ReplayRefusal::OutputAdmission(_) => Some(OutcomeStage::S8),
     }
 }
 

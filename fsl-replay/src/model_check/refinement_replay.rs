@@ -3096,10 +3096,21 @@ mod tests {
         let RefinementTraceSettlement::Inconclusive(cause) = retained.borrowed_settlement() else {
             panic!("the source remains its original inconclusive settlement")
         };
+        let crate::result::DisagreementCause::Verdicts { proved, replayed } = cause else {
+            panic!("retention preserves the original typed verdict disagreement")
+        };
+        assert_eq!(
+            proved.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+        assert_eq!(
+            replayed.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
         let parity = retained
             .replay_parity_handle()
             .expect("the admitted inconclusive source yields its checked handle");
-        assert!(std::ptr::eq(cause as *const _, parity.cause() as *const _));
+        assert!(std::ptr::eq(cause, parity.cause()));
 
         let denied_original =
             RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));

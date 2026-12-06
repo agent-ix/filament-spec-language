@@ -353,8 +353,9 @@ pub(crate) fn assert_written_rejection(
     rule: &str,
     locus: &str,
     at: &serde_json::Value,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    let cause = written_cause(value);
+    let cause = written_cause(value, output_owner);
     assert_eq!(
         cause,
         json!({"type": "certificate-rejected", "rule": rule, "at": at})
@@ -370,8 +371,13 @@ pub(crate) fn assert_written_rejection(
 /// `value` is written as a `backward-edge` rejection at `source`, in FSpec
 /// FR-331's `locus` form; the same cause at a `{source, target}` pair is not a
 /// cause FR-331 admits.
-fn assert_backward_edge_at(value: TerminalValue, locus: &str, source: serde_json::Value) {
-    let cause = written_cause(value);
+fn assert_backward_edge_at(
+    value: TerminalValue,
+    locus: &str,
+    source: serde_json::Value,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    let cause = written_cause(value, output_owner);
     assert_eq!(
         cause,
         json!({"type": "certificate-rejected", "rule": "backward-edge", "at": source})
@@ -395,25 +401,31 @@ fn assert_backward_edge_at(value: TerminalValue, locus: &str, source: serde_json
 #[trace("TC-646", "FR-163-AC-2")]
 #[test]
 fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let fixture = weakly_fair_counter();
     let (certificate, stats) = fixture.certified(is_three);
     let letters = fixture.letters(is_three);
     let request = fixture.certificate_request(&letters, UNLIMITED);
     let (swapped, source, _) = swap_with_terminal_predecessor(&request, &certificate);
     let record = settle_model_check(
-        &ModelCheckOutcome::Holds {
+        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Component(swapped),
             stats,
         },
         &ModelCheckLimits::default(),
         &request,
+        &mut output_admission,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
     at["model_state"] = json!({"key": at["model_state"].take()});
-    assert_backward_edge_at(record.value, "ProductStateLocus", at);
+    assert_backward_edge_at(record.value, "ProductStateLocus", at, &mut output_admission);
 
     let world = hyper_world::World::new(
         Vault::Secure,
@@ -466,15 +478,26 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
         },
         meter: UNLIMITED,
     };
-    let record = settle_hyper_check(&forged, &limits, &[], Some(&request), &cancel, |_| {
-        panic!("a holding outcome has no counterexample to replay")
-    })
+    let record = settle_hyper_check(
+        forged,
+        &limits,
+        &[],
+        Some(&request),
+        &mut output_admission,
+        &cancel,
+        |_| panic!("a holding outcome has no counterexample to replay"),
+    )
     .expect("a settled core check");
     let mut at = serde_json::to_value(&cycle[1]).expect("the source key serializes");
     for state in at["states"].as_array_mut().expect("component keys") {
         *state = json!({"key": state.take()});
     }
-    assert_backward_edge_at(record.value, "HyperProductStateLocus", at);
+    assert_backward_edge_at(
+        record.value,
+        "HyperProductStateLocus",
+        at,
+        &mut output_admission,
+    );
 }
 
 /// FR-126-AC-13 (TC-1085): the weak `each` claim, whose second phase finds no

@@ -21,10 +21,7 @@ fn violating_replay() -> ReplayResult {
     ))
 }
 
-fn assert_range_violation_replay(
-    actual: Option<&ReplayResult>,
-    charges: fsl_replay::ScalarLimits,
-) {
+fn assert_range_violation_replay(actual: Option<&ReplayResult>, charges: fsl_replay::ScalarLimits) {
     let Some(ReplayResult::Witness(actual)) = actual else {
         panic!("the original range-violation witness must be retained");
     };
@@ -524,12 +521,15 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
         plugin(),
         InconclusiveCause::ReplayRefused(fsl_replay::Code::StaleDependency),
     );
+    let refused = refused.unwrap_err();
     assert_eq!(
-        refused,
-        Err(fsl_replay::PluginResultRefusal::FslOnlyCause(
-            fsl_replay::FslOnlyCause::ReplayRefused
-        ))
+        refused.refusal,
+        fsl_replay::PluginResultRefusal::FslOnlyCause(fsl_replay::FslOnlyCause::ReplayRefused)
     );
+    assert!(matches!(
+        refused.original,
+        InconclusiveCause::ReplayRefused(fsl_replay::Code::StaleDependency)
+    ));
     let parity = TerminalRecord::from_plugin_inconclusive(
         RequestIndex::new(0),
         plugin(),
@@ -538,12 +538,20 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
             replayed: Verdict::from_category(Category::Violation),
         }),
     );
+    let parity = parity.unwrap_err();
     assert_eq!(
-        parity,
-        Err(fsl_replay::PluginResultRefusal::FslOnlyCause(
-            fsl_replay::FslOnlyCause::ReplayParity
-        ))
+        parity.refusal,
+        fsl_replay::PluginResultRefusal::FslOnlyCause(fsl_replay::FslOnlyCause::ReplayParity)
     );
+    let InconclusiveCause::ReplayParity(fsl_replay::DisagreementCause::NoValue {
+        proved,
+        replayed,
+    }) = parity.original
+    else {
+        panic!("the original native replay-parity cause must be returned");
+    };
+    assert_eq!(proved, Verdict::from_category(Category::Violation));
+    assert_eq!(replayed, Verdict::from_category(Category::Violation));
     let kept = TerminalRecord::from_plugin_inconclusive(
         RequestIndex::new(0),
         plugin(),

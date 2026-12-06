@@ -216,7 +216,7 @@ pub(super) fn hybrid_item<'a>(
                         }
                     };
                     match settled {
-                        Ok(settled) => {
+                        Ok(mut settled) => {
                             let disagreement = match settled.value.native_value() {
                                 TerminalValue::Inconclusive(
                                     fsl_replay::InconclusiveCause::ReplayParity(
@@ -238,13 +238,24 @@ pub(super) fn hybrid_item<'a>(
                                 }
                                 None => Ok(Value::Null),
                             };
+                            let value = if trusted {
+                                match plugin_trust(settled.value) {
+                                    Ok(value) => value,
+                                    Err(original) => {
+                                        settled.value = original;
+                                        return Err(
+                                            super::AnalyzeRefusal::HybridCertificationPhase(
+                                                settled,
+                                            ),
+                                        );
+                                    }
+                                }
+                            } else {
+                                settled.value
+                            };
                             Ok(EngineReport::Hybrid(Box::new(HybridReport {
                                 disagreement,
-                                value: if trusted {
-                                    plugin_trust(settled.value)
-                                } else {
-                                    settled.value
-                                },
+                                value,
                                 counterexample: settled.counterexample.map(Box::new),
                                 certificate: settled.certificate,
                                 wire,
@@ -391,8 +402,20 @@ fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec
 /// A process provider's `proved` word without an accepted certificate is
 /// `trusted`, not the first-party `uncertified` (FR-290, FSpec FR-331
 /// "Certification"); a `certified` proof stays so.
-fn plugin_trust(value: TerminalValue) -> TerminalValue {
-    match value {
+#[implements("FR-290-AC-18")]
+fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, TerminalValue> {
+    if matches!(&value, TerminalValue::Shared(_))
+        && matches!(
+            value.native_value(),
+            TerminalValue::Proved {
+                certification: Certification::Uncertified,
+                ..
+            }
+        )
+    {
+        return Err(value);
+    }
+    Ok(match value {
         TerminalValue::Proved {
             basis,
             certification: Certification::Uncertified,
@@ -401,7 +424,7 @@ fn plugin_trust(value: TerminalValue) -> TerminalValue {
             certification: Certification::Trusted,
         },
         other => other,
-    }
+    })
 }
 
 /// The reproduced counterexample in FR-286's spelling. A counterexample whose
@@ -432,6 +455,54 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    #[trace("FR-290-AC-18")]
+    fn plugin_trust_preserves_inline_policy_and_returns_a_premature_shared_proof() {
+        use fsl_replay::{ProofBasis, SolverMethod};
+        let proof = |certification| TerminalValue::Proved {
+            basis: ProofBasis::InductiveSolver {
+                method: SolverMethod::InductiveEnclosure,
+            },
+            certification,
+        };
+        assert!(matches!(
+            plugin_trust(proof(Certification::Uncertified)),
+            Ok(TerminalValue::Proved {
+                certification: Certification::Trusted,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            })
+        ));
+        assert!(matches!(
+            plugin_trust(proof(Certification::Certified)),
+            Ok(TerminalValue::Proved {
+                certification: Certification::Certified,
+                ..
+            })
+        ));
+        assert!(matches!(
+            plugin_trust(TerminalValue::Refuted),
+            Ok(TerminalValue::Refuted)
+        ));
+        let original = std::sync::Arc::new(proof(Certification::Uncertified));
+        let returned = plugin_trust(TerminalValue::Shared(std::sync::Arc::clone(&original)))
+            .expect_err("a proof shared before the owning trust phase retains its exact source");
+        let TerminalValue::Shared(source) = returned else {
+            panic!("the original source is preserved");
+        };
+        assert!(std::sync::Arc::ptr_eq(&source, &original));
+        assert!(matches!(
+            source.native_value(),
+            TerminalValue::Proved {
+                certification: Certification::Uncertified,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            }
+        ));
+    }
+
     fn failed(report: EngineReport) -> (CatalogCode, Map<String, Value>) {
         match report {
             EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => (code, *detail),
@@ -457,11 +528,13 @@ mod tests {
             at: "/certificate/steps/3".to_owned(),
         };
         let pointer = rejection.at.as_ptr();
-        let refusal = fault_of(
+        let refusal = match fault_of(
             HybridReplayRefusal::CertificateRetention { rejection, failure },
             123,
-        )
-        .expect_err("output admission cannot become an engine fault or a VM work limit");
+        ) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("output admission cannot become an engine fault or a VM work limit"),
+        };
         let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
             &refusal
         else {
@@ -563,7 +636,7 @@ mod tests {
     #[test]
     fn certificate_retention_refusal_keeps_its_output_admission_diagnostic() {
         let report = fault_of(
-            &HybridReplayRefusal::CertificateRetention {
+            HybridReplayRefusal::CertificateRetention {
                 rejection: fsl_replay::hybrid_replay::Rejection {
                     rule: fsl_replay::hybrid_replay::HybridCertificateRule::BoxShape,
                     at: "/certificate/steps/0".to_owned(),
@@ -576,17 +649,37 @@ mod tests {
             },
             9,
         );
-        let EngineReport::Refused(Refusal::IncompleteWithDiagnostic { catalog, detail }) = report
+        let error = match report {
+            Err(error) => error,
+            Ok(_) => panic!("configured retention denial keeps its original typed source"),
+        };
+        let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
+            &error
         else {
-            panic!("expected a typed output-admission incomplete result");
+            panic!("the original certificate rejection accompanies the actual owner denial");
         };
         assert_eq!(
-            catalog,
-            CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded")
+            rejection.rule,
+            fsl_replay::hybrid_replay::HybridCertificateRule::BoxShape
         );
-        assert_eq!(detail["limit_kind"], "output_bytes");
-        assert_eq!(detail["limit"], 50);
-        assert_eq!(detail["consumed"], 48);
-        assert_eq!(detail["requested"], 8);
+        assert_eq!(rejection.at, "/certificate/steps/0");
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 50,
+                consumed: 48,
+                requested: 8
+            }
+        ));
+        let document = error.document_for(fsl_replay::Operation::Analyze).as_json();
+        assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
+        assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
+        assert_eq!(
+            document["diagnostics"][0]["details"]["limit_kind"],
+            "output_bytes"
+        );
+        assert_eq!(document["diagnostics"][0]["details"]["limit"], 50);
+        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 48);
+        assert_eq!(document["diagnostics"][0]["details"]["requested"], 8);
     }
 }

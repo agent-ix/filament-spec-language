@@ -928,7 +928,9 @@ impl Execution<'_> {
                     ));
                 }
                 use filament_semantic_value::catalog::Category;
-                let category = refusal.document_for(fsl_replay::Operation::Analyze).category();
+                let category = refusal
+                    .document_for(fsl_replay::Operation::Analyze)
+                    .category();
                 return Ok(PlanDisposition {
                     status: match category {
                         Category::Refusal => PlanStatus::Declined,
@@ -1291,7 +1293,12 @@ fn types_consume_value_bits(
 #[implements("FSpec-FR-520-AC-11")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
-        crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
+        crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
+        | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
+        | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
         | crate::analyze::AnalyzeRefusal::TaskProofRetention { .. }
         | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
         | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
@@ -1299,8 +1306,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
         | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }
+        | crate::analyze::AnalyzeRefusal::GraphValueRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneValueRetention { .. }
-        | crate::analyze::AnalyzeRefusal::TerminalValueRetention { .. }
         | crate::analyze::AnalyzeRefusal::CertificationRetention { .. } => return None,
         crate::analyze::AnalyzeRefusal::EffectDecision(refusal) => refusal.cause().as_str(),
         crate::analyze::AnalyzeRefusal::Document(failure) => match failure {
