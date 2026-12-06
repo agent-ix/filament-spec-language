@@ -297,6 +297,39 @@ pub(crate) fn violated(
     }
 }
 
+fn assert_protocol_outcome_fields(
+    actual: &ModelCheckOutcome<ProtocolTransition>,
+    expected: &ModelCheckOutcome<ProtocolTransition>,
+) {
+    match (actual, expected) {
+        (
+            ModelCheckOutcome::Violated {
+                counterexample: actual,
+                stats: actual_stats,
+            },
+            ModelCheckOutcome::Violated {
+                counterexample: expected,
+                stats: expected_stats,
+            },
+        ) => {
+            assert_eq!(actual_stats, expected_stats);
+            assert_eq!(actual.initial_state, expected.initial_state);
+            assert_eq!(actual.prefix, expected.prefix);
+            assert_eq!(actual.over_binding, expected.over_binding);
+            assert_eq!(actual.fairness, expected.fairness);
+            assert_eq!(actual.kind, expected.kind);
+            assert_eq!(actual.lasso, expected.lasso);
+            assert_eq!(actual.blocked, expected.blocked);
+            assert_eq!(actual.refinement, expected.refinement);
+            assert_eq!(actual.final_delay, expected.final_delay);
+            assert_eq!(actual.closure_stutters, expected.closure_stutters);
+        }
+        (actual, expected) => {
+            panic!("both fixture outcomes must be violations: {actual:?}, {expected:?}")
+        }
+    }
+}
+
 /// Each step's kind and node, in order.
 fn steps(prefix: &[ModelStep<ProtocolTransition>]) -> Vec<(StepKind, String)> {
     prefix
@@ -1605,6 +1638,12 @@ fn split_shipments_interleave_and_finish_after_both() {
 #[trace("TC-662", "FR-217-AC-1")]
 #[test]
 fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
+    let protocol_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut protocol_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&protocol_output_limits);
+
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
@@ -1657,9 +1696,9 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
         "reproduced-with-evaluated-witness: {replayed:?}"
     );
-    let record = case.settle("Fill", &outcome);
+    let record = case.settle("Fill", outcome, &mut protocol_output_owner);
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
-    assert_eq!(record.counterexample, Some(counterexample));
+    assert_eq!(record.counterexample.as_deref(), Some(&counterexample));
 
     let intended = Case::new(&fill_unit("self.v = 0", "terminal when { k.v = 1 };"), &[0]);
     let outcome = intended.deadlock("Fill");
@@ -1667,7 +1706,7 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = intended.settle("Fill", &outcome);
+    let record = intended.settle("Fill", outcome, &mut protocol_output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 
     let any = Case::new(&fill_unit("self.v = 0", "terminal any;"), &[0]);
@@ -1761,7 +1800,10 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     )
     .expect("the explicit analysis request admits its output");
     let (terminals, found) = split_records(records, &case.checked);
-    assert_eq!(terminals[0].value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(
+        terminals[0].value().native_value(),
+        TerminalValue::Refuted
+    ));
     let [found] = found.as_slice() else {
         panic!("one counterexample: {found:?}");
     };
@@ -1900,8 +1942,15 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
 /// (`CommitClosed`) is `protocol_compensation`'s, and the `tso` fence
 /// `weak_memory`'s. Not covered: replicated roles (`NoRoleInstance`), which
 /// this system refuses.
+#[trace("TC-656", "FR-211-AC-5")]
 #[test]
 fn each_channel_wait_cause_names_its_condition() {
+    let protocol_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut protocol_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&protocol_output_limits);
+
     let fifo = "ordering fifo by (m: Boolean) { true }";
     let channel = |ordering: &str, delivery: &str, capacity: u64, overflow: &str| {
         format!(
@@ -2016,7 +2065,7 @@ fn each_channel_wait_cause_names_its_condition() {
                 .is_some_and(|at| at.rsplit('/').next() == Some(node)),
             "{blocked:?}"
         );
-        let record = case.settle("P", &outcome);
+        let record = case.settle("P", outcome, &mut protocol_output_owner);
         assert_eq!(record.label, ResultLabel::Refuted, "{run}: {record:?}");
     }
 
@@ -2040,7 +2089,7 @@ fn each_channel_wait_cause_names_its_condition() {
             threads: vec![root().child("Both", "b", 0)]
         }
     );
-    let record = case.settle("P", &outcome);
+    let record = case.settle("P", outcome, &mut protocol_output_owner);
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
 }
 
@@ -2051,13 +2100,19 @@ fn each_channel_wait_cause_names_its_condition() {
 #[trace("TC-656", "FR-211-AC-3")]
 #[test]
 fn the_repaired_fill_is_deadlock_free_over_ten_states() {
+    let protocol_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut protocol_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&protocol_output_limits);
+
     let case = Case::new(&fill_unit("self.v <= 1", ""), &[0]);
     let outcome = case.deadlock("Fill");
     let ModelCheckOutcome::Holds { stats, .. } = &outcome else {
         panic!("{outcome:?}");
     };
     assert_eq!(stats.product_states, 10);
-    let record = case.settle("Fill", &outcome);
+    let record = case.settle("Fill", outcome, &mut protocol_output_owner);
     assert!(
         matches!(
             record.value,
@@ -2152,14 +2207,14 @@ fn a_protocol_model_check_is_deterministic() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let first = case.deadlock("Fill");
     assert_eq!(violated(&first).kind, CounterexampleKind::Deadlock);
-    assert_eq!(first, case.deadlock("Fill"));
+    assert_protocol_outcome_fields(&first, &case.deadlock("Fill"));
     let repaired = Case::new(&fill_unit("self.v <= 1", ""), &[0]);
     let holds = repaired.deadlock("Fill");
     assert!(matches!(
         &holds,
         ModelCheckOutcome::Holds { stats, .. } if stats.product_states == 10
     ));
-    assert_eq!(holds, repaired.deadlock("Fill"));
+    crate::protocol_counted_steps::assert_protocol_holds_fields(&holds, &repaired.deadlock("Fill"));
 }
 
 /// FR-126-AC-20 exercises protocol safety with more than one worker.
@@ -2171,7 +2226,7 @@ fn protocol_worker_modes_preserve_safety_results() {
     for workers in [1, 2, 4, 64] {
         let outcome = safety.deadlock_with_workers("Fill", workers);
         if let Some(expected) = &expected_safety {
-            assert_eq!(&outcome, expected, "workers={workers}");
+            crate::protocol_counted_steps::assert_protocol_holds_fields(&outcome, expected);
         } else {
             expected_safety = Some(outcome);
         }
@@ -2638,11 +2693,17 @@ fn a_refused_capacity_binding_is_invalid_input_on_the_item_route() {
 #[trace("FSpec-TC-1911", "FSpec-FR-785-AC-5", "FSpec-FR-433-AC-5")]
 #[test]
 fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
+    let protocol_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut protocol_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&protocol_output_limits);
+
     let at_one = capacity_case("symbolic(Bound)", false).bound(&[("Bound", 1)]);
     let refuted = at_one.deadlock("P");
-    assert_eq!(at_one.settle("P", &refuted).label, ResultLabel::Refuted);
+
     let at_two = capacity_case("symbolic(Bound)", false).bound(&[("Bound", 2)]);
-    let proved = at_two.settle("P", &at_two.deadlock("P"));
+    let proved = at_two.settle("P", at_two.deadlock("P"), &mut protocol_output_owner);
     assert!(
         matches!(
             proved.value,
@@ -2654,7 +2715,10 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
         "{proved:?}"
     );
     let (terminals, found) = analyzed(&at_one);
-    assert_eq!(terminals[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        terminals[0].value().native_value(),
+        TerminalValue::Refuted
+    ));
     let [found] = found.as_slice() else {
         panic!("one counterexample: {found:?}");
     };
@@ -2681,10 +2745,11 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     };
     let parity = at_two.settle(
         "P",
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(payload.clone()),
             stats: *stats,
         },
+        &mut protocol_output_owner,
     );
     assert!(
         matches!(
@@ -2708,6 +2773,12 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     assert_eq!(
         (refusal.code(), refusal.cause()),
         (Code::InvalidRuntimeInput, "unknown-member")
+    );
+    assert_eq!(
+        at_one
+            .settle("P", refuted, &mut protocol_output_owner)
+            .label,
+        ResultLabel::Refuted
     );
 }
 
@@ -3028,6 +3099,12 @@ fn a_protocol_replay_checks_each_send_record() {
 #[trace("TC-662", "FR-217-AC-3")]
 #[test]
 fn a_protocol_replay_recomputes_the_blocked_threads() {
+    let protocol_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut protocol_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&protocol_output_limits);
+
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let outcome = case.deadlock("Fill");
     let ModelCheckOutcome::Violated {
@@ -3037,13 +3114,14 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
     else {
         panic!("a violation");
     };
-    let parity = |payload: TemporalCounterexample<ProtocolTransition>| {
+    let mut parity = |payload: TemporalCounterexample<ProtocolTransition>| {
         let record = case.settle(
             "Fill",
-            &ModelCheckOutcome::Violated {
+            ModelCheckOutcome::Violated {
                 counterexample: Box::new(payload),
                 stats: *stats,
             },
+            &mut protocol_output_owner,
         );
         assert!(
             matches!(
