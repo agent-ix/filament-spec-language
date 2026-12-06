@@ -22,6 +22,7 @@
 //!   composition, whose premise discharge record is
 //!   [`PlannerResult::discharge`].
 
+mod accounting;
 mod admitted_declaration;
 mod compose;
 mod composition_graph;
@@ -83,10 +84,11 @@ pub use mismatch::{
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
 pub use request::{
-    dependency_graphs, read_settlement_request, read_settlement_request_with_budget,
-    DependencyGraphs, DependencyGraphsRefusal, Discharge, Discharger, EnvironmentRecord, ItemRef,
-    PremiseResult, ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest,
-    SlotFill, DEFAULT_MAX_WORK, FORMAT,
+    charge_original_json, dependency_graphs, read_context_dependency_graph,
+    read_settlement_request, read_settlement_request_with_budget, DependencyGraphs,
+    DependencyGraphsRefusal, Discharge, Discharger, EnvironmentRecord, ItemRef, PremiseResult,
+    ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
+    DEFAULT_MAX_WORK, FORMAT,
 };
 pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,

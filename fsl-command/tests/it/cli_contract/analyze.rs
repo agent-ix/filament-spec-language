@@ -1357,6 +1357,102 @@ mod persisted_analyze {
         }
     }
     #[test]
+    #[trace("FR-620-AC-19", "FR-621-AC-35", "FSpec-FR-520-AC-18")]
+    fn persisted_meaning_refuses_changed_selected_snapshot_on_source_and_package() {
+        let (case, paths) = paths(json!({"claim":"No","backend":BACKEND}));
+        for path in paths {
+            case.json("start.json", &start());
+            let mut request: Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            request["request"]["subject"] = json!({
+                "initial_states":[{"authority":"contracts","identity":"queue-start"}],
+                "universes":[{"authority":"contracts","identity":"queue-start"}],
+                "proof_bounds":[],
+            });
+            std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let bytes = reader
+                        .encode(&compute.execute().expect("real original result"), LIMITS)
+                        .expect("original content is persistable");
+                    reader.read(&bytes, LIMITS).expect("same actual owner reads valid accounting");
+                    let original: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert!(original["outcome"]["items"][0]["record"].get("accounting").is_none());
+                    assert!(original["outcome"]["items"][0]["record"].get("record").is_none());
+                    for (member, value) in [
+                        ("request_index", json!(42)), ("surprise", json!(true)),
+                        ("settled_by", json!("disposition")),
+                        ("constraint", json!({"ordinal":0,"package":"contracts/queue","path":[{"node":9007199254740991_u64}]})),
+                    ] {
+                        let mut changed = original.clone();
+                        changed["outcome"]["items"][0]["accounting"][member] = value;
+                        assert!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS).is_err(),
+                            "invalid canonical accounting {member} is refused before provider execution");
+                    }
+                    for (member, value) in [
+                        ("surprise", json!(true)),
+                        ("accounting", original["outcome"]["items"][0]["accounting"].clone()),
+                        ("record", json!({"settled_by":"result"})),
+                    ] {
+                        let mut changed = original.clone();
+                        changed["outcome"]["items"][0]["record"][member] = value;
+                        assert!(matches!(reader.read(&serde_json::to_vec(&changed).unwrap(), LIMITS),
+                            Err(command::AnalyzeReadError::Record(refusal)) if refusal.pointer == format!("/{member}")),
+                            "the canonical terminal reader rejects an extra {member} without normalization");
+                    }
+                    bytes
+                },
+            )
+            .expect("original source/package admission");
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let mut changed = start();
+            changed["populations"][0]["objects"][0]["fields"]["value"]["integer"] = json!("1");
+            case.json("start.json", &changed);
+            command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    assert!(matches!(
+                        reader.read(&bytes, LIMITS),
+                        Err(command::AnalyzeReadError::Context("/meaning"))
+                    ));
+                    assert_eq!(
+                        calls.load(Ordering::SeqCst),
+                        1,
+                        "context refusal executes no engine"
+                    );
+                    let fresh = compute
+                        .execute()
+                        .expect("changed valid snapshot executes normally");
+                    let own = reader
+                        .encode(&fresh, LIMITS)
+                        .expect("new original content is persistable");
+                    reader
+                        .read(&own, LIMITS)
+                        .expect("new owner accepts its own result");
+                },
+            )
+            .expect("changed valid content is admitted under the same logical snapshot identity");
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[test]
     #[trace("FR-620-AC-19", "FR-620-AC-20", "FR-621-AC-34")]
     fn admitted_analyze_typed_hit_retains_the_new_source_path_for_identical_content() {
         let (case, paths) = paths(json!({"claim":"No","backend":BACKEND}));

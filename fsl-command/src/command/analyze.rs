@@ -608,6 +608,10 @@ fn run_package_with<R>(
                 documents: &documents,
                 limits,
                 certification: certification_override,
+                effective_certification: certification_from_profile_selections(
+                    certification_override,
+                    &admitted.lock().profile_selections,
+                ),
                 selections: items.as_deref().unwrap_or_default(),
                 subject: &meaning_subject,
                 invocation: meaning_invocation.as_ref(),

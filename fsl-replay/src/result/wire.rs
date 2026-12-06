@@ -115,6 +115,42 @@ pub enum CauseCodecError {
 
 /// A [`CauseCodecError::Shape`] refusal.
 impl DisagreementCause {
+    /// Validate the closed cause syntax without resolving package declarations.
+    ///
+    /// This establishes shape only. Full admission still uses [`Self::from_json`]
+    /// with the actual owning package. Hybrid causes require that contextual
+    /// reader and its original checked hybrid model.
+    ///
+    /// # Errors
+    /// Returns the shared member/value refusal or missing hybrid context.
+    #[implements("FR-630-AC-14")]
+    pub fn validate_json_shape(text: &str) -> Result<(), CauseCodecError> {
+        let document = filament_canonical::read(text.as_bytes(), u64::MAX)?;
+        let splice = Splice {
+            document: &document,
+            elements: RefCell::new(Vec::new()),
+        };
+        let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
+        let wire: CauseWire<ElementSlot> = serde_json::from_slice(&bytes)?;
+        match wire {
+            CauseWire::Verdicts { .. } | CauseWire::NoValue { .. } => Ok(()),
+            CauseWire::Witness {
+                given,
+                derived,
+                failure,
+                ..
+            } => {
+                let elements = splice.elements.into_inner();
+                for record in given.into_iter().chain(derived) {
+                    record.validate_syntax(&elements)?;
+                }
+                failure.read()?;
+                Ok(())
+            }
+            CauseWire::HybridTrace { .. } => Err(CauseCodecError::MissingHybridModel),
+        }
+    }
+
     /// FR-269: this cause's JSON document.
     pub fn to_json(
         &self,
@@ -819,6 +855,47 @@ fn canonical_decimal(text: &str) -> Option<u64> {
 }
 
 impl RecordWire<ElementSlot> {
+    #[implements("FR-630-AC-14")]
+    fn validate_syntax(self, elements: &[NodeRef<'_>]) -> Result<(), CauseCodecError> {
+        let element = elements
+            .get(self.deciding_element.0)
+            .ok_or(CauseCodecError::Shape("deciding_element"))?;
+        let bytes = filament_canonical::to_vec(element, Limits::new(u64::MAX))?;
+        let mut record = RecordWire {
+            quantifier: self.quantifier,
+            deciding_comparison: self.deciding_comparison,
+            operands: self.operands,
+            decision_path: self.decision_path,
+            deciding_element: serde_json::from_slice::<Box<RawValue>>(&bytes)?,
+            index: self.index,
+            value_path: self.value_path,
+            trace_position: self.trace_position,
+        };
+        if let Node::String(node) = element.node() {
+            if record.quantifier.is_some()
+                || record.index.is_some()
+                || record.deciding_comparison.is_some()
+                || record.operands.is_some()
+                || record.decision_path.is_some()
+            {
+                return Err(CauseCodecError::Shape("deciding_element"));
+            }
+            ProtocolWitnessWire {
+                deciding_element: node.to_owned(),
+                value_path: record.value_path,
+                trace_position: record
+                    .trace_position
+                    .ok_or(CauseCodecError::Shape("trace_position"))?,
+            }
+            .validate()
+        } else {
+            if let Some(position) = record.trace_position.take() {
+                canonical_decimal(&position).ok_or(CauseCodecError::Shape("trace_position"))?;
+            }
+            record.validate_state()
+        }
+    }
+
     fn read(
         mut self,
         keys: Keys<'_>,

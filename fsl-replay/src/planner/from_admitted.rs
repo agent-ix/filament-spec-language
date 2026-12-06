@@ -13,8 +13,8 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_package::{
-    BareClauseFormRefusal, BarePackage, CompositionMemberValue, CompositionModelContextRefusal,
-    CompositionView, CompositionViewRefusal, OwnedNodeRef,
+    AnalysisView, BareClauseFormRefusal, BarePackage, CompositionMemberValue,
+    CompositionModelContextRefusal, CompositionView, CompositionViewRefusal, OwnedNodeRef,
 };
 use fsl_semantics::check::wire_id::{
     StructuralKeyMaterializationError, StructuralKeys, WireIdError,
@@ -417,6 +417,39 @@ fn clause<'a, 'p>(
 }
 
 impl<'a, 'p> PackageComposition<'a, 'p> {
+    #[implements("FSpec-FR-492-AC-18")]
+    pub(super) fn from_node(
+        root: &'a BarePackage<'p>,
+        node: &NodeKey,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<PackageComposition<'a, 'a>, PackageCompositionRefusal>
+    where
+        'p: 'a,
+    {
+        let root: &'a BarePackage<'a> = root;
+        let mut keys = StructuralKeys::default();
+        let mut work = Work {
+            budget,
+            locus: NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "composition_selected_node",
+            },
+        };
+        let mut selected = None;
+        for row in root.claim_names() {
+            work.visit()?;
+            if work.key(root.package(), &row.declaration, &mut keys)? == *node {
+                if selected.is_some_and(|prior| prior != &row.declaration) {
+                    return Err(PackageCompositionRefusal::Member);
+                }
+                selected = Some(&row.declaration);
+            }
+        }
+        let selected = selected.ok_or(PackageCompositionRefusal::Member)?;
+        let view = root.composition_with_budget(selected, work.budget)?;
+        PackageComposition::<'a, 'a>::from_view(root, &view, work.budget)
+    }
+
     /// The actual declaration's structural identity.
     pub fn node(&self) -> &NodeKey {
         &self.node
@@ -553,6 +586,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     /// Original view, witness, form, property and native refusals; no missing
     /// package fact is replaced by a source declaration or an empty fact set.
     #[implements("FSpec-FR-491-AC-9", "FR-530-AC-2")]
+    #[implements("FSpec-FR-492-AC-18")]
     pub fn from_view(
         root: &'a BarePackage<'p>,
         view: &CompositionView<'p>,
@@ -869,7 +903,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             let fairness = key_build::fairness_keys_with_budget(&form.fairness, work.budget)
                 .map_err(key_error)?;
             let role = work.text("claim")?;
-            let key = key_build::item_key(
+            let mut key = key_build::item_key(
                 ItemKeyInput {
                     claim: OccurrenceKey::new(clause.node.clone(), Origin::new(Role::new(role), 0)),
                     kind: ClaimKind::TemporalSatisfaction,
@@ -883,6 +917,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 Some(work.budget),
             )
             .map_err(key_error)?;
+            key.component_package = Some(work.text(clause.owner.package().name())?);
             let source = work.region(
                 guarantee_sources
                     .get(position)
@@ -912,7 +947,6 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             derived.premise_subject = Some(
                 key_build::subject_text_with_budget(
                     &result.clauses[premise.on].subject,
-                    &[],
                     work.budget,
                 )
                 .map_err(key_error)?,

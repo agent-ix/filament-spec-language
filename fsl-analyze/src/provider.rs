@@ -570,19 +570,50 @@ fn domain_key_wire(
     graph: &WireGraph,
     key: &DomainKey,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    domain_key_wire_with(key, &|node| node_wire(graph, node))
+}
+
+#[implements("FSpec-FR-491-AC-11")]
+fn domain_key_wire_with(
+    key: &DomainKey,
+    node: &impl Fn(&NodeKey) -> Result<serde_json::Value, serde_json::Error>,
+) -> Result<serde_json::Value, serde_json::Error> {
     Ok(match key {
-        DomainKey::Node { node, path } => {
-            serde_json::json!({"type": "node", "node": node_wire(graph, node)?, "path": path})
+        DomainKey::Node { node: key, path } => {
+            serde_json::json!({"type": "node", "node": node(key)?, "path": path})
         }
         DomainKey::Population {
             member_type,
             ordinal,
         } => serde_json::json!({
             "type": "population",
-            "member_type": node_wire(graph, member_type)?,
+            "member_type": node(member_type)?,
             "ordinal": ordinal,
         }),
     })
+}
+
+/// Encode the original unbounded domains, using the route's node identity form.
+#[implements("FSpec-FR-491-AC-11")]
+pub(crate) fn unbounded_extent_wire<'a>(
+    domains: impl IntoIterator<Item = (&'a DomainKey, DomainKind)>,
+    finite_bound_available: bool,
+    node: impl Fn(&NodeKey) -> Result<serde_json::Value, serde_json::Error>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let domains = domains
+        .into_iter()
+        .map(|(key, kind)| {
+            Ok(serde_json::json!({
+                "domain": domain_key_wire_with(key, &node)?,
+                "kind": kind.to_wire(),
+            }))
+        })
+        .collect::<Result<Vec<_>, serde_json::Error>>()?;
+    Ok(serde_json::json!({
+        "classification": "unbounded",
+        "domains": domains,
+        "finite_bound_available": finite_bound_available,
+    }))
 }
 
 /// `bound`'s FR-331 `ProofBound`.
@@ -640,17 +671,11 @@ fn request_item_wire(
         }),
         ExtentClassification::Unbounded {
             finite_bound_available,
-        } => serde_json::json!({
-            "classification": "unbounded",
-            "domains": item
-                .unbounded()
-                .iter()
-                .map(|(key, kind)| {
-                    Ok(serde_json::json!({"domain": domain_key_wire(graph, key)?, "kind": kind.to_wire()}))
-                })
-                .collect::<Result<Vec<_>, serde_json::Error>>()?,
-            "finite_bound_available": finite_bound_available,
-        }),
+        } => unbounded_extent_wire(
+            item.unbounded().iter().map(|(key, kind)| (key, *kind)),
+            finite_bound_available,
+            |node| node_wire(graph, node),
+        )?,
     };
     let named = match item.candidates() {
         CandidateOutcome::Candidates(set) => set.requested_backend(),

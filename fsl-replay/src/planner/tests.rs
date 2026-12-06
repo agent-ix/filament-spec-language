@@ -77,6 +77,8 @@ pub(super) fn model_claim_key(stutter: bool, fairness: &[FairnessConstraint]) ->
         .collect();
     set.sort();
     ItemKey {
+        component_package: None,
+        assumptions: Vec::new(),
         claim: claim("P"),
         kind: ClaimKind::TemporalSatisfaction,
         temporal: Some(TemporalKey {
@@ -93,6 +95,8 @@ pub(super) fn model_claim_key(stutter: bool, fairness: &[FairnessConstraint]) ->
 
 fn contract_key(role: CorrespondenceRole, operation: Option<OperationRef>) -> ItemKey {
     ItemKey {
+        component_package: None,
+        assumptions: Vec::new(),
         claim: claim("G"),
         kind: ClaimKind::OperationContract,
         temporal: None,
@@ -162,6 +166,8 @@ fn declaration_with(with_progress: bool, fp: &FairnessConstraint) -> PlannerDecl
     );
     frame.operation = operation.clone();
     PlannerDeclaration {
+        original_requests: Default::default(),
+        public_original_requests: Default::default(),
         role: ItemRole::Guarantee,
         node: node("G"),
         package: PACKAGE.to_owned(),

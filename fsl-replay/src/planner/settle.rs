@@ -8,6 +8,8 @@
 //! (FSpec FR-492 "Interface mismatch"), never promotes a `tested` premise,
 //! and caps trust at the weakest deciding premise.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeSet;
 
 use fsl_foundation::source::provenance::SourceRegion;
@@ -55,8 +57,11 @@ impl Default for Budget {
 /// Why a settlement could not run. These are caller defects, not requests
 /// the planner refuses: a request from [`super::read_settlement_request`]
 /// against the same declaration never hits [`Self::Mismatch`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SettleRefusal {
+    /// The original admitted operation stopped or denied cumulative native work.
+    #[error(transparent)]
+    Contextual(#[from] super::RequestRefusal),
     /// The request does not belong to the declaration (slot count, roles or
     /// item node differ).
     #[error("the request does not belong to the declaration")]
@@ -324,19 +329,32 @@ pub fn settle(
     if request.package != package.graph().package_name() {
         return Err(SettleRefusal::Mismatch);
     }
-    let declaration = PlannerDeclaration::from_package(package, &request.item.node)
-        .map_err(|_| SettleRefusal::Mismatch)?;
-    settle_declared_under(&declaration, request, budget, policy)
+    if !package
+        .graph()
+        .compositions()
+        .iter()
+        .any(|item| item.node() == &request.item.node)
+        && !package
+            .graph()
+            .implementation_guarantees()
+            .iter()
+            .any(|item| item.node() == &request.item.node)
+    {
+        return Err(SettleRefusal::Mismatch);
+    }
+    request.settle_bound(budget, policy)
 }
 
 /// [`settle_declared`] admitting as `proved` what `policy` admits: the part
 /// of [`settle()`] that follows the package's declaration.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(crate) fn settle_declared_under(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
     budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<PlannerResult, SettleRefusal> {
+    request.account_step("planner_settlement")?;
     let mut result = settle_declared(declaration, request, budget)?;
     let (value, cause, certification) = under_policy(
         policy,
@@ -350,15 +368,18 @@ pub(crate) fn settle_declared_under(
     result.value = value;
     result.cause = cause;
     result.certification = certification;
+    request.account_step("planner_settlement_finish")?;
     Ok(result)
 }
 
 /// Settle `declaration` from `request`.
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(crate) fn settle_declared(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
     budget: Budget,
 ) -> Result<PlannerResult, SettleRefusal> {
+    request.account_buffer::<SlotOutcome>(request.slots.len())?;
     if request.slots.len() != declaration.slots.len()
         || request.item.node != declaration.node
         || request.item.role != declaration.role
@@ -401,6 +422,7 @@ pub(crate) fn settle_declared(
     let mut slots = Vec::with_capacity(declaration.slots.len());
     for (index, (derived, request_slot)) in declaration.slots.iter().zip(&request.slots).enumerate()
     {
+        request.account_step("planner_slot_settlement")?;
         // One work unit per slot read.
         if u64::try_from(index).unwrap_or(u64::MAX) >= max_work {
             return Ok(PlannerResult {
