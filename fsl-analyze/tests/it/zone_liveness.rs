@@ -493,7 +493,7 @@ fn settled_non_zeno(
                 fsl_replay::CertificateCheckLimits::default(),
             )
         },
-        |payload| {
+        |payload, _output_owner| {
             replay(world, payload).map(|settlement| fsl_replay::ModelTraceReplayResult {
                 settlement,
                 hints: Vec::new(),
