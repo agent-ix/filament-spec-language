@@ -6686,6 +6686,7 @@ fn unavailable_graph_record(
     ))
 }
 
+#[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
 fn accounting_document_error(
     error: fsl_replay::outcome::accounting::AccountingError,
 ) -> AnalyzeDocumentError {
