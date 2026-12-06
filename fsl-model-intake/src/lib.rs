@@ -163,7 +163,7 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     }
 }
 
-#[implements("FR-260-AC-2", "FR-056-AC-19")]
+#[implements("FR-260-AC-2", "FR-056-AC-19", "FR-056-AC-13", "FR-056-AC-14")]
 fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
     let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
     let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
@@ -174,11 +174,17 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
         },
     )
     .map_err(|error| {
-        refusal(format!(
-            "package document is malformed JSON at byte {}: {}",
-            error.offset, error.message
-        ))
+        match filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX)) {
+            Err(shared) => reader_refusal(shared, bytes.len()),
+            Ok(_) => refusal(format!(
+                "package document is malformed JSON at byte {}: {}",
+                error.offset, error.message
+            )),
+        }
     })?;
+    if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
+        return Err(noncanonical_number(pointer, inexact, lexeme));
+    }
     let envelope = agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), parsed)]);
 
     let diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
@@ -221,6 +227,134 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
         .find_map(|(key, value)| (key == "ir").then_some(value))
         .expect("the validation envelope contains ir");
     value_from_json(ir).map_err(|error| refusal(error))
+}
+
+/// Inspect the producer tree in source order before schema validation or
+/// serde conversion. A non-finite double is a reader fault and precedes a
+/// finite but inexact number found earlier in the document.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
+fn first_inexact_number(
+    root: &agent_ix_semantic_ir::json::Json,
+) -> Option<(
+    fsl_foundation::diagnostic::JsonPointer,
+    fsl_semantics::model::refusal::Inexact,
+    &str,
+)> {
+    use agent_ix_semantic_ir::json::Json;
+    use fsl_foundation::diagnostic::JsonPointer;
+    enum Step<'a> {
+        Member(&'a str),
+        Element(usize),
+    }
+    enum Children<'a> {
+        Items(std::iter::Enumerate<std::slice::Iter<'a, Json>>),
+        Members(std::slice::Iter<'a, (String, Json)>),
+    }
+    let mut first = None;
+    let mut open: Vec<(Option<Step<'_>>, Children<'_>)> = Vec::new();
+    let mut next = Some((None, root));
+    loop {
+        if let Some((step, value)) = next.take() {
+            match value {
+                Json::Number(lexeme) => {
+                    if let Some(inexact) =
+                        fsl_semantics::model::intake::number_lexeme_inexactness(lexeme)
+                    {
+                        let pointer = open
+                            .iter()
+                            .filter_map(|(step, _)| step.as_ref())
+                            .chain(step.as_ref())
+                            .fold(JsonPointer::root(), |pointer, step| match step {
+                                Step::Member(name) => pointer.key(name),
+                                Step::Element(index) => pointer.key(&index.to_string()),
+                            });
+                        let issue = (pointer, inexact, lexeme.as_str());
+                        if !lexeme.parse::<f64>().is_ok_and(f64::is_finite) {
+                            return Some(issue);
+                        }
+                        if first.is_none() {
+                            first = Some(issue);
+                        }
+                    }
+                }
+                Json::Array(items) => open.push((step, Children::Items(items.iter().enumerate()))),
+                Json::Object(members) => open.push((step, Children::Members(members.iter()))),
+                Json::Null | Json::Bool(_) | Json::Str(_) => {}
+            }
+        }
+        let Some((_, children)) = open.last_mut() else {
+            return first;
+        };
+        let child = match children {
+            Children::Items(items) => items
+                .next()
+                .map(|(index, item)| (Step::Element(index), item)),
+            Children::Members(members) => members
+                .next()
+                .map(|(name, value)| (Step::Member(name), value)),
+        };
+        match child {
+            Some((step, value)) => next = Some((Some(step), value)),
+            None => {
+                open.pop();
+            }
+        }
+    }
+}
+
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
+fn noncanonical_number(
+    document_pointer: fsl_foundation::diagnostic::JsonPointer,
+    inexact: fsl_semantics::model::refusal::Inexact,
+    lexeme: &str,
+) -> ModelRefusal {
+    ModelRefusal {
+        code: fsl_foundation::Code::NoncanonicalWire,
+        detail: format!(
+            "package document number {lexeme} at {:?} has no exact RFC 8785 spelling",
+            document_pointer.as_str()
+        ),
+        cause: ModelRefusalCause::NoncanonicalNumber {
+            inexact,
+            document_pointer,
+        },
+    }
+}
+
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
+fn reader_refusal(error: filament_canonical::ReadError, actual: usize) -> ModelRefusal {
+    use filament_canonical::ReadError;
+    use fsl_semantics::model::refusal::Inexact;
+    match error {
+        ReadError::NumberOutOfRange {
+            pointer, lexeme, ..
+        } => match pointer.parse() {
+            Ok(pointer) => noncanonical_number(
+                pointer,
+                fsl_semantics::model::intake::number_lexeme_inexactness(&lexeme)
+                    .unwrap_or(Inexact::Number),
+                &lexeme,
+            ),
+            Err(_) => refusal(format!(
+                "package number has an invalid reader pointer: {pointer}"
+            )),
+        },
+        ReadError::Allocation { requested } => ModelRefusal {
+            code: fsl_foundation::Code::ResourceExhausted,
+            cause: ModelRefusalCause::AllocationFailed { requested },
+            detail: format!("package document read could not allocate {requested} bytes"),
+        },
+        ReadError::Limit(limit) => ModelRefusal {
+            code: fsl_foundation::Code::ResourceExhausted,
+            cause: ModelRefusalCause::IntakeLimitExceeded {
+                limit: fsl_semantics::model::normalize::IntakeLimit::InputBytes,
+                bound: u64::try_from(actual).unwrap_or(u64::MAX),
+                actual: u64::try_from(limit.required).unwrap_or(u64::MAX),
+            },
+            detail: "package document read exceeded its input byte bound".to_owned(),
+        },
+        other => refusal(format!("package document could not be read: {other}")),
+    }
 }
 
 /// Retains every blocking FCD diagnostic while mapping the first refusal to

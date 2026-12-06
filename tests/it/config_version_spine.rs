@@ -852,7 +852,7 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312-AC-6: the clause-run accounting object carries all ten counters;
+/// FR-312-AC-6: the clause-run accounting object carries all eleven counters;
 /// the legacy direct `work_units` member is not accepted.
 #[trace("TC-891", "FR-312-AC-6")]
 #[test]
@@ -886,7 +886,8 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
         "unit_edges":7,
         "value_occurrences":8,
         "work_units":9,
-        "result_units":10
+        "result_units":10,
+        "projection_bytes":10
     });
     std::fs::write(
         path.join("request.json"),

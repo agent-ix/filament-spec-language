@@ -2310,8 +2310,7 @@ fn only_the_modifies_refusal_is_reported_when_both_members_are_invalid() {
 
 /// FR-103-AC-3, FR-056-AC-43 (TC-458 step 3, part 1; TC-897 step 5): a
 /// parameter typed `Decimal` is admitted once its wire policy is supplied and
-/// has no checked type; without the policy the semantic-IR validator refuses
-/// it (`DECIMAL_POLICY_MISSING`), the one refusal.
+/// has no checked type. The outer adapter owns producer-policy rejection.
 #[trace("TC-458", "FR-103-AC-3", "TC-897")]
 #[test]
 fn a_decimal_typed_parameter_admits_with_its_policy() {
@@ -2327,20 +2326,6 @@ fn a_decimal_typed_parameter_admits_with_its_policy() {
             json!([]),
         )
     };
-    let missing_policy = admit(&document_with_note(note.clone()))
-        .expect_err("a native Decimal without a wire policy refuses upstream");
-    let UnitIntakeCause::Refused(refusals) = missing_policy.cause else {
-        panic!("{missing_policy:?}: expected a Refused cause");
-    };
-    let parameter_node = note["identity"].as_str().unwrap();
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert!(
-        matches!(& refusals[0].cause,
-            fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
-                if node == parameter_node
-        ) && refusals[0].code.as_str() == "invalid_model_binding",
-        "{refusals:?}"
-    );
     note["decimal"] = json!({"precision": 5, "scale": 2});
     admit(&document_with_note(note)).expect("a Decimal parameter with its policy is admitted");
 }
