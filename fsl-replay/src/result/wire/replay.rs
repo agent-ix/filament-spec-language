@@ -180,7 +180,7 @@ impl From<ScalarLimits> for Charges {
 /// The `limit` member of a row an accounting limit stopped.
 fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
     LimitWire {
-        owner: crate::ResultLimit::from(&crate::spine::CallIncomplete {
+        owner: crate::outcome::ResultLimit::from(&crate::spine::CallIncomplete {
             record: record.clone(),
             location: None,
         }),
@@ -193,7 +193,7 @@ fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
 #[derive(Serialize)]
 struct LimitWire {
     #[serde(flatten)]
-    owner: crate::ResultLimit,
+    owner: crate::outcome::ResultLimit,
     consumed: String,
     next_charge: String,
     charge_point: &'static str,

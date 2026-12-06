@@ -14,8 +14,9 @@
 use super::*;
 use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
-use crate::{ModelCounterexampleWire, ProtocolCounterexampleWire, ProtocolWire};
-use filament_exact::ObjectReference;
+use crate::outcome::{ProtocolCounterexampleWire, ProtocolWire};
+use crate::ModelCounterexampleWire;
+use filament_exact::{EffectiveId, ObjectReference};
 use fsl_eval::simulation::protocol::ProtocolState;
 use fsl_eval::simulation::StateKey;
 use serde_json::Value as Json;
@@ -64,6 +65,24 @@ fn native(pointer: impl Into<String>) -> ReplayRefusal {
     refused(ModelTraceRefusal::NativeWire {
         pointer: pointer.into(),
     })
+}
+
+/// Canonical structural text for an effective declaration, streamed through
+/// the caller's existing output reservation rather than materialized first.
+fn encode_effective_id_text<S: filament_canonical::Sink + ?Sized>(
+    effective: &EffectiveId,
+    writer: &mut filament_canonical::Writer<'_, S>,
+) -> Result<(), filament_canonical::Error> {
+    writer.begin_array()?;
+    for original in effective.owner_chain() {
+        writer.begin_object()?;
+        writer.name("node")?;
+        writer.string(original.node())?;
+        writer.name("package")?;
+        writer.string(original.package())?;
+        writer.end_object()?;
+    }
+    writer.end_array()
 }
 
 /// A post-state mismatch from typed replay is an invalid supplied wire value
@@ -2201,9 +2220,7 @@ pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
         source: locus.source,
         refused: std::cell::RefCell::new(None),
     };
-    let bytes = scope.encoded(|writer| {
-        filament_canonical::Encode::encode_into(&crate::id_text::EffectiveText(effective), writer)
-    })?;
+    let bytes = scope.encoded(|writer| encode_effective_id_text(effective, writer))?;
     scope.work(bytes.len())?;
     let text = String::from_utf8(bytes).map_err(|_| {
         NativeProtocolPrefixRefusal::Fault("the original effective-id writer emits UTF8")

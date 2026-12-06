@@ -933,26 +933,48 @@ impl ProtocolWitnessWire {
             Ok::<_, P>(text)
         };
         let deciding_element = copy(node)?;
-        let observation = &record.value_path.observation;
-        let observation = ObservationWire {
-            authority: copy(&observation.authority)?,
-            identity: copy(&observation.identity)?,
+        let mut path_funding = |request: filament_exact::ValueFundingRequest| {
+            let (kind, amount) = match request {
+                filament_exact::ValueFundingRequest::Work { units } => (K::Work, units as u128),
+                filament_exact::ValueFundingRequest::Reserve { bytes }
+                | filament_exact::ValueFundingRequest::InitializePayload {
+                    initialized_bytes: bytes,
+                } => (K::Storage, bytes as u128),
+                filament_exact::ValueFundingRequest::InitializeInteger {
+                    initialized_limbs32,
+                    ..
+                } => (
+                    K::Storage,
+                    (initialized_limbs32 as u128)
+                        .checked_mul(4)
+                        .ok_or(P::Fault("recording witness path storage bound overflowed"))?,
+                ),
+            };
+            crate::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
         };
-        let universe = crate::project_native_protocol_node_text(
-            system,
-            original,
-            cancel,
-            object.universe().root_type(),
-            locus,
-        )?;
-        let object_type = crate::model_check::replay::project_native_protocol_effective_text(
-            system,
-            original,
-            cancel,
-            object.object_type(),
-            locus,
-        )?;
-        let object_identity = copy(object.object().as_str())?;
+        let value_path = RuntimeValuePathWire::project(&record.value_path, &mut path_funding)
+            .map_err(|error| match error {
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                    filament_exact::ValueFundingError::Policy(error),
+                ) => error,
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                    filament_exact::ValueFundingError::Allocation { requested },
+                ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                )),
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
+                    filament_exact::ValueFundingError::Capacity { requested },
+                ) => {
+                    let _ = requested;
+                    P::Fault("recording witness path exceeds representable capacity")
+                }
+                fsl_foundation::runtime_value_path_wire::PathProjectionError::Wire(_) => {
+                    P::Fault("recording witness path has no wire spelling")
+                }
+            })?;
+        if !value_path.is_object_root_without_steps() {
+            return Err(P::Fault("recording witness path is not an object root"));
+        }
         let trace_position = record
             .trace_position
             .as_ref()
@@ -960,18 +982,7 @@ impl ProtocolWitnessWire {
             .transpose()?;
         Ok(Self {
             deciding_element,
-            value_path: PathWire {
-                kind: PathKind::RuntimeValue,
-                root: RootWire {
-                    observation,
-                    subject: SubjectWire::Object {
-                        universe,
-                        object_type,
-                        object_identity,
-                    },
-                },
-                steps: Vec::new(),
-            },
+            value_path,
             trace_position,
         })
     }
@@ -984,17 +995,9 @@ impl ProtocolWitnessWire {
         &self,
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
-        let SubjectWire::Object {
-            universe,
-            object_type,
-            object_identity,
-        } = &self.value_path.root.subject
-        else {
+        let Some(path) = self.value_path.object_root() else {
             return Err(filament_canonical::Error::ReservationDenied { requested: 0 });
         };
-        if !self.value_path.steps.is_empty() {
-            return Err(filament_canonical::Error::ReservationDenied { requested: 0 });
-        }
         writer.begin_object()?;
         writer.name("deciding_element")?;
         writer.string(&self.deciding_element)?;
@@ -1007,20 +1010,20 @@ impl ProtocolWitnessWire {
         writer.name("observation")?;
         writer.begin_object()?;
         writer.name("authority")?;
-        writer.string(&self.value_path.root.observation.authority)?;
+        writer.string(path.authority)?;
         writer.name("identity")?;
-        writer.string(&self.value_path.root.observation.identity)?;
+        writer.string(path.identity)?;
         writer.end_object()?;
         writer.name("subject")?;
         writer.begin_object()?;
         writer.name("tag")?;
         writer.string("object")?;
         writer.name("universe")?;
-        writer.string(universe)?;
+        writer.string(path.universe)?;
         writer.name("type")?;
-        writer.string(object_type)?;
+        writer.string(path.object_type)?;
         writer.name("object_identity")?;
-        writer.string(object_identity)?;
+        writer.string(path.object_identity)?;
         writer.end_object()?;
         writer.end_object()?;
         writer.name("steps")?;

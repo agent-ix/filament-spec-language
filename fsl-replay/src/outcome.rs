@@ -2145,6 +2145,7 @@ impl<D> OutcomeItem<D> {
             clause,
             axes,
             protocol_conformance,
+            shared_recording_output,
             category,
         } = self;
         match convert(load_buffering_diagnostics) {
@@ -2177,6 +2178,7 @@ impl<D> OutcomeItem<D> {
                 clause,
                 axes,
                 protocol_conformance,
+                shared_recording_output,
                 category,
             }),
             Err((load_buffering_diagnostics, original)) => Err((
@@ -2209,6 +2211,7 @@ impl<D> OutcomeItem<D> {
                     clause,
                     axes,
                     protocol_conformance,
+                    shared_recording_output,
                     category,
                 },
                 original,
@@ -3426,7 +3429,7 @@ impl serde::Serialize for ConformanceGlobalPublication<'_> {
 
 /// A prefix view over its original funded rows and moved publication metadata.
 /// This representation establishes no native coverage or summary eligibility.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct SharedConformancePrefixOutput {
     observations: usize,
     raw: std::sync::Arc<ProtocolConformanceOutput>,
@@ -4078,7 +4081,7 @@ fn shared_prefix_signed_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
 }
 
 /// The assessment of the first `observations` observations of a recording.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ConformancePrefixOutput {
     /// Original native disposition cause when this prefix lacks authority.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4932,6 +4935,7 @@ impl OutcomeItem {
                 index,
                 accounting::AccountingSettlement::Disposition,
             ),
+            load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -7124,7 +7128,7 @@ fn read_outcome_document_in_context(
             path: String::new(),
             source,
         })?;
-    read_outcome_document_owned(wire)
+    read_outcome_document_owned_in_context(wire, context)
 }
 
 /// Validate an already materialized outcome value through the shared semantic,
@@ -7136,6 +7140,13 @@ fn read_outcome_document_in_context(
 #[implements("FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
 pub fn read_outcome_document_owned(
     wire: serde_json::Value,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    read_outcome_document_owned_in_context(wire, None)
+}
+
+fn read_outcome_document_owned_in_context(
+    wire: serde_json::Value,
+    context: Option<&crate::DiagnosticReadContext<'_>>,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let mut accounting_omissions = Vec::new();
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {

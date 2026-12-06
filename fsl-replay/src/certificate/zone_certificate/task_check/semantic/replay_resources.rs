@@ -13,6 +13,7 @@ use ix_trace_rs::implements;
 
 use super::funding::Funding;
 use super::replay::{ReplayResources, ReplayStop};
+use crate::outcome::TaskProductTraceReplayRefusal;
 pub(in super::super) use crate::certificate::resources::Scope;
 pub use crate::certificate::resources::{
     CheckerResourceRefusal as TaskReplayResourceRefusal, CheckerResources as TaskReplayResources,
@@ -38,8 +39,8 @@ impl Scope<'_, '_> {
         claim: &fsl_semantics::check::CheckedScheduleClaim,
         trace: &fsl_eval::simulation::model::TaskProductTrace,
         post_keys: &[&StateKey],
-    ) -> Result<(), crate::TaskProductTraceReplayRefusal> {
-        use crate::TaskProductTraceReplayRefusal as Refused;
+    ) -> Result<(), TaskProductTraceReplayRefusal> {
+        use TaskProductTraceReplayRefusal as Refused;
         let plan = super::plan::select(source, claim, self).map_err(|stop| match stop {
             super::funding::Stop::Plan(error) => Refused::Plan(error),
             super::funding::Stop::Automaton(error) => Refused::Lowering(error),

@@ -1067,7 +1067,7 @@ pub struct RecordingAccountingStorage {
     cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
 }
 /// Immutable original accounting, initialized by consuming its one storage owner.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RecordedRecordingAccounting {
     cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
 }
@@ -1216,6 +1216,8 @@ impl OutcomeAccounting {
     pub(super) fn from_admitted_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_admitted_terminal(record).map(Some),
+            original_recording: None,
+            omit_partial_failure_err: false,
         }
     }
 

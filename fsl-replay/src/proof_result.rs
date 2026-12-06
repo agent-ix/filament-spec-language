@@ -2233,6 +2233,8 @@ pub struct TerminalRecordParts<D = crate::RecordedDiagnosticStream> {
     protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
     diagnostic: Option<CatalogCode>,
+    recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
+    recording_document_diagnostics: Option<crate::outcome::RecordingDocumentDiagnostics>,
     exact_certificate: Option<Box<crate::ExactProbabilityCertificate>>,
     exact_certificate_document: Option<Box<[u8]>>,
     exact_counterpart_document: Option<Box<[u8]>>,
@@ -2261,6 +2263,8 @@ impl<D> TerminalRecordParts<D> {
             protocol_analysis_key: self.protocol_analysis_key,
             protocol_analysis_root: self.protocol_analysis_root,
             diagnostic: self.diagnostic,
+            recording_diagnostic: self.recording_diagnostic,
+            recording_document_diagnostics: self.recording_document_diagnostics,
             exact_certificate: self.exact_certificate,
             exact_certificate_document: self.exact_certificate_document,
             exact_counterpart_document: self.exact_counterpart_document,
@@ -2273,27 +2277,6 @@ impl<D> TerminalRecordParts<D> {
         }
     }
 }
-impl PartialEq for TerminalRecord {
-    fn eq(&self, other: &Self) -> bool {
-        self.request_index == other.request_index
-            && self.backend == other.backend
-            && self.value == other.value
-            && self.recording_diagnostic == other.recording_diagnostic
-            && self.recording_document_diagnostics == other.recording_document_diagnostics
-            && self.cross_check == other.cross_check
-            && self.replay == other.replay
-            && self.protocol_analysis_key == other.protocol_analysis_key
-            && self.protocol_analysis_root == other.protocol_analysis_root
-            && self.diagnostic == other.diagnostic
-            && self.exact_certificate == other.exact_certificate
-            && self.exact_certificate_document == other.exact_certificate_document
-            && self.exact_counterpart_document == other.exact_counterpart_document
-            && self.disposition_detail == other.disposition_detail
-            && self.disposed == other.disposed
-            && self.diagnostic_detail == other.diagnostic_detail
-    }
-}
-
 impl<D> TerminalRecord<D> {
     /// Consume this record into its terminal value and the untouched fields
     /// that preserve its request identity, warnings, diagnostics and evidence.
@@ -2312,6 +2295,8 @@ impl<D> TerminalRecord<D> {
             protocol_analysis_key,
             protocol_analysis_root,
             diagnostic,
+            recording_diagnostic,
+            recording_document_diagnostics,
             exact_certificate,
             exact_certificate_document,
             exact_counterpart_document,
@@ -2334,6 +2319,8 @@ impl<D> TerminalRecord<D> {
                 protocol_analysis_key,
                 protocol_analysis_root,
                 diagnostic,
+                recording_diagnostic,
+                recording_document_diagnostics,
                 exact_certificate,
                 exact_certificate_document,
                 exact_counterpart_document,
@@ -2409,6 +2396,8 @@ impl<D> TerminalRecord<D> {
             protocol_analysis_key,
             protocol_analysis_root,
             diagnostic,
+            recording_diagnostic,
+            recording_document_diagnostics,
             exact_certificate,
             exact_certificate_document,
             exact_counterpart_document,
@@ -2432,6 +2421,8 @@ impl<D> TerminalRecord<D> {
                 protocol_analysis_key,
                 protocol_analysis_root,
                 diagnostic,
+                recording_diagnostic,
+                recording_document_diagnostics,
                 exact_certificate,
                 exact_certificate_document,
                 exact_counterpart_document,
@@ -2455,6 +2446,8 @@ impl<D> TerminalRecord<D> {
                     protocol_analysis_key,
                     protocol_analysis_root,
                     diagnostic,
+                    recording_diagnostic,
+                    recording_document_diagnostics,
                     exact_certificate,
                     exact_certificate_document,
                     exact_counterpart_document,
@@ -3100,7 +3093,9 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         })
     }
 
@@ -3954,7 +3949,7 @@ impl TerminalRecord {
     /// errors; this method grants no evidence or result provenance.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn clone_recording_observation(
-        &self,
+        self,
         prepared: RecordingObservationStorage,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
         use crate::NativeProtocolPrefixRefusal as P;
@@ -4023,7 +4018,7 @@ impl TerminalRecord {
                 certification: *certification,
             })
         } else {
-            self.value.clone()
+            TerminalValue::Shared(std::sync::Arc::new(self.value))
         };
         Ok(Self {
             request_index: self.request_index,
@@ -4038,14 +4033,16 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
-            recording_diagnostic: self.recording_diagnostic.clone(),
-            recording_document_diagnostics: self.recording_document_diagnostics.clone(),
+            recording_diagnostic: self.recording_diagnostic,
+            recording_document_diagnostics: self.recording_document_diagnostics,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
             disposed: self.disposed,
-            cross_check: None,
-            warnings: Vec::new(),
+            cross_check: self.cross_check,
+            warnings: self.warnings,
+            load_buffering_diagnostics: self.load_buffering_diagnostics,
+            verdict_cancellation: self.verdict_cancellation,
         })
     }
 

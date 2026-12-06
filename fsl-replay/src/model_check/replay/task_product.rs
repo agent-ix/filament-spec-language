@@ -9,9 +9,10 @@ use ix_trace_rs::implements;
 
 use super::{disagreement, ModelTraceSettlement, ModelTraceValue};
 use crate::{
-    replay_task_product_trace, CheckedSubject, TaskProductTraceReplayRefusal,
-    TaskProductTransition, TaskTransitionAction, TemporalCounterexample,
+    replay_task_product_trace, CheckedSubject, TaskProductTransition, TaskTransitionAction,
+    TemporalCounterexample,
 };
+use crate::outcome::TaskProductTraceReplayRefusal;
 
 /// Replay a schedulability refutation from its checked claim and subject.
 /// An honest finite sequence alone supplies no refutation. A refutation
