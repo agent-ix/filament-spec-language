@@ -2,6 +2,9 @@
 //! The place-id codec shared by clock-reference evaluation and admission.
 
 use filament_exact::{ObjectId, ObjectReference, Value};
+use ix_trace_rs::implements;
+
+mod membership;
 
 /// Route-neutral declared clock identity and its canonical text grammar.
 pub mod identity;
@@ -13,6 +16,28 @@ pub mod path;
 /// Whether the target type is the native clock reference's exact target.
 pub fn is_clock_type(target: &filament_exact::EffectiveId) -> bool {
     target == &crate::check::clock_reference_target()
+}
+
+/// Compare the canonical native target without constructing another identity.
+///
+/// # Errors
+/// The caller refuses an actual inspection or text comparison.
+#[implements("FR-230-AC-45", "FR-226-AC-13")]
+fn is_clock_type_with(
+    target: &filament_exact::EffectiveId,
+    budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+) -> Result<bool, filament_exact::ReservationDenied> {
+    budget.work(1)?;
+    let [original] = target.owner_chain() else {
+        return Ok(false);
+    };
+    Ok(
+        crate::model::key::text_equal_with_work(original.package(), "filament/native", &mut |n| {
+            budget.work(n)
+        })? && crate::model::key::text_equal_with_work(original.node(), "Clock", &mut |n| {
+            budget.work(n)
+        })?,
+    )
 }
 
 /// The FSL runtime type of an admitted Clock-reference DATA scalar.
@@ -65,6 +90,28 @@ impl DeclaredClockPlaces {
         Self {
             declarations: table.clone(),
         }
+    }
+
+    /// Validate a same-run reference with the original preparation owner.
+    ///
+    /// # Errors
+    /// The first caller admission or native codec refusal, without replacing it.
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    pub fn contains_with_budget<B>(
+        &self,
+        reference: &ObjectReference,
+        owner: &ObjectReference,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+        budget: &mut B,
+    ) -> Result<bool, crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        membership::Check::new(Some(budget))
+            .contains(&self.declarations, reference, owner, types)
+            .map_err(membership::error)
     }
 
     /// Check a reference already produced or admitted within this model run.
@@ -215,6 +262,117 @@ pub(crate) fn references_in<'a>(
         }
     }
     references
+}
+
+/// Collect native Clock leaves under the original caller's admission policy.
+///
+/// # Errors
+/// The first refusal occurs before its stack/result allocation or inspection.
+#[implements("FR-226-AC-13")]
+pub(crate) fn references_in_with_budget<'a, B>(
+    values: impl IntoIterator<Item = &'a Value>,
+    budget: &mut B,
+) -> Result<Vec<&'a ObjectReference>, crate::model::observation::ObservationPreparationError>
+where
+    B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
+{
+    use crate::model::observation::ObservationPreparationError as Error;
+    fn push<T, B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized>(
+        output: &mut Vec<T>,
+        value: T,
+        budget: &mut B,
+    ) -> Result<(), Error> {
+        budget
+            .reserve(std::mem::size_of::<T>())
+            .map_err(|_| Error::Denied)?;
+        if output.len() == output.capacity() {
+            let requested = output
+                .len()
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
+                .ok_or(Error::SizeOverflow)?;
+            budget
+                .permit_allocation(requested)
+                .map_err(|_| Error::Denied)?;
+            output
+                .try_reserve_exact(1)
+                .map_err(|_| Error::Allocation { requested })?;
+        }
+        output.push(value);
+        Ok(())
+    }
+    fn extend<T, B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized>(
+        output: &mut Vec<T>,
+        values: impl IntoIterator<Item = T>,
+        budget: &mut B,
+    ) -> Result<(), Error> {
+        let mut input = values.into_iter();
+        loop {
+            budget.work(1).map_err(|_| Error::Denied)?;
+            let Some(value) = input.next() else {
+                return Ok(());
+            };
+            push(output, value, budget)?;
+        }
+    }
+    let mut pending = Vec::new();
+    extend(&mut pending, values, budget)?;
+    let mut references = Vec::new();
+    loop {
+        budget.work(1).map_err(|_| Error::Denied)?;
+        let Some(value) = pending.pop() else {
+            break;
+        };
+        match value {
+            Value::Reference(reference) => {
+                if is_clock_type_with(reference.object_type(), budget).map_err(|_| Error::Denied)? {
+                    push(&mut references, reference, budget)?;
+                }
+            }
+            Value::Option(option) => extend(&mut pending, option.payload(), budget)?,
+            Value::Collection(collection) => extend(&mut pending, collection.elements(), budget)?,
+            Value::Composite(composite) => {
+                let mut slots = composite.slots().iter();
+                loop {
+                    budget.work(1).map_err(|_| Error::Denied)?;
+                    let Some(slot) = slots.next() else {
+                        break;
+                    };
+                    if let filament_exact::FieldValue::Present(value) = slot {
+                        push(&mut pending, value, budget)?;
+                    }
+                }
+            }
+            Value::Union(union) => extend(&mut pending, union.payload(), budget)?,
+            Value::Map(map) => {
+                let mut entries = map.entries().iter();
+                loop {
+                    budget.work(1).map_err(|_| Error::Denied)?;
+                    let Some((key, value)) = entries.next() else {
+                        break;
+                    };
+                    extend(&mut pending, [key, value], budget)?;
+                }
+            }
+            Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::Text(_)
+            | Value::String(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_)
+            | Value::Enum(_)
+            | Value::ClockReference(_)
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => {}
+        }
+    }
+    Ok(references)
 }
 
 /// Materialize a normalized v2 identity in the actual owner's existing K2
