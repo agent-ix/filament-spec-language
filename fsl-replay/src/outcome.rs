@@ -236,9 +236,11 @@ impl ItemLabel {
     /// The result label `value` settles. A vacuous proof is `inconclusive`,
     /// never `proved`.
     #[implements("FR-069-AC-1")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub fn of(value: &TerminalValue) -> Self {
         match value {
             TerminalValue::Shared(original) => Self::of(original.native_value()),
+            TerminalValue::ProofView(view) => Self::of(view.original_value()),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
@@ -784,13 +786,14 @@ enum BasisPreparation {
 }
 
 impl BasisPreparation {
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn for_record(record: &TerminalRecord, owner: &mut fsl_foundation::budget::OutputAdmission)
         -> Result<Self, crate::CauseCodecError> {
         let owned = match record.value() {
             TerminalValue::Proved { basis, .. }
                 if ItemLabel::of(record.value()) == ItemLabel::Proved
                     && record.backend_basis().is_none()
-                    && !matches!(record.storage_value(), TerminalValue::Shared(_)) => Some(basis),
+                    && record.storage_value().proof_source().is_none() => Some(basis),
             TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified { basis: Some(basis), .. }) => Some(basis.as_ref()),
             _ => None,
         };
@@ -1868,6 +1871,7 @@ impl OutcomeItem {
     }
 
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn terminal_item_with_basis(record: &TerminalRecord, mut preparation: BasisPreparation) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1877,7 +1881,8 @@ impl OutcomeItem {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
             }
-            | TerminalValue::Inconclusive(_) => value
+            | TerminalValue::Inconclusive(_)
+            | TerminalValue::ProofView(_) => value
                 .inconclusive_cause()
                 .map(|cause| ItemCause::inconclusive_with_basis(&cause, &mut preparation)),
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
@@ -2087,45 +2092,32 @@ impl OutcomeItem {
             }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
-        let (basis, certification) = match value {
-            TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
-            TerminalValue::Proved {
-                basis,
-                certification,
-            } => {
+        let (basis, certification) = match value.proof_view() {
+            Some((basis, certification)) => {
                 if result == ItemLabel::Proved {
                     (
                         Some(record.backend_basis().map_or_else(
-                            || match record.storage_value() {
-                                TerminalValue::Shared(source) => {
+                            || match record.storage_value().proof_source() {
+                                Some(source) => {
                                     ProofBasisOutput::SharedSource(std::sync::Arc::clone(source))
                                 }
-                                _ => preparation.take_or_legacy(basis),
+                                None => preparation.take_or_legacy(basis),
                             },
                             |basis| ProofBasisOutput::Backend(basis.clone()),
                         )),
-                        Some(*certification),
+                        Some(certification),
                     )
                 } else {
                     (None, None)
                 }
             }
-            TerminalValue::Tested
-            | TerminalValue::Refuted
-            | TerminalValue::Declined { .. }
-            | TerminalValue::Unsupported(_)
-            | TerminalValue::Incomplete(_)
-            | TerminalValue::IncompleteShared(_)
-            | TerminalValue::Inconclusive(_)
-            | TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_)
-            | TerminalValue::Measured(_) => (None, None),
+            None => (None, None),
         };
         let measured = match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(measured(verdict).0),
             TerminalValue::Proved { .. }
+            | TerminalValue::ProofView(_)
             | TerminalValue::Tested
             | TerminalValue::Refuted
             | TerminalValue::Declined { .. }
