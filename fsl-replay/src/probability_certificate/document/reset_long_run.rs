@@ -3148,10 +3148,8 @@ pub(super) fn refused_finding(
     if let Some(cause) = cancel.tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
     }
-    ProbabilityDocumentError::Build(Box::new(match finding.refused_evaluation() {
-        Some(evaluation) => {
-            crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(evaluation))
-        }
+    ProbabilityDocumentError::Build(Box::new(match finding.retained_refused_evaluation() {
+        Some(evaluation) => crate::ExactProbBuildIssue::PredicateShared(evaluation),
         None => crate::ExactProbBuildIssue::BrokenInvariant,
     }))
 }

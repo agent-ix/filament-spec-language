@@ -2191,6 +2191,7 @@ fn schedules_at(
 /// rebuilt choices at its state, `None` when no enabled action there has that
 /// identity. Rows must name undecided states in strictly ascending key order
 /// and carry an FR-181 transition identity.
+#[implements("FR-1042-AC-14")]
 fn hinted_choices(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -2198,24 +2199,24 @@ fn hinted_choices(
     rows: &[super::value_bounds::PolicyHint],
     cx: &mut Context<'_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, Option<usize>>, ProbabilityDocumentError> {
-    let malformed = ProbabilityDocumentError::MalformedMember("policy");
+    let malformed = || ProbabilityDocumentError::MalformedMember("policy");
     let mut hints = BTreeMap::new();
     for row in rows {
         cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-        let key = decode_key(&row.state, cx.limits).map_err(|_| malformed.clone())?;
+        let key = decode_key(&row.state, cx.limits).map_err(|_| malformed())?;
         if hints.last_key_value().is_some_and(|(last, _)| *last >= key)
             || graph
                 .states
                 .get(&key)
                 .is_none_or(|state| state.terminal.is_some())
         {
-            return Err(malformed);
+            return Err(malformed());
         }
         let hinted = crate::Schedule::read_transition(
             row.choice.as_bytes(),
             filament_canonical::Limits::new(cx.limits.bytes),
         )
-        .map_err(|_| malformed.clone())?;
+        .map_err(|_| malformed())?;
         let schedules = schedules_at(system, captured, &key, cx)?;
         let index = schedules.iter().position(|schedule| *schedule == hinted);
         cx.reserve(
