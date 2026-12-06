@@ -27,6 +27,74 @@ use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
 
 const FINITE_WINDOW: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
+/// Compare every native verdict field while charging retained semantic causes
+/// to the caller's separate observation owner.
+fn assert_window_verdict(
+    actual: &WindowVerdict,
+    expected: &WindowVerdict,
+    oracle: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (WindowVerdict::Holds, WindowVerdict::Holds)
+        | (WindowVerdict::Inactive, WindowVerdict::Inactive)
+        | (WindowVerdict::ActivationUnknown, WindowVerdict::ActivationUnknown) => {}
+        (WindowVerdict::Violated { at: actual }, WindowVerdict::Violated { at: expected })
+        | (
+            WindowVerdict::PendingNextEvent { at: actual },
+            WindowVerdict::PendingNextEvent { at: expected },
+        )
+        | (
+            WindowVerdict::ActivationIncomplete { at: actual },
+            WindowVerdict::ActivationIncomplete { at: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            WindowVerdict::Pending {
+                at: actual,
+                deadline: actual_deadline,
+            },
+            WindowVerdict::Pending {
+                at: expected,
+                deadline: expected_deadline,
+            },
+        ) => {
+            assert_eq!(actual, expected);
+            assert_eq!(actual_deadline, expected_deadline);
+        }
+        (
+            WindowVerdict::Indeterminate {
+                at: actual,
+                reason: actual_reason,
+            },
+            WindowVerdict::Indeterminate {
+                at: expected,
+                reason: expected_reason,
+            },
+        ) => {
+            assert_eq!(actual, expected);
+            assert_eq!(actual_reason, expected_reason);
+        }
+        (WindowVerdict::Undefined(actual), WindowVerdict::Undefined(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (WindowVerdict::Incomplete(actual), WindowVerdict::Incomplete(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (
+            WindowVerdict::WindowLimitReached(actual),
+            WindowVerdict::WindowLimitReached(expected),
+        ) => assert_eq!(actual, expected),
+        (WindowVerdict::FamilyIncomplete(actual), WindowVerdict::FamilyIncomplete(expected)) => {
+            assert!(
+                fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                    actual, expected, oracle
+                )
+                .expect("the declared observation owner admits exact typed cause comparison")
+            );
+        }
+        other => panic!("different native window verdicts: {other:?}"),
+    }
+}
+
 fn clause(activation: &str, body: &str) -> Fixture {
     fixture(FINITE_WINDOW, "c: Counter", activation, body)
 }
@@ -453,9 +521,14 @@ fn a_same_position_guard_refusal_wins_over_an_unreached_lower_class_undefined() 
             &mut window_letters,
             &mut window_meter,
         );
-        let expected = TemporalRefusal::ConditionRefused { at: at(refused_at) };
-        assert_eq!(event_result, Err(expected.clone()), "values {values:?}");
-        assert_eq!(window_result, Err(expected), "values {values:?}");
+        assert!(
+            matches!(&event_result, Err(TemporalRefusal::ConditionRefused { at: actual }) if *actual == at(refused_at)),
+            "values {values:?}: {event_result:?}"
+        );
+        assert!(
+            matches!(&window_result, Err(TemporalRefusal::ConditionRefused { at: actual }) if *actual == at(refused_at)),
+            "values {values:?}: {window_result:?}"
+        );
     }
 }
 
@@ -502,9 +575,16 @@ fn a_same_position_capture_refusal_wins_over_an_unreached_lower_class_undefined(
         &mut window_letters,
         &mut window_meter,
     );
-    let expected = TemporalRefusal::ConditionRefused { at: at(refused_at) };
-    assert_eq!(event_result, Err(expected.clone()));
-    assert_eq!(window_result, Err(expected));
+    assert!(
+        matches!(&event_result,
+        Err(TemporalRefusal::ConditionRefused { at: actual }) if *actual == at(refused_at)),
+        "{event_result:?}"
+    );
+    assert!(
+        matches!(&window_result,
+        Err(TemporalRefusal::ConditionRefused { at: actual }) if *actual == at(refused_at)),
+        "{window_result:?}"
+    );
 }
 
 fn indeterminate(index: u64, reason: IndeterminateReason) -> WindowVerdict {
@@ -537,36 +617,42 @@ fn atom_id(fixture: &Fixture) -> FormulaNodeId {
 fn the_interval_selects_positions_by_stamp_distance() {
     let stamps = [0, 2, 5];
     let always = origin("always[0,5] holds(p)");
-    assert_eq!(
-        verdict(
+    {
+        let actual = &(verdict(
             &always,
-            &request(rows(&stamps, &["T", "F", "T"]), 5, Some(5))
-        ),
-        violated(0)
-    );
-    assert_eq!(
-        verdict(
+            &request(rows(&stamps, &["T", "F", "T"]), 5, Some(5)),
+        ));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    assert!(matches!(
+        &(verdict(
             &always,
             &request(rows(&stamps, &["T", "T", "T"]), 5, Some(5))
-        ),
+        )),
         WindowVerdict::Holds
-    );
+    ));
     let short = origin("eventually[0,1] holds(p)");
-    assert_eq!(
-        verdict(
+    {
+        let actual = &(verdict(
             &short,
-            &request(rows(&stamps, &["F", "T", "F"]), 5, Some(5))
-        ),
-        violated(0)
-    );
+            &request(rows(&stamps, &["F", "T", "F"]), 5, Some(5)),
+        ));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     let wide = origin("eventually[0,2] holds(p)");
-    assert_eq!(
-        verdict(&wide, &request(rows(&stamps, &["F", "T", "F"]), 5, Some(5))),
+    assert!(matches!(
+        &(verdict(&wide, &request(rows(&stamps, &["F", "T", "F"]), 5, Some(5)))),
         WindowVerdict::Holds
-    );
+    ));
     // A position stamped 6 is outside [0, 5]; one stamped 5 is inside.
     let beyond = request(rows(&[0, 2, 5, 6], &["T", "T", "T", "F"]), 6, Some(6));
-    assert_eq!(verdict(&always, &beyond), WindowVerdict::Holds);
+    assert!(matches!(&(verdict(&always, &beyond)), WindowVerdict::Holds));
 }
 
 /// FR-501-AC-2 (rows 4 and 5): no synthetic false atom after closure, where
@@ -576,10 +662,10 @@ fn the_interval_selects_positions_by_stamp_distance() {
 #[test]
 fn an_established_window_adds_no_synthetic_atom() {
     let single = origin("always[0,1] holds(p)");
-    assert_eq!(
-        verdict(&single, &request(vec![p(0, "T")], 1, Some(1))),
+    assert!(matches!(
+        &(verdict(&single, &request(vec![p(0, "T")], 1, Some(1)))),
         WindowVerdict::Holds
-    );
+    ));
     // The control: event-position false extension reads the missing second
     // position as false.
     let control = fixture(EVENT, "c: Counter", "on origin", "always[0,1] holds(p)");
@@ -594,16 +680,28 @@ fn an_established_window_adds_no_synthetic_atom() {
         &mut meter,
     )
     .expect("readable");
-    assert_eq!(outcome, TemporalOutcome::Violated { at: at(0) });
+    {
+        let actual = &(outcome);
+        let expected = TemporalOutcome::Violated { at: at(0) };
+        let (TemporalOutcome::Violated { at: actual }, TemporalOutcome::Violated { at: expected }) =
+            (actual, &expected)
+        else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(actual, expected);
+    };
     let later = request(vec![p(0, "T")], 3, Some(3));
-    assert_eq!(
-        verdict(&origin("eventually[2,3] holds(p)"), &later),
-        violated(0)
-    );
-    assert_eq!(
-        verdict(&origin("always[2,3] holds(p)"), &later),
+    {
+        let actual = &(verdict(&origin("eventually[2,3] holds(p)"), &later));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    assert!(matches!(
+        &(verdict(&origin("always[2,3] holds(p)"), &later)),
         WindowVerdict::Holds
-    );
+    ));
 }
 
 /// FR-501-AC-3 (rows 6 and 7): pending until progress closes the window;
@@ -614,28 +712,42 @@ fn an_established_window_adds_no_synthetic_atom() {
 fn an_open_window_is_pending_until_progress_or_a_decisive_event() {
     let eventually = origin("eventually[0,5] holds(p)");
     let two = rows(&[0, 1], &["F", "F"]);
-    assert_eq!(
-        verdict(&eventually, &request(two.clone(), 1, Some(1)).open()),
-        pending(0, 5)
-    );
-    assert_eq!(
-        verdict(&eventually, &request(two, 5, Some(5)).open()),
-        violated(0)
-    );
-    assert_eq!(
-        verdict(
+    {
+        let actual = &(verdict(&eventually, &request(two.clone(), 1, Some(1)).open()));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(*deadline, 5);
+    };
+    {
+        let actual = &(verdict(&eventually, &request(two, 5, Some(5)).open()));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    assert!(matches!(
+        &(verdict(
             &eventually,
             &request(rows(&[0, 1], &["F", "T"]), 1, Some(1)).open()
-        ),
+        )),
         WindowVerdict::Holds
-    );
-    assert_eq!(
-        verdict(
+    ));
+    {
+        let actual = &(verdict(
             &origin("always[0,5] holds(p)"),
-            &request(rows(&[0, 1], &["T", "F"]), 1, Some(1)).open()
-        ),
-        violated(0)
-    );
+            &request(rows(&[0, 1], &["T", "F"]), 1, Some(1)).open(),
+        ));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
 }
 
 /// FR-501-AC-4 (rows 8 to 11): a missing or conflicting valuation is never
@@ -644,29 +756,45 @@ fn an_open_window_is_pending_until_progress_or_a_decisive_event() {
 #[trace("TC-1295", "FR-501-AC-23")]
 #[test]
 fn missing_and_conflicting_valuations_are_never_false() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let eventually = origin("eventually[0,5] holds(p)");
     let atom = atom_id(&eventually);
     let stamps = [0, 2, 5];
-    assert_eq!(
-        verdict(
+    {
+        let actual = &(verdict(
             &eventually,
-            &request(rows(&stamps, &["F", "absent", "F"]), 5, Some(5))
-        ),
-        indeterminate(
-            0,
-            IndeterminateReason::MissingValuation {
+            &request(rows(&stamps, &["F", "absent", "F"]), 5, Some(5)),
+        ));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(
+            reason,
+            &(IndeterminateReason::MissingValuation {
                 position: at(1),
                 atom
-            }
-        )
-    );
-    assert_eq!(
-        verdict(
+            })
+        );
+    };
+    assert!(matches!(
+        &(verdict(
             &eventually,
             &request(rows(&stamps, &["F", "absent", "T"]), 5, Some(5))
-        ),
+        )),
         WindowVerdict::Holds
-    );
+    ));
     // Two observations of stamp 2 that read differently: a conflict at the
     // lowest canonical position of the stamp, in either listing order.
     let conflicting = rows(&[0, 2, 2, 5], &["F", "T", "F", "F"]);
@@ -677,31 +805,41 @@ fn missing_and_conflicting_valuations_are_never_false() {
             atom,
         },
     );
-    assert_eq!(
-        verdict(&eventually, &request(conflicting.clone(), 5, Some(5))),
-        conflict
+    assert_window_verdict(
+        &(verdict(&eventually, &request(conflicting.clone(), 5, Some(5)))),
+        &(conflict),
+        &mut oracle,
     );
     let mut reversed = conflicting;
     reversed.reverse();
-    assert_eq!(
-        verdict(&eventually, &request(reversed, 5, Some(5))),
-        conflict
+    assert_window_verdict(
+        &(verdict(&eventually, &request(reversed, 5, Some(5)))),
+        &(conflict),
+        &mut oracle,
     );
     // FR-501-AC-23: equal readings at one stamp are not a conflict.
-    assert_eq!(
-        verdict(
+    assert!(matches!(
+        &(verdict(
             &eventually,
             &request(rows(&[0, 2, 2, 5], &["F", "T", "T", "F"]), 5, Some(5))
-        ),
+        )),
         WindowVerdict::Holds
-    );
-    assert_eq!(
-        verdict(
+    ));
+    {
+        let actual = &(verdict(
             &eventually,
-            &request(rows(&stamps, &["F", "absent", "F"]), 3, Some(3))
-        ),
-        pending(0, 5)
-    );
+            &request(rows(&stamps, &["F", "absent", "F"]), 3, Some(3)),
+        ));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(*deadline, 5);
+    };
 }
 
 /// FR-501-AC-5 (rows 12 and 13): an incomplete input never admits the
@@ -711,23 +849,47 @@ fn missing_and_conflicting_valuations_are_never_false() {
 fn an_incomplete_input_is_indeterminate_never_closed() {
     let always = origin("always[0,5] holds(p)");
     let incomplete = IndeterminateReason::IncompleteInput;
-    assert_eq!(
-        verdict(&always, &request(vec![p(0, "T")], 5, None)),
-        indeterminate(0, incomplete.clone())
-    );
-    assert_eq!(
-        verdict(&always, &request(vec![p(0, "T")], 5, Some(5))),
+    {
+        let actual = &(verdict(&always, &request(vec![p(0, "T")], 5, None)));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(incomplete.clone()));
+    };
+    assert!(matches!(
+        &(verdict(&always, &request(vec![p(0, "T")], 5, Some(5)))),
         WindowVerdict::Holds
-    );
+    ));
     let empty = origin("eventually[2,3] holds(p)");
-    assert_eq!(
-        verdict(&empty, &request(vec![p(0, "T")], 3, None)),
-        indeterminate(0, incomplete.clone())
-    );
-    assert_eq!(
-        verdict(&empty, &request(vec![p(0, "T")], 3, Some(2))),
-        indeterminate(0, incomplete)
-    );
+    {
+        let actual = &(verdict(&empty, &request(vec![p(0, "T")], 3, None)));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(incomplete.clone()));
+    };
+    {
+        let actual = &(verdict(&empty, &request(vec![p(0, "T")], 3, Some(2))));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(incomplete));
+    };
 }
 
 /// FR-501-AC-6 (rows 14 to 16): the inclusive deadline participates, silence
@@ -742,22 +904,39 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
         atoms: vec![("q", value)],
         key: None,
     };
-    assert_eq!(
-        verdict(&clause, &request(vec![q(0, "F"), q(3, "T")], 3, Some(3))),
+    assert!(matches!(
+        &(verdict(&clause, &request(vec![q(0, "F"), q(3, "T")], 3, Some(3)))),
         WindowVerdict::Holds
-    );
-    assert_eq!(
-        verdict(&clause, &request(vec![q(0, "F"), q(4, "T")], 4, Some(4))),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(verdict(&clause, &request(vec![q(0, "F"), q(4, "T")], 4, Some(4))));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     let silent = origin("eventually[0,3] holds(p)");
-    assert_eq!(
-        verdict(&silent, &request(vec![p(0, "F")], 3, Some(3))),
-        violated(0)
-    );
+    {
+        let actual = &(verdict(&silent, &request(vec![p(0, "F")], 3, Some(3))));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     let mut half_open = request(vec![p(0, "F")], 3, Some(3));
     half_open.watermark = Watermark::HalfOpen { end: 3 };
-    assert_eq!(verdict(&silent, &half_open), pending(0, 3));
+    {
+        let actual = &(verdict(&silent, &half_open));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(*deadline, 3);
+    };
     let report = run_with(&silent, &half_open, SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("readable");
@@ -769,6 +948,14 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
 #[trace("TC-1295", "FR-501-AC-7", "FR-043-AC-5")]
 #[test]
 fn equal_stamps_need_comparable_order_keys() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let plain = request(
         vec![
             Row {
@@ -800,10 +987,8 @@ fn equal_stamps_need_comparable_order_keys() {
         ("holds(p) since[0,1] holds(q)", "on each (q: Counter)"),
         ("holds(p) triggered[0,1] holds(q)", "on each (q: Counter)"),
     ] {
-        assert_eq!(
-            refused(body, activation).err(),
-            Some(TemporalRefusal::UnorderedTie { position: at(2) }),
-            "{body}"
+        assert!(
+            matches!(&(refused(body, activation).err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
         );
     }
     assert!(refused("eventually[0,1] holds(p)", "on origin").is_ok());
@@ -834,18 +1019,17 @@ fn equal_stamps_need_comparable_order_keys() {
     let reordered = run_with(&until, &swapped, SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("evaluates");
-    assert_eq!(forward.verdict, reordered.verdict);
+    assert_window_verdict(&(forward.verdict), &(reordered.verdict), &mut oracle);
     assert_eq!(
         swapped.admit(&until).expect("admits").supplied_index(at(1)),
         Some(2),
         "the key order, not the supply order, is the admitted order"
     );
     let two_authorities = keyed_rows(1, 2, "B");
-    assert_eq!(
-        run_with(&until, &two_authorities, SCALAR_LIMITS_UNLIMITED)
+    assert!(
+        matches!(&(run_with(&until, &two_authorities, SCALAR_LIMITS_UNLIMITED)
             .0
-            .err(),
-        Some(TemporalRefusal::UnorderedTie { position: at(2) })
+            .err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
     );
 }
 
@@ -857,17 +1041,34 @@ fn equal_stamps_need_comparable_order_keys() {
 fn a_history_cutoff_is_missing_history_unless_decided() {
     let once = clause("on each (q: Counter)", "once[0,4] holds(p)");
     let none = request(rows(&[3, 4], &["F", "F"]), 4, Some(4));
-    assert_eq!(
-        verdict(&once, &none.clone().cutoff()),
-        indeterminate(0, IndeterminateReason::MissingHistory)
-    );
-    assert_eq!(verdict(&once, &none), violated(0));
+    {
+        let actual = &(verdict(&once, &none.clone().cutoff()));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(IndeterminateReason::MissingHistory));
+    };
+    {
+        let actual = &(verdict(&once, &none));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     let witnessed = request(rows(&[3, 4], &["T", "F"]), 4, Some(4));
-    assert_eq!(
-        verdict(&once, &witnessed.clone().cutoff()),
+    assert!(matches!(
+        &(verdict(&once, &witnessed.clone().cutoff())),
         WindowVerdict::Holds
-    );
-    assert_eq!(verdict(&once, &witnessed), WindowVerdict::Holds);
+    ));
+    assert!(matches!(
+        &(verdict(&once, &witnessed)),
+        WindowVerdict::Holds
+    ));
 }
 
 /// A counter-cover trace of AC-9: `req` at tick 0 and `ack` at `ack`, with
@@ -895,6 +1096,14 @@ fn handshake(ack: u64, through: u64, uncertainty: Option<u64>) -> Request {
 #[trace("TC-1295", "FR-501-AC-9")]
 #[test]
 fn a_counter_cover_straddling_the_bound_is_indeterminate() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let clause = origin("holds(req) implies eventually[0,3000] holds(ack)");
     let straddles = IndeterminateReason::StraddlesBound;
     for (ack, counter, exact) in [
@@ -906,15 +1115,15 @@ fn a_counter_cover_straddling_the_bound_is_indeterminate() {
         ),
         (3001, violated(0), violated(0)),
     ] {
-        assert_eq!(
-            verdict(&clause, &handshake(ack, 3001, Some(0))),
-            counter,
-            "counter u=0 ack {ack}"
+        assert_window_verdict(
+            &(verdict(&clause, &handshake(ack, 3001, Some(0)))),
+            &(counter),
+            &mut oracle,
         );
-        assert_eq!(
-            verdict(&clause, &handshake(ack, 3001, None)),
-            exact,
-            "exact ack {ack}"
+        assert_window_verdict(
+            &(verdict(&clause, &handshake(ack, 3001, None))),
+            &(exact),
+            &mut oracle,
         );
     }
     // TCV-06 to TCV-08 with uncertainty 1.
@@ -923,10 +1132,10 @@ fn a_counter_cover_straddling_the_bound_is_indeterminate() {
         (2998, indeterminate(0, straddles.clone())),
         (3003, violated(0)),
     ] {
-        assert_eq!(
-            verdict(&clause, &handshake(ack, 3003, Some(1))),
-            expected,
-            "counter u=1 ack {ack}"
+        assert_window_verdict(
+            &(verdict(&clause, &handshake(ack, 3003, Some(1)))),
+            &(expected),
+            &mut oracle,
         );
     }
 }
@@ -979,14 +1188,25 @@ fn the_comparison_functions_agree_with_the_tick_cover_vectors() {
 #[test]
 fn a_false_activation_outranks_a_pending_one() {
     let each = clause("on each (q: Counter)", "eventually[0,2] holds(p)");
-    assert_eq!(
-        verdict(&each, &request(rows(&[0, 10], &["F", "F"]), 10, Some(10))),
-        violated(0)
-    );
-    assert_eq!(
-        verdict(&each, &request(rows(&[0, 10], &["T", "F"]), 10, Some(10))),
-        pending(1, 12)
-    );
+    {
+        let actual = &(verdict(&each, &request(rows(&[0, 10], &["F", "F"]), 10, Some(10))));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(verdict(&each, &request(rows(&[0, 10], &["T", "F"]), 10, Some(10))));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(1));
+        assert_eq!(*deadline, 12);
+    };
 }
 
 /// FR-501-AC-12 (row 23, 26): seven charges; a meter of six returns
@@ -994,10 +1214,21 @@ fn a_false_activation_outranks_a_pending_one() {
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
 fn work_is_charged_per_visit_and_scan() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let clause = origin("eventually[0,5] holds(p)");
     let request = request(rows(&[0, 2, 5], &["F", "T", "F"]), 5, Some(5));
     let (done, charged) = run_with(&clause, &request, limits(7));
-    assert_eq!(done.expect("readable").verdict, WindowVerdict::Holds);
+    assert!(matches!(
+        &(done.expect("readable").verdict),
+        WindowVerdict::Holds
+    ));
     assert_eq!(charged, 7);
     let (denied, _) = run_with(&clause, &request, limits(6));
     match denied.expect("readable").verdict {
@@ -1008,7 +1239,10 @@ fn work_is_charged_per_visit_and_scan() {
     }
     let first = run_with(&clause, &request, limits(7)).0.expect("readable");
     let second = run_with(&clause, &request, limits(7)).0.expect("readable");
-    assert_eq!(first, second);
+    {
+        assert_members(&first, &second, &mut oracle);
+        assert_eq!(first.visits, second.visits);
+    };
 }
 
 /// FR-501-AC-12: a sibling activation settled before the denied charge keeps
@@ -1019,10 +1253,22 @@ fn a_settled_sibling_keeps_its_verdict_when_a_charge_is_denied() {
     let each = clause("on each (q: Counter)", "eventually[0,0] holds(p)");
     let request = request(rows(&[0, 1], &["F", "T"]), 1, Some(1));
     let (full, charged) = run_with(&each, &request, SCALAR_LIMITS_UNLIMITED);
-    assert_eq!(full.expect("readable").verdict, violated(0));
+    {
+        let actual = &(full.expect("readable").verdict);
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     // One charge short of the whole run: the first activation is settled.
     let (short, _) = run_with(&each, &request, limits(charged - 1));
-    assert_eq!(short.expect("readable").verdict, violated(0));
+    {
+        let actual = &(short.expect("readable").verdict);
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     // With no sibling settled, a denied charge is Incomplete.
     let alone = origin("eventually[0,0] holds(p)");
     let (denied, _) = run_with(
@@ -1054,15 +1300,32 @@ fn the_counter_margin_delays_establishment() {
         );
         u.map_or(base.clone(), |u| base.counter(u))
     };
-    assert_eq!(
-        verdict(&clause, &only_req(3001, 3002, Some(1))),
-        pending(0, 3002)
-    );
-    assert_eq!(
-        verdict(&clause, &only_req(3002, 3002, Some(1))),
-        violated(0)
-    );
-    assert_eq!(verdict(&clause, &only_req(3000, 3000, None)), violated(0));
+    {
+        let actual = &(verdict(&clause, &only_req(3001, 3002, Some(1))));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(*deadline, 3002);
+    };
+    {
+        let actual = &(verdict(&clause, &only_req(3002, 3002, Some(1))));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(verdict(&clause, &only_req(3000, 3000, None)));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
 }
 
 /// FR-501-AC-14 (row 28): basis, verdict and decision support are separate
@@ -1077,7 +1340,13 @@ fn the_report_gives_basis_and_decision_support() {
     let report = run_with(&always, &closed, SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("r");
-    assert_eq!(report.verdict, violated(0));
+    {
+        let actual = &(report.verdict);
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     assert_eq!(report.basis, Basis::ClosedScope);
     assert_eq!(report.support.len(), 1);
     assert_eq!(
@@ -1087,7 +1356,13 @@ fn the_report_gives_basis_and_decision_support() {
     let open = run_with(&always, &closed.clone().open(), SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("r");
-    assert_eq!(open.verdict, violated(0));
+    {
+        let actual = &(open.verdict);
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     assert_eq!(open.basis, Basis::DecisiveCounterexample);
     assert_eq!(open.support, report.support);
     let eventually = origin("eventually[0,5] holds(p)");
@@ -1095,7 +1370,7 @@ fn the_report_gives_basis_and_decision_support() {
     let report = run_with(&eventually, &witnessed, SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("r");
-    assert_eq!(report.verdict, WindowVerdict::Holds);
+    assert!(matches!(&(report.verdict), WindowVerdict::Holds));
     assert_eq!(report.basis, Basis::ClosedScope);
     assert_eq!(report.support.len(), 1);
     assert_eq!(report.support[0].position, at(2));
@@ -1135,6 +1410,14 @@ fn the_report_gives_basis_and_decision_support() {
 #[trace("TC-1295", "FR-501-AC-15", "FR-043-AC-10")]
 #[test]
 fn the_four_dimensions_stay_independent() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let always = origin("always[0,5] holds(p)");
     let base = request(rows(&[0, 2, 5], &["T", "F", "T"]), 5, Some(5));
     let closed = run_with(&always, &base, SCALAR_LIMITS_UNLIMITED)
@@ -1143,7 +1426,7 @@ fn the_four_dimensions_stay_independent() {
     let open = run_with(&always, &base.clone().open(), SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("r");
-    assert_eq!(open.verdict, closed.verdict);
+    assert_window_verdict(&(open.verdict), &(closed.verdict), &mut oracle);
     assert_eq!(open.support, closed.support);
     assert_ne!(open.basis, closed.basis);
     assert_eq!(open.premises.scope, ProgressClosure::Open);
@@ -1158,10 +1441,11 @@ fn the_four_dimensions_stay_independent() {
         .expect("r");
     assert_eq!(moved.premises.execution, ProgressClosure::Open);
     assert_eq!(moved.premises.scope, closed.premises.scope);
-    assert_eq!(
-        (moved.verdict.clone(), moved.basis, moved.support.clone()),
-        (closed.verdict.clone(), closed.basis, closed.support.clone())
-    );
+    {
+        assert_window_verdict(&moved.verdict, &closed.verdict, &mut oracle);
+        assert_eq!(moved.basis, closed.basis);
+        assert_eq!(moved.support, closed.support);
+    };
     assert_eq!(closed.premises.assessment, Assessment::Completed);
     let (stopped, _) = run_with(&always, &base, limits(1));
     assert_eq!(stopped.expect("r").premises.assessment, Assessment::Failed);
@@ -1172,10 +1456,18 @@ fn the_four_dimensions_stay_independent() {
     )
     .0
     .expect("r");
-    assert_eq!(
-        incomplete.verdict,
-        indeterminate(0, IndeterminateReason::IncompleteInput)
-    );
+    {
+        let actual = &(incomplete.verdict);
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(IndeterminateReason::IncompleteInput));
+    };
     assert_eq!(incomplete.premises.scope, ProgressClosure::Closed);
     assert_eq!(incomplete.premises.execution, ProgressClosure::Closed);
 }
@@ -1237,25 +1529,39 @@ fn the_result_identity_follows_every_input() {
 fn completeness_may_run_ahead_and_a_malformed_trace_is_refused() {
     let eventually = origin("eventually[0,5] holds(p)");
     let falses = rows(&[0, 2, 5], &["F", "F", "F"]);
-    assert_eq!(
-        verdict(&eventually, &request(falses.clone(), 5, Some(9))),
-        violated(0)
-    );
-    assert_eq!(
-        verdict(&eventually, &request(falses, 3, Some(9))),
-        pending(0, 5)
-    );
+    {
+        let actual = &(verdict(&eventually, &request(falses.clone(), 5, Some(9))));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(verdict(&eventually, &request(falses, 3, Some(9))));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(*deadline, 5);
+    };
     let empty = request(Vec::new(), 5, Some(5)).admit(&eventually);
-    assert_eq!(empty.err(), Some(TemporalRefusal::EmptyTrace));
+    assert!(matches!(&(empty.err()), Some(TemporalRefusal::EmptyTrace)));
     // A listing whose stamps decrease is not refused: the evaluator reads the
     // observations in canonical order, whatever order they were listed in.
-    assert_eq!(
-        verdict(
+    {
+        let actual = &(verdict(
             &eventually,
-            &request(rows(&[0, 5, 2], &["F", "F", "F"]), 5, Some(5))
-        ),
-        violated(0)
-    );
+            &request(rows(&[0, 5, 2], &["F", "F", "F"]), 5, Some(5)),
+        ));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
 }
 
 /// The row 1 request listed as the stamps `listing` in order, `p` true at
@@ -1277,6 +1583,14 @@ fn listed(listing: &[u64]) -> Request {
 #[trace("TC-1295", "FR-501-AC-18")]
 #[test]
 fn the_listing_order_changes_neither_outcome_support_nor_identity() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let always = origin("always[0,5] holds(p)");
     let canonical = run_with(&always, &listed(&[0, 2, 5]), SCALAR_LIMITS_UNLIMITED)
         .0
@@ -1285,7 +1599,7 @@ fn the_listing_order_changes_neither_outcome_support_nor_identity() {
         let got = run_with(&always, &listed(&listing), SCALAR_LIMITS_UNLIMITED)
             .0
             .expect("readable");
-        assert_eq!(got.verdict, canonical.verdict, "{listing:?}");
+        assert_window_verdict(&(got.verdict), &(canonical.verdict), &mut oracle);
         assert_eq!(got.support, canonical.support, "{listing:?}");
         assert_eq!(got.identity, canonical.identity, "{listing:?}");
     }
@@ -1301,7 +1615,13 @@ fn positions_are_canonical_indices() {
     let report = run_with(&always, &listed(&[5, 0, 2]), SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("readable");
-    assert_eq!(report.verdict, violated(0));
+    {
+        let actual = &(report.verdict);
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     assert_eq!(report.support.len(), 1);
     assert_eq!(
         (report.support[0].position, report.support[0].atom),
@@ -1320,6 +1640,14 @@ fn positions_are_canonical_indices() {
 #[trace("TC-1295", "FR-501-AC-20")]
 #[test]
 fn a_reversed_listing_gives_one_outcome() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let until = clause("on origin", "holds(p) until[0,1] holds(q)");
     let row = |stamp, key: Option<i64>| Row {
         stamp,
@@ -1343,7 +1671,7 @@ fn a_reversed_listing_gives_one_outcome() {
     )
     .0
     .expect("evaluates");
-    assert_eq!(forward.verdict, backward.verdict);
+    assert_window_verdict(&(forward.verdict), &(backward.verdict), &mut oracle);
     assert_eq!(forward.identity, backward.identity);
 }
 
@@ -1427,30 +1755,33 @@ fn a_nested_clause_lifts_over_missing_valuations() {
     let nested = origin("always[0,2] eventually[0,2] holds(p)");
     // p is true at stamp 1 and 2, missing at 0: each inner window has a
     // true witness, so the missing valuation changes nothing.
-    assert_eq!(
-        verdict(
+    assert!(matches!(
+        &(verdict(
             &nested,
             &request(
                 rows(&[0, 1, 2, 3, 4], &["absent", "T", "T", "T", "T"]),
                 4,
                 Some(4)
             )
-        ),
+        )),
         WindowVerdict::Holds
-    );
+    ));
     // The inner window of the anchor at stamp 2 is {2, 3, 4}: all false,
     // so the outer always is false at the origin.
-    assert_eq!(
-        verdict(
+    {
+        let actual = &(verdict(
             &nested,
             &request(
                 rows(&[0, 1, 2, 3, 4], &["T", "T", "F", "F", "F"]),
                 4,
-                Some(4)
-            )
-        ),
-        violated(0)
-    );
+                Some(4),
+            ),
+        ));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
 }
 
 /// FR-501 "Verdicts" (TC-1295 rows 8 to 10): the lift is over every
@@ -1461,21 +1792,38 @@ fn a_nested_clause_lifts_over_missing_valuations() {
 fn a_correlated_atom_lifts_over_its_one_valuation() {
     let tautology = origin("holds(p) or not holds(p)");
     let absent = request(vec![p(0, "absent")], 0, Some(0));
-    assert_eq!(verdict(&tautology, &absent), WindowVerdict::Holds);
+    assert!(matches!(
+        &(verdict(&tautology, &absent)),
+        WindowVerdict::Holds
+    ));
     let contradiction = origin("holds(p) and not holds(p)");
-    assert_eq!(verdict(&contradiction, &absent), violated(0));
+    {
+        let actual = &(verdict(&contradiction, &absent));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     // Uncorrelated atoms stay open.
     let open = origin("holds(p) or holds(q)");
-    assert_eq!(
-        verdict(&open, &absent),
-        indeterminate(
-            0,
-            IndeterminateReason::MissingValuation {
+    {
+        let actual = &(verdict(&open, &absent));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(
+            reason,
+            &(IndeterminateReason::MissingValuation {
                 position: at(0),
                 atom: atom_id(&open)
-            }
-        )
-    );
+            })
+        );
+    };
 }
 
 /// FR-501 "Verdicts": a history cutoff is `MissingHistory` only when the
@@ -1492,34 +1840,56 @@ fn a_history_cutoff_is_missing_history_only_when_unsettled() {
     let history = IndeterminateReason::MissingHistory;
     // `historically` is false from the first false stamp, whatever precedes.
     let historically = each("historically[0,4] holds(p)");
-    assert_eq!(
-        verdict(&historically, &cutoff(&[3, 4], &["F", "T"])),
-        violated(0)
-    );
+    {
+        let actual = &(verdict(&historically, &cutoff(&[3, 4], &["F", "T"])));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     // All true: unseen history could still hold a false.
-    assert_eq!(
-        verdict(&historically, &cutoff(&[3, 4], &["T", "T"])),
-        indeterminate(0, history.clone())
-    );
+    {
+        let actual = &(verdict(&historically, &cutoff(&[3, 4], &["T", "T"])));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(history.clone()));
+    };
     // `once` is true from the first true stamp; otherwise unseen history
     // could hold one.
     let once = each("once[0,4] holds(p)");
-    assert_eq!(
-        verdict(&once, &cutoff(&[3, 4], &["T", "F"])),
+    assert!(matches!(
+        &(verdict(&once, &cutoff(&[3, 4], &["T", "F"]))),
         WindowVerdict::Holds
-    );
-    assert_eq!(
-        verdict(&once, &cutoff(&[3, 4], &["F", "F"])),
-        indeterminate(0, history.clone())
-    );
+    ));
+    {
+        let actual = &(verdict(&once, &cutoff(&[3, 4], &["F", "F"])));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(history.clone()));
+    };
     // Activations after position 0 whose window lies inside the trace are
     // definite under a cutoff; the first activation is not, but a later
     // definite false outranks it.
     let short = each("once[0,1] holds(p)");
-    assert_eq!(
-        verdict(&short, &cutoff(&[3, 4, 5], &["F", "F", "F"])),
-        violated(1)
-    );
+    {
+        let actual = &(verdict(&short, &cutoff(&[3, 4, 5], &["F", "F", "F"])));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(1));
+    };
     // `since`: the guard failing at the first stamp rules out an unseen
     // witness behind it; the guard holding leaves it open.
     let since = |p_value: &'static str| {
@@ -1531,11 +1901,25 @@ fn a_history_cutoff_is_missing_history_only_when_unsettled() {
         request(vec![row(3, "F"), row(4, "F")], 6, Some(6)).cutoff()
     };
     let since_clause = each("holds(p) since[0,4] holds(q)");
-    assert_eq!(verdict(&since_clause, &since("F")), violated(0));
-    assert_eq!(
-        verdict(&since_clause, &since("T")),
-        indeterminate(0, history)
-    );
+    {
+        let actual = &(verdict(&since_clause, &since("F")));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(verdict(&since_clause, &since("T")));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(history));
+    };
 }
 
 /// FR-501 "Counter cover": a straddled bound is judged by the covers over any
@@ -1548,28 +1932,61 @@ fn a_straddled_bound_is_judged_by_the_covers_over_every_clause_shape() {
     // cover lies there.
     let lower = origin("eventually[1,2] holds(p)");
     let at_two = request(rows(&[0, 2], &["F", "T"]), 4, Some(4)).counter(0);
-    assert_eq!(
-        verdict(&lower, &at_two),
-        indeterminate(0, straddles.clone())
-    );
+    {
+        let actual = &(verdict(&lower, &at_two));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(straddles.clone()));
+    };
     // The universal form of the same bound.
     let always = origin("always[0,2] holds(p)");
     let universal = request(rows(&[0, 2], &["T", "F"]), 4, Some(4)).counter(0);
-    assert_eq!(
-        verdict(&always, &universal),
-        indeterminate(0, straddles.clone())
-    );
+    {
+        let actual = &(verdict(&always, &universal));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(straddles.clone()));
+    };
     // Several activations: one straddles, a later one is definitely false and
     // outranks it.
     let each = clause("on each (q: Counter)", "eventually[0,1] holds(p)");
     let activations = request(rows(&[0, 1, 10], &["F", "T", "F"]), 20, Some(20)).counter(0);
-    assert_eq!(verdict(&each, &activations), violated(2));
+    {
+        let actual = &(verdict(&each, &activations));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(2));
+    };
     // With nothing definitely false the straddling activation is reported.
     let settled = request(rows(&[0, 1, 10], &["F", "T", "T"]), 20, Some(20)).counter(0);
-    assert_eq!(verdict(&each, &settled), indeterminate(0, straddles));
+    {
+        let actual = &(verdict(&each, &settled));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(straddles));
+    };
     // The exact cover has no straddle for the same positions.
     let exact = request(rows(&[0, 2], &["F", "T"]), 4, Some(4));
-    assert_eq!(verdict(&lower, &exact), WindowVerdict::Holds);
+    assert!(matches!(&(verdict(&lower, &exact)), WindowVerdict::Holds));
 }
 
 /// FR-501 "Established window" (TC-1295 rows 6, 12 and 31): the watermark and
@@ -1580,18 +1997,37 @@ fn a_straddled_bound_is_judged_by_the_covers_over_every_clause_shape() {
 fn a_window_settles_at_exactly_the_deadline() {
     let eventually = origin("eventually[0,5] holds(p)");
     let two = rows(&[0, 1], &["F", "F"]);
-    assert_eq!(
-        verdict(&eventually, &request(two.clone(), 5, Some(5)).open()),
-        violated(0)
-    );
-    assert_eq!(
-        verdict(&eventually, &request(two.clone(), 4, Some(5)).open()),
-        pending(0, 5)
-    );
-    assert_eq!(
-        verdict(&eventually, &request(two.clone(), 5, Some(4)).open()),
-        indeterminate(0, IndeterminateReason::IncompleteInput)
-    );
+    {
+        let actual = &(verdict(&eventually, &request(two.clone(), 5, Some(5)).open()));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(verdict(&eventually, &request(two.clone(), 4, Some(5)).open()));
+        let WindowVerdict::Pending {
+            at: actual_at,
+            deadline,
+        } = actual
+        else {
+            panic!("expected pending, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(*deadline, 5);
+    };
+    {
+        let actual = &(verdict(&eventually, &request(two.clone(), 5, Some(4)).open()));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(IndeterminateReason::IncompleteInput));
+    };
     // Never a pending result whose deadline the watermark has reached.
     for through in [None, Some(0), Some(4)] {
         match verdict(&eventually, &request(two.clone(), 9, through)) {
@@ -1614,6 +2050,14 @@ fn a_window_settles_at_exactly_the_deadline() {
 #[trace("TC-1295", "FR-501-AC-26")]
 #[test]
 fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let row = |tag: &'static str| Row {
         stamp: 1,
         atoms: vec![("p", "T"), ("q", "F"), (tag, "")],
@@ -1634,10 +2078,8 @@ fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
     ] {
         let fixture = clause(activation, body);
         for listing in [&forward, &backward] {
-            assert_eq!(
-                run_with(&fixture, listing, SCALAR_LIMITS_UNLIMITED).0.err(),
-                Some(TemporalRefusal::UnorderedTie { position: at(2) }),
-                "{body}"
+            assert!(
+                matches!(&(run_with(&fixture, listing, SCALAR_LIMITS_UNLIMITED).0.err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
             );
         }
     }
@@ -1648,29 +2090,24 @@ fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
     let second = run_with(&eventually, &backward, SCALAR_LIMITS_UNLIMITED)
         .0
         .expect("evaluates");
-    assert_eq!(first.verdict, WindowVerdict::Holds);
-    assert_eq!(first.verdict, second.verdict);
+    assert!(matches!(&(first.verdict), WindowVerdict::Holds));
+    assert_window_verdict(&(first.verdict), &(second.verdict), &mut oracle);
     assert_eq!(first.identity, second.identity);
 }
 
 /// Every member of a finite-window report but `visits`, which counts the
 /// evaluation's own work (FR-643 "Usage").
-fn members(
-    evaluation: &fsl_eval::temporal::WindowEvaluation,
-) -> (
-    WindowVerdict,
-    Basis,
-    Vec<fsl_eval::temporal::SupportPair>,
-    fsl_eval::temporal::Premises,
-    fsl_eval::temporal::ResultIdentity,
+fn assert_members(
+    actual: &fsl_eval::temporal::WindowEvaluation,
+    expected: &fsl_eval::temporal::WindowEvaluation,
+    oracle: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    (
-        evaluation.verdict.clone(),
-        evaluation.basis,
-        evaluation.support.clone(),
-        evaluation.premises.clone(),
-        evaluation.identity.clone(),
-    )
+    assert_window_verdict(&actual.verdict, &expected.verdict, oracle);
+    assert_eq!(actual.undefined_atom, expected.undefined_atom);
+    assert_eq!(actual.basis, expected.basis);
+    assert_eq!(actual.support, expected.support);
+    assert_eq!(actual.premises, expected.premises);
+    assert_eq!(actual.identity, expected.identity);
 }
 
 /// FR-820 over `fixture` and the rows of `full`, admitted one stamp at a
@@ -1679,6 +2116,14 @@ fn members(
 /// member for member, and it holds at most `bound` positions. Returns the
 /// largest number held.
 fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosure) -> usize {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause);
     let whole = full.admit(fixture).expect("the trace admits");
     let mut letters = Letters::new(fixture, full, &whole);
@@ -1731,18 +2176,12 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let carried = state.evaluate(&facts, &[], progress, progress, &mut letters, &mut meter);
         match (&batch, &carried) {
-            (Ok(batch), Ok(carried)) => assert_eq!(
-                members(carried),
-                members(batch),
-                "{} after position {index}",
-                fixture.text
-            ),
-            (batch, carried) => assert_eq!(
-                carried.as_ref().err(),
-                batch.as_ref().err(),
-                "{} after position {index}",
-                fixture.text
-            ),
+            (Ok(batch), Ok(carried)) => assert_members(carried, batch, &mut oracle),
+            (
+                Err(TemporalRefusal::UnorderedTie { position: batch }),
+                Err(TemporalRefusal::UnorderedTie { position: carried }),
+            ) => assert_eq!(carried, batch, "{} after position {index}", fixture.text),
+            other => panic!("batch and carried requests must agree at position {index}: {other:?}"),
         }
         held = held.max(state.retained());
     }
@@ -1862,14 +2301,31 @@ fn a_doubly_open_difference_straddling_the_bound_is_indeterminate() {
         request.intervals = vec![interval(0, 1, true, false), ack_interval];
         request
     };
-    assert_eq!(
-        verdict(&clause, &with_ack(3, interval(3, 4, false, true))),
-        indeterminate(0, IndeterminateReason::StraddlesBound),
-        "an acknowledgement stamped 3 with interval [3, 4)"
-    );
-    assert_eq!(
-        verdict(&clause, &with_ack(2, interval(2, 3, false, true))),
-        WindowVerdict::Holds,
+    {
+        let actual = &(verdict(&clause, &with_ack(3, interval(3, 4, false, true))));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(
+            *actual_at,
+            at(0),
+            "an acknowledgement stamped 3 with interval [3, 4)"
+        );
+        assert_eq!(
+            reason,
+            &(IndeterminateReason::StraddlesBound),
+            "an acknowledgement stamped 3 with interval [3, 4)"
+        );
+    };
+    assert!(
+        matches!(
+            &(verdict(&clause, &with_ack(2, interval(2, 3, false, true)))),
+            WindowVerdict::Holds
+        ),
         "an acknowledgement stamped 2 with interval [2, 3)"
     );
 }
@@ -1911,49 +2367,88 @@ fn one_sided_bounds_decide_eligibility_on_the_scaled_endpoints() {
     let exact_anchor = (0, interval(0, 0, false, false));
     // at_least 2: reading 2 is eligible, reading 1 is not, reading 2 under
     // a counter cover of uncertainty 1 straddles.
-    assert_eq!(
-        scan("2,1000", exact_anchor, (2, None), 0),
+    assert!(matches!(
+        &(scan("2,1000", exact_anchor, (2, None), 0)),
         WindowVerdict::Holds
-    );
-    assert_eq!(scan("2,1000", exact_anchor, (1, None), 0), violated(0));
-    assert_eq!(
-        scan("2,1000", exact_anchor, (2, None), 1),
-        indeterminate(0, straddles.clone())
-    );
+    ));
+    {
+        let actual = &(scan("2,1000", exact_anchor, (1, None), 0));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(scan("2,1000", exact_anchor, (2, None), 1));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(straddles.clone()));
+    };
     // at_most 2: reading 1 is eligible, reading 3 is not, reading 2
     // straddles.
-    assert_eq!(
-        scan("0,2", exact_anchor, (1, None), 0),
+    assert!(matches!(
+        &(scan("0,2", exact_anchor, (1, None), 0)),
         WindowVerdict::Holds
-    );
-    assert_eq!(scan("0,2", exact_anchor, (3, None), 0), violated(0));
-    assert_eq!(
-        scan("0,2", exact_anchor, (2, None), 0),
-        indeterminate(0, straddles.clone())
-    );
+    ));
+    {
+        let actual = &(scan("0,2", exact_anchor, (3, None), 0));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
+    {
+        let actual = &(scan("0,2", exact_anchor, (2, None), 0));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(straddles.clone()));
+    };
     // Candidates of interval (1, 2] and [0, 1).
-    assert_eq!(
-        scan("1,1000", exact_anchor, (2, interval(1, 2, true, false)), 0),
+    assert!(matches!(
+        &(scan("1,1000", exact_anchor, (2, interval(1, 2, true, false)), 0)),
         WindowVerdict::Holds
-    );
-    assert_eq!(
-        scan("1,1000", exact_anchor, (0, interval(0, 1, false, true)), 0),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(scan("1,1000", exact_anchor, (0, interval(0, 1, false, true)), 0));
+        let WindowVerdict::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+    };
     // `at_most 0` of a candidate of interval [0, 1) is decided on the extents
     // in the `cover.rs` test of this AC: the anchor itself lies at distance 0,
     // so the verdict would read the anchor, not the candidate.
     // An anchor of interval (0, 1] and a candidate of interval [3, 4).
     let open_anchor = (1, interval(0, 1, true, false));
     let open_candidate = (3, interval(3, 4, false, true));
-    assert_eq!(
-        scan("0,3", open_anchor, open_candidate, 0),
-        indeterminate(0, straddles)
-    );
-    assert_eq!(
-        scan("2,1000", open_anchor, open_candidate, 0),
+    {
+        let actual = &(scan("0,3", open_anchor, open_candidate, 0));
+        let WindowVerdict::Indeterminate {
+            at: actual_at,
+            reason,
+        } = actual
+        else {
+            panic!("expected indeterminate, got {actual:?}");
+        };
+        assert_eq!(*actual_at, at(0));
+        assert_eq!(reason, &(straddles));
+    };
+    assert!(matches!(
+        &(scan("2,1000", open_anchor, open_candidate, 0)),
         WindowVerdict::Holds
-    );
+    ));
 }
 
 /// FR-820-AC-1 (finite-window route), FR-044-AC-7: a guarded `on each` clause
@@ -1965,6 +2460,14 @@ fn one_sided_bounds_decide_eligibility_on_the_scaled_endpoints() {
 #[trace("TC-2320", "FR-820-AC-1", "FR-044-AC-7")]
 #[test]
 fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
+    // One finite observation request owns comparison across this fixture's results.
+    // This allowance is separate from every unchanged evaluator meter below.
+    let oracle_limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_048_576,
+    };
+    let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
+
     let fixture = clause(
         "on each (q: Counter) when (q.value = 1)",
         "eventually[0,2] holds(p)",
@@ -2032,7 +2535,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
                     &mut meter,
                 )
                 .expect("the carried run evaluates");
-            assert_eq!(carried.verdict, batch.verdict, "step {index}, {scope:?}");
+            assert_window_verdict(&(carried.verdict), &(batch.verdict), &mut oracle);
             assert_eq!(carried.basis, batch.basis, "step {index}, {scope:?}");
             assert_eq!(carried.premises, batch.premises, "step {index}, {scope:?}");
             let expected = if last && scope == ProgressClosure::Closed {
@@ -2040,7 +2543,10 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
             } else {
                 (WindowVerdict::ActivationUnknown, Basis::Unsettled)
             };
-            assert_eq!((carried.verdict, carried.basis), expected, "step {index}");
+            {
+                assert_window_verdict(&carried.verdict, &expected.0, &mut oracle);
+                assert_eq!(carried.basis, expected.1, "step {index}");
+            };
         }
         assert!(state.retained() < positions.len());
     }
