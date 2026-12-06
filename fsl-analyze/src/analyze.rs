@@ -2131,6 +2131,7 @@ impl AnalyzeOutcome {
     ///
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
+    #[implements("FR-621-AC-42")]
     pub fn document(&self) -> Result<OutcomeDocument, OutcomeItemError> {
         analyze_document_routed_with_conformance(
             &self.records,
@@ -2198,6 +2199,7 @@ pub fn analyze_document_routed(
     )
 }
 
+#[implements("FR-621-AC-42")]
 fn analyze_document_routed_with_conformance(
     records: &[TerminalRecord],
     counterexamples: &[ItemCounterexample],
@@ -3738,6 +3740,7 @@ impl AnalyzeRecord {
     /// record, so `analyze` and `prove` agree. `None` for a record settled by
     /// a disposition, which the driver writes from its own disposition and
     /// diagnostic.
+    #[implements("FR-621-AC-42")]
     pub fn outcome_item(
         &self,
         package: &CheckedPackage,
@@ -4325,6 +4328,7 @@ fn claim_terminal(
 #[implements("FR-281-AC-27")]
 #[implements("FR-941-AC-8")]
 #[implements("FR-531-AC-30")]
+#[implements("FR-621-AC-42")]
 fn settle(
     index: RequestIndex,
     kind: Capability,

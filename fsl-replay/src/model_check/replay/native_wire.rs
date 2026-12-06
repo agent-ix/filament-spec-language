@@ -864,6 +864,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
 
     /// Admit directly owned JSON payload metadata on this same verified scope
     /// before its authentic owner moves it. This is not codec/occurrence proof.
+    #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
     pub fn admit_json_ownership(&self, value: &Json) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope
             .key(fsl_eval::simulation::model::admit_json_payload_ownership(
@@ -1191,6 +1192,7 @@ impl NativeProtocolPrefixScope<'_> {
             })
         })
     }
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     fn encoded(
         &self,
         encode: impl FnOnce(
@@ -1236,6 +1238,7 @@ impl NativeProtocolPrefixScope<'_> {
         }
     }
 
+    #[implements("FR-895-AC-57")]
     fn joined_pointer(
         &self,
         parts: &[&str],
@@ -1702,6 +1705,7 @@ pub fn admit_native_protocol_charge<M: MemoryModel>(
 /// Project a plain, derived fixed-shape output representation under the original
 /// controls. This is not the sealed native identity boundary or provenance proof.
 /// Callers retain responsibility for using actual plain derived output owners.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_output<
     M: MemoryModel,
     T: filament_canonical::FixedShape + ?Sized,
@@ -1732,6 +1736,7 @@ pub fn project_native_protocol_output<
 
 /// Read an original structural node definition directly from its original text.
 /// No JSON serialization, source compilation or identity authority is introduced.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn read_native_protocol_node_key<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1774,6 +1779,7 @@ pub fn read_native_protocol_node_key<M: MemoryModel>(
 /// The supplied JSON and pointer were admitted by their original input owner;
 /// this owner funds shape diagnostics, base64 decode and StateKey retention.
 /// Shape admission is not native execution or workflow provenance proof.
+#[implements("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
 pub fn read_native_protocol_step_owned<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1850,6 +1856,7 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
 /// Admit an authentic directly owned JSON field before pre-prefix retention.
 /// The original model/identity/token ownership is verified, with no initial
 /// selector, JSON clone, alternate ledger or native-codec certification.
+#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
 pub fn admit_native_protocol_json_ownership<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1877,6 +1884,7 @@ pub fn admit_native_protocol_json_ownership<M: MemoryModel>(
 /// by the private original read session/completion owner. The caller retains
 /// that association proof; this function grants no native or codec authority.
 /// No system, initial state, alternate allowance or context is constructed.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_recording_read_charge(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,

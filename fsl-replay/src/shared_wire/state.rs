@@ -4,6 +4,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use fsl_eval::simulation::StateKey;
+use ix_trace_rs::implements;
 use serde::de::{Deserialize, Deserializer, Error as _};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
@@ -89,6 +90,7 @@ impl StateLocus {
 
     /// Read the existing locus spelling with original pre-admission for its
     /// decode buffer and both StateKey-owned shared allocations.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub(crate) fn read_with_budget<E: From<fsl_eval::simulation::model::ModelKeyError>>(
         value: &Value,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -204,6 +206,7 @@ impl<'de> Deserialize<'de> for StateLocus {
 #[cfg(test)]
 mod tests {
     use fsl_eval::simulation::StateKey;
+    use ix_trace_rs::implements;
     use ix_trace_rs::trace;
     use serde_json::json;
 
