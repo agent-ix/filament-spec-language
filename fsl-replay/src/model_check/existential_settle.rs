@@ -34,7 +34,7 @@ pub struct ExistentialRecord {
 #[implements("FR-181-AC-5", "FR-181-AC-12")]
 pub fn settle_existential(
     request: &ProductClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -48,7 +48,7 @@ pub fn settle_existential(
 #[implements("FR-940-AC-17")]
 pub fn settle_package_existential(
     request: &crate::PackageHyperClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -109,7 +109,7 @@ impl ExistentialRequest<'_, '_> {
 #[implements("FR-1051-AC-4", "FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
 fn settle_existential_from(
     original: &ProductClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -124,7 +124,7 @@ fn settle_existential_from(
 #[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_read(
     request: ExistentialRequest<'_, '_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -175,11 +175,11 @@ fn settle_existential_read(
         .collect::<Result<Vec<_>, _>>()?;
     if clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
         && matches!(
-            instance.outcome,
+            &instance.outcome,
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
         )
     {
-        return settle_closed(request, &system, over, instance, method, cancel);
+        return settle_closed(request, &system, over, &instance, method, cancel);
     }
     let mut evidence = None;
     let mut undefined = None;
@@ -218,7 +218,7 @@ fn settle_existential_read(
             Err(refusal) => Row::refused(&refusal)?,
         })
     };
-    let row = match &instance.outcome {
+    let row = match instance.outcome {
         ExistentialOutcome::Witnessed { lassos } => {
             let certificate = instance
                 .certificate
@@ -271,7 +271,7 @@ fn settle_existential_read(
             end: run_end,
             ..
         } => {
-            end = Some(run_end.clone());
+            end = Some(run_end);
             replay(
                 GraphEvidence::Witness {
                     paths: lassos
@@ -299,9 +299,9 @@ fn settle_existential_read(
             fingerprint_seed,
             fingerprint_key_inputs,
         } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits: *fingerprint_bits,
-            fingerprint_seed: *fingerprint_seed,
-            fingerprint_key_inputs: *fingerprint_key_inputs,
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
         }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
@@ -350,7 +350,7 @@ fn settle_existential_read(
         ExistentialOutcome::NoDecision {
             end: RunEnd::Stopped { cause, limit },
             ..
-        } => Row::stopped_run(cause.clone(), *limit),
+        } => Row::stopped_run(cause, limit),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Completed,
             open,

@@ -460,7 +460,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_model_check(
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
     cancel: &Cancel,
@@ -513,7 +513,7 @@ pub fn settle_smt_proof(
 ///
 /// `checker` is present only when FR-314 verified the supplied certificate.
 #[must_use = "the settlement carries the FR-621 checker evidence"]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct SmtProofSettlement {
     /// The FR-331 terminal result.
     value: TerminalValue,
@@ -630,7 +630,7 @@ pub fn settle_smt_proof_with_evidence(
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_model_check_over_stutter_closure(
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
     cancel: &Cancel,
@@ -679,7 +679,7 @@ pub fn settle_model_check_over_stutter_closure(
 #[implements("FR-1048-AC-5")]
 #[implements("FR-226-AC-9")]
 pub fn settle_protocol_check(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
     cancel: &Cancel,
@@ -697,7 +697,7 @@ pub fn settle_protocol_check(
 /// stream; an absent field here is pending production, not completion evidence.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub fn settle_protocol_verdict_before_diagnostics(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
     cancel: &Cancel,
@@ -710,7 +710,7 @@ pub fn settle_protocol_verdict_before_diagnostics(
 
 #[implements("FR-226-AC-13")]
 fn settle_protocol_check_using(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
     cancel: &Cancel,
@@ -719,6 +719,8 @@ fn settle_protocol_check_using(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
+    let stopped = matches!(&outcome, ModelCheckOutcome::Stopped { .. });
+    let stats = outcome.stats();
     let mut record = settle(
         outcome,
         limits,
@@ -785,7 +787,7 @@ fn settle_protocol_check_using(
             // construction stopped on, before any state was explored. It decided
             // no shared location, so FR-226 has no shape to warn of, and the
             // record is the run's `Stopped`.
-            Err(Some(_)) if matches!(outcome, ModelCheckOutcome::Stopped { .. }) => {}
+            Err(Some(_)) if stopped => {}
             Err(_) => {
                 // The pre-check could not classify a subject the run explored:
                 // an internal fault, so the item fails rather than settle
@@ -806,9 +808,8 @@ fn settle_protocol_check_using(
         bound,
         // Reached whenever a memory-bound step was cut. `max_messages` also
         // records channel cuts separately from RA message cuts.
-        reached: outcome.stats().bound_limited > 0
-            || (bound.member == MemoryBoundMember::MaxMessages
-                && outcome.stats().message_bound_limited > 0)
+        reached: stats.bound_limited > 0
+            || (bound.member == MemoryBoundMember::MaxMessages && stats.message_bound_limited > 0)
             || matches!(
                 record.value,
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
@@ -826,7 +827,7 @@ fn settle_protocol_check_using(
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
         },
-        reached: outcome.stats().instance_limited > 0
+        reached: stats.instance_limited > 0
             || matches!(
                 record.value,
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
@@ -922,15 +923,50 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-331-AC-81")]
 fn settle<T: SubjectTransition>(
-    outcome: &ModelCheckOutcome<T>,
+    outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
     check: impl FnOnce(&ProofCertificate) -> Result<Row, ExpansionStop>,
     replay: impl FnOnce(&TemporalCounterexample<T>) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ExpansionStop> {
+    let stats = outcome.stats();
+    let has_exploration = !matches!(
+        &outcome,
+        ModelCheckOutcome::Reduction {
+            cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+            ..
+        }
+    );
+    let outcome = match outcome {
+        ModelCheckOutcome::Stopped { cause, limit, .. } => {
+            let row = Row::stopped_run(cause, limit);
+            return Ok(ModelCheckRecord {
+                canonical_refusal: row.canonical_refusal,
+                value: row.value,
+                label: row.label,
+                basis: row.basis,
+                execution: row.execution,
+                truth: row.truth,
+                method: EXPLICIT_STATE.to_owned(),
+                depth: None,
+                limits: limits.used(),
+                limit_reached: row.limit_reached,
+                counterexample: None,
+                hints: Vec::new(),
+                warnings: Vec::new(),
+                load_buffering_diagnostics: None,
+                verdict_cancellation: None,
+                memory_bound: None,
+                instance_bound: None,
+                exploration: has_exploration.then_some(stats),
+                checker: None,
+            });
+        }
+        outcome => outcome,
+    };
     let mut counterexample = None;
     let mut hints = Vec::new();
     let mut depth = None;
-    let row = match outcome {
+    let row = match &outcome {
         ModelCheckOutcome::Holds { certificate, .. } => check(certificate)?,
         // ADR-021 RV-1: a reduced proof is its own technique, and a
         // constraint-only proof explored the subject without a certificate.
@@ -1033,7 +1069,7 @@ fn settle<T: SubjectTransition>(
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
             Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
-        ModelCheckOutcome::Stopped { cause, limit, .. } => Row::stopped_run(cause.clone(), *limit),
+        ModelCheckOutcome::Stopped { .. } => unreachable!("stopped outcomes are moved above"),
         ModelCheckOutcome::Violated {
             counterexample: payload,
             ..
@@ -1075,7 +1111,7 @@ fn settle<T: SubjectTransition>(
             Err(refusal) => Row::refused(&refusal)?,
         },
     };
-    let checker = match (outcome, &row.value) {
+    let checker = match (&outcome, &row.value) {
         (
             ModelCheckOutcome::Holds { certificate, .. },
             TerminalValue::Proved {
@@ -1106,13 +1142,7 @@ fn settle<T: SubjectTransition>(
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: match outcome {
-            ModelCheckOutcome::Reduction {
-                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
-                ..
-            } => None,
-            _ => Some(outcome.stats()),
-        },
+        exploration: has_exploration.then_some(stats),
         checker,
     })
 }

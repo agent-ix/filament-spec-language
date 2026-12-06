@@ -198,23 +198,25 @@ pub fn behaviour_valuations(
                     len: position_of(positions.len()),
                 };
                 match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, meter) {
-                    Ok(valuation) => {
+                    Ok(mut valuation) => {
                         // A meter stop inside the evaluator is an
                         // `Incomplete` activation, not a verdict: the
                         // work budget ended the enumeration there.
-                        let stopped =
-                            valuation
-                                .activations
-                                .iter()
-                                .find_map(|(_, outcome)| match outcome {
-                                    TemporalOutcome::Incomplete(incomplete) => {
-                                        Some(LetterStop::Incomplete(incomplete.clone()))
-                                    }
-                                    TemporalOutcome::FamilyIncomplete(cause) => {
-                                        Some(LetterStop::FamilyIncomplete(cause.clone()))
-                                    }
-                                    _ => None,
-                                });
+                        let stopped = valuation.activations.iter_mut().find_map(|(_, outcome)| {
+                            let current = std::mem::replace(outcome, TemporalOutcome::Holds);
+                            match current {
+                                TemporalOutcome::Incomplete(incomplete) => {
+                                    Some(LetterStop::Incomplete(incomplete))
+                                }
+                                TemporalOutcome::FamilyIncomplete(cause) => {
+                                    Some(LetterStop::FamilyIncomplete(cause))
+                                }
+                                other => {
+                                    *outcome = other;
+                                    None
+                                }
+                            }
+                        });
                         match stopped {
                             Some(stop) => std::ops::ControlFlow::Break(
                                 fsl_eval::temporal::ValuationStop::Letter(stop),

@@ -132,11 +132,20 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                 .reference_model()
                 .type_key(object.clone())
                 .ok_or(LettersRefusal::OverTypeUndeclared)?;
+            let types = system.reference_model().type_environment();
             overlapping.push(
                 system
                     .populations()
                     .iter()
-                    .filter(|population| system.overlaps(population, object.clone()))
+                    .filter(|population| {
+                        population.member_types.iter().any(|member_type| {
+                            let Some(member) = system.type_identity(member_type) else {
+                                return false;
+                            };
+                            types.conforms(member.clone(), object.clone())
+                                || types.conforms(object.clone(), member)
+                        })
+                    })
                     .map(|population| population.key.clone())
                     .collect(),
             );
