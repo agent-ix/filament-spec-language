@@ -6,7 +6,7 @@
 use filament_eval::CallFailure;
 use filament_exact::LimitKind;
 use fsl_eval::temporal::evidence::{
-    evaluate_temporal_evidence, EmptyIdentity, EvidenceRequest, EvidenceResult, Relation,
+    evaluate_temporal_evidence, EmptyIdentity, EvaluatedEvidence, EvidenceRequest, Relation,
     SemanticTriggerIdentity, Truth,
 };
 use fsl_eval::temporal::Valuation;
@@ -40,26 +40,25 @@ fn asking(env: &Env, p: u64, later: Valuation) -> EvidenceRequest {
     asked
 }
 
-fn run(env: &Env, asked: &EvidenceRequest) -> Result<EvidenceResult, CallFailure> {
+fn run(env: &Env, asked: &EvidenceRequest) -> Result<EvaluatedEvidence, CallFailure> {
     evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
         &env.subject(&[]),
         asked,
         &mut unlimited(),
     )
-    .map(|issued| issued.result().clone())
 }
 
 fn correct(
     env: &Env,
     p: u64,
     later: Valuation,
-    previous: &EvidenceResult,
+    previous: &EvaluatedEvidence,
     make: fn(fsl_eval::temporal::evidence::ResultIdentity) -> Relation,
 ) -> EvidenceRequest {
     let mut asked = asking(env, p, later);
-    asked.relation = make(previous.result_identity.clone());
-    asked.ledger = Some(previous.ledger.clone());
+    asked.relation = make(previous.result().result_identity.clone());
+    asked.ledger = Some(previous.result().ledger.clone());
     asked
 }
 
@@ -68,13 +67,14 @@ fn correct(
 fn an_original_result_starts_a_chain_at_lineage_zero_and_is_recorded() {
     let (env, p) = setup();
     let r1 = run(&env, &asking(&env, p, Valuation::True)).expect("a result");
-    assert_eq!(r1.lineage, 0);
-    assert_eq!(r1.relation, Relation::Original);
+    assert_eq!(r1.result().lineage, 0);
+    assert_eq!(r1.result().relation, Relation::Original);
     let entry = r1
+        .result()
         .ledger
         .result(&env.obligation(), Some(&id("t1")))
         .expect("the entry of the key");
-    assert_eq!(entry.result_identity(), &r1.result_identity);
+    assert_eq!(entry.result_identity(), &r1.result().result_identity);
     assert_eq!(entry.lineage(), 0);
 }
 
@@ -92,50 +92,60 @@ fn an_original_result_starts_a_chain_at_lineage_zero_and_is_recorded() {
 fn a_chain_of_corrections_names_each_direct_predecessor_and_leaves_earlier_results() {
     let (env, p) = setup();
     let r1 = run(&env, &asking(&env, p, Valuation::True)).expect("a result");
-    let r1_identity = r1.result_identity.clone();
+    let r1_identity = r1.result().result_identity.clone();
     let r2 = run(
         &env,
         &correct(&env, p, Valuation::False, &r1, Relation::Superseding),
     )
     .expect("a result");
     assert_eq!(
-        (r2.lineage, &r2.relation),
+        (r2.result().lineage, &r2.result().relation),
         (1, &Relation::Superseding(r1_identity.clone()))
     );
     // The ledger of the first call still holds the first result as the
     // latest of its own chain: the later call wrote another ledger.
     let own = r1
+        .result()
         .ledger
         .result(&env.obligation(), Some(&id("t1")))
         .expect("the first ledger's entry");
     assert_eq!(own.result_identity(), &r1_identity);
     assert_eq!(own.lineage(), 0);
     let latest = r2
+        .result()
         .ledger
         .result(&env.obligation(), Some(&id("t1")))
         .expect("the latest");
-    assert_eq!(latest.result_identity(), &r2.result_identity);
+    assert_eq!(latest.result_identity(), &r2.result().result_identity);
     let r3 = run(
         &env,
         &correct(&env, p, Valuation::True, &r2, Relation::Superseding),
     )
     .expect("a result");
-    assert_eq!(r3.lineage, 2);
+    assert_eq!(r3.result().lineage, 2);
     assert_eq!(
-        r3.relation,
-        Relation::Superseding(r2.result_identity.clone())
+        r3.result().relation,
+        Relation::Superseding(r2.result().result_identity.clone())
     );
     for result in [&r1, &r2, &r3] {
-        assert_eq!(result.trigger, Some(id("t1")));
+        assert_eq!(result.result().trigger.as_ref(), Some(&id("t1")));
         assert_eq!(
             result
+                .result()
                 .trigger
                 .as_ref()
                 .map(SemanticTriggerIdentity::as_bytes),
             Some(b"t1".as_slice())
         );
     }
-    assert_eq!((r1.lineage, r2.lineage, r3.lineage), (0, 1, 2));
+    assert_eq!(
+        (
+            r1.result().lineage,
+            r2.result().lineage,
+            r3.result().lineage
+        ),
+        (0, 1, 2)
+    );
 }
 
 #[trace("FR-526-AC-4", "FR-526-AC-5", "TC-1321")]
@@ -154,15 +164,24 @@ fn invalidating_derives_its_truth_from_its_own_inputs_like_superseding() {
     )
     .expect("a result");
     assert_eq!(
-        invalidating.relation,
-        Relation::Invalidating(r1.result_identity.clone())
+        invalidating.result().relation,
+        Relation::Invalidating(r1.result().result_identity.clone())
     );
-    assert_eq!(invalidating.lineage, superseding.lineage);
-    assert_eq!(invalidating.truth, superseding.truth);
-    assert_eq!(invalidating.settlement, superseding.settlement);
-    assert_eq!(invalidating.support.len(), superseding.support.len());
-    assert_eq!(superseding.truth, Some(Truth::False));
-    assert_ne!(invalidating.result_identity, superseding.result_identity);
+    assert_eq!(invalidating.result().lineage, superseding.result().lineage);
+    assert_eq!(invalidating.result().truth, superseding.result().truth);
+    assert_eq!(
+        invalidating.result().settlement,
+        superseding.result().settlement
+    );
+    assert_eq!(
+        invalidating.result().support.len(),
+        superseding.result().support.len()
+    );
+    assert_eq!(superseding.result().truth, Some(Truth::False));
+    assert_ne!(
+        invalidating.result().result_identity,
+        superseding.result().result_identity
+    );
 }
 
 #[trace(
@@ -185,8 +204,7 @@ fn a_relation_that_changes_nothing_or_has_no_ledger_is_refused_uncharged() {
             &env.subject(&[]),
             &same,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+        );
         expect_refusal(refused, "unchanged-input");
         assert!(meter.admitted_charges().is_empty());
     }
@@ -211,10 +229,10 @@ fn a_predecessor_the_ledger_does_not_hold_is_unknown_not_stale() {
     .expect("a result");
     let unrelated = run(&env, &asking(&env, p, Valuation::Missing)).expect("a result");
     let mut stranger = correct(&env, p, Valuation::True, &unrelated, Relation::Superseding);
-    stranger.ledger = Some(r2.ledger.clone());
+    stranger.ledger = Some(r2.result().ledger.clone());
     expect_refusal(run(&env, &stranger), "predecessor-unknown");
     let mut stale = correct(&env, p, Valuation::Missing, &r1, Relation::Superseding);
-    stale.ledger = Some(r2.ledger.clone());
+    stale.ledger = Some(r2.result().ledger.clone());
     expect_refusal(run(&env, &stale), "predecessor-not-latest");
 }
 
@@ -229,20 +247,21 @@ fn only_the_latest_result_can_be_corrected_and_an_original_restarts_the_chain() 
     )
     .expect("a result");
     let mut stale = correct(&env, p, Valuation::Missing, &r1, Relation::Superseding);
-    stale.ledger = Some(r2.ledger.clone());
+    stale.ledger = Some(r2.result().ledger.clone());
     expect_refusal(run(&env, &stale), "predecessor-not-latest");
     let mut latest = correct(&env, p, Valuation::Missing, &r2, Relation::Superseding);
-    latest.ledger = Some(r2.ledger.clone());
+    latest.ledger = Some(r2.result().ledger.clone());
     assert!(run(&env, &latest).is_ok());
     let mut restart = asking(&env, p, Valuation::Missing);
-    restart.ledger = Some(r2.ledger.clone());
+    restart.ledger = Some(r2.result().ledger.clone());
     let restarted = run(&env, &restart).expect("a result");
-    assert_eq!(restarted.lineage, 0);
+    assert_eq!(restarted.result().lineage, 0);
     let entry = restarted
+        .result()
         .ledger
         .result(&env.obligation(), Some(&id("t1")))
         .expect("replaced");
-    assert_eq!(entry.result_identity(), &restarted.result_identity);
+    assert_eq!(entry.result_identity(), &restarted.result().result_identity);
 }
 
 #[trace(
@@ -298,7 +317,6 @@ fn equal_requests_give_equal_results_ledgers_and_charge_logs() {
         &asked,
         &mut first,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     let two = evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
@@ -306,10 +324,9 @@ fn equal_requests_give_equal_results_ledgers_and_charge_logs() {
         &asked,
         &mut second,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(one.result_identity, two.result_identity);
-    assert_eq!(one.ledger, two.ledger);
+    assert_eq!(one.result().result_identity, two.result().result_identity);
+    assert_eq!(one.result().ledger, two.result().ledger);
     assert_eq!(first.admitted_charges(), second.admitted_charges());
 }
 
@@ -323,7 +340,7 @@ fn an_empty_identity_is_refused_and_one_byte_changes_the_result_identity() {
     other.deliveries = vec![delivery("t\u{2}", "r", "payload", &["5"])];
     other.trigger = Some(id("t\u{2}"));
     let two = run(&env, &other).expect("a result");
-    assert_ne!(one.result_identity, two.result_identity);
+    assert_ne!(one.result().result_identity, two.result().result_identity);
 }
 
 #[trace(
@@ -347,24 +364,27 @@ fn two_occurrences_of_one_body_keep_separate_instances_results_and_progress() {
     // of occurrence 0 is not its predecessor.
     let mut other = asking(&second, p, Valuation::True);
     other.deliveries[0].payload = fsl_eval::temporal::evidence::Payload::new(b"another".as_slice());
-    other.ledger = Some(r1.ledger.clone());
-    other.progress_ledger = r1.progress_ledger.clone();
+    other.ledger = Some(r1.result().ledger.clone());
+    other.progress_ledger = r1.result().progress_ledger.clone();
     other.decision_progress = Some(50);
     other.completeness = other.completeness.map(|mut record| {
         record.state = fsl_eval::temporal::ProgressCompleteness::Complete { through: 50 };
         record
     });
     let r2 = run(&second, &other).expect("a separate occurrence is accepted");
-    assert_eq!(r2.lineage, 0);
-    assert_eq!(r2.ledger.instance_count(), 2);
-    assert_eq!(r2.ledger.result_count(), 2);
+    assert_eq!(r2.result().lineage, 0);
+    assert_eq!(r2.result().ledger.instance_count(), 2);
+    assert_eq!(r2.result().ledger.result_count(), 2);
     assert_eq!(
-        r2.progress_ledger.as_ref().map(|ledger| ledger.len()),
+        r2.result()
+            .progress_ledger
+            .as_ref()
+            .map(|ledger| ledger.len()),
         Some(2)
     );
     let mut correcting = asking(&second, p, Valuation::False);
-    correcting.relation = Relation::Superseding(r1.result_identity.clone());
-    correcting.ledger = Some(r2.ledger.clone());
+    correcting.relation = Relation::Superseding(r1.result().result_identity.clone());
+    correcting.ledger = Some(r2.result().ledger.clone());
     // FR-526-AC-9, AC-25: occurrence 1's entry holds neither `r1` nor a
     // chain through it, so `r1` is another obligation instance's result.
     expect_refusal(run(&second, &correcting), "predecessor-unknown");
@@ -382,17 +402,17 @@ fn only_the_ledger_entry_the_evaluator_wrote_for_the_predecessor_grants_authorit
     let (env, p) = setup();
     let r1 = run(&env, &asking(&env, p, Valuation::True)).expect("a result");
     let other = run(&env, &asking(&env, p, Valuation::False)).expect("a result");
-    assert_ne!(r1.truth, other.truth);
+    assert_ne!(r1.result().truth, other.result().truth);
     let mut stale = correct(&env, p, Valuation::Missing, &r1, Relation::Superseding);
-    stale.ledger = Some(other.ledger.clone());
+    stale.ledger = Some(other.result().ledger.clone());
     expect_refusal(run(&env, &stale), "predecessor-unknown");
     let mut latest = correct(&env, p, Valuation::Missing, &other, Relation::Superseding);
-    latest.ledger = Some(other.ledger.clone());
+    latest.ledger = Some(other.result().ledger.clone());
     let accepted = run(&env, &latest).expect("a result");
-    assert_eq!(accepted.lineage, 1);
+    assert_eq!(accepted.result().lineage, 1);
     assert_eq!(
-        accepted.relation,
-        Relation::Superseding(other.result_identity.clone())
+        accepted.result().relation,
+        Relation::Superseding(other.result().result_identity.clone())
     );
 }
 
@@ -407,11 +427,14 @@ fn a_correction_cannot_move_to_another_occurrence_of_the_same_declaration() {
     let three = three.occurrence(3);
     let seven = setup().0.occurrence(7);
     let r3 = run(&three, &asking(&three, p, Valuation::True)).expect("a result");
-    let (before, ledger_before) = (format!("{r3:?}"), r3.ledger.clone());
+    let (identity_before, ledger_before) = (
+        r3.result().result_identity.as_bytes().to_vec(),
+        r3.result().ledger.clone(),
+    );
     let moved = correct(&seven, p, Valuation::False, &r3, Relation::Superseding);
     expect_refusal(run(&seven, &moved), "predecessor-unknown");
-    assert_eq!(format!("{r3:?}"), before);
-    assert_eq!(r3.ledger, ledger_before);
+    assert_eq!(r3.result().result_identity.as_bytes(), identity_before);
+    assert_eq!(r3.result().ledger, ledger_before);
 }
 
 /// FR-526-AC-26 (TC-1321 row 26): a `Superseding(r1)` request carrying a
@@ -423,7 +446,7 @@ fn a_correction_cannot_move_to_another_occurrence_of_the_same_declaration() {
 fn a_cloned_or_moved_ledger_gives_the_same_admission_as_the_ledger_itself() {
     let (env, p) = setup();
     let r1 = run(&env, &asking(&env, p, Valuation::True)).expect("a result");
-    let identity = r1.result_identity.clone();
+    let identity = r1.result().result_identity.clone();
     let carrying = |ledger: fsl_eval::temporal::evidence::EvidenceLedger| {
         let mut asked = asking(&env, p, Valuation::False);
         asked.relation = Relation::Superseding(identity.clone());
@@ -432,11 +455,14 @@ fn a_cloned_or_moved_ledger_gives_the_same_admission_as_the_ledger_itself() {
     };
     // The ledger as the call returned it, a clone of a copy of the whole
     // result, and the ledger moved out of the result.
-    let copy = r1.clone();
-    assert_eq!(copy.ledger, r1.ledger);
-    let itself = format!("{:?}", carrying(r1.ledger.clone()).expect("a result"));
-    let cloned = format!("{:?}", carrying(copy.ledger.clone()).expect("a result"));
-    let moved = format!("{:?}", carrying(r1.ledger).expect("a result"));
+    let copy = r1.result().ledger.clone();
+    assert_eq!(copy, r1.result().ledger);
+    let itself = carrying(r1.result().ledger.clone()).expect("a result");
+    let cloned = carrying(copy.clone()).expect("a result");
+    let moved = carrying(copy).expect("a result");
+    let itself = itself.result().result_identity.as_bytes().to_vec();
+    let cloned = cloned.result().result_identity.as_bytes().to_vec();
+    let moved = moved.result().result_identity.as_bytes().to_vec();
     assert_eq!(cloned, itself);
     assert_eq!(moved, itself);
     // The comparison can fail: another ledger gives another admission.
@@ -466,15 +492,15 @@ fn the_lineage_ceiling_stops_a_correction_before_any_instance_or_position() {
         asked
     };
     let done = run(&env, &at(1)).expect("a result");
-    assert!(done.incomplete.is_none());
-    assert_eq!(done.lineage, 1);
+    assert!(done.result().incomplete.is_none());
+    assert_eq!(done.result().lineage, 1);
 
     let asked = at(0);
     let stopped = run(&env, &asked).expect("an Ok result");
     let Some(fsl_eval::temporal::evidence::EvidenceIncomplete::Limit(reached)) =
-        stopped.incomplete.clone()
+        stopped.result().incomplete.as_ref()
     else {
-        panic!("a lineage stop, not {:?}", stopped.incomplete);
+        panic!("a lineage stop, not {:?}", stopped.result().incomplete);
     };
     assert_eq!(
         reached.counter,
@@ -482,29 +508,31 @@ fn the_lineage_ceiling_stops_a_correction_before_any_instance_or_position() {
     );
     assert_eq!(reached.value, 0);
     assert_eq!(reached.setting.name(), "temporal_evidence.lineage");
-    assert_eq!(stopped.lineage, 1);
+    assert_eq!(stopped.result().lineage, 1);
     assert_eq!(
-        stopped.relation,
-        Relation::Superseding(r1.result_identity.clone())
+        stopped.result().relation,
+        Relation::Superseding(r1.result().result_identity.clone())
     );
     assert_eq!(
-        stopped.activation,
+        stopped.result().activation,
         fsl_eval::temporal::evidence::ActivationState::Unavailable
     );
-    assert_eq!(stopped.truth, None);
+    assert_eq!(stopped.result().truth, None);
     assert_eq!(
         stopped
+            .result()
             .usage
             .get(fsl_eval::temporal::evidence::EvidenceCounter::Instances),
         0
     );
     assert_eq!(
         stopped
+            .result()
             .usage
             .get(fsl_eval::temporal::evidence::EvidenceCounter::Positions),
         0
     );
-    assert_eq!(Some(&stopped.ledger), asked.ledger.as_ref());
+    assert_eq!(Some(&stopped.result().ledger), asked.ledger.as_ref());
 }
 
 /// FR-526-AC-28 (TC-1321 row 28): a `Meter` charged `U` work units by one
@@ -516,7 +544,7 @@ fn the_lineage_ceiling_stops_a_correction_before_any_instance_or_position() {
 fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
     let (env, p) = setup();
     let work = |meter: &filament_exact::Meter| meter.consumed(LimitKind::WorkUnits);
-    let stopped_request = |previous: &EvidenceResult| {
+    let stopped_request = |previous: &EvaluatedEvidence| {
         let mut asked = correct(&env, p, Valuation::False, previous, Relation::Superseding);
         asked.limits = fsl_eval::temporal::evidence::TemporalEvidenceLimits::default()
             .with_ceiling(fsl_eval::temporal::evidence::EvidenceCounter::Lineage, 0);
@@ -529,7 +557,6 @@ fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
         &asking(&env, p, Valuation::True),
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     let charged = work(&meter);
     assert!(charged > 0);
@@ -542,9 +569,8 @@ fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
         &stopped_request(&r1),
         &mut alone,
     )
-    .map(|issued| issued.result().clone())
     .expect("an Ok result");
-    assert!(stopped.incomplete.is_some());
+    assert!(stopped.result().incomplete.is_some());
     let own = work(&alone);
 
     let before = meter.admitted_charges().len();
@@ -554,7 +580,6 @@ fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
         &stopped_request(&r1),
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("an Ok result");
     assert!(work(&meter) >= charged);
     assert_eq!(work(&meter), charged + own);
@@ -573,7 +598,6 @@ fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
         &ask,
         &mut third_alone,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
@@ -581,7 +605,6 @@ fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
         &ask,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     assert_eq!(work(&meter), total + work(&third_alone));
 }
@@ -620,20 +643,24 @@ fn the_requests_valuations_alone_decide_an_always_clause() {
             &asked,
             &mut unlimited(),
         )
-        .map(|issued| issued.result().clone())
         .expect("a result")
     };
     let valued = at(Some(Valuation::True));
-    assert_eq!(valued.truth, Some(Truth::True));
-    assert_eq!(valued.settlement, Some(Settlement::ClosedScope));
-    let mut positions: Vec<usize> = valued.support.iter().map(|entry| entry.position).collect();
+    assert_eq!(valued.result().truth, Some(Truth::True));
+    assert_eq!(valued.result().settlement, Some(Settlement::ClosedScope));
+    let mut positions: Vec<usize> = valued
+        .result()
+        .support
+        .iter()
+        .map(|entry| entry.position)
+        .collect();
     positions.sort_unstable();
     assert_eq!(positions, [0, 1]);
 
     let absent = at(None);
-    assert_eq!(absent.truth, None);
+    assert_eq!(absent.result().truth, None);
     assert_eq!(
-        absent.indeterminate,
+        absent.result().indeterminate,
         Some(Indeterminate::MissingValuation {
             position: 0,
             atom: p,
@@ -664,7 +691,6 @@ fn a_valuation_keyed_by_an_atom_the_formula_lacks_is_refused_before_any_charge()
             asked,
             &mut meter,
         )
-        .map(|issued| issued.result().clone())
         .expect_err("a refusal");
         assert!(meter.admitted_charges().is_empty());
         let CallFailure::Admission(failure) = failure else {
