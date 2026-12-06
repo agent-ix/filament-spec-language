@@ -386,6 +386,10 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             CallerLimits::default(),
             invocation_ref("source"),
             invocation_ref("source"),
+            filament_semantic_value::value_path::ObservationIdentity {
+                authority: "agent-ix".to_owned(),
+                identity: "test:modulo-claim-bounds/observation".to_owned(),
+            },
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
