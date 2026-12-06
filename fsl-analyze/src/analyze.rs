@@ -4055,31 +4055,6 @@ impl AnalyzeRecord {
             .and_then(|record| record.counterexample.as_ref())
     }
 
-    /// Borrow the protocol's original diagnostic stream from its owning source.
-    ///
-    /// # Errors
-    /// A terminal source link must resolve to an actual terminal diagnostic field.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    pub fn protocol_load_buffering_diagnostics(
-        &self,
-    ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
-        match self
-            .protocol_check
-            .as_ref()
-            .and_then(|model| model.load_buffering_diagnostics.as_ref())
-        {
-            None => Ok(None),
-            Some(ProtocolDiagnosticSource::Owned(stream)) => Ok(Some(stream)),
-            Some(ProtocolDiagnosticSource::Terminal) => self
-                .terminal()
-                .and_then(TerminalRecord::load_buffering_diagnostics)
-                .map(Some)
-                .ok_or(MissingTerminalDiagnostic {
-                    request_index: self.request_index,
-                }),
-        }
-    }
-
     /// The outcome item (FR-286) this record writes, with its counterexample
     /// spelled over `package`: the item [`analyze_item`] writes for the same
     /// record, so `analyze` and `prove` agree. `None` for a record settled by
@@ -4121,6 +4096,33 @@ impl AnalyzeRecord {
                 })
                 .map(|item| item.with_outcome_diagnostics(self.item_diagnostics.clone())),
         )
+    }
+}
+
+impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
+    /// Borrow the protocol's original diagnostic stream from its owning source.
+    ///
+    /// # Errors
+    /// A terminal source link must resolve to an actual terminal diagnostic field.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    pub fn protocol_load_buffering_diagnostics(
+        &self,
+    ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
+        match self
+            .protocol_check
+            .as_ref()
+            .and_then(|model| model.load_buffering_diagnostics.as_ref())
+        {
+            None => Ok(None),
+            Some(ProtocolDiagnosticSource::Owned(stream)) => Ok(Some(stream)),
+            Some(ProtocolDiagnosticSource::Terminal) => self
+                .terminal_holder()
+                .and_then(|terminal| terminal.borrow().load_buffering_diagnostics())
+                .map(Some)
+                .ok_or(MissingTerminalDiagnostic {
+                    request_index: self.request_index,
+                }),
+        }
     }
 }
 
