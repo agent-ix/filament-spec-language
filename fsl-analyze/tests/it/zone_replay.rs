@@ -600,7 +600,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |payload| replay_on(&world, payload, true, &Limits::default()).map(replayed),
+        |payload, _output_owner| replay_on(&world, payload, true, &Limits::default()).map(replayed),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -710,7 +710,7 @@ fn settle(
         output_owner,
         &Cancel::new(),
         |_| Ok(check),
-        |_| result.map(replayed),
+        |_, _output_owner| result.map(replayed),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -941,7 +941,7 @@ fn a_timed_refutation_settles_through_its_replay() {
             &mut output_admission,
             &Cancel::new(),
             |_| Ok(ZoneCertificateVerdict::Accepted),
-            |payload| replay(&three, payload).map(replayed),
+            |payload, _output_owner| replay(&three, payload).map(replayed),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -984,7 +984,7 @@ fn a_timed_refutation_settles_through_its_replay() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |payload| replay_on(&locked, payload, true, &Limits::default()).map(replayed),
+        |payload, _output_owner| replay_on(&locked, payload, true, &Limits::default()).map(replayed),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1112,7 +1112,7 @@ fn an_undefined_timed_evaluation_settles_refuted() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |payload| replay(&world, payload).map(replayed),
+        |payload, _output_owner| replay(&world, payload).map(replayed),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
