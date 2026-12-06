@@ -433,7 +433,9 @@ mod deep_tests {
         );
         let context =
             super::super::accounting::Context::new(&original, &filament_exact::Cancel::new());
-        let error = parse_strict_accounted(&bytes, Some(&context)).unwrap_err();
+        let Err(error) = parse_strict_accounted(&bytes, Some(&context)) else {
+            panic!("growing pointers must refuse before allocation");
+        };
         let super::super::RequestRefusal::Native {
             denied,
             configured_bound,
