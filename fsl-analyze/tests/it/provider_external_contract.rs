@@ -152,8 +152,62 @@ impl Fixture {
 }
 
 #[derive(Debug)]
+enum PluginFactory {
+    DeclinedRuntime { message: String },
+    Failed,
+    FailedWithDiagnostic { message: String },
+    Diagnostic { message: String },
+    ResultRefusal { spelling: String },
+    EntryRefusal { feature: String },
+}
+
+impl PluginFactory {
+    fn build(&self) -> ProviderPluginInput {
+        match self {
+            Self::DeclinedRuntime { message } => ProviderPluginInput::Terminal {
+                value: Box::new(TerminalValue::Declined {
+                    cause: ProofRefusalCause::InvalidInput,
+                    code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                }),
+                diagnostic: Some(Box::new(invalid_runtime_diagnostic(message))),
+            },
+            Self::Failed => ProviderPluginInput::Terminal {
+                value: Box::new(TerminalValue::Failed),
+                diagnostic: None,
+            },
+            Self::FailedWithDiagnostic { message } => ProviderPluginInput::Terminal {
+                value: Box::new(TerminalValue::Failed),
+                diagnostic: Some(Box::new(invalid_runtime_diagnostic(message))),
+            },
+            Self::Diagnostic { message } => {
+                ProviderPluginInput::Diagnostic(Box::new(invalid_runtime_diagnostic(message)))
+            }
+            Self::ResultRefusal { spelling } => ProviderPluginInput::ResultRefusal {
+                refusal: fsl_replay::read_plugin_inconclusive_cause(&serde_json::json!({
+                    "type": spelling,
+                }))
+                .expect_err("fixture spelling is an FSL-only or unknown cause"),
+                result_index: 0,
+                received: spelling.clone(),
+            },
+            Self::EntryRefusal { feature } => ProviderPluginInput::EntryRefusal {
+                refusal: fsl_replay::planner::ResultEntryRefusal {
+                    original_inconclusive: None,
+                    item_index: 0,
+                    pointer: "/basis/type".to_owned(),
+                    cause: fsl_replay::planner::EntryCause::UnsupportedFeature {
+                        feature: feature.clone(),
+                    },
+                },
+                received: feature.clone(),
+            },
+        }
+    }
+}
+
+#[derive(Debug)]
 struct SequenceProvider {
-    answers: Vec<(ProviderVerdict, Option<ProviderPluginInput>)>,
+    answers: Vec<(ProviderVerdict, Option<PluginFactory>)>,
 }
 
 impl ExternalProvider for SequenceProvider {
@@ -165,8 +219,8 @@ impl ExternalProvider for SequenceProvider {
             .map(|((verdict, plugin), item)| {
                 let answer = ProviderAnswer::new(item.index(), verdict.clone())
                     .expect("a test request index is an FR-331-safe count");
-                match plugin.clone() {
-                    Some(plugin) => answer.with_plugin_input((*plugin).clone()),
+                match plugin {
+                    Some(plugin) => answer.with_plugin_input(plugin.build()),
                     None => answer,
                 }
             })
@@ -639,12 +693,8 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
         Box::new(SequenceProvider {
             answers: vec![(
                 ProviderVerdict::Unknown,
-                Some(ProviderPluginInput::Terminal {
-                    value: Box::new(TerminalValue::Declined {
-                        cause: ProofRefusalCause::InvalidInput,
-                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                    }),
-                    diagnostic: Some(Box::new(diagnostic.clone())),
+                Some(PluginFactory::DeclinedRuntime {
+                    message: diagnostic.message().to_owned(),
                 }),
             )],
         }),
@@ -684,13 +734,7 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
     let fixture = Fixture::new(UNBOUNDED);
     let engines = engines_for(
         Box::new(SequenceProvider {
-            answers: vec![(
-                ProviderVerdict::Unknown,
-                Some(ProviderPluginInput::Terminal {
-                    value: Box::new(TerminalValue::Failed),
-                    diagnostic: None,
-                }),
-            )],
+            answers: vec![(ProviderVerdict::Unknown, Some(PluginFactory::Failed))],
         }),
         false,
         ProviderOrigin::Process,
@@ -751,16 +795,14 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
             answers: vec![
                 (
                     ProviderVerdict::Unknown,
-                    Some(ProviderPluginInput::Terminal {
-                        value: Box::new(TerminalValue::Failed),
-                        diagnostic: Some(Box::new(first.clone())),
+                    Some(PluginFactory::FailedWithDiagnostic {
+                        message: first.message().to_owned(),
                     }),
                 ),
                 (
                     ProviderVerdict::Unknown,
-                    Some(ProviderPluginInput::Terminal {
-                        value: Box::new(TerminalValue::Failed),
-                        diagnostic: Some(Box::new(second.clone())),
+                    Some(PluginFactory::FailedWithDiagnostic {
+                        message: second.message().to_owned(),
                     }),
                 ),
             ],
@@ -823,18 +865,12 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
         "kani_vacuous_proof",
         "kani-vacuous-proof",
     ] {
-        let refusal = fsl_replay::read_plugin_inconclusive_cause(&serde_json::json!({
-            "type": spelling,
-        }))
-        .expect_err("a plugin cannot claim an FSL-only or unknown cause");
         let engines = engines_for(
             Box::new(SequenceProvider {
                 answers: vec![(
                     ProviderVerdict::Unknown,
-                    Some(ProviderPluginInput::ResultRefusal {
-                        refusal,
-                        result_index: 0,
-                        received: spelling.to_owned(),
+                    Some(PluginFactory::ResultRefusal {
+                        spelling: spelling.to_owned(),
                     }),
                 )],
             }),
@@ -875,9 +911,9 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
             Box::new(SequenceProvider {
                 answers: vec![(
                     ProviderVerdict::Unknown,
-                    Some(ProviderPluginInput::Diagnostic(Box::new(
-                        invalid_runtime_diagnostic(message),
-                    ))),
+                    Some(PluginFactory::Diagnostic {
+                        message: message.to_owned(),
+                    }),
                 )],
             }),
             false,
@@ -910,21 +946,12 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
 #[test]
 fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
     let fixture = Fixture::new(UNBOUNDED);
-    let refusal = fsl_replay::planner::ResultEntryRefusal {
-        original_inconclusive: None,
-        item_index: 0,
-        pointer: "/basis/type".to_owned(),
-        cause: fsl_replay::planner::EntryCause::UnsupportedFeature {
-            feature: "zone-certified".to_owned(),
-        },
-    };
     let engines = engines_for(
         Box::new(SequenceProvider {
             answers: vec![(
                 ProviderVerdict::Unknown,
-                Some(ProviderPluginInput::EntryRefusal {
-                    refusal,
-                    received: "zone-certified".to_owned(),
+                Some(PluginFactory::EntryRefusal {
+                    feature: "zone-certified".to_owned(),
                 }),
             )],
         }),
