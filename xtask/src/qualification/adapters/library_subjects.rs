@@ -22,6 +22,7 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "lineage"),
     (ConsumerType::Tool, "view"),
     (ConsumerType::Tool, "protocol-analysis"),
+    (ConsumerType::Tool, "recording-analysis"),
     (ConsumerType::Tool, "parse-cst"),
     (ConsumerType::Tool, "linked-protocol"),
     (ConsumerType::Tool, "protocol-refinement"),
@@ -46,7 +47,8 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
     "FR-350-AC-64",
     "FR-350-AC-66",
     "FR-350-AC-67",
-    "FR-350-AC-68"
+    "FR-350-AC-68",
+    "FR-350-AC-73"
 )]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
@@ -76,6 +78,9 @@ pub(super) fn execute(
         (ConsumerType::Tool, "view") => super::decided_contracts::view(inputs),
         (ConsumerType::Tool, "protocol-analysis") => {
             super::protocol_analysis::execute(inputs, overrides, analysis)
+        }
+        (ConsumerType::Tool, "recording-analysis") => {
+            super::recording_analysis::execute(inputs, overrides, analysis)
         }
         (ConsumerType::Tool, "parse-cst") => super::parse_cst::execute(inputs, limits.spine.source),
         (ConsumerType::Tool, "linked-protocol") => {

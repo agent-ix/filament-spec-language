@@ -868,7 +868,8 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     "FR-567-AC-10",
     "FR-353-AC-6",
     "FR-350-AC-66",
-    "FR-350-AC-67"
+    "FR-350-AC-67",
+    "FR-350-AC-73"
 )]
 fn require_analysis_host(
     prepared: &PreparedCorpus,
@@ -890,6 +891,7 @@ fn require_analysis_host(
                         && matches!(
                             vector.subject.operation.as_str(),
                             "protocol-analysis"
+                                | "recording-analysis"
                                 | "protocol-refinement"
                                 | "composition-analysis"
                                 | "planner-settlement"
