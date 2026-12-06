@@ -37,7 +37,13 @@ fn forged_from_the_true_neighbour(
         Some(rule),
         "{falsity}: {checked:?}"
     );
-    assert_eq!(settled(world, falsity), TerminalValue::Refuted, "{falsity}");
+    assert!(
+        matches!(
+            settled(world, falsity).native_value(),
+            TerminalValue::Refuted
+        ),
+        "{falsity}"
+    );
 }
 
 /// R-1, `reachability/v1` with an `over` binding: delivery of the bound
@@ -139,7 +145,10 @@ fn r12_a_quantile_above_its_hand_mass_is_rejected_threshold_missed() {
         Some(ProbabilityCertificateRule::ThresholdMissed),
         "{checked:?}"
     );
-    assert_eq!(settled(&world, "FalseQuantile"), TerminalValue::Refuted);
+    assert!(matches!(
+        settled(&world, "FalseQuantile").native_value(),
+        TerminalValue::Refuted
+    ));
 }
 
 const EACH: &str = "probabilistic TrueEach using inf on M under Even on each (k: M::Msg) when (not k.delivered) { probability >= rational(9,10) [ eventually holds(k.delivered) ] }\n\
@@ -253,10 +262,12 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value().clone()),
+    assert!(matches!(
+        record
+            .terminal()
+            .map(|terminal| terminal.value().native_value()),
         Some(TerminalValue::Refuted)
-    );
+    ));
     let mut evidence = captured
         .lock()
         .unwrap()
