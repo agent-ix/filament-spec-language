@@ -454,7 +454,10 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                 assert_eq!(request.tripped(), None);
                 (result, clause.is_some(), owner.usage())
             };
-            let (result, complete, required) = run(100_000_000, LIMITS.work_units);
+            // Wire preparation admits the full checked package graph before
+            // the focused state-clause projection; keep the exact-bound
+            // checks below while giving that baseline sufficient work.
+            let (result, complete, required) = run(100_000_000, 100_000_000);
             assert!(matches!(result, Ok(None)));
             assert!(complete);
             assert!(required.retained_bytes > 0);
@@ -465,7 +468,7 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                 required.retained_bytes,
                 required.retained_bytes + 1,
             ] {
-                let (result, complete, used) = run(retained, LIMITS.work_units);
+                let (result, complete, used) = run(retained, 100_000_000);
                 if retained < required.retained_bytes {
                     assert!(!complete);
                     let Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
