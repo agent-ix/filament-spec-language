@@ -117,11 +117,7 @@ impl Case {
             stutter_closure: false,
             certificate: self.request(),
             engines: Default::default(),
-            replay: Box::new(|payload, cancel, _output_owner| {
-                let (node, occurrence) = deadlock_freedom_clause();
-                let envelope = envelope_at(payload, node, occurrence);
-                replay_with_envelope(self, &envelope, cancel)
-            }),
+            replay: Box::new(|payload, cancel, _output_owner| replay(self, payload, cancel)),
         }
     }
 
@@ -213,26 +209,16 @@ pub(crate) fn trace_subject(case: &Case) -> ModelTraceSubject {
     }
 }
 
-pub(crate) fn replay(
+pub(crate) fn replay<P>(
     case: &Case,
-    payload: TemporalCounterexample,
-    cancel: &filament_exact::Cancel,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let (node, occurrence) = deadlock_freedom_clause();
-    let envelope = envelope_at(payload, node, occurrence);
-    replay_with_envelope(case, &envelope, cancel)
-}
-
-/// Replay through model intake while retaining the native counterexample
-/// payload borrowed by the envelope.
-pub(crate) fn replay_with_envelope<P>(
-    case: &Case,
-    envelope: &WitnessEnvelope<P>,
+    payload: P,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal>
 where
     P: FamilyPayload + Borrow<TemporalCounterexample>,
 {
+    let (node, occurrence) = deadlock_freedom_clause();
+    let envelope = envelope_at(payload, node, occurrence);
     let wire = request(
         &case.checked,
         &[],
@@ -243,7 +229,7 @@ where
     crate::model_intake_support::replay_model_trace(
         wire,
         &trace_subject(case),
-        envelope,
+        &envelope,
         None,
         ReplayLimits::default(),
         cancel,
@@ -398,11 +384,4 @@ pub(crate) fn envelope_at<P: FamilyPayload>(
         ReplayLimits::default(),
     )
     .expect("a complete packet reconstructs")
-}
-
-/// The envelope carrying `payload` under the derived deadlock-freedom item's
-/// identity.
-fn envelope(payload: TemporalCounterexample) -> WitnessEnvelope<TemporalCounterexample> {
-    let (node, occurrence) = deadlock_freedom_clause();
-    envelope_at(payload, node, occurrence)
 }
