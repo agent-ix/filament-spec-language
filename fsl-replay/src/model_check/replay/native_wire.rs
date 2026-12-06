@@ -820,6 +820,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     /// None means the selected transition has no business effect. A false
     /// comparison grants no occurrence binding; typed stops remain latched
     /// on the original scope even if the callback ignores this Result.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn business_effect_path_matches(
         &self,
         step: usize,
