@@ -324,19 +324,19 @@ fn the_statistical_gate_returns_each_exact_only_cause() {
         "probabilistic FairTerminates using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.99 [ eventually holds(p.done) ] }",
     ));
 
-    assert_eq!(
+    assert!(matches!(
         require_statistical(every.claim("FairTerminates")),
         Err(fsl_replay::statistical::StatisticalRefusal::EveryScheduler)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         require_statistical(workload.claim("Cost")),
         Err(StatisticalRefusal::ExactOnlyForm)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         require_statistical(workload.claim("Bounded")),
         Err(StatisticalRefusal::MissingConfidence)
-    );
-    assert_eq!(require_statistical(workload.claim("P95")), Ok(()));
+    ));
+    assert!(matches!(require_statistical(workload.claim("P95")), Ok(())));
 }
 
 /// FR-195-AC-8: simultaneous EN-4 gates select the specified first refusal,
@@ -469,10 +469,11 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
         ),
     ] {
         let settled = settle_statistical_refusal(refusal).expect("request refusal settles");
-        assert_eq!(
+        assert!(matches!(
             settled.value,
-            TerminalValue::Unsupported(UnavailabilityCause::StatisticalRequest(cause))
-        );
+            TerminalValue::Unsupported(UnavailabilityCause::StatisticalRequest(actual))
+                if actual == cause
+        ));
         assert_eq!(settled.diagnostic, None);
     }
 }
@@ -1248,9 +1249,8 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
             record.settlement
         )
     });
-    assert_eq!(
-        terminal.value(),
-        &fsl_replay::TerminalValue::Refuted,
+    assert!(
+        matches!(terminal.value(), fsl_replay::TerminalValue::Refuted),
         "terminal: {terminal:?}"
     );
     let witness = record
@@ -2492,7 +2492,7 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    let reject = |name: &str, offered: Vec<u8>, expected: ProbabilityDocumentError| {
+    let reject = |name: &str, offered: Vec<u8>, expected: fn(&ProbabilityDocumentError) -> bool| {
         let mut forged = original.clone();
         forged["values"][0]["state"] =
             serde_json::json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(offered));
@@ -2512,7 +2512,7 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
         let wire = serde_json::to_vec(&forged).expect("canonical outer document");
         let result = fsl_replay::read_probability_proof_document(&wire, limits, &Cancel::new());
         assert!(
-            matches!(&result, Err(actual) if *actual == expected),
+            matches!(&result, Err(actual) if expected(actual)),
             "{name} must be refused by key admission before membership: {result:?}"
         );
     };
@@ -2526,7 +2526,7 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
     reject(
         "unknown/extra key member",
         serde_json::to_vec(&extra).unwrap(),
-        ProbabilityDocumentError::Unsupported,
+        |actual| matches!(actual, ProbabilityDocumentError::Unsupported),
     );
     let mut wrong_root_type = key.clone();
     wrong_root_type
@@ -2536,35 +2536,35 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
     reject(
         "wrong root-index type",
         serde_json::to_vec(&wrong_root_type).unwrap(),
-        ProbabilityDocumentError::Malformed,
+        |actual| matches!(actual, ProbabilityDocumentError::Malformed),
     );
     let mut missing = key.clone();
     missing.as_array_mut().unwrap().pop();
     reject(
         "missing key member",
         serde_json::to_vec(&missing).unwrap(),
-        ProbabilityDocumentError::Unsupported,
+        |actual| matches!(actual, ProbabilityDocumentError::Unsupported),
     );
     let mut wrong_model_domain = key.clone();
     wrong_model_domain[4][0] = serde_json::json!("foreign-state-domain");
     reject(
         "incorrect model-key domain",
         serde_json::to_vec(&wrong_model_domain).unwrap(),
-        ProbabilityDocumentError::Malformed,
+        |actual| matches!(actual, ProbabilityDocumentError::Malformed),
     );
     let mut inconsistent_activation = key.clone();
     inconsistent_activation[3] = serde_json::json!("active");
     reject(
         "activation without an instance",
         serde_json::to_vec(&inconsistent_activation).unwrap(),
-        ProbabilityDocumentError::Unsupported,
+        |actual| matches!(actual, ProbabilityDocumentError::Unsupported),
     );
     let mut wrong_control = key.clone();
     wrong_control[6] = serde_json::json!(["steps", false, "0"]);
     reject(
         "accumulator on an exact-only claim",
         serde_json::to_vec(&wrong_control).unwrap(),
-        ProbabilityDocumentError::Unsupported,
+        |actual| matches!(actual, ProbabilityDocumentError::Unsupported),
     );
     let mut noncanonical_number = product_key.clone();
     let raw = String::from_utf8(noncanonical_number.clone()).unwrap();
@@ -2574,15 +2574,13 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
     reject(
         "noncanonical numeric key octets",
         noncanonical_number,
-        ProbabilityDocumentError::Noncanonical,
+        |actual| matches!(actual, ProbabilityDocumentError::Noncanonical),
     );
     let mut noncanonical = product_key;
     noncanonical.insert(1, b' ');
-    reject(
-        "non-JCS product-key octets",
-        noncanonical,
-        ProbabilityDocumentError::Noncanonical,
-    );
+    reject("non-JCS product-key octets", noncanonical, |actual| {
+        matches!(actual, ProbabilityDocumentError::Noncanonical)
+    });
 }
 
 /// FR-1041-AC-1/2/4: W has `wait` at s and a fair coin `go` to terminal g/f;
@@ -2655,20 +2653,20 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         panic!("the fair maximum is exact: {:#?}", records[1]);
     };
     assert_eq!(value.value(), &ratio(1, 2));
-    assert_eq!(
+    assert!(matches!(
         records[3]
             .terminal()
             .unwrap_or_else(|| panic!("lower maximum bound record: {:#?}", records[3]))
             .value(),
-        &TerminalValue::Refuted
-    );
-    assert_eq!(
+        TerminalValue::Refuted
+    ));
+    assert!(matches!(
         records[4]
             .terminal()
             .expect("the fairness-empty minimum settles")
             .value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let TerminalValue::Proved {
         basis: ProofBasis::ExactValue { value, .. },
         ..
@@ -3492,7 +3490,10 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
             record.settlement
         )
     });
-    assert_eq!(terminal.value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(
+        terminal.value(),
+        fsl_replay::TerminalValue::Refuted
+    ));
     match &world.claim("StuckFair").form {
         fsl_semantics::check::ProbForm::Reach {
             bound: fsl_semantics::check::Bound::AtLeast(value),
@@ -3707,13 +3708,13 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
+    assert!(matches!(
         refuted
             .terminal()
             .expect("the AC-3 threshold settles")
             .value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     match &world.claim("DriftRefuted").form {
         fsl_semantics::check::ProbForm::Reach {
             bound: fsl_semantics::check::Bound::AtLeast(value),
@@ -4475,7 +4476,7 @@ fn statistical_evidence_is_refused_for_a_claim_only_exact_evidence_decides() {
         verdict("Unseeded"),
         Err(StatisticalRefusal::MissingConfidence)
     ));
-    assert_eq!(verdict("Seeded"), Ok(()));
+    assert!(matches!(verdict("Seeded"), Ok(())));
 
     let link = World::new(&prob_world::link(COST));
     assert!(matches!(
@@ -5770,11 +5771,11 @@ fn fair_minimum_over_a_component_with_an_exit_back_into_its_scc_is_refuted() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted),
+        Some(TerminalValue::Refuted),
         "{record:#?}"
-    );
+    ));
 }
 
 /// EN-5 extrema over an end component that holds the solve's target, on
@@ -6726,46 +6727,46 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     assert_eq!(numbers(&used), by_hand);
     assert_eq!(numbers(&unused), by_hand);
 
-    let stopped = |record: &AnalyzeRecord, what: &str| -> IncompleteCause {
+    fn stopped(record: &AnalyzeRecord, what: &str) -> &IncompleteCause {
         let terminal = record.terminal().expect("a terminal record");
         assert!(terminal.exact_certificate_document().is_none(), "{what}");
         match terminal.value() {
-            TerminalValue::Incomplete(cause) => cause.clone(),
+            TerminalValue::Incomplete(cause) => cause,
             other => panic!("{what}: {other:?}"),
         }
-    };
+    }
 
     // Pre-cancellation.
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    assert_eq!(
+    assert!(matches!(
         stopped(&run("Unused", &unlimited, work, &cancel), "pre-cancelled"),
         IncompleteCause::Cancelled {
             source: CancelCause::Requested
         }
-    );
+    ));
 
     // The state and edge limits are named with their value.
     let one_state = |limits: &mut ModelCheckLimits| {
         limits.limits = limits.limits.with_max_states(1);
     };
-    assert_eq!(
+    assert!(matches!(
         stopped(&run("Unused", &one_state, work, &Cancel::new()), "states"),
         IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxStates,
             value: 1,
             required: None,
         }
-    );
+    ));
     let one_edge = |limits: &mut ModelCheckLimits| limits.limits.max_transitions = 1;
-    assert_eq!(
+    assert!(matches!(
         stopped(&run("Unused", &one_edge, work, &Cancel::new()), "edges"),
         IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxTransitions,
             value: 1,
             required: None,
         }
-    );
+    ));
 
     // Arithmetic.
     let mut request = world.request("Unused", ModelCheckLimits::default());
@@ -6845,7 +6846,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
             }
         });
         slot.set(cancel.clone()).expect("initialized once");
-        assert_eq!(
+        assert!(matches!(
             stopped(
                 &run("Unused", &unlimited, work, &cancel),
                 &format!("cancel at charge {at} of {total}")
@@ -6853,7 +6854,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
             IncompleteCause::Cancelled {
                 source: CancelCause::Requested
             }
-        );
+        ));
     }
 }
 
