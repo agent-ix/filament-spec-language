@@ -1015,6 +1015,7 @@ fn model_findings_equal_for_request(
     model_findings_equal_with_funding(actual, recorded, &mut owner)
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn model_traces_equal_for_request(
     actual: &ModelTrace,
     recorded: &ModelTrace,
@@ -1658,6 +1659,7 @@ impl ModelSystem<'_> {
     /// # Errors
     /// The owner is unavailable or exact typed cause comparison exceeds its
     /// remaining allowance.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn findings_equal(
         &self,
         actual: &[ModelFinding],
@@ -1673,6 +1675,7 @@ impl ModelSystem<'_> {
     /// # Errors
     /// The owner is unavailable or exact typed finding comparison exceeds its
     /// remaining allowance.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn traces_equal(
         &self,
         actual: &ModelTrace,
