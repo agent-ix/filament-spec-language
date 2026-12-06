@@ -503,6 +503,7 @@ fn valid_effective_type(identity: &Value) -> bool {
             .is_some_and(|owner| owner.is_null() || valid_effective_type(owner))
 }
 
+#[implements("FR-530-AC-18")]
 fn valid_proof_basis(basis: &Value) -> bool {
     if crate::read_plugin_basis(basis).is_ok() {
         return true;
@@ -533,12 +534,35 @@ fn valid_proof_basis(basis: &Value) -> bool {
                     .and_then(Value::as_array)
                     .is_some_and(|sources| {
                         sources.iter().all(|source| {
-                            serde_json::from_value::<
+                            match serde_json::from_value::<
                                 crate::model_check::state_graph::WitnessSourceWire,
                             >(source.clone())
-                            .is_ok()
+                            {
+                                Ok(
+                                    crate::model_check::state_graph::WitnessSourceWire::Unrolled {
+                                        depth,
+                                    },
+                                ) => canonical_u64_text(&depth),
+                                Ok(
+                                    crate::model_check::state_graph::WitnessSourceWire::Sampled {
+                                        seed,
+                                        trace_index,
+                                    },
+                                ) => canonical_u64_text(&seed) && canonical_u64_text(&trace_index),
+                                Ok(
+                                    crate::model_check::state_graph::WitnessSourceWire::Explored,
+                                ) => true,
+                                Err(_) => false,
+                            }
                         })
                     })
+        }
+        Some("reduced") => {
+            exact_members(basis, &["type", "reductions"], "/result/cause/basis").is_ok()
+                && basis
+                    .get("reductions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|reductions| reductions.iter().all(valid_applied_reduction))
         }
         Some("exact-value") => {
             exact_members(
@@ -656,6 +680,7 @@ fn valid_bounds_method(value: &Value) -> bool {
     }
 }
 
+#[implements("FR-530-AC-18")]
 fn valid_exact_entry(value: &Value) -> bool {
     let Some(entry) = value.as_object() else {
         return false;
@@ -673,12 +698,68 @@ fn valid_exact_entry(value: &Value) -> bool {
         && ["binding", "instance"].iter().all(|member| {
             entry
                 .get(*member)
-                .is_some_and(|value| value.is_null() || value.is_object())
+                .is_some_and(|value| value.is_null() || valid_object_reference(value))
         })
         && entry.get("value").is_some_and(valid_exact_or_bounds)
         && entry.get("extremum").is_some_and(|extremum| {
             extremum.is_null() || matches!(extremum.as_str(), Some("min" | "max"))
         })
+}
+
+#[implements("FR-530-AC-18")]
+fn valid_object_reference(value: &Value) -> bool {
+    let Some(reference) = value.as_object() else {
+        return false;
+    };
+    exact_members(
+        reference,
+        &["type", "universe", "object_type", "identity"],
+        "/result/cause/basis/entries/reference",
+    )
+    .is_ok()
+        && reference.get("type").and_then(Value::as_str) == Some("reference")
+        && reference.get("universe").is_some_and(valid_node_key)
+        && reference
+            .get("object_type")
+            .is_some_and(valid_effective_type)
+        && reference
+            .get("identity")
+            .and_then(Value::as_str)
+            .is_some_and(|identity| {
+                !identity.is_empty()
+                    && identity.len() % 2 == 0
+                    && identity
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+}
+
+#[implements("FR-530-AC-18")]
+fn valid_node_key(value: &Value) -> bool {
+    let Some(node) = value.as_object() else {
+        return false;
+    };
+    exact_members(
+        node,
+        &["package", "node"],
+        "/result/cause/basis/reference/universe",
+    )
+    .is_ok()
+        && node
+            .get("package")
+            .and_then(Value::as_str)
+            .is_some_and(|package| !package.is_empty())
+        && node
+            .get("node")
+            .and_then(Value::as_str)
+            .is_some_and(|node| !node.is_empty())
+}
+
+#[implements("FR-530-AC-18")]
+fn canonical_u64_text(value: &str) -> bool {
+    value
+        .parse::<u64>()
+        .is_ok_and(|number| number.to_string() == value)
 }
 
 fn valid_exact_or_bounds(value: &Value) -> bool {
@@ -709,6 +790,7 @@ fn valid_exact_or_bounds(value: &Value) -> bool {
     }
 }
 
+#[implements("FR-530-AC-18")]
 fn valid_applied_reduction(value: &Value) -> bool {
     let Some(reduction) = value.as_object() else {
         return false;
@@ -721,12 +803,18 @@ fn valid_applied_reduction(value: &Value) -> bool {
                 "/result/cause/basis/reductions",
             )
             .is_ok()
-                && reduction.get("groups").is_some_and(Value::is_array)
+                && reduction
+                    .get("groups")
+                    .and_then(Value::as_array)
+                    .is_some_and(|groups| groups.iter().all(valid_symmetry_class))
                 && reduction
                     .get("orbit")
                     .and_then(Value::as_array)
                     .is_some_and(|orbit| orbit.iter().all(Value::is_string))
-                && reduction.get("stabiliser").is_some_and(Value::is_array)
+                && reduction
+                    .get("stabiliser")
+                    .and_then(Value::as_array)
+                    .is_some_and(|classes| classes.iter().all(valid_symmetry_class))
         }
         Some("partial-order") => {
             exact_members(
@@ -757,6 +845,33 @@ fn valid_applied_reduction(value: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+#[implements("FR-530-AC-18")]
+fn valid_symmetry_class(value: &Value) -> bool {
+    let Some(class) = value.as_object() else {
+        return false;
+    };
+    exact_members(
+        class,
+        &["population", "keys"],
+        "/result/cause/basis/reductions/symmetry",
+    )
+    .is_ok()
+        && class
+            .get("population")
+            .and_then(Value::as_str)
+            .is_some_and(|population| !population.is_empty())
+        && class
+            .get("keys")
+            .and_then(Value::as_array)
+            .is_some_and(|keys| {
+                keys.len() >= 2
+                    && keys
+                        .iter()
+                        .all(|key| key.as_str().is_some_and(|key| !key.is_empty()))
+                    && keys.windows(2).all(|pair| pair[0] < pair[1])
+            })
 }
 
 #[implements("FR-530-AC-16")]

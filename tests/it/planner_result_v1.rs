@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-1879 coverage for the QSL-owned planner request/result envelope.
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, Rational};
+use fsl_eval::simulation::SymmetryClass;
 use fsl_replay::planner::{PairFreshness, PlannerResultPair, PAIR_FORMAT};
 use fsl_replay::{
-    BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
-    Extremum, ProofBasis,
+    AppliedReduction, BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds,
+    ExactRational, Extremum, ProofBasis, Proviso, WitnessSource,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -234,6 +236,74 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     value_bounds_pair["result"]["cause"]["basis"] =
         serde_json::to_value(value_bounds).expect("writer serializes value-bounds basis");
     assert!(PlannerResultPair::read(value_bounds_pair).is_ok());
+
+    let mut empty_binding = emitted.clone();
+    empty_binding["result"]["cause"]["basis"] = serde_json::to_value(ProofBasis::ExactValue {
+        value: rational.clone(),
+        entries: vec![ExactEntry {
+            initial: 0,
+            binding: None,
+            instance: None,
+            value: ExactOrBounds::Exact {
+                value: rational.clone(),
+            },
+            extremum: Some(Extremum::Min),
+        }],
+        reductions: vec![],
+    })
+    .expect("writer serializes exact-value basis");
+    empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"] = json!({
+        "identity": "61",
+        "object_type": {
+            "original": {"package": "model", "node": "P"},
+            "owner_effective_type": null
+        },
+        "type": "reference",
+        "universe": {"package": "model", "node": "World"}
+    });
+    assert!(PlannerResultPair::read(empty_binding.clone()).is_ok());
+    empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"] = json!({});
+    assert!(PlannerResultPair::read(empty_binding).is_err());
+
+    let symmetry = AppliedReduction::Symmetry {
+        groups: vec![SymmetryClass {
+            population: DeclarationKey {
+                package: "model".to_owned(),
+                node: "P".to_owned(),
+            },
+            keys: vec!["a".to_owned(), "b".to_owned()],
+        }],
+        orbit: vec!["a".to_owned(), "b".to_owned()],
+        stabiliser: vec![SymmetryClass {
+            population: DeclarationKey {
+                package: "model".to_owned(),
+                node: "P".to_owned(),
+            },
+            keys: vec!["a".to_owned(), "b".to_owned()],
+        }],
+    };
+    let reduced = ProofBasis::Reduced {
+        reductions: vec![symmetry],
+    };
+    let mut reduced_pair = emitted.clone();
+    reduced_pair["result"]["cause"]["basis"] =
+        serde_json::to_value(reduced).expect("writer serializes reduced basis");
+    assert!(PlannerResultPair::read(reduced_pair.clone()).is_ok());
+    let mut null_group = reduced_pair.clone();
+    null_group["result"]["cause"]["basis"]["reductions"][0]["groups"][0] = Value::Null;
+    assert!(PlannerResultPair::read(null_group).is_err());
+    let mut null_stabiliser = reduced_pair;
+    null_stabiliser["result"]["cause"]["basis"]["reductions"][0]["stabiliser"][0] = Value::Null;
+    assert!(PlannerResultPair::read(null_stabiliser).is_err());
+
+    let mut witnessed = emitted.clone();
+    witnessed["result"]["cause"]["basis"] = serde_json::to_value(ProofBasis::Witness {
+        sources: vec![WitnessSource::Unrolled { depth: 9 }],
+    })
+    .expect("writer serializes witnessed basis");
+    assert!(PlannerResultPair::read(witnessed.clone()).is_ok());
+    witnessed["result"]["cause"]["basis"]["sources"][0]["depth"] = json!("not-a-number");
+    assert!(PlannerResultPair::read(witnessed).is_err());
 
     let mut impossible_basis = emitted;
     impossible_basis["result"]["cause"]["basis"] = json!("decisive-witness");
