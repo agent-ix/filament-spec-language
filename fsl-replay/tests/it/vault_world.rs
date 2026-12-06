@@ -1172,21 +1172,6 @@ mod tp4 {
     fn an_smt_result_settles_beside_its_cross_check_by_the_table() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
-        let query = encode_smt_query(
-            &world.subject(),
-            SmtItem::Clause(clause),
-            SmtQueryKind::Unrolling { depth: 3 },
-            &request.smt_encoding,
-        )
-        .expect("depth 3 reaches the TP-2 horizon");
-        let certificate = SmtProofCertificate::BoundedComplete {
-            format: ProofFormat::Alethe,
-            unrolling: RefutedQuery {
-                proof: bounded_always_refutation(&query, &[0, 1, 2, 3]),
-                query,
-            },
-        };
         let index = RequestIndex::new(0);
         let proved = |certificate| {
             let settlement = settle_smt_proof_with_evidence(
@@ -1204,26 +1189,47 @@ mod tp4 {
             TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), settlement)
                 .expect("no cross-check handed")
         };
-        let certified = proved(Some(certificate));
-        let uncertified = proved(None);
-        let refuted = TerminalRecord::new(
-            index,
-            BackendId::new("cvc5"),
-            ReplayResult::Witness(WitnessArmResult::settle_range_violation(
-                None,
-                Vec::new(),
-                fsl_replay::spine::default_accounting(0),
-            )),
-        )
-        .expect("a reproduced counterexample refutes");
-        let undecided = TerminalRecord::inconclusive(
-            index,
-            BackendId::new("cvc5"),
-            InconclusiveCause::SolverInconclusive {
-                trace: None,
-                replay: None,
-            },
-        );
+        let certified = || {
+            let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+            let query = encode_smt_query(
+                &world.subject(),
+                SmtItem::Clause(clause),
+                SmtQueryKind::Unrolling { depth: 3 },
+                &request.smt_encoding,
+            )
+            .expect("depth 3 reaches the TP-2 horizon");
+            let certificate = SmtProofCertificate::BoundedComplete {
+                format: ProofFormat::Alethe,
+                unrolling: RefutedQuery {
+                    proof: bounded_always_refutation(&query, &[0, 1, 2, 3]),
+                    query,
+                },
+            };
+            proved(Some(certificate))
+        };
+        let uncertified = || proved(None);
+        let refuted = || {
+            TerminalRecord::new(
+                index,
+                BackendId::new("cvc5"),
+                ReplayResult::Witness(WitnessArmResult::settle_range_violation(
+                    None,
+                    Vec::new(),
+                    fsl_replay::spine::default_accounting(0),
+                )),
+            )
+            .expect("a reproduced counterexample refutes")
+        };
+        let undecided = || {
+            TerminalRecord::inconclusive(
+                index,
+                BackendId::new("cvc5"),
+                InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            )
+        };
 
         let ran = |verdict| {
             CrossCheckRun::Ran(CrossCheck {
@@ -1284,46 +1290,46 @@ mod tp4 {
         });
 
         let table = [
-            (&certified, z3_proved(), proof("certified", "proved")),
-            (&certified, z3_refuted(), proof("certified", "refuted")),
+            (certified(), z3_proved(), proof("certified", "proved")),
+            (certified(), z3_refuted(), proof("certified", "refuted")),
             (
-                &certified,
+                certified(),
                 z3_inconclusive(),
                 proof("certified", "inconclusive"),
             ),
-            (&certified, absent(), unchecked_proof("certified")),
-            (&uncertified, z3_proved(), proof("uncertified", "proved")),
+            (certified(), absent(), unchecked_proof("certified")),
+            (uncertified(), z3_proved(), proof("uncertified", "proved")),
             (
-                &uncertified,
+                uncertified(),
                 z3_refuted(),
                 disagreement("proved", "refuted"),
             ),
             (
-                &uncertified,
+                uncertified(),
                 z3_inconclusive(),
                 disagreement("proved", "inconclusive"),
             ),
-            (&uncertified, absent(), unchecked_proof("uncertified")),
-            (&refuted, z3_proved(), disagreement("refuted", "proved")),
-            (&refuted, z3_refuted(), refutation),
+            (uncertified(), absent(), unchecked_proof("uncertified")),
+            (refuted(), z3_proved(), disagreement("refuted", "proved")),
+            (refuted(), z3_refuted(), refutation),
             (
-                &refuted,
+                refuted(),
                 z3_inconclusive(),
                 disagreement("refuted", "inconclusive"),
             ),
-            (&refuted, absent(), unchecked_refutation),
+            (refuted(), absent(), unchecked_refutation),
             (
-                &undecided,
+                undecided(),
                 z3_proved(),
                 disagreement("inconclusive", "proved"),
             ),
             (
-                &undecided,
+                undecided(),
                 z3_refuted(),
                 disagreement("inconclusive", "refuted"),
             ),
-            (&undecided, z3_inconclusive(), solver_inconclusive),
-            (&undecided, absent(), unchecked_solver_inconclusive),
+            (undecided(), z3_inconclusive(), solver_inconclusive),
+            (undecided(), absent(), unchecked_solver_inconclusive),
         ];
         let published = |path: &str| -> Json {
             let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
