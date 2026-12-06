@@ -324,3 +324,36 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .map(Instance::recovery_summary)
     }
 }
+
+impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// Number of original queue containers in this live instance. It does not
+    /// scan entries; callers can admit traversal before requesting the views.
+    pub fn recording_queue_count(&self, state: &ProtocolState<M>, instance: u64) -> Option<usize> {
+        state
+            .instances
+            .get(&instance)
+            .map(|instance| instance.queues.len())
+    }
+
+    /// Borrow original queue entries without constructing delivery identities or
+    /// interpreting their encoded bytes. Both iterator levels retain their exact
+    /// source lengths, so callback admission covers empty queues and all entries.
+    pub fn recording_queued_entries<'state>(
+        &self,
+        state: &'state ProtocolState<M>,
+        instance: u64,
+    ) -> Option<
+        impl ExactSizeIterator<
+                Item = impl ExactSizeIterator<
+                    Item = (&'state super::MessageOccurrence, u64, &'state [u8]),
+                > + 'state,
+            > + 'state,
+    > {
+        let instance = state.instances.get(&instance)?;
+        Some(instance.queues.values().map(|queue| {
+            queue
+                .iter()
+                .map(|entry| (&entry.message, entry.delivery, entry.bytes.as_slice()))
+        }))
+    }
+}

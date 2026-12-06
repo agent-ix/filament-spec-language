@@ -43,8 +43,9 @@ pub(crate) fn recording_counterexample_indices_funded<
         )?;
         return Err(RecordingRefusal::unavailable(detail));
     }
+    let local_position = causal_local_position(assessment.trace_position, admitted, &mut charge)?;
     let order = causal_prefix_order_admitted(admitted, &mut charge)?;
-    let through = if let Some(position) = assessment.trace_position {
+    let through = if let Some(position) = local_position {
         let mut found = None;
         for (rank, index) in order.iter().copied().enumerate() {
             charge(Work, 1)?;
@@ -94,11 +95,67 @@ pub(crate) fn recording_counterexample_indices_funded<
     }
     // FR895AC61: the assessment remains untouched in original-array scope;
     // only the counterexample's actual compact array receives this position.
-    let compact_position = assessment.trace_position.map(|position| {
+    let compact_position = local_position.map(|position| {
         kept.binary_search(&position)
             .expect("the actual deciding observation belongs to its prepared prefix")
     });
     Ok((kept, compact_position))
+}
+
+fn causal_local_position(
+    original_position: Option<usize>,
+    admitted: &AdmittedRecording,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<Option<usize>, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    // Rows have already been remapped exactly once by their original owner;
+    // retained document relations remain in LOCAL observation-array scope.
+    original_position
+        .map(|original_position| {
+            if let Some(indices) = &admitted.original_indices {
+                for (local, original) in indices.iter().copied().enumerate() {
+                    charge(Work, 1)?;
+                    if original == original_position {
+                        return Ok(local);
+                    }
+                }
+            } else {
+                charge(Work, 1)?;
+                if original_position < admitted.observations.len() {
+                    return Ok(original_position);
+                }
+            }
+            Err(RecordingRefusal::fault(
+                "recording-counterexample-owner",
+                "deciding original observation absent from retained subset",
+            ))
+        })
+        .transpose()
+}
+
+fn causal_original_indices(
+    kept: &mut [usize],
+    admitted: &AdmittedRecording,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    for index in kept {
+        charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+        if let Some(original_indices) = &admitted.original_indices {
+            *index = *original_indices.get(*index).ok_or_else(|| {
+                RecordingRefusal::fault(
+                    "recording-counterexample-owner",
+                    "local subset index has no original owner",
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn causal_size_overflow() -> RecordingRefusal {
@@ -290,7 +347,7 @@ pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol:
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(Vec<u8>, Vec<usize>, Option<usize>), RecordingRefusal> {
-    let (kept, position) = recording_counterexample_indices_funded(
+    let (mut kept, position) = recording_counterexample_indices_funded(
         assessment,
         admitted,
         deciding_key,
@@ -302,6 +359,12 @@ pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol:
     let output = recording_prefix_bytes_funded(
         assessment, admitted, &kept, system, original, cancel, locus,
     )?;
+    // Serialize LOCAL -> compact above, then MOVE the same funded vector into
+    // original ownership scope. Never expose or use this map as public authority.
+    causal_original_indices(&mut kept, admitted, &mut |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    })?;
     Ok((output, kept, position))
 }
 
@@ -794,6 +857,7 @@ mod retained_prefix_encoding_tests {
             "closure":{"state":"closed","premises":[]},
             "lifecycle":{"initial_state":0,"prefix":[],"bindings":[{"observation":0,"checkpoint":0},{"observation":1,"checkpoint":0},{"observation":2,"checkpoint":0},{"observation":3,"checkpoint":0}],"horizon":{"observations":4,"checkpoint":0}}}"#;
         let raw: RecordingDocument = serde_json::from_slice(bytes).unwrap();
+        let original_count = raw.observations.len();
         let closure = RecordingClosure {
             state: raw.closure.state,
             premises: raw.closure.premises,
@@ -809,6 +873,8 @@ mod retained_prefix_encoding_tests {
             correlations: raw.correlations,
             lifecycle: raw.lifecycle,
             join_tables: None,
+            original_indices: None,
+            original_count,
         };
         // These are both original-array permutations of a causal deciding prefix;
         // the compact wire must not retain the original full-array numbers.
@@ -860,5 +926,77 @@ mod retained_prefix_encoding_tests {
         .unwrap();
         assert_eq!(encoded["closure"]["state"], "closed");
         assert_eq!(encoded["lifecycle"]["horizon"]["observations"], 4);
+    }
+    #[test]
+    #[trace("FR-895-AC-58", "FR-895-AC-61")]
+    fn sparse_original_scope_uses_local_causal_prefix_and_compact_witness_position() {
+        use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+        use std::sync::{Arc, Mutex};
+        let bytes = br#"{"format":"filament.protocol-recording/1","protocol":"P","observations":[
+            {"kind":"event","node":"P::a","role":"A"},
+            {"kind":"event","node":"P::b","role":"A"},
+            {"kind":"event","node":"P::c","role":"A"},
+            {"kind":"event","node":"P::d","role":"A"},
+            {"kind":"event","node":"P::e","role":"A"}],
+            "local_order":{"A":[0,1,2,3,4]},"correlations":[{"send":0,"receive":3}],
+            "closure":{"state":"open","premises":[]}}"#;
+        let raw: RecordingDocument = serde_json::from_slice(bytes).unwrap();
+        let admitted = AdmittedRecording {
+            input_bytes: bytes.len(),
+            recording_identity: raw._identity,
+            protocol: raw.protocol,
+            execution_instance: raw.execution_instance,
+            observations: raw.observations,
+            local_order: raw.local_order,
+            correlations: raw.correlations,
+            lifecycle: raw.lifecycle,
+            join_tables: None,
+            original_indices: Some(vec![1, 2, 4, 5, 6]),
+            original_count: 7,
+        };
+        let original = (
+            Arc::new(Mutex::new(NativeJoinBudget::new(100_000, 100_000))),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        let cancel = filament_exact::Cancel::new();
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(0),
+            form: "sparse_causal_scope",
+        };
+        let mut charge = |kind, amount| {
+            fsl_replay::admit_recording_read_charge(&original, &cancel, kind, amount, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)
+        };
+        let local = causal_local_position(Some(5), &admitted, &mut charge)
+            .unwrap()
+            .unwrap();
+        assert_eq!(local, 3);
+        let order = causal_prefix_order_admitted(&admitted, &mut charge).unwrap();
+        let through = order.iter().position(|index| *index == local).unwrap() + 1;
+        let mut kept = causal_storage::<usize>(through, &mut charge).unwrap();
+        kept.extend_from_slice(&order[..through]);
+        let compact = kept.binary_search(&local).unwrap();
+        assert_eq!(compact, 3);
+        let closure = RecordingClosure {
+            state: "open".to_owned(),
+            premises: vec![],
+            producer: "recorder",
+        };
+        let encoded = serde_json::to_value(BorrowedRecordingPrefix {
+            closure: &closure,
+            admitted: &admitted,
+            kept: &kept,
+        })
+        .unwrap();
+        assert_eq!(encoded["observations"].as_array().unwrap().len(), 4);
+        assert_eq!(encoded["local_order"], json!({"A":[0,1,2,3]}));
+        assert_eq!(encoded["correlations"], json!([{"send":0,"receive":3}]));
+        causal_original_indices(&mut kept, &admitted, &mut charge).unwrap();
+        assert_eq!(kept, vec![1, 2, 4, 5]);
+        assert_eq!(
+            admitted.original_indices.as_deref(),
+            Some(&[1, 2, 4, 5, 6][..])
+        );
+        assert!(causal_local_position(Some(0), &admitted, &mut charge).is_err());
     }
 }
