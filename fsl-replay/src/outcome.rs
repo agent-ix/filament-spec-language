@@ -4914,13 +4914,31 @@ fn read_outcome_document_in_context(
             path: String::new(),
             source,
         })?;
+    read_outcome_document_owned(wire)
+}
 
+/// Validate an already materialized outcome value through the shared semantic,
+/// schema and accounting readers. This admits shape, without native authority.
+/// Callers that accept bytes must first perform canonical byte admission.
+///
+/// # Errors
+/// Returns the same typed shape and member errors as [`read_outcome_document`].
+pub fn read_outcome_document_owned(
+    wire: serde_json::Value,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    let mut accounting_omissions = Vec::new();
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {
-            recording::read_at(item, &format!("/items/{index}"))?;
+            recording::read_in_document(item, item, &wire, &format!("/items/{index}"))?;
             if let Some(record) = item.get("record") {
-                recording::read_at(record, &format!("/items/{index}/record"))?;
+                recording::read_in_document(
+                    record,
+                    item,
+                    &wire,
+                    &format!("/items/{index}/record"),
+                )?;
             }
+            accounting_omissions.push(recording::accounting_may_be_absent(item, &wire)?);
         }
     }
     let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
@@ -5037,10 +5055,13 @@ fn read_outcome_document_in_context(
                 pointer: pointer.clone(),
                 message,
             };
-            let value = item
-                .get("accounting")
-                .cloned()
-                .ok_or_else(|| failure("analysis item has no accounting".to_owned()))?;
+            let value = item.get("accounting").cloned();
+            let Some(value) = value else {
+                if accounting_omissions.get(position) == Some(&true) {
+                    return Ok(None);
+                }
+                return Err(failure("analysis item has no accounting".to_owned()));
+            };
             let accounting = accounting::ItemAccounting::read_native(value)
                 .map_err(|error| failure(error.to_string()))?;
             let index = item

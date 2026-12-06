@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Closed recording result subtrees; byte admission establishes no lifecycle authority.
 
-use super::{ConformanceAttemptOutcomeOutput, OutcomeReadError};
+use super::{Code, ConformanceAttemptOutcomeOutput, OutcomeReadError};
 use fsl_foundation::{WorkflowInstanceKey, WorkflowKeyCode};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -83,8 +83,13 @@ fn failure(cause: RecordingResultCause, pointer: &str) -> OutcomeReadError {
     }
 }
 
-pub(super) fn read_at(value: &Value, locus: &str) -> Result<(), OutcomeReadError> {
-    read_recording_result_entry(value).map_err(|error| match error {
+pub(super) fn read_in_document(
+    value: &Value,
+    carrying: &Value,
+    document: &Value,
+    locus: &str,
+) -> Result<(), OutcomeReadError> {
+    read_with_context(value, carrying, Some(document)).map_err(|error| match error {
         OutcomeReadError::Recording { cause, pointer, .. } => OutcomeReadError::Recording {
             cause,
             pointer,
@@ -186,11 +191,22 @@ fn key(value: &Value, pointer: &str) -> Result<WorkflowInstanceKey, OutcomeReadE
     "FR-990-AC-18"
 )]
 pub fn read_recording_result_entry(value: &Value) -> Result<(), OutcomeReadError> {
+    read_with_context(value, value, None)
+}
+
+fn read_with_context(
+    value: &Value,
+    carrying: &Value,
+    failure_document: Option<&Value>,
+) -> Result<(), OutcomeReadError> {
     let Some(entry) = value.as_object() else {
         return Ok(());
     };
     if !is_recording_result_entry(entry) {
         return Ok(());
+    }
+    if carrying.get("recording").is_some() && entry.get("recording") != carrying.get("recording") {
+        return Err(invalid("/recording"));
     }
     let identity = object(required(entry, "recording", "")?, "/recording")?;
     closed(identity, &["authority", "identity"], "/recording")?;
@@ -228,7 +244,17 @@ pub fn read_recording_result_entry(value: &Value) -> Result<(), OutcomeReadError
             read_role(role, &child(&at, "role_instance"))?;
         }
     }
-    read_payload(entry, "", false)?;
+    read_payload(entry, "", false, carrying, failure_document)?;
+    if entry.contains_key("request_index")
+        && entry.contains_key("record")
+        && !entry.contains_key("accounting")
+    {
+        let applicable = failure_document.is_some_and(failure_frame)
+            && classify_payload(entry, "", false, carrying, failure_document)?;
+        if !applicable {
+            return Err(failure(RecordingResultCause::MissingMember, "/accounting"));
+        }
+    }
     if let Some(prefixes) = entry.get("prefixes") {
         for (position, prefix) in array(prefixes, "/prefixes")?.iter().enumerate() {
             let pointer = format!("/prefixes/{position}");
@@ -249,8 +275,7 @@ pub fn read_recording_result_entry(value: &Value) -> Result<(), OutcomeReadError
                 required(prefix, "observations", &pointer)?,
                 &child(&pointer, "observations"),
             )?;
-            member_text(prefix, "label", &pointer)?;
-            read_payload(prefix, &pointer, true)?;
+            read_payload(prefix, &pointer, true, carrying, failure_document)?;
         }
     }
     Ok(())
@@ -285,6 +310,8 @@ fn read_payload(
     entry: &Map<String, Value>,
     pointer: &str,
     prefix: bool,
+    carrying: &Value,
+    failure_document: Option<&Value>,
 ) -> Result<(), OutcomeReadError> {
     let rows_pointer = child(pointer, "obligations");
     for (position, row) in array(required(entry, "obligations", pointer)?, &rows_pointer)?
@@ -301,33 +328,26 @@ fn read_payload(
                 == Some("closed"),
         )?;
     }
-    let incomplete = entry
-        .get("cause")
-        .and_then(|cause| cause.get("kind"))
-        .and_then(Value::as_str)
-        == Some("incomplete-input")
-        && entry
-            .get(if prefix { "label" } else { "result" })
-            .and_then(Value::as_str)
-            == Some("declined");
-    if incomplete {
-        let diagnostic_pointer = child(pointer, "diagnostic");
-        let diagnostic = object(required(entry, "diagnostic", pointer)?, &diagnostic_pointer)?;
-        closed(
-            diagnostic,
-            &["code", "cause", "detail"],
-            &diagnostic_pointer,
-        )?;
-        for member in ["code", "cause"] {
-            member_text(diagnostic, member, &diagnostic_pointer)?;
-        }
-        object(
-            required(diagnostic, "detail", &diagnostic_pointer)?,
-            &child(&diagnostic_pointer, "detail"),
-        )?;
-        for member in ["global", "instance_recovery"] {
+    let partial = classify_payload(entry, pointer, prefix, carrying, failure_document)?;
+    if partial {
+        let (terminal, terminal_pointer) = terminal(entry, pointer, prefix);
+        for member in [
+            "global",
+            "instance_recovery",
+            "basis",
+            "certification",
+            "certificate",
+            "evidence",
+            "decisive",
+            "witness",
+            "counterexample",
+            "replay",
+        ] {
             if entry.contains_key(member) {
                 return Err(invalid(&child(pointer, member)));
+            }
+            if !is_recording_result_entry(terminal) && terminal.contains_key(member) {
+                return Err(invalid(&child(&terminal_pointer, member)));
             }
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
@@ -338,7 +358,7 @@ fn read_payload(
             &child(pointer, "instance_recovery"),
         ));
     }
-    if !prefix && !incomplete {
+    if !prefix && !partial {
         let global_pointer = child(pointer, "global");
         let global = object(required(entry, "global", pointer)?, &global_pointer)?;
         closed(
@@ -354,6 +374,450 @@ fn read_payload(
         }
     }
     Ok(())
+}
+
+fn terminal<'a>(
+    entry: &'a Map<String, Value>,
+    pointer: &str,
+    prefix: bool,
+) -> (&'a Map<String, Value>, String) {
+    if !prefix {
+        if let Some(record) = entry
+            .get("record")
+            .and_then(Value::as_object)
+            .filter(|record| {
+                ["result", "cause", "diagnostic"]
+                    .iter()
+                    .any(|member| record.contains_key(*member))
+            })
+        {
+            return (record, child(pointer, "record"));
+        }
+    }
+    (entry, pointer.to_owned())
+}
+
+fn closed_diagnostic<'a>(
+    terminal: &'a Map<String, Value>,
+    pointer: &str,
+) -> Result<&'a Map<String, Value>, OutcomeReadError> {
+    let at = child(pointer, "diagnostic");
+    let diagnostic = object(required(terminal, "diagnostic", pointer)?, &at)?;
+    closed(diagnostic, &["code", "cause", "detail"], &at)?;
+    for member in ["code", "cause"] {
+        member_text(diagnostic, member, &at)?;
+    }
+    object(required(diagnostic, "detail", &at)?, &child(&at, "detail"))?;
+    Ok(diagnostic)
+}
+
+fn classify_payload(
+    entry: &Map<String, Value>,
+    pointer: &str,
+    prefix: bool,
+    carrying: &Value,
+    failure_document: Option<&Value>,
+) -> Result<bool, OutcomeReadError> {
+    let (terminal, at) = terminal(entry, pointer, prefix);
+    let result = terminal
+        .get(if prefix { "label" } else { "result" })
+        .and_then(Value::as_str);
+    let cause = terminal.get("cause");
+    let kind = cause
+        .and_then(|cause| cause.get("kind"))
+        .and_then(Value::as_str);
+    if result == Some("declined") && kind == Some("incomplete-input") {
+        closed_diagnostic(terminal, &at)?;
+        return Ok(true);
+    }
+    let category = carrying.get("category").and_then(Value::as_str);
+    let native_stop = match (result, category, kind) {
+        (Some("incomplete"), Some("incomplete"), Some("cancelled")) => {
+            let cause = object(required(terminal, "cause", &at)?, &child(&at, "cause"))?;
+            closed(cause, &["kind", "source"], &child(&at, "cause"))?;
+            let source = member_text(cause, "source", &child(&at, "cause"))?;
+            if !matches!(source, "requested" | "deadline") {
+                return Err(invalid(&child(&child(&at, "cause"), "source")));
+            }
+            true
+        }
+        (Some("declined"), Some("refusal"), Some("refused")) => {
+            cause
+                .and_then(|cause| cause.get("code"))
+                .and_then(Value::as_str)
+                == Some("stage_limit_exceeded")
+        }
+        (Some("incomplete"), Some("incomplete"), Some("limit-reached")) => {
+            let cause = object(required(terminal, "cause", &at)?, &child(&at, "cause"))?;
+            if cause.len() == 1 {
+                true
+            } else {
+                let cause_pointer = child(&at, "cause");
+                closed(
+                    cause,
+                    &["kind", "limit", "value", "setting"],
+                    &cause_pointer,
+                )?;
+                if member_text(cause, "limit", &cause_pointer)? != "input_bytes" {
+                    return Err(invalid(&child(&cause_pointer, "limit")));
+                }
+                index(
+                    required(cause, "value", &cause_pointer)?,
+                    &child(&cause_pointer, "value"),
+                )?;
+                if member_text(cause, "setting", &cause_pointer)? != "identity.input_bytes" {
+                    return Err(invalid(&child(&cause_pointer, "setting")));
+                }
+                true
+            }
+        }
+        (Some("failed"), Some("internal-failure"), Some("established-invariant-broken")) => {
+            cause
+                .and_then(|cause| cause.get("code"))
+                .and_then(Value::as_str)
+                == Some("runtime_invariant")
+        }
+        _ => false,
+    };
+    if native_stop {
+        if terminal.contains_key("diagnostic") {
+            closed_diagnostic(terminal, &at)?;
+        }
+        return Ok(true);
+    }
+    if !prefix
+        && result.is_none()
+        && cause.is_none()
+        && acquisition_display(carrying, failure_document)?
+    {
+        return Ok(true);
+    }
+    let recording_refusal = result == Some("declined")
+        && kind == Some("invalid-input")
+        && category == Some("refusal")
+        && cause
+            .and_then(|cause| cause.get("code"))
+            .and_then(Value::as_str)
+            == Some(Code::InvalidRuntimeInput.as_str());
+    let selection_refusal = result.is_none()
+        && cause.is_none()
+        && category == Some("refusal")
+        && (prefix
+            || carrying
+                .get("record")
+                .and_then(|record| record.get("settled_by"))
+                .and_then(Value::as_str)
+                == Some("disposition"));
+    if recording_refusal || selection_refusal {
+        let diagnostic = closed_diagnostic(terminal, &at)?;
+        if evidence_diagnostic(carrying, diagnostic, recording_refusal, &at)? {
+            return Ok(true);
+        }
+        return Err(failure(RecordingResultCause::MissingMember, "/diagnostics"));
+    }
+    if prefix {
+        member_text(entry, "label", pointer)?;
+    }
+    Ok(false)
+}
+
+fn valid_pointer(pointer: &str) -> bool {
+    if !pointer.is_empty() && !pointer.starts_with('/') {
+        return false;
+    }
+    let mut bytes = pointer.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
+            return false;
+        }
+    }
+    true
+}
+
+fn evidence_diagnostic(
+    carrying: &Value,
+    terminal: &Map<String, Value>,
+    recording: bool,
+    pointer: &str,
+) -> Result<bool, OutcomeReadError> {
+    let expected_code = if recording {
+        Code::InvalidRuntimeInput.as_str()
+    } else {
+        Code::InvalidRequest.as_str()
+    };
+    if terminal.get("code").and_then(Value::as_str) != Some(expected_code)
+        || !matches!(
+            terminal.get("cause").and_then(Value::as_str),
+            Some("invalid-value" | "missing-member" | "unknown-member")
+        )
+    {
+        return Ok(false);
+    }
+    let Some(diagnostics) = carrying.get("diagnostics").and_then(Value::as_array) else {
+        return Ok(false);
+    };
+    for (index, diagnostic) in diagnostics.iter().enumerate() {
+        let Some(locus) = diagnostic
+            .get("locus")
+            .filter(|locus| locus.get("kind").and_then(Value::as_str) == Some("document"))
+        else {
+            continue;
+        };
+        let diagnostic_pointer = format!("/diagnostics/{index}");
+        for (member, expected) in [
+            ("code", terminal.get("code")),
+            ("cause", terminal.get("cause")),
+            ("details", terminal.get("detail")),
+        ] {
+            if diagnostic.get(member) != expected {
+                return Err(invalid(&child(&diagnostic_pointer, member)));
+            }
+        }
+        let diagnostic_object = object(diagnostic, &diagnostic_pointer)?;
+        closed(
+            diagnostic_object,
+            &[
+                "code",
+                "cause",
+                "details",
+                "locus",
+                "message",
+                "construct",
+                "declaration",
+                "hint",
+                "label",
+                "profile",
+                "text",
+                "selection",
+            ],
+            &diagnostic_pointer,
+        )?;
+        member_text(diagnostic_object, "message", &diagnostic_pointer)?;
+        let at = format!("/diagnostics/{index}/locus");
+        closed(
+            object(locus, &at)?,
+            &["kind", "document", "path", "pointer", "object", "member"],
+            &at,
+        )?;
+        let document = locus.get("document").filter(|document| !document.is_null());
+        if if recording {
+            document != carrying.get("recording")
+        } else {
+            document.is_some()
+        } {
+            return Err(invalid(&child(&at, "document")));
+        }
+        if locus
+            .get("path")
+            .is_some_and(|path| !path.is_null() && !path.is_string())
+        {
+            return Err(invalid(&child(&at, "path")));
+        }
+        let actual = locus
+            .get("pointer")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid(&child(&at, "pointer")))?;
+        if !valid_pointer(actual) {
+            return Err(invalid(&child(&at, "pointer")));
+        }
+        if !recording {
+            let member = terminal
+                .get("detail")
+                .and_then(|detail| detail.get("member"))
+                .and_then(Value::as_str);
+            let item_index = carrying.get("request_index").and_then(Value::as_u64);
+            let attributed = item_index
+                .is_some_and(|index| actual.starts_with(&format!("/request/items/{index}/")));
+            if member != Some(actual) || !attributed {
+                return Err(invalid(&child(
+                    &child(&child(pointer, "diagnostic"), "detail"),
+                    "member",
+                )));
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn failure_frame(document: &Value) -> bool {
+    if document.get("operation").and_then(Value::as_str) != Some("analyze")
+        || document.get("last_stage") != Some(&Value::Null)
+        || document.get("result") != Some(&Value::Null)
+        || !document
+            .get("artifacts")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        || !document
+            .get("registry")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        || document
+            .pointer("/aggregate/status")
+            .and_then(Value::as_str)
+            != Some("incomplete")
+        || !document
+            .pointer("/aggregate/gaps")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        return false;
+    }
+    let Some(diagnostics) = document
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .filter(|diagnostics| diagnostics.len() == 1)
+    else {
+        return false;
+    };
+    let diagnostic = &diagnostics[0];
+    if diagnostic.get("locus") != Some(&Value::Null)
+        || !diagnostic.get("details").is_some_and(Value::is_object)
+    {
+        return false;
+    }
+    let Some(code) = diagnostic
+        .get("code")
+        .and_then(Value::as_str)
+        .and_then(Code::from_code)
+    else {
+        return false;
+    };
+    let admitted = matches!(
+        code,
+        Code::InvalidResult
+            | Code::StageLimitExceeded
+            | Code::ResourceExhausted
+            | Code::Cancelled
+            | Code::UnsupportedConstruct
+            | Code::RuntimeInvariant
+            | Code::OutputFailure
+            | Code::UnknownRequiredFeature
+            | Code::InvalidRuntimeInput
+    );
+    admitted && document.get("category").and_then(Value::as_str) == Some(code.category().as_str())
+}
+
+fn acquisition_display(
+    carrying: &Value,
+    document: Option<&Value>,
+) -> Result<bool, OutcomeReadError> {
+    let Some(document) = document.filter(|document| failure_frame(document)) else {
+        return Ok(false);
+    };
+    if carrying.get("category") != document.get("category") {
+        return Ok(false);
+    }
+    let Some(record) = carrying.get("record").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    if record.len() != 1 || record.get("settled_by").and_then(Value::as_str) != Some("disposition")
+    {
+        return Ok(false);
+    }
+    let Some(diagnostic) = carrying.get("diagnostic").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    closed(diagnostic, &["code", "cause", "detail"], "/diagnostic")?;
+    member_text(diagnostic, "code", "/diagnostic")?;
+    let detail = object(
+        required(diagnostic, "detail", "/diagnostic")?,
+        "/diagnostic/detail",
+    )?;
+    let outer = &document["diagnostics"][0];
+    let expected_cause = outer.get("cause").filter(|cause| !cause.is_null());
+    if diagnostic.get("code") != outer.get("code") || diagnostic.get("cause") != expected_cause {
+        return Ok(false);
+    }
+    acquisition_detail(detail, &outer["details"])?;
+    for member in [
+        "result",
+        "cause",
+        "backend",
+        "tool",
+        "limits",
+        "warnings",
+        "fingerprint",
+    ] {
+        if carrying.get(member).is_some() {
+            return Err(invalid(&child("", member)));
+        }
+    }
+    let accounting = object(
+        carrying
+            .get("accounting")
+            .ok_or_else(|| failure(RecordingResultCause::MissingMember, "/accounting"))?,
+        "/accounting",
+    )?;
+    closed(accounting, &["request_index", "settled_by"], "/accounting")?;
+    if required(accounting, "request_index", "/accounting")?
+        != carrying
+            .get("request_index")
+            .ok_or_else(|| failure(RecordingResultCause::MissingMember, "/request_index"))?
+    {
+        return Err(invalid("/accounting/request_index"));
+    }
+    if member_text(accounting, "settled_by", "/accounting")? != "disposition" {
+        return Err(invalid("/accounting/settled_by"));
+    }
+    Ok(true)
+}
+
+fn acquisition_detail(detail: &Map<String, Value>, outer: &Value) -> Result<(), OutcomeReadError> {
+    let at = "/diagnostic/detail";
+    let outer = object(outer, at)?;
+    let locus = member_text(detail, "locus", at)?;
+    let attributed = detail.contains_key("pointer");
+    let expected_locus = if attributed {
+        outer.get("locus").and_then(Value::as_str).unwrap_or("")
+    } else {
+        ""
+    };
+    if locus != expected_locus {
+        return Err(invalid(&child(at, "locus")));
+    }
+    for (member, value) in detail {
+        if member == "locus" {
+            continue;
+        }
+        if outer.get(member) != Some(value)
+            || (member == "value" && outer.contains_key("pointer") && !attributed)
+        {
+            return Err(invalid(&child(at, member)));
+        }
+    }
+    for (member, value) in outer {
+        if member == "locus"
+            || member == "pointer"
+            || (member == "value" && outer.contains_key("pointer"))
+        {
+            continue;
+        }
+        if detail.get(member) != Some(value) {
+            return Err(failure(
+                RecordingResultCause::MissingMember,
+                &child(at, member),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Shape applicability only; the original session must verify its retained Err.
+pub(super) fn accounting_may_be_absent(
+    item: &Value,
+    document: &Value,
+) -> Result<bool, OutcomeReadError> {
+    let Some(entry) = item
+        .as_object()
+        .filter(|entry| is_recording_result_entry(entry))
+    else {
+        return Ok(false);
+    };
+    if !failure_frame(document) {
+        return Ok(false);
+    }
+    classify_payload(entry, "", false, item, Some(document))
 }
 
 #[implements("FR-990-AC-15", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
@@ -614,6 +1078,439 @@ mod tests {
     use crate::read_outcome_document;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
+
+    fn native_item(
+        terminal: &crate::TerminalRecord,
+        diagnostics: Vec<crate::OutcomeDiagnostic>,
+    ) -> Value {
+        use crate::outcome::{
+            ConformanceClosureOutput, ConformanceRecordingIdentity, OutcomeItem,
+            ProtocolConformanceOutput,
+        };
+        let item = OutcomeItem::from_terminal(terminal)
+            .with_outcome_diagnostics(diagnostics)
+            .with_protocol_conformance(ProtocolConformanceOutput {
+                obligations: Vec::new(),
+                closure: ConformanceClosureOutput {
+                    state: "open".into(),
+                    producer: "recording".into(),
+                    premises: Vec::new(),
+                },
+                global: None,
+                instance_recovery: None,
+                max_messages: None,
+                projections: None,
+                recording: Some(ConformanceRecordingIdentity {
+                    authority: "test".into(),
+                    identity: "recording".into(),
+                }),
+                replay: None,
+                prefixes: None,
+            });
+        let mut value = serde_json::to_value(item).expect("original typed item writes");
+        // FR-621's native writer places these same terminal members in record.
+        let mut record = value["record"]
+            .as_object()
+            .expect("typed settlement")
+            .clone();
+        for member in ["result", "cause", "diagnostic", "backend"] {
+            if let Some(value) = value.as_object_mut().expect("typed item").remove(member) {
+                record.insert(member.into(), value);
+            }
+        }
+        value["record"] = Value::Object(record);
+        value
+    }
+
+    fn analyze_document(item: Value) -> Value {
+        json!({"format":"filament-outcome/1","operation":"analyze","last_stage":null,
+            "category":item["category"],"items":[item],"diagnostics":[],"artifacts":[],"result":null,
+            "aggregate":{"status":"incomplete","gaps":[]},"registry":[]})
+    }
+
+    fn evidence_item(selection: bool) -> Value {
+        use crate::{
+            BackendId, DeclineCode, OutcomeDiagnostic, OutcomeLocus, ProofRefusalCause,
+            RequestIndex, TerminalRecord,
+        };
+        use fsl_foundation::diagnostic::CatalogCode;
+        let pointer = if selection {
+            "/request/items/0/recording/selection"
+        } else {
+            "/observations/0/lifecycle"
+        };
+        let code = if selection {
+            "invalid-request"
+        } else {
+            "invalid_runtime_input"
+        };
+        let detail = json!({"member":pointer})
+            .as_object()
+            .expect("details")
+            .clone();
+        let terminal = if selection {
+            TerminalRecord::disposition_invalid_request(
+                RequestIndex::new(0),
+                CatalogCode::new(code, "invalid-value"),
+                detail.clone(),
+            )
+        } else {
+            TerminalRecord::declined_with(
+                RequestIndex::new(0),
+                BackendId::new("fsl-analyze"),
+                ProofRefusalCause::InvalidInput,
+                DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                CatalogCode::new(code, "invalid-value"),
+            )
+            .with_diagnostic_detail(detail.clone())
+        };
+        let diagnostic = OutcomeDiagnostic::new(
+            Some("invalid-value"),
+            code,
+            Some(OutcomeLocus::Document {
+                document: if selection {
+                    None
+                } else {
+                    Some(
+                        fsl_foundation::source::provenance::RawSourceRef::new("test", "recording")
+                            .expect("identity"),
+                    )
+                },
+                path: Some(
+                    if selection {
+                        "invocation.json"
+                    } else {
+                        "recording.json"
+                    }
+                    .into(),
+                ),
+                pointer: pointer.into(),
+                object: None,
+                member: None,
+            }),
+            "original lifecycle input refused",
+        )
+        .with_details(Some(detail));
+        native_item(&terminal, vec![diagnostic])
+    }
+
+    #[trace("FR-990-AC-20", "FR-621-AC-38")]
+    #[test]
+    fn recording_lifecycle_evidence_uses_nested_terminal_and_exact_document_correlation() {
+        for selection in [false, true] {
+            let item = evidence_item(selection);
+            read_recording_result_entry(&item).expect("carrying diagnostic establishes shape only");
+            let document = analyze_document(item.clone());
+            let owned = crate::outcome::read_outcome_document_owned(document.clone())
+                .expect("already materialized values use the same semantic phase");
+            assert_eq!(owned.items()[0], item);
+            let bytes = serde_json::to_vec(&document).expect("valid envelope writes");
+            let read =
+                read_outcome_document(&bytes).expect("native nested terminal shares classifier");
+            assert_eq!(read.items()[0], item);
+            let mut changed = item.clone();
+            let mut prefix = json!({"observations":0,"obligations":[],"diagnostic":item["record"]["diagnostic"]});
+            if !selection {
+                prefix["label"] = item["record"]["result"].clone();
+                prefix["cause"] = item["record"]["cause"].clone();
+            }
+            changed["prefixes"] = json!([prefix]);
+            read_recording_result_entry(&changed)
+                .expect("prefix borrows same original diagnostic correlation");
+            changed["prefixes"][0]["instance_recovery"] = json!([]);
+            refusal(
+                &changed,
+                RecordingResultCause::InvalidValue,
+                "/prefixes/0/instance_recovery",
+            );
+            changed = item.clone();
+            changed["diagnostics"][0]["locus"]["document"] =
+                json!({"authority":"test","identity":"foreign"});
+            refusal(
+                &changed,
+                RecordingResultCause::InvalidValue,
+                "/diagnostics/0/locus/document",
+            );
+            changed = item.clone();
+            changed["diagnostics"][0]["details"] = json!({"member":"/foreign"});
+            refusal(
+                &changed,
+                RecordingResultCause::InvalidValue,
+                "/diagnostics/0/details",
+            );
+            changed = item.clone();
+            changed["diagnostics"][0]["locus"]["pointer"] = json!("/bad~pointer");
+            refusal(
+                &changed,
+                RecordingResultCause::InvalidValue,
+                "/diagnostics/0/locus/pointer",
+            );
+            changed = item.clone();
+            changed.as_object_mut().expect("item").remove("diagnostics");
+            refusal(
+                &changed,
+                RecordingResultCause::MissingMember,
+                "/diagnostics",
+            );
+            changed = item.clone();
+            changed["instance_recovery"] = json!([]);
+            refusal(
+                &changed,
+                RecordingResultCause::InvalidValue,
+                "/instance_recovery",
+            );
+            if selection {
+                let mut absent_document = item.clone();
+                absent_document["diagnostics"][0]["locus"]
+                    .as_object_mut()
+                    .expect("Document locus")
+                    .remove("document");
+                read_outcome_document(
+                    &serde_json::to_vec(&analyze_document(absent_document))
+                        .expect("document writes"),
+                )
+                .expect("selection's absent Document reference has the same None applicability");
+                assert!(item["record"].get("result").is_none());
+                assert!(item["record"].get("cause").is_none());
+                changed = item.clone();
+                changed["record"]["diagnostic"]["detail"]["member"] =
+                    json!("/request/items/1/recording/selection");
+                changed["diagnostics"][0]["details"] =
+                    changed["record"]["diagnostic"]["detail"].clone();
+                refusal(
+                    &changed,
+                    RecordingResultCause::InvalidValue,
+                    "/record/diagnostic/detail/member",
+                );
+            }
+            let mut duplicated = document;
+            duplicated["items"][0]["record"]["recording"] = item["recording"].clone();
+            duplicated["items"][0]["record"]["closure"] = item["closure"].clone();
+            duplicated["items"][0]["record"]["obligations"] = item["obligations"].clone();
+            read_outcome_document(
+                &serde_json::to_vec(&duplicated).expect("duplicate payload writes"),
+            )
+            .expect("duplicated terminal borrows original carrying diagnostics");
+            duplicated["items"][0]["record"]["global"] =
+                json!({"label":"proved","basis":"recording","complete":true});
+            match read_outcome_document(&serde_json::to_vec(&duplicated).expect("mutant writes"))
+                .expect_err("typed duplicate refusal precedes schema")
+            {
+                OutcomeReadError::Recording {
+                    cause,
+                    pointer,
+                    locus,
+                } => {
+                    assert_eq!(cause, RecordingResultCause::InvalidValue);
+                    assert_eq!(pointer, "/global");
+                    assert_eq!(locus, "/items/0/record");
+                }
+                error => panic!("typed recording error expected: {error}"),
+            }
+        }
+    }
+
+    #[trace("FR-990-AC-19", "FR-990-AC-20", "FR-621-AC-38")]
+    #[test]
+    fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_context_for_accounting_omission(
+    ) {
+        use crate::{
+            BackendId, DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause,
+            RequestIndex, TerminalRecord,
+        };
+        use fsl_foundation::diagnostic::CatalogCode;
+        let backend = || BackendId::new("fsl-analyze");
+        let terminal = |cause| TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);
+        let terminals = vec![
+            terminal(IncompleteCause::Cancelled {
+                source: crate::CancelCause::Requested,
+            }),
+            terminal(IncompleteCause::Cancelled {
+                source: crate::CancelCause::Deadline,
+            }),
+            terminal(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::IdentityInputBytes,
+                value: 17,
+                required: None,
+            }),
+            TerminalRecord::allocation_failed(RequestIndex::new(0), backend(), 127),
+            terminal(IncompleteCause::ResourceExhausted),
+            TerminalRecord::declined_with(
+                RequestIndex::new(0),
+                backend(),
+                ProofRefusalCause::Refused,
+                DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+                CatalogCode::new(
+                    "stage_limit_exceeded",
+                    fsl_foundation::Setting::IdentityInputBytes
+                        .kind()
+                        .catalog_cause(),
+                ),
+            ),
+            TerminalRecord::failed_with(
+                RequestIndex::new(0),
+                backend(),
+                CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            ),
+        ];
+        for terminal in terminals {
+            let item = native_item(&terminal, Vec::new());
+            let document = analyze_document(item.clone());
+            let read = read_outcome_document(
+                &serde_json::to_vec(&document).expect("complete native frame"),
+            )
+            .expect("finite original terminal shape");
+            assert_eq!(read.items()[0]["record"], item["record"]);
+            assert_eq!(read.items()[0]["accounting"], item["accounting"]);
+            let mut omitted = item.clone();
+            omitted.as_object_mut().expect("item").remove("accounting");
+            refusal(&omitted, RecordingResultCause::MissingMember, "/accounting");
+            let mut failure = analyze_document(omitted);
+            failure["category"] = json!("refusal");
+            failure["diagnostics"] = serde_json::to_value(vec![crate::OutcomeDiagnostic::new(
+                Some("invalid-value"),
+                "invalid_result",
+                None,
+                "original contextual acquisition refused",
+            )
+            .with_details(Some(
+                json!({"pointer":"/items/0/record","locus":""})
+                    .as_object()
+                    .expect("details")
+                    .clone(),
+            ))])
+            .expect("original diagnostic writes");
+            let admitted =
+                read_outcome_document(&serde_json::to_vec(&failure).expect("failure frame writes"))
+                    .expect("failure display shape admits absence, without asserting actual Err");
+            assert!(admitted.accounting(0).is_none());
+            assert_eq!(admitted.items()[0]["record"], item["record"]);
+            failure["items"][0]["accounting"] = Value::Null;
+            assert!(
+                read_outcome_document(&serde_json::to_vec(&failure).expect("mutant writes"))
+                    .is_err()
+            );
+        }
+        let complete = native_item(
+            &TerminalRecord::tested(RequestIndex::new(0), backend()),
+            Vec::new(),
+        );
+        refusal(
+            &complete,
+            RecordingResultCause::MissingMember,
+            "/instance_recovery",
+        );
+        let ordinary = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            backend(),
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        )
+        .with_diagnostic_detail(serde_json::Map::new());
+        let item = native_item(&ordinary, Vec::new());
+        refusal(&item, RecordingResultCause::MissingMember, "/diagnostics");
+    }
+
+    #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
+    #[test]
+    fn recording_acquisition_display_requires_exact_disposition_accounting_and_carrying_failure_frame(
+    ) {
+        use crate::{OutcomeDiagnostic, RequestIndex, TerminalRecord};
+        use fsl_foundation::diagnostic::CatalogCode;
+        let detail = json!({"pointer":"/obligations/0/bad~0~1member","locus":"/items/0"})
+            .as_object()
+            .expect("original read details")
+            .clone();
+        let terminal = TerminalRecord::disposition_invalid_request(
+            RequestIndex::new(0),
+            CatalogCode::new("invalid_result", "unknown-member"),
+            detail.clone(),
+        );
+        let mut item = native_item(&terminal, Vec::new());
+        item["diagnostic"] = item["record"]
+            .as_object_mut()
+            .expect("record")
+            .remove("diagnostic")
+            .expect("original diagnostic");
+        assert_eq!(item["record"], json!({"settled_by":"disposition"}));
+        assert_eq!(
+            item["accounting"],
+            json!({"request_index":0,"settled_by":"disposition"})
+        );
+        let mut document = analyze_document(item.clone());
+        document["diagnostics"] = serde_json::to_value(vec![OutcomeDiagnostic::new(
+            Some("unknown-member"),
+            "invalid_result",
+            None,
+            "the original acquisition refused",
+        )
+        .with_details(Some(detail))])
+        .expect("actual read diagnostic writes");
+        let admitted =
+            read_outcome_document(&serde_json::to_vec(&document).expect("full frame writes"))
+                .expect("exact Complete-owner failure display shape");
+        assert_eq!(admitted.items()[0]["diagnostic"], item["diagnostic"]);
+        assert_eq!(admitted.items()[0]["accounting"], item["accounting"]);
+        for (member, value, pointer) in [
+            (
+                "tool",
+                json!({"name":"fake","version":"1"}),
+                "/accounting/tool",
+            ),
+            ("request_index", json!(1), "/accounting/request_index"),
+            ("settled_by", json!("result"), "/accounting/settled_by"),
+        ] {
+            let mut changed = document.clone();
+            changed["items"][0]["accounting"][member] = value;
+            match read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes"))
+                .expect_err("strict acquisition accounting")
+            {
+                OutcomeReadError::Recording {
+                    pointer: actual,
+                    locus,
+                    ..
+                } => {
+                    assert_eq!(actual, pointer);
+                    assert_eq!(locus, "/items/0");
+                }
+                error => panic!("typed recording error expected: {error}"),
+            }
+        }
+        let mut changed = document.clone();
+        changed["items"][0]["diagnostic"]["detail"]["pointer"] = json!("/forged");
+        match read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes"))
+            .expect_err("read detail must correlate")
+        {
+            OutcomeReadError::Recording { pointer, locus, .. } => {
+                assert_eq!(pointer, "/diagnostic/detail/pointer");
+                assert_eq!(locus, "/items/0");
+            }
+            error => panic!("typed recording error expected: {error}"),
+        }
+        changed = document.clone();
+        changed["items"][0]
+            .as_object_mut()
+            .expect("item")
+            .remove("accounting");
+        assert!(
+            read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes")).is_err()
+        );
+        changed = document.clone();
+        changed["items"][0]["backend"] = json!("forged-engine");
+        assert!(
+            read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes")).is_err()
+        );
+        changed = document.clone();
+        changed["diagnostics"] = json!([]);
+        assert!(
+            read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes")).is_err()
+        );
+        assert!(
+            read_recording_result_entry(&item).is_err(),
+            "a naked acquisition display cannot supply its carrying frame"
+        );
+    }
 
     fn entry() -> Value {
         json!({

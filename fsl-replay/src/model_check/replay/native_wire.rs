@@ -2075,6 +2075,7 @@ pub fn materialize_recording_read_json(
         original_json,
         &mut NativeProtocolPrefixModelBudget(&scope),
         cancel,
+        original.1,
     );
     scope.poll()?;
     match result {
