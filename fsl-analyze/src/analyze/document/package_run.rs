@@ -2970,6 +2970,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// Resolve conformance or supplied replay/recording over a package protocol.
     #[implements("FR-896-AC-8", "FR-896-AC-9", "FR-896-AC-10", "FR-990-AC-11")]
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
     fn supplied_protocol(
         &self,
         index: RequestIndex,
