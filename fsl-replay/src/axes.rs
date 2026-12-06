@@ -79,6 +79,7 @@ impl OutcomeAxes {
     /// settled by a negotiation disposition is `unavailable` on every axis,
     /// as an `unsupported`, `declined` or `failed` record is.
     #[implements("FR-622-AC-3")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub fn of_record(value: &TerminalValue, disposed: bool) -> Self {
         let unavailable = Self {
             activation: ActivationAxis::Unavailable,
@@ -97,6 +98,7 @@ impl OutcomeAxes {
         };
         match value {
             TerminalValue::Shared(original) => Self::of_record(original.native_value(), disposed),
+            TerminalValue::ProofView(view) => Self::of_record(view.original_value(), disposed),
             TerminalValue::Proved { .. } => active(
                 ExecutionAxis::Completed,
                 Some(TruthAxis::True),
