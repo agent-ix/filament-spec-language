@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine compiler/package inputs for origin recording lifecycle fixtures.
 
-use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc, StepKind};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use filament_contract_model::NativeJoinBudget;
+use filament_exact::{Cancel, FieldValue, NodeKey, Value as NativeValue};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, ReferenceBudget};
+use fsl_eval::simulation::protocol::{
+    ProtocolState, ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, Status, StepKind,
+};
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use ix_trace_rs::trace;
@@ -45,6 +53,27 @@ finish Done as (d: Boolean) { d };
 "#;
 
 fn with_routes(inspect: impl Fn(&ProtocolSystem<'_, Sc>)) {
+    with_fixture_routes(|_, _, system, _, _, _| inspect(system));
+}
+
+fn original_controls() -> (ReferenceBudget, Cancel) {
+    (
+        (
+            Arc::new(Mutex::new(NativeJoinBudget::new(
+                1_000_000_000,
+                1_000_000_000,
+            ))),
+            IdentityLimits {
+                input_bytes: 8_000_000,
+            },
+        ),
+        Cancel::new(),
+    )
+}
+
+fn with_fixture_routes(
+    inspect: impl Fn(&str, &Workspace, &ProtocolSystem<'_, Sc>, &ReferenceBudget, &Cancel, &NodeKey),
+) {
     let ws = Workspace::new("recording-origin-handoff");
     let mut documents = crate::fill::Documents::new();
     let initial = documents.start("pay-start", &[("c", 0)]);
@@ -78,14 +107,34 @@ fn with_routes(inspect: impl Fn(&ProtocolSystem<'_, Sc>)) {
         std::fs::read(ws.path("handoff/checked-package.json")).expect("emitted package")
     );
     documents.packages = compiled.packages().clone();
-    let source = crate::fill::subject(compiled.checked(), &documents, vec![initial], "Pay", "c");
-    let source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone()).expect("source model"),
-        &source,
-        Sc,
-    )
-    .expect("source protocol");
-    inspect(&source_system);
+    let definition = &compiled
+        .checked()
+        .graph()
+        .protocol_node_keys("Pay")
+        .expect("the original checked protocol keys")
+        .compensations[&0];
+    let (source_budget, source_cancel) = original_controls();
+    let mut source =
+        crate::fill::subject(compiled.checked(), &documents, vec![initial], "Pay", "c");
+    source.model.simulation.input = source
+        .model
+        .simulation
+        .input
+        .clone()
+        .with_reference_budget(Arc::clone(&source_budget.0), source_budget.1);
+    let source_model = ModelSystem::new(source.model.simulation.clone()).expect("source model");
+    source_model.cancel_plan_with(&source_cancel);
+    let source_system = ProtocolSystem::new(source_model, &source, Sc)
+        .expect("source protocol")
+        .with_identity_limits(source_budget.1);
+    inspect(
+        "source",
+        &ws,
+        &source_system,
+        &source_budget,
+        &source_cancel,
+        definition,
+    );
 
     let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
         compiled.checked(),
@@ -127,7 +176,10 @@ fn with_routes(inspect: impl Fn(&ProtocolSystem<'_, Sc>)) {
         "Pay",
         "c",
     );
-    package.model.simulation.input = input.input();
+    let (package_budget, package_cancel) = original_controls();
+    package.model.simulation.input = input
+        .input()
+        .with_reference_budget(Arc::clone(&package_budget.0), package_budget.1);
     package.memory = ResolvedMemory::resolve_package(
         &bare
             .protocol_execution_named("Pay")
@@ -141,13 +193,19 @@ fn with_routes(inspect: impl Fn(&ProtocolSystem<'_, Sc>)) {
         .expect("remove original source before package execution");
     std::fs::remove_dir_all(ws.path("handoff/sources"))
         .expect("remove retained source before package execution");
-    let package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone()).expect("package model"),
-        &package,
-        Sc,
-    )
-    .expect("package protocol");
-    inspect(&package_system);
+    let package_model = ModelSystem::new(package.model.simulation.clone()).expect("package model");
+    package_model.cancel_plan_with(&package_cancel);
+    let package_system = ProtocolSystem::new_package(package_model, &package, Sc)
+        .expect("package protocol")
+        .with_identity_limits(package_budget.1);
+    inspect(
+        "package",
+        &ws,
+        &package_system,
+        &package_budget,
+        &package_cancel,
+        definition,
+    );
 }
 
 #[trace("FR-207-AC-1")]
@@ -227,5 +285,393 @@ fn origin_compensation_path_is_enumerated_on_source_and_package() {
             );
             states = next_states;
         }
+    });
+}
+
+#[derive(Clone, Copy)]
+enum FinalCheckpoint {
+    Activated,
+    Recovered,
+    Unrecovered,
+}
+
+impl FinalCheckpoint {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Activated => "activated-live",
+            Self::Recovered => "recovered",
+            Self::Unrecovered => "unrecovered",
+        }
+    }
+
+    fn balance(self) -> Option<&'static str> {
+        match self {
+            Self::Activated => None,
+            Self::Recovered => Some("0"),
+            Self::Unrecovered => Some("1"),
+        }
+    }
+}
+
+fn advance(
+    system: &ProtocolSystem<'_, Sc>,
+    state: &ProtocolState<Sc>,
+    select: impl Fn(&ProtocolTransition) -> bool,
+) -> (ProtocolTransition, ProtocolState<Sc>) {
+    let (expansion, cut) = system
+        .successors_bounded(state)
+        .expect("genuine bounded expansion");
+    assert_eq!(cut, Default::default(), "no hidden method-bound cut");
+    assert!(
+        expansion.findings.is_empty(),
+        "the authored path has no model findings"
+    );
+    let mut selected = expansion
+        .successors
+        .into_iter()
+        .filter(|(step, _)| select(step));
+    let next = selected
+        .next()
+        .expect("the authored action is genuinely enabled");
+    assert!(
+        selected.next().is_none(),
+        "the authored record selects one physical action"
+    );
+    next
+}
+
+fn raw_step(
+    system: &ProtocolSystem<'_, Sc>,
+    transition: &ProtocolTransition,
+    next: &ProtocolState<Sc>,
+) -> Value {
+    let key = system
+        .encoded_state_key(next, system.identity_limits())
+        .expect("original native concrete post-state writer");
+    let mut raw = json!({
+        "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)
+            .expect("original native transition writer"),
+        "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
+    });
+    if let Some(send) = transition.send_record() {
+        raw["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send)
+            .expect("original native send record writer");
+    }
+    raw
+}
+
+fn authored_observation(kind: &str, node: &str, keys: Value) -> Value {
+    json!({"kind": kind, "node": node, "role": "w",
+        "instance": {"authority": "test/workflow", "kind": "workflow-instance", "identity": EXECUTION_INSTANCE},
+        "keys": keys})
+}
+
+fn copy_inputs(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("input destination");
+    for entry in std::fs::read_dir(from).expect("real handoff directory") {
+        let entry = entry.expect("handoff member");
+        let destination = to.join(entry.file_name());
+        if entry.file_type().expect("handoff member type").is_dir() {
+            copy_inputs(&entry.path(), &destination);
+        } else {
+            std::fs::copy(entry.path(), destination).expect("retain original handoff bytes");
+        }
+    }
+}
+
+fn export_checkpoint(
+    route: &str,
+    ws: &Workspace,
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    definition: &NodeKey,
+    final_checkpoint: FinalCheckpoint,
+) {
+    let (selector, mut state) = system
+        .initial_iter()
+        .enumerate()
+        .next()
+        .map(|(selector, initial)| (selector, initial.expect("authentic initial state")))
+        .expect("an enumerated initial selector");
+    let mut instances = system.recording_instances(&state);
+    let native_instance = instances.next().expect("the one genuine origin instance");
+    assert!(instances.next().is_none());
+    drop(instances);
+    let mut prefix = Vec::new();
+    let mut bindings = Vec::new();
+    let mut observations = Vec::new();
+
+    let (charge, next) = advance(system, &state, |step| step.kind() == StepKind::Attempt);
+    assert!(
+        charge.binder_record().is_none(),
+        "inc has no result; no Boolean is supplied for its unused binder"
+    );
+    let mut observation =
+        authored_observation("attempt", "Pay::Main::C", json!({"attempt": "charge-1"}));
+    observation["outcome"] = json!("successful");
+    observations.push(observation);
+    bindings.push(json!({"observation": 0, "transition": prefix.len()}));
+    prefix.push(raw_step(system, &charge, &next));
+    state = next;
+
+    let (paid, next) = advance(system, &state, |step| step.business_effect().is_some());
+    let effect = paid.business_effect().expect("actual business effect");
+    assert_eq!(effect.instance(), native_instance);
+    let occurrence_path: Value = serde_json::from_slice(
+        &filament_canonical::to_vec(effect.path(), filament_canonical::Limits::new(8_000_000))
+            .expect("original native thread-path encoder"),
+    )
+    .expect("encoded thread path JSON");
+    let mut observation = authored_observation(
+        "effect",
+        "Pay::Main::Paid",
+        json!({"business_effect": "effect-1", "attempt": "charge-1", "registration": "registration-1"}),
+    );
+    observation["record"] =
+        json!({"reference": {"population": "ix://test/fill/cells", "key": "c"}});
+    observation["occurrence"] = json!({"path": occurrence_path, "ordinal": effect.ordinal()});
+    observations.push(observation);
+    bindings.push(json!({"observation": 1, "transition": prefix.len()}));
+    prefix.push(raw_step(system, &paid, &next));
+    state = next;
+    let registrations = system
+        .recording_registrations(&state, native_instance)
+        .expect("actual live origin instance")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("native registration views");
+    assert_eq!(registrations.len(), 1);
+    assert_eq!(registrations[0].status(), Status::Registered);
+    assert_eq!(registrations[0].thread(), effect.path());
+    assert_eq!(registrations[0].effect_node(), effect.node());
+    drop(registrations);
+
+    let (fail, next) = advance(system, &state, |step| {
+        step.kind() == StepKind::Event
+            && matches!(step.binder_record(), Some(NativeValue::Boolean(true)))
+    });
+    let mut observation = authored_observation("event", "Pay::Main::Fail", json!({}));
+    observation["record"] = json!(true);
+    observations.push(observation);
+    bindings.push(json!({"observation": 2, "transition": prefix.len()}));
+    let mut activation = authored_observation(
+        "activate",
+        "Pay::Main::Paid",
+        json!({"registration": "registration-1"}),
+    );
+    activation["evidence"] = json!({"trigger": 2, "checkpoint": prefix.len() + 1});
+    observations.push(activation);
+    bindings.push(json!({"observation": 3, "transition": prefix.len()}));
+    prefix.push(raw_step(system, &fail, &next));
+    state = next;
+
+    if let Some(balance) = final_checkpoint.balance() {
+        let (attempt, next) = advance(system, &state, |step| step.kind() == StepKind::CAttempt);
+        assert_eq!(attempt.compensation_outcome(), Some("successful"));
+        let raw = raw_step(system, &attempt, &next);
+        assert_eq!(raw["transition"]["record"]["type"], "record");
+        assert_eq!(
+            raw["transition"]["record"]["fields"],
+            json!([{"name": "n", "value": {"type": "integer", "value": "0"}}]),
+            "the real Enc record is the independently authored single n=0 attempt"
+        );
+        let mut observation = authored_observation(
+            "compensation-attempt",
+            "Pay::Main::Paid",
+            json!({"compensation_attempt": "a-1", "registration": "registration-1"}),
+        );
+        observation["record"] = json!({"n": 0});
+        observation["outcome"] = json!("successful");
+        observation["clocks"] = json!({"c": "1"});
+        observations.push(observation);
+        bindings.push(json!({"observation": 4, "transition": prefix.len()}));
+        prefix.push(raw);
+        state = next;
+
+        let (completion, next) = advance(system, &state, |step| {
+            step.kind() == StepKind::CEnd
+                && matches!(step.binder_record(), Some(NativeValue::Composite(record))
+                if matches!(record.slots(), [FieldValue::Present(NativeValue::Integer(actual))]
+                    if actual.to_string() == balance))
+        });
+        let mut recovery = authored_observation(
+            "recovery",
+            "Pay::Main::Paid",
+            json!({"registration": "registration-1"}),
+        );
+        recovery["record"] = match final_checkpoint {
+            FinalCheckpoint::Recovered => json!({"bal": 0}),
+            FinalCheckpoint::Unrecovered => json!({"bal": 1}),
+            FinalCheckpoint::Activated => unreachable!("activated checkpoints have no cend"),
+        };
+        recovery["outcome"] = json!(match final_checkpoint {
+            FinalCheckpoint::Recovered => "successful",
+            FinalCheckpoint::Unrecovered => "failed",
+            FinalCheckpoint::Activated =>
+                unreachable!("activated checkpoints have no completion label"),
+        });
+        recovery["evidence"] = json!({"checkpoint": prefix.len() + 1});
+        observations.push(recovery);
+        bindings.push(json!({"observation": 5, "transition": prefix.len()}));
+        prefix.push(raw_step(system, &completion, &next));
+        state = next;
+    }
+
+    let steps = prefix
+        .iter()
+        .enumerate()
+        .map(|(at, step)| {
+            fsl_replay::read_protocol_step(step, &format!("/lifecycle/prefix/{at}"))
+                .expect("the original shared raw-step reader")
+        })
+        .collect::<Vec<_>>();
+    let expected_status = match final_checkpoint {
+        FinalCheckpoint::Activated => Status::Activated,
+        FinalCheckpoint::Recovered => Status::Recovered,
+        FinalCheckpoint::Unrecovered => Status::Unrecovered,
+    };
+    let expected_summary = match final_checkpoint {
+        FinalCheckpoint::Activated => "pending",
+        FinalCheckpoint::Recovered => "recovered",
+        FinalCheckpoint::Unrecovered => "unrecovered",
+    };
+    let definition = fsl_replay::with_native_protocol_prefix(
+        system,
+        budget,
+        selector,
+        &steps,
+        cancel,
+        |verified| {
+            assert_eq!(verified.len(), prefix.len());
+            let final_state = verified
+                .checkpoint(prefix.len())
+                .expect("the exact final checkpoint");
+            let rows = system
+                .recording_registrations(final_state, native_instance)
+                .expect("genuine origin lifetime")
+                .collect::<Result<Vec<_>, _>>()
+                .expect("native registration view");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].status(), expected_status);
+            assert_eq!(
+                rows[0].live_compensation_threads().count(),
+                usize::from(matches!(final_checkpoint, FinalCheckpoint::Activated))
+            );
+            assert_eq!(
+                system.recording_recovery_summary(final_state, native_instance),
+                Some(expected_summary)
+            );
+            assert_eq!(
+                verified
+                    .business_effect_path_matches(1, &observations[1]["occurrence"]["path"])
+                    .expect("original funded BEO path comparison"),
+                Some(true)
+            );
+            verified
+                .node_key_json(definition)
+                .expect("original funded structural writer for the actual checked compensation key")
+        },
+    )
+    .expect("the original funded factory validates every real full-key step");
+    observations[3]["evidence"]["definition"] = definition.clone();
+    if final_checkpoint.balance().is_some() {
+        observations[5]["evidence"]["definition"] = definition;
+    }
+    assert_eq!(
+        system.recording_recovery_summary(&state, native_instance),
+        Some(expected_summary)
+    );
+
+    let n = observations.len();
+    let l = prefix.len();
+    let recording = json!({"format": "filament.protocol-recording/1", "protocol": "Pay",
+        "identity": {"authority": "test", "identity": "recording"},
+        "execution_instance": {"authority": "test/workflow", "kind": "workflow-instance", "identity": EXECUTION_INSTANCE},
+        "observations": observations, "local_order": {"w": (0..n).collect::<Vec<_>>()},
+        "correlations": [], "closure": {"state": "open", "premises": []},
+        "lifecycle": {"initial_state": selector, "prefix": prefix, "bindings": bindings,
+            "horizon": {"observations": n, "checkpoint": l}}});
+    let destination = Path::new("/tmp/qsl4282-genuine-fixtures")
+        .join(final_checkpoint.name())
+        .join(route);
+    std::fs::create_dir_all(&destination).expect("held input directory");
+    let request_file = if route == "source" {
+        "analyze.json"
+    } else {
+        "package-analyze.json"
+    };
+    let mut request: Value = serde_json::from_slice(
+        &std::fs::read(ws.path(request_file)).expect("original selected request"),
+    )
+    .expect("request JSON");
+    request["request"]["documents"].as_array_mut().expect("selected document list")
+        .push(json!({"file": "recording.json", "identity": {"authority": "test", "identity": "recording"}}));
+    request["request"]["items"][0]["recording"] =
+        json!({"authority": "test", "identity": "recording"});
+    for name in ["model.json", "snapshot-0.json"] {
+        std::fs::copy(ws.path(name), destination.join(name))
+            .expect("retain actual model/snapshot input");
+    }
+    if route == "source" {
+        std::fs::copy(ws.path("program.fsl"), destination.join("program.fsl"))
+            .expect("retain authored source");
+    } else {
+        assert!(!ws.path("program.fsl").exists());
+        assert!(!ws.path("handoff/sources").exists());
+        copy_inputs(&ws.path(HANDOFF), &destination.join(HANDOFF));
+    }
+    let witness = if final_checkpoint.balance().is_some() {
+        vec![1, 4, 5]
+    } else {
+        vec![1]
+    };
+    let oracle = json!({"status": "independently-authored-held", "native_final": expected_summary,
+        "compensation_witness": witness,
+        "derivation": "Pay registers on Paid, activates on Boolean Fail=true, and recover(r) is r.bal=0. bal=0 is Recovered; bal=1 is Unrecovered. Activated has a live native compensation thread and no offered recovery completion.",
+        "publication": "Unqualified: native prefix validation does not prove full recording coverage, normalization, final publication, or source/package recording equality."});
+    for (name, document) in [
+        ("recording.json", recording),
+        ("analyze.json", request),
+        ("oracle.json", oracle),
+    ] {
+        std::fs::write(
+            destination.join(name),
+            serde_json::to_vec_pretty(&document).expect("input JSON"),
+        )
+        .expect("write held input");
+    }
+}
+
+#[trace("FR-207-AC-5", "FR-895-AC-54", "FR-895-AC-56")]
+#[test]
+fn recovered_and_unrecovered_origin_inputs_use_real_source_and_package_prefixes() {
+    with_fixture_routes(|route, ws, system, budget, cancel, definition| {
+        for final_checkpoint in [FinalCheckpoint::Recovered, FinalCheckpoint::Unrecovered] {
+            export_checkpoint(
+                route,
+                ws,
+                system,
+                budget,
+                cancel,
+                definition,
+                final_checkpoint,
+            );
+        }
+    });
+}
+
+#[trace("FR-207-AC-2", "FR-895-AC-54", "FSpec-FR-737-AC-8")]
+#[test]
+fn activated_live_origin_inputs_have_no_offered_pending_completion() {
+    with_fixture_routes(|route, ws, system, budget, cancel, definition| {
+        export_checkpoint(
+            route,
+            ws,
+            system,
+            budget,
+            cancel,
+            definition,
+            FinalCheckpoint::Activated,
+        );
     });
 }

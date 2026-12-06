@@ -1183,7 +1183,7 @@ pub(crate) fn protocol_send_record_wire_with_budget(
     protocol_wire_from_native(&native, identity, budget, cancel)
 }
 
-fn protocol_wire_from_native(
+pub(crate) fn protocol_wire_from_native(
     native: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,

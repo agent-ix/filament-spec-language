@@ -1481,10 +1481,7 @@ mod tests {
                 serde_json::Value::Null,
             ),
         ] {
-            let failed = RunError {
-                cause: RunCause::AnalyzeEmission(stop),
-                sources: crate::Sources::default(),
-            };
+            let failed = RunError::new(RunCause::AnalyzeEmission(stop), crate::Sources::default());
             let document = error(&failed, false).expect("the failure serializes");
             assert_eq!(document["code"], code, "{document}");
             assert_eq!(document["cause"], cause, "{document}");
@@ -1707,8 +1704,8 @@ mod tests {
         let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
-        let model = RunError {
-            cause: RunCause::SpineRun(Box::new(RunRefusal::Admission {
+        let model = RunError::new(
+            RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 2,
                 refusal: ModelRefusal {
                     code: fsl_foundation::diagnostic::Code::ForeignReference,
@@ -1719,8 +1716,8 @@ mod tests {
                     detail: "foreign model".to_owned(),
                 },
             })),
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let model_value = error(&model, false).unwrap();
         assert_eq!(
             model_value["details"],
@@ -1737,8 +1734,8 @@ mod tests {
             package: "test/orders".to_owned(),
             node: "foreign/W".to_owned(),
         };
-        let type_refusal = RunError {
-            cause: RunCause::SpineRun(Box::new(RunRefusal::Admission {
+        let type_refusal = RunError::new(
+            RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 3,
                 refusal: ModelRefusal {
                     code: fsl_foundation::diagnostic::Code::ForeignReference,
@@ -1749,8 +1746,8 @@ mod tests {
                     detail: "foreign type".to_owned(),
                 },
             })),
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let type_value = error(&type_refusal, false).unwrap();
         assert_eq!(
             type_value["details"],
@@ -2025,10 +2022,7 @@ mod tests {
         ];
         for (cause, details) in causes {
             let label = cause.to_string();
-            let failure = RunError {
-                cause,
-                sources: crate::Sources::default(),
-            };
+            let failure = RunError::new(cause, crate::Sources::default());
             let document = error(&failure, false).expect("the command error writes");
             assert_eq!(document["details"], details, "{label}: {document}");
             let bytes = fsl_foundation::canonical_json::encode(&document).expect("canonical");
@@ -2160,10 +2154,7 @@ mod tests {
         ];
         let mut refused = Vec::new();
         for (label, cause) in causes {
-            let failure = crate::command::RunError {
-                cause,
-                sources: crate::Sources::default(),
-            };
+            let failure = crate::command::RunError::new(cause, crate::Sources::default());
             let document = error(&failure, false).expect("the command error writes");
             let bytes = serde_json::to_vec(&document).expect("JSON encoding");
             if let Err(read) = fsl_replay::spine::read_native_run_result(&bytes) {
@@ -2269,10 +2260,10 @@ mod tests {
         assert_eq!(pointer, "/obligations/0/bad~0~1member");
         assert_eq!(locus, "/items/0");
         let source = formal_source().source().clone();
-        let failure = RunError {
-            cause: RunCause::RecordingResultRead(refusal.into()),
-            sources: crate::Sources::from_sources([source.clone()]),
-        };
+        let failure = RunError::new(
+            RunCause::RecordingResultRead(refusal.into()),
+            crate::Sources::from_sources([source.clone()]),
+        );
         let (legacy, native) = recording_error_views(&failure);
         assert_eq!(legacy["stage"], "output");
         assert_eq!(legacy["code"], "invalid_result");
@@ -2340,12 +2331,12 @@ mod tests {
                 .unwrap_err();
             let row = fsl_package::NativeRowError::from_budget(&budget)
                 .expect("real first unpaid request");
-            let failure = RunError {
-                cause: RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativeJoin(
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativeJoin(
                     fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget),
                 )),
-                sources: crate::Sources::default(),
-            };
+                crate::Sources::default(),
+            );
             let (legacy, native) = recording_error_views(&failure);
             assert_eq!(failure.category(), Category::Incomplete);
             assert_eq!(legacy["stage"], "output");
@@ -2384,12 +2375,12 @@ mod tests {
         ] {
             let cancel = filament_exact::Cancel::new();
             cancel.cancel(cause);
-            let failure = RunError {
-                cause: RunCause::RecordingResultRead(crate::command::AnalyzeReadError::Cancelled(
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(crate::command::AnalyzeReadError::Cancelled(
                     cancel.cause().unwrap(),
                 )),
-                sources: crate::Sources::default(),
-            };
+                crate::Sources::default(),
+            );
             let (legacy, native) = recording_error_views(&failure);
             assert_eq!(failure.category(), Category::Incomplete);
             assert_eq!(legacy["code"], "cancelled");
@@ -2419,10 +2410,10 @@ mod tests {
                 "runtime_invariant",
             ),
         ] {
-            let failure = RunError {
-                cause: RunCause::RecordingResultRead(error),
-                sources: crate::Sources::default(),
-            };
+            let failure = RunError::new(
+                RunCause::RecordingResultRead(error),
+                crate::Sources::default(),
+            );
             let (legacy, native) = recording_error_views(&failure);
             assert_eq!(failure.category(), category);
             assert_eq!(legacy["stage"], "output");

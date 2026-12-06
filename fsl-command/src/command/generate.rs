@@ -728,15 +728,15 @@ impl GeneratePackageItemError {
             _ => None,
         };
         if let Some(limit) = limit {
-            let original = super::RunError {
-                cause: super::RunCause::PackageReadLimit {
+            let original = super::RunError::new(
+                super::RunCause::PackageReadLimit {
                     limit: Box::new(limit),
                     pointer: None,
                     message: self.to_string(),
                     plan_request: false,
                 },
-                sources: crate::Sources::default(),
-            }
+                crate::Sources::default(),
+            )
             .outcome_document(fsl_replay::Operation::Generate);
             return match GenerateSettlement::from_diagnostics(
                 GenerateTerminal::Incomplete,
@@ -3343,11 +3343,8 @@ pub fn generate_bytes<E: GenerateExecutor>(
     ) {
         Ok(inputs) => inputs,
         Err(cause) => {
-            let original = super::RunError {
-                cause,
-                sources: crate::Sources::from_sources([]),
-            }
-            .outcome_document(fsl_replay::Operation::Generate);
+            let original = super::RunError::new(cause, crate::Sources::from_sources([]))
+                .outcome_document(fsl_replay::Operation::Generate);
             let terminal = terminal_for_category(original.category())?;
             let settlement =
                 GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;

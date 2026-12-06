@@ -1373,17 +1373,13 @@ where
     caller
         .require(super::limits::LimitedOperation::Monitor)
         .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
+            Box::new(RunError::new(
+                invalid("limits", mismatch.to_string()),
+                crate::Sources::default(),
+            ))
         })?;
-    let engines = super::analyze::engines_with(providers, options).map_err(|cause| {
-        Box::new(RunError {
-            cause,
-            sources: crate::Sources::default(),
-        })
-    })?;
+    let engines = super::analyze::engines_with(providers, options)
+        .map_err(|cause| Box::new(RunError::new(cause, crate::Sources::default())))?;
     let settle = Settle {
         negotiate,
         engines: &engines,

@@ -4322,3 +4322,14 @@ mod tests {
         });
     }
 }
+
+/// Decode already bounded native codec bytes through the existing admitted reader.
+pub(crate) fn native_json_with_budget(
+    bytes: &[u8],
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+) -> Result<Value, ModelKeyError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.json_value(bytes);
+    admission.finish(result)
+}

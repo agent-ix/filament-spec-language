@@ -466,7 +466,7 @@ pub use model_check::refinement_settle::{
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
-    with_native_protocol_prefix, NativeProtocolPrefixView, NativeProtocolPrefixRefusal, NativeProtocolPrefixMember,
+    admit_native_protocol_charge, with_native_protocol_prefix, NativeProtocolPrefixView, NativeProtocolPrefixRefusal, NativeProtocolPrefixMember,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,

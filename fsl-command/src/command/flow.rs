@@ -36,13 +36,13 @@ pub enum FlowAnalyzeError {
 }
 
 fn invalid_report(reason: impl Into<String>) -> FlowAnalyzeError {
-    FlowAnalyzeError::Native(Box::new(super::RunError {
-        cause: super::RunCause::AnalyzeRequest {
+    FlowAnalyzeError::Native(Box::new(super::RunError::new(
+        super::RunCause::AnalyzeRequest {
             member: "flow-report".to_owned(),
             reason: reason.into(),
         },
-        sources: crate::Sources::default(),
-    }))
+        crate::Sources::default(),
+    )))
 }
 
 #[derive(Deserialize)]

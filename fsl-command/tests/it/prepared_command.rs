@@ -473,10 +473,10 @@ fn borrowed_run_failure_projection_preserves_cancellation_and_fault_categories()
         (filament_exact::CancelCause::Requested, "requested"),
         (filament_exact::CancelCause::Deadline, "deadline"),
     ] {
-        let error = command::RunError {
-            cause: command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(cause))),
-            sources: fsl_command::Sources::default(),
-        };
+        let error = command::RunError::new(
+            command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(cause))),
+            fsl_command::Sources::default(),
+        );
         for (operation, spelling_operation) in [
             (Operation::Execute, "execute"),
             (Operation::Package, "package"),
@@ -489,12 +489,12 @@ fn borrowed_run_failure_projection_preserves_cancellation_and_fault_categories()
             assert_eq!(outcome["diagnostics"][0]["cause"], spelling);
         }
     }
-    let error = command::RunError {
-        cause: command::RunCause::SpineRun(Box::new(spine::RunRefusal::Fault(
+    let error = command::RunError::new(
+        command::RunCause::SpineRun(Box::new(spine::RunRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("S6a", "test-invariant"),
         ))),
-        sources: fsl_command::Sources::default(),
-    };
+        fsl_command::Sources::default(),
+    );
     let outcome = document(&error.outcome_document(Operation::Execute));
     assert_eq!(outcome["last_stage"], Value::Null);
     assert_eq!(outcome["category"], "internal-failure");
@@ -746,12 +746,12 @@ fn run_error_exposes_admitted_sources_for_text_rendering() {
         128,
     )
     .unwrap_or_else(|_| panic!("fixture source is admitted"));
-    let error = command::RunError {
-        cause: command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(
+    let error = command::RunError::new(
+        command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(
             filament_exact::CancelCause::Requested,
         ))),
-        sources: fsl_command::Sources::from_sources([source]),
-    };
+        fsl_command::Sources::from_sources([source]),
+    );
 
     assert_eq!(error.sources().len(), 1);
     assert_eq!(error.sources().as_slice()[0].path(), "src/run-error.fsl");

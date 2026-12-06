@@ -176,12 +176,12 @@ pub trait NativeAnalysis {
         _budget: fsl_replay::planner::Budget,
     ) -> std::result::Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>>
     {
-        Err(Box::new(fsl_command::command::RunError {
-            cause: fsl_command::command::RunCause::AnalyzeComposition(Box::new(
+        Err(Box::new(fsl_command::command::RunError::new(
+            fsl_command::command::RunCause::AnalyzeComposition(Box::new(
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetUnavailable,
             )),
-            sources: fsl_command::Sources::default(),
-        }))
+            fsl_command::Sources::default(),
+        )))
     }
 
     /// Execute one staged specialized request through Driver's provider-aware
