@@ -358,6 +358,7 @@ fn package_state_graph_value(
     world: &Two,
     handoff: &Handoff,
     claim: &str,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> (
     fsl_replay::TerminalValue,
     fsl_analyze::model_check::StateGraphRun,
@@ -386,8 +387,6 @@ fn package_state_graph_value(
         input.input().model_selections[0].identity,
         input.input().model_selections[1].identity
     );
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let package_run = check_state_graph(
         StateGraphRequest {
             fingerprint: None,
@@ -409,7 +408,7 @@ fn package_state_graph_value(
             seed: None,
             retained: None,
         },
-        &mut output_owner,
+        output_owner,
         &Cancel::new(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
@@ -432,28 +431,21 @@ fn package_state_graph_value(
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
+        output_owner,
     )
     .expect("the package analysis completes")
     .into_iter()
     .next()
     .expect("one package-route record");
-    let terminal = record
-        .terminal()
-        .expect("the package claim has a terminal outcome");
-    if matches!(terminal.value(), fsl_replay::TerminalValue::Failed) {
-        panic!(
-            "the package state-graph route failed: {:?}",
-            terminal.diagnostic()
-        );
-    }
     let state_graph_record = record
         .state_graph
-        .as_ref()
         .expect("the package analysis retains its state-graph record")
-        .record
-        .clone();
-    (terminal.value().clone(), package_run, state_graph_record)
+        .record;
+    let value = match record.settlement {
+        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        other => panic!("the package claim has a terminal outcome: {other:?}"),
+    };
+    (value, package_run, state_graph_record)
 }
 
 fn reset_start(world: &mut Two, vault_l: i64, other_l: i64) {
@@ -472,6 +464,7 @@ fn reset_start(world: &mut Two, vault_l: i64, other_l: i64) {
 fn source_state_graph_run(
     world: &Two,
     claim_name: &str,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> fsl_analyze::model_check::StateGraphRun {
     let claim = world
         .package
@@ -500,10 +493,7 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    check_state_graph(request, &mut output_owner, &Cancel::new())
-        .expect("the source state graph runs")
+    check_state_graph(request, output_owner, &Cancel::new()).expect("the source state graph runs")
 }
 
 /// The one unknown terminal is discovered by the fixture's one transition;
@@ -606,10 +596,14 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
             "all-undefined" | "intended-v-terminal" | "intended-n-terminal"
         );
         reset_start(&mut world, if terminal_at_start { 1 } else { 0 }, 1);
-        let source_run = source_state_graph_run(&world, claim_name);
+        let source_run = source_state_graph_run(&world, claim_name, &mut graph_output_owner);
         let source = &source_run.items[0][0].outcome;
-        let (package, package_run, package_record) =
-            package_state_graph_value(&world, &handoff(&world), claim_name);
+        let (package, package_run, package_record) = package_state_graph_value(
+            &world,
+            &handoff(&world),
+            claim_name,
+            &mut graph_output_owner,
+        );
         match name {
             "unknown-witness" => {
                 assert!(
@@ -1533,7 +1527,10 @@ fn the_deadlock_item_is_written_for_the_subjects_own_identities() {
 /// request: its run, certificate check and counterexample replay
 /// (`derived_model_item` and `analyze_items`), on the source route and on the
 /// package route.
-fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
+fn settled_records(
+    world: &Two,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
     use fsl_analyze::analyze::{analyze_items, derived_model_item, Engines};
     use fsl_route::deadlock::ModelStateGraphItem;
 
@@ -1577,8 +1574,6 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
         )
         .model_item(),
     ];
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     items.map(|item| {
         let identity = fsl_replay::SubjectIdentity::of(&item.request.subject);
         let derived = crate::derived_request_support::derived_items(
@@ -1600,7 +1595,7 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
             vec![run],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_owner,
+            output_owner,
         )
         .expect("the derived request completes")
         .remove(0)
@@ -1615,9 +1610,11 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
 #[trace("TC-519", "FR-124-AC-12")]
 #[test]
 fn a_vault_only_deadlock_item_settles_refuted_and_replays_on_both_routes() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let terminals = format!("terminal Stop using v on V when {{ false }};\n{OTHER_ANY}");
     let world = two_models(&terminals).reading_vault_only();
-    for record in settled_records(&world) {
+    for record in settled_records(&world, &mut output_owner) {
         let (_, value) = crate::derived_request_support::settled(&record);
         assert!(matches!(
             (value).native_value(),
@@ -1644,9 +1641,11 @@ fn a_vault_only_deadlock_item_settles_refuted_and_replays_on_both_routes() {
 #[trace("TC-519", "FR-124-AC-12")]
 #[test]
 fn a_vault_only_deadlock_item_proves_with_an_admitted_certificate_on_both_routes() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let terminals = format!("terminal Done using v on V when {{ self.l = 1 }};\n{OTHER_FALSE}");
     let world = two_models(&terminals).reading_vault_only();
-    for record in settled_records(&world) {
+    for record in settled_records(&world, &mut output_owner) {
         let (_, value) = crate::derived_request_support::settled(&record);
         assert!(
             matches!(
