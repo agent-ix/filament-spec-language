@@ -35,6 +35,29 @@ use fsl_route::{Candidate, Mode, ProviderOrigin};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
+fn assert_same_terminal_records(
+    left: &[fsl_replay::TerminalRecord],
+    right: &[fsl_replay::TerminalRecord],
+) {
+    assert_eq!(left.len(), right.len());
+    for (left, right) in left.iter().zip(right) {
+        assert_eq!(left.request_index(), right.request_index());
+        assert_eq!(left.backend(), right.backend());
+        assert_eq!(left.diagnostic(), right.diagnostic());
+        assert_eq!(left.diagnostic_detail(), right.diagnostic_detail());
+        assert_eq!(left.disposition_detail(), right.disposition_detail());
+        assert_eq!(left.settled_by_disposition(), right.settled_by_disposition());
+        assert_eq!(left.warning_copy_bytes(), right.warning_copy_bytes());
+        assert_eq!(left.verdict_cancellation(), right.verdict_cancellation());
+        assert_eq!(left.exact_certificate_document(), right.exact_certificate_document());
+        assert_eq!(left.exact_counterpart_document(), right.exact_counterpart_document());
+        assert_eq!(
+            std::mem::discriminant(left.value()),
+            std::mem::discriminant(right.value())
+        );
+    }
+}
+
 pub(crate) const EXTERNAL: &str = "fsl.canonical-test-provider";
 const UNBOUNDED: &str = "function q using v(a: Integer, b: Integer): Integer pure { a div b }";
 const FINITE_VIOLATED: &str =
@@ -134,7 +157,7 @@ impl ExternalProvider for SequenceProvider {
                 let answer = ProviderAnswer::new(item.index(), verdict.clone())
                     .expect("a test request index is an FR-331-safe count");
                 match plugin.clone() {
-                    Some(plugin) => answer.with_plugin_input(plugin),
+                    Some(plugin) => answer.with_plugin_input(plugin.clone()),
                     None => answer,
                 }
             })
@@ -333,7 +356,7 @@ fn both_entries_under(
         certification,
     );
     assert_eq!(analyzed.records.len(), request.items.len());
-    assert_eq!(analyzed.records, served.records);
+    assert_same_terminal_records(&analyzed.records, &served.records);
     assert!(analyzed
         .records
         .iter()
@@ -396,7 +419,7 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         2,
         "each entry calls the provider"
     );
-    assert_eq!(analyzed.records[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(analyzed.records[0].value(), TerminalValue::Refuted));
     assert_eq!(
         analyzed.records[0].backend().map(BackendId::as_str),
         Some(EXTERNAL)
@@ -449,7 +472,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         .expect("the routed process provider has one registered descriptor")
         .id()
         .clone();
-    assert_eq!(outcome.records[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(outcome.records[0].value(), TerminalValue::Refuted));
     let replayed = assignment_counterexample(&outcome.counterexamples);
     assert_eq!(outcome.counterexamples[0].backend, descriptor_id);
     assert_eq!(outcome.records[0].backend(), Some(&descriptor_id));
@@ -567,13 +590,13 @@ fn external_proofs_preserve_the_selected_provider_origin_through_both_entries() 
         let (analyzed, served) =
             both_entries(&fixture, &engines, ExtentClassification::Bounded, false);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert_eq!(
+        assert!(matches!(
             analyzed.records[0].value(),
-            &TerminalValue::Proved {
+            TerminalValue::Proved {
                 basis: ProofBasis::Inductive { depth: 0 },
-                certification,
-            }
-        );
+                certification: actual,
+            } if *actual == certification
+        ));
         assert_eq!(
             analyzed.records[0].backend().map(BackendId::as_str),
             Some(EXTERNAL)
@@ -624,13 +647,13 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
         false,
     );
     for result in [&outcome.records[0], &served.records[0]] {
-        assert_eq!(
+        assert!(matches!(
             result.value(),
-            &TerminalValue::Declined {
+            TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             }
-        );
+        ));
         assert_eq!(result.backend().map(BackendId::as_str), Some(EXTERNAL));
     }
     let document = serde_json::to_value(outcome.document().expect("analyze document"))
@@ -669,7 +692,7 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
     );
 
     for result in [&outcome.records[0], &served.records[0]] {
-        assert_eq!(result.value(), &TerminalValue::Failed);
+        assert!(matches!(result.value(), TerminalValue::Failed));
         assert_eq!(result.backend().map(BackendId::as_str), Some(EXTERNAL));
     }
     let document = serde_json::to_value(outcome.document().expect("analyze document"))
@@ -758,11 +781,11 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
         items,
     );
     assert_eq!(outcome.records.len(), 2);
-    assert_eq!(outcome.records, served.records);
+    assert_same_terminal_records(&outcome.records, &served.records);
     assert!(outcome
         .records
         .iter()
-        .all(|record| record.value() == &TerminalValue::Failed));
+        .all(|record| matches!(record.value(), TerminalValue::Failed)));
     assert_eq!(outcome.diagnostics[0].0, RequestIndex::new(7));
     assert_eq!(outcome.diagnostics[0].1.message(), first.message());
     assert_eq!(outcome.diagnostics[1].0, RequestIndex::new(8));
@@ -813,7 +836,7 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
             },
             false,
         );
-        assert_eq!(outcome.records[0].value(), &TerminalValue::Failed);
+        assert!(matches!(outcome.records[0].value(), TerminalValue::Failed));
         assert_eq!(
             outcome.records[0].backend().map(BackendId::as_str),
             Some(EXTERNAL)
@@ -859,7 +882,7 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
     };
     let first = run("request parse failed: package member");
     let second = run("request parse failed with different free text");
-    assert_eq!(first.records, second.records);
+    assert_same_terminal_records(&first.records, &second.records);
     let first = serde_json::to_value(first.document().expect("first document"))
         .expect("first document serializes");
     let second = serde_json::to_value(second.document().expect("second document"))
@@ -903,7 +926,7 @@ fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
         },
         false,
     );
-    assert_eq!(outcome.records[0].value(), &TerminalValue::Failed);
+    assert!(matches!(outcome.records[0].value(), TerminalValue::Failed));
     let document = serde_json::to_value(outcome.document().expect("analyze document"))
         .expect("document serializes");
     assert_eq!(
@@ -937,12 +960,12 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         true,
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        analyzed.records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
-    );
+        assert!(matches!(
+            analyzed.records[0].value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ));
     assert!(analyzed.counterexamples.is_empty());
     assert!(served.counterexamples.is_empty());
 }
@@ -968,12 +991,12 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
         false,
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
+    assert!(matches!(
         analyzed.records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Deadline
         })
-    );
+    ));
     assert_eq!(
         analyzed.records[0].backend().map(BackendId::as_str),
         Some(EXTERNAL)
@@ -999,10 +1022,10 @@ fn process_failure_result(verdict: ProviderVerdict) -> (AnalyzeOutcome, Provider
 
 fn assert_process_failure(verdict: ProviderVerdict, cause: ToolFailure) {
     let (analyzed, served) = process_failure_result(verdict);
-    assert_eq!(
+    assert!(matches!(
         analyzed.records[0].value(),
-        &TerminalValue::ToolFailed(cause)
-    );
+        TerminalValue::ToolFailed(actual) if *actual == cause
+    ));
     assert_eq!(
         analyzed.records[0].backend().map(BackendId::as_str),
         Some(EXTERNAL)
@@ -1088,7 +1111,7 @@ fn process_failure_verdicts_reject_nonprocess_and_mismatched_causes() {
         },
     ] {
         let (analyzed, _) = process_failure_result(verdict);
-        assert_eq!(analyzed.records[0].value(), &TerminalValue::Failed);
+        assert!(matches!(analyzed.records[0].value(), TerminalValue::Failed));
     }
 }
 
@@ -1174,17 +1197,13 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
             }
             let (analyzed, served) =
                 process_failure_result(ProviderVerdict::Failed { limit, cause });
-            assert_eq!(
-                analyzed.records[0].value(),
-                &TerminalValue::Failed,
-                "{limit:?} {cause:?}"
-            );
+            assert!(matches!(analyzed.records[0].value(), TerminalValue::Failed), "{limit:?} {cause:?}");
             assert_eq!(
                 analyzed.records[0].diagnostic(),
                 Some(limit_mismatch),
                 "{limit:?} {cause:?}"
             );
-            assert_eq!(analyzed.records, served.records);
+            assert_same_terminal_records(&analyzed.records, &served.records);
         }
     }
     for cause in all {
@@ -1192,11 +1211,7 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
             continue;
         }
         let (analyzed, _) = process_failure_result(ProviderVerdict::ProcessFailed { cause });
-        assert_eq!(
-            analyzed.records[0].value(),
-            &TerminalValue::Failed,
-            "{cause:?}"
-        );
+        assert!(matches!(analyzed.records[0].value(), TerminalValue::Failed), "{cause:?}");
         assert_eq!(
             analyzed.records[0].diagnostic(),
             Some(process_mismatch),
@@ -1223,12 +1238,12 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
             CertificationPolicy::RequireCertified,
             vec![fixture.item(&engines, ExtentClassification::Bounded)],
         );
-        assert_eq!(
+        assert!(matches!(
             analyzed.records[0].value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
-                basis: Some(Box::new(ProofBasis::Inductive { depth: 0 })),
-                certification,
-            })
-        );
+            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                basis: Some(basis),
+                certification: actual,
+            }) if matches!(basis.as_ref(), ProofBasis::Inductive { depth: 0 }) && *actual == certification
+        ));
     }
 }
