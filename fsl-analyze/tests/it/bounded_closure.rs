@@ -457,12 +457,12 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
     );
     let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
@@ -726,12 +726,12 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
     );
     let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
@@ -828,12 +828,12 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
     );
     let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
@@ -1284,12 +1284,12 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
     assert_temporal_check!(check(&request, &held), TemporalCertificateCheck::Accepted);
     let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
