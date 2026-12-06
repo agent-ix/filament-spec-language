@@ -878,7 +878,7 @@ fn each_timed_verdict_row_settles_as_stated() {
         &mut output_admission,
         &cancel,
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |_| Err(fault()),
+        |_, _output_owner| Err(fault()),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -1048,7 +1048,7 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |_| Err(fault()),
+        |_, _output_owner| Err(fault()),
     )
     .expect("the unsupported item settles without native construction failure");
     assert_eq!(record.label, ResultLabel::Unsupported);
