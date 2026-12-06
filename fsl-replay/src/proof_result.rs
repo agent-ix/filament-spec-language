@@ -4070,6 +4070,54 @@ pub enum EnvelopeSourceRefusal {
 #[cfg(test)]
 mod tests {
 
+    /// The temporal and terminal views keep one original semantic diagnostic.
+    #[test]
+    #[ix_trace_rs::trace("FSpec-FR-331-AC-87", "FR-069-AC-4")]
+    fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+        use std::sync::Arc;
+
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        });
+        let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+            code: "semantic_incomplete".to_owned(),
+            cause: "missing-value".to_owned(),
+            fields: IncompleteFields::Unavailable,
+            occurrence_index: Some(9),
+            value_path: None,
+            source: None,
+        }).try_share_family(&mut owner).expect("one admitted temporal source");
+        let TemporalOutcome::FamilyIncompleteShared(source) = &outcome else {
+            panic!("the original temporal family cause is shared");
+        };
+        let original = Arc::as_ptr(source);
+        let used = owner.output_bytes();
+        let terminal = TerminalRecord::incomplete(
+            RequestIndex::new(0),
+            BackendId::new("temporal"),
+            IncompleteCause::SharedFamilySemanticIncomplete(Arc::clone(source)),
+        );
+        assert_eq!(Arc::strong_count(source), 2);
+        assert_eq!(owner.output_bytes(), used, "forwarding a handle needs no retention");
+        let cause = terminal.value().incomplete_cause().expect("incomplete");
+        assert!(std::ptr::eq(cause.semantic_cause().expect("semantic cause"), original));
+        assert_eq!(cause.as_str(), "family-semantic-incomplete");
+        assert!(terminal.value().measured_bytes() > 0);
+        let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner)
+            .expect("the same owner funds canonical output");
+        assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
+        assert_eq!(wire["cause"]["code"], "semantic_incomplete");
+        assert_eq!(wire["cause"]["cause"], "missing-value");
+        assert_eq!(wire["cause"]["occurrence_index"], 9);
+        assert_eq!(Arc::strong_count(source), 2, "the encoder only borrows");
+        assert!(std::ptr::eq(cause.semantic_cause().expect("same source"), original));
+        drop(outcome);
+        assert!(std::ptr::eq(cause.semantic_cause().expect("terminal retains source"), original));
+    }
+
     #[test]
     #[ix_trace_rs::trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15", "FR-069-AC-4")]
     fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
