@@ -46,14 +46,16 @@ fn over(env: &Env, p: u64, reached: Valuation) -> EvidenceRequest {
     asked
 }
 
-fn run(env: &Env, asked: &EvidenceRequest) -> Result<EvidenceResult, CallFailure> {
+fn run(
+    env: &Env,
+    asked: &EvidenceRequest,
+) -> Result<fsl_eval::temporal::evidence::EvaluatedEvidence, CallFailure> {
     evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
         &env.subject(&[]),
         asked,
         &mut unlimited(),
     )
-    .map(|issued| issued.result().clone())
 }
 
 fn correcting(env: &Env, p: u64, reached: Valuation, previous: &EvidenceResult) -> EvidenceRequest {
@@ -99,10 +101,12 @@ fn a_correction_derives_truth_from_its_own_evidence_and_leaves_the_corrected_res
     } = over(&env, p, Valuation::True);
 
     let r1 = run(&env, &over(&env, p, Valuation::True)).expect("a result");
+    let r1 = r1.result();
     // The leaf at position 0 is false; the formula is true.
     assert_eq!(r1.truth, Some(Truth::True));
 
     let r2 = run(&env, &correcting(&env, p, Valuation::False, &r1)).expect("a result");
+    let r2 = r2.result();
     assert_eq!(r2.truth, Some(Truth::False));
     assert_eq!(r2.lineage, 1);
     assert_eq!(
@@ -111,6 +115,7 @@ fn a_correction_derives_truth_from_its_own_evidence_and_leaves_the_corrected_res
     );
     // Derived from its own evidence: the same evidence as an original request.
     let fresh = run(&env, &over(&env, p, Valuation::False)).expect("a result");
+    let fresh = fresh.result();
     assert_eq!(
         (r2.truth, r2.settlement, r2.support.clone()),
         (fresh.truth, fresh.settlement, fresh.support.clone())
@@ -123,6 +128,7 @@ fn a_correction_derives_truth_from_its_own_evidence_and_leaves_the_corrected_res
     // the same result, and the new ledger still holds `r2` as the latest of
     // the chain, with `r1`'s ledger an unchanged earlier value.
     let again = run(&env, &over(&env, p, Valuation::True)).expect("a result");
+    let again = again.result();
     assert_eq!(again.result_identity, r1.result_identity);
     assert_eq!((again.truth, again.settlement), (r1.truth, r1.settlement));
     assert_eq!(
@@ -148,9 +154,11 @@ fn the_due_activation_reports_each_fact_as_its_own_member() {
     let (base, p) = reach();
     let env = base.with_row("Due");
     let direct = run(&env, &over(&env, p, Valuation::True)).expect("a result");
+    let direct = direct.result();
     let mut asked = over(&env, p, Valuation::True);
     asked.control = Some(node("Due"));
     let due = run(&env, &asked).expect("a result");
+    let due = due.result();
     assert_eq!(due.truth, Some(Truth::True));
     assert_eq!(due.truth, direct.truth);
     assert_eq!(due.settlement, direct.settlement);
@@ -209,6 +217,7 @@ fn a_missing_map_row_or_capture_is_a_typed_outcome_with_no_truth() {
     short.deliveries = vec![delivery("t1", "r", "p", &[])];
     short.trigger = Some(id("t1"));
     let result = run(&each, &short).expect("a result");
+    let result = result.result();
     assert_eq!(result.activation, ActivationState::Unavailable);
     assert_eq!(result.truth, None);
     assert_eq!(result.settlement, None);
@@ -236,7 +245,9 @@ fn a_missing_map_row_or_capture_is_a_typed_outcome_with_no_truth() {
 fn only_a_direct_changed_correction_of_the_latest_result_is_accepted() {
     let (env, p) = reach();
     let r1 = run(&env, &over(&env, p, Valuation::True)).expect("a result");
+    let r1 = r1.result();
     let r2 = run(&env, &correcting(&env, p, Valuation::False, &r1)).expect("a result");
+    let r2 = r2.result();
     assert_eq!(r2.lineage, 1);
     assert_eq!(
         r2.relation,
@@ -272,6 +283,7 @@ fn only_a_direct_changed_correction_of_the_latest_result_is_accepted() {
     // The refusals changed no held result: `r2` is still the latest, so a
     // correction of `r2` is lineage 2 and `r1`, `r2` read as they did.
     let r3 = run(&env, &correcting(&env, p, Valuation::Missing, &r2)).expect("a result");
+    let r3 = r3.result();
     assert_eq!(r3.lineage, 2);
     assert_eq!(
         r3.relation,
