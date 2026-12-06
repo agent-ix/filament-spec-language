@@ -1192,13 +1192,11 @@ mod tests {
         let Some(MappingFailure::Undetermined(found)) = outcomes.first() else {
             panic!("the first undetermined row is reported");
         };
-        assert_eq!(
-            found.cause,
-            EvalFailure::UnmappedType(DeclarationKey {
-                package: "p".to_owned(),
-                node: "first-undetermined".to_owned()
-            })
-        );
+        let EvalFailure::UnmappedType(key) = found.cause else {
+            panic!("the first undetermined row has the missing-type cause");
+        };
+        assert_eq!(key.package, "p");
+        assert_eq!(key.node, "first-undetermined");
     }
 
     /// FR-140-AC-15 (TC-545): population row precedence follows the named
