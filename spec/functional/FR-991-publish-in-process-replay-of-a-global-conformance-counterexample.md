@@ -45,7 +45,12 @@ pub enum ConformanceCounterexample {
     /// Over a recording: the retained FSpec FR-737 recording document's bytes
     /// and the deciding observation's index in its observations array.
     /// None applies only to FR-895's eligible closed-absence decision.
-    Recording { recording: Vec<u8>, trace_position: Option<usize> },
+    /// The deciding node is the actual checked obligated target.
+    Recording {
+        recording: Vec<u8>,
+        trace_position: Option<usize>,
+        deciding_node: filament_exact::NodeKey,
+    },
 }
 
 pub enum ConformanceReplay {
@@ -85,7 +90,14 @@ replay run's limits, and `cancel` stops it.
   as FR-433 states.
 - **Over a recording.** The function admits the recording against the
   subject's protocol as FR-895 admits it. It then assesses the observations
-  in the supplied retained causal scope by FR-895's obligations. With
+  in the supplied retained causal scope by FR-895's obligations. The required
+  `deciding_node` is compared structurally with the actual checked deciding
+  target while the original checked protocol remains available; it is never
+  inferred from a result label or an absent position. A different target
+  returns `ReplayParity`, for both observation-decided and eligible
+  closed-absence decisions. The native producer retains the actual deciding
+  key through its original funded owner before constructing this carrier;
+  a caller-supplied key establishes no original native authority. With
   `trace_position: Some(i)`, `i` is the deciding observation's array index
   in that supplied recording, not its causal rank or an index into another
   recording. The replay returns `Reproduced` when that prefix violates an
@@ -150,7 +162,7 @@ item reports it.
 | FR-991-AC-1 | `fsl_analyze::protocol_analysis::conformance` publishes `replay_counterexample`, `ConformanceCounterexample`, `ConformanceReplay` and `ConformanceReplayRefusal` with the signatures above. | Test (TC-2802) |
 | FR-991-AC-2 | The deadlock counterexample of the order fixture without its `receive` (FR-896-AC-2) replays to `Reproduced` over the subject built from that fixture's checked package, with no source text supplied. The item's `replay` member reports the same result. | Test (TC-2802) |
 | FR-991-AC-3 | The same counterexample with its last step's transition identity changed is refused, `code()` `invalid_runtime_input`, `cause()` `invalid-value` and `position()` that step's index. With an extra step appended that is enabled at the deadlock state, it returns `ReplayParity`. | Test (TC-2802) |
-| FR-991-AC-4 | FR-895-AC-5's recording, with `trace_position: Some(i)` at the unexpected `Tell` send's actual array index in the retained recording, returns `Reproduced`. With `Some(i)` one earlier it returns `ReplayParity`. FR-895-AC-61's compact/permuted recording controls reproduce at compact array positions 1 and 0 respectively, rejecting original-index or causal-rank substitutions without acquiring original authority from caller metadata. FR-895-AC-60's eligible closed-absence controls reproduce with None only after checking the actual declared missing obligation, checked target and its own closing prerequisites; open absence or refuted-plus-None with different decisive evidence does not reproduce, and actual evaluated readings retain Some(i). A recording naming the undeclared role `Courier` is refused `invalid_runtime_input`, cause `missing-name`. | Test (TC-2803) |
+| FR-991-AC-4 | FR-895-AC-5's recording, with `trace_position: Some(i)` at the unexpected `Tell` send's actual array index in the retained recording, returns `Reproduced`. With `Some(i)` one earlier it returns `ReplayParity`. FR-895-AC-61's compact/permuted recording controls reproduce at compact array positions 1 and 0 respectively, rejecting original-index or causal-rank substitutions without acquiring original authority from caller metadata. FR-895-AC-60's eligible closed-absence controls reproduce with None only after checking the actual declared missing obligation, checked target and its own closing prerequisites; open absence or refuted-plus-None with different decisive evidence does not reproduce, and actual evaluated readings retain Some(i). Replacing the required deciding_node with a different admitted checked node returns ReplayParity for both Some(i) and eligible None, including same-refuted-label controls; labels and position absence do not substitute for this identity check. A recording naming the undeclared role `Courier` is refused `invalid_runtime_input`, cause `missing-name`. | Test (TC-2803) |
 
 ## Dependencies
 
