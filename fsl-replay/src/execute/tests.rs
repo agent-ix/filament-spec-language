@@ -17,7 +17,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::StateEnvironment;
-use crate::result::InputSettlement;
+use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
 use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
 use crate::witness::{
@@ -538,7 +538,7 @@ fn request(
         ),
         source,
         invocation: Some(crate::test_invocation_ref()),
-        observation: Some(fsl_foundation::witness::ObservationIdentity {
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: "execute-test-observation".to_owned(),
         }),
@@ -905,6 +905,31 @@ fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
     super::recompile(&request, &packages, &caller).map(|_| ())
 }
 
+/// Exercise function semantics below the public source-authentication gate.
+/// The public refusal and zero-parse controls remain separate tests.
+fn replay_function_control(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let (function, owner) = super::declared_function_target(&request, ReplayEntry::Replay)?;
+    let caller = super::request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    let compiled = super::recompile(&request, &packages, &caller)?;
+    super::replay_function(
+        &request,
+        &compiled,
+        &caller,
+        function,
+        owner,
+        &filament_exact::Cancel::new(),
+    )
+}
+
 /// A lower-level control for function selection and argument joining. It
 /// deliberately stops before evaluation: FR-197 supplies no source-selected
 /// observation for the public replay boundary to authenticate.
@@ -1082,6 +1107,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
             .try_into()
             .expect("the fixture replay target is external");
         wire.invocation = None;
+        wire.observation = None;
         wire.source_invocation = None;
         let refusal = replay(wire.clone(), ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::WrongReplayTarget {
@@ -1115,6 +1141,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
             .try_into()
             .expect("the fixture replay target is external");
         uncompilable.invocation = None;
+        uncompilable.observation = None;
         uncompilable.source_invocation = None;
         let refusal = replay(uncompilable, ReplayLimits::default()).unwrap_err();
         assert!(
@@ -1508,34 +1535,8 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
             typed_input(parameter(&compiled, function, 0), value),
         );
         function_replay_refuses_without_source_observation(wire.clone());
-        let control =
-            function_control(wire).expect("function and claim resolve before argument conversion");
-        let values = joined_arguments(&control).expect("one source value joins");
-        let target = control
-            .request
-            .replay_target()
-            .expect("function target is present");
-        let declaring = control
-            .compiled
-            .declaring(target.function_owner())
-            .expect("selected function package is compiled");
-        let limits = control.request.accounting_limits();
-        let mut run = default_run();
-        let model = control.compiled.reference_model(declaring.package);
-        match super::argument::convert_arguments(
-            declaring.package,
-            &control.selected.types,
-            &values,
-            &limits,
-            &mut run,
-            &model,
-        ) {
-            Ok(_) => panic!("expected an argument type refusal for {function}"),
-            Err(super::argument::Stopped::Refusal(refusal)) => *refusal,
-            Err(super::argument::Stopped::Supplied(failure)) => {
-                panic!("unexpected supplied-value stop: {failure:?}")
-            }
-        }
+        replay_function_control(wire, ReplayLimits::default())
+            .expect_err("argument kind or S6a domain admission must refuse before evaluation")
     };
     for refused in [
         with("maybe", WitnessValue::Integer(1)),
@@ -2943,6 +2944,7 @@ fn tc_904_the_value_entry_refuses_a_non_function_target() {
             .try_into()
             .expect("the fixture replay target is external");
         wire.invocation = None;
+        wire.observation = None;
         wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         let ValueParityResult::Refused(refusal) = report.result() else {
@@ -3465,6 +3467,7 @@ mod operator_arm {
                 .try_into()
                 .expect("the fixture replay target is external");
             wire.invocation = None;
+            wire.observation = None;
             wire.source_invocation = None;
             let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
             let OperatorParityResult::Refused(refusal) = report.result() else {

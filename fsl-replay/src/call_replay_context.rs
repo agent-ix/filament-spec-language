@@ -10,8 +10,8 @@
 //! [`crate::spine`] (FR-060 T12-A).
 
 use filament_exact::Cancel;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
-use fsl_foundation::witness::ObservationIdentity;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;

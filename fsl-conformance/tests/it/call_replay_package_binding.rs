@@ -64,7 +64,7 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         CallerLimits::default(),
         invocation_ref("source"),
         invocation_ref("product"),
-        fsl_foundation::witness::ObservationIdentity {
+        filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: "selected-observation".to_owned(),
         },

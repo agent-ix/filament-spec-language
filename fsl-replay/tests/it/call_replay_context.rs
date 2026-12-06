@@ -89,7 +89,7 @@ fn run(
         limits,
         invocation_ref("source"),
         invocation_ref("source"),
-        fsl_foundation::witness::ObservationIdentity {
+        filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: "selected-observation".to_owned(),
         },

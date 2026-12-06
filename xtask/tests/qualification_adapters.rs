@@ -1410,7 +1410,7 @@ fn replay_fixture_source(source: &str) -> Fixture {
             revision_namespace: "commits".to_owned(),
             revision: "a1".to_owned(),
         }),
-        observation: Some(fsl_foundation::witness::ObservationIdentity {
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: "ix://test/observation".to_owned(),
         }),
@@ -1512,7 +1512,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
             revision_namespace: "commits".to_owned(),
             revision: "a1".to_owned(),
         },
-        fsl_foundation::witness::ObservationIdentity {
+        filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: "ix://test/observation".to_owned(),
         },

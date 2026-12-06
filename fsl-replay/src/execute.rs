@@ -2027,6 +2027,19 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
             "non-temporal-source-has-function-target",
         ))
     })?;
+    replay_function(&request, &compiled, &caller, function, owner, cancel)
+}
+
+/// Evaluate and settle an already recompiled function claim under its caller's limits.
+#[deny(clippy::wildcard_enum_match_arm)]
+fn replay_function(
+    request: &ReplayRequest,
+    compiled: &Recompiled,
+    caller: &CallerLimits,
+    function: &QualifiedName,
+    owner: Option<&LibraryName>,
+    cancel: &Cancel,
+) -> Result<ReplayResult, ReplayRefusal> {
     // FR-098, FR-121: the function is looked up in the owner's package when
     // the target names one, and in the unit's own only otherwise.
     let declaring = compiled.declaring(owner)?;

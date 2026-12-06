@@ -122,9 +122,7 @@ fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<()
     }
     if let Some(unknown) = names
         .clone()
-        .find(|name| {
-            !MEMBERS.contains(name) && !matches!(*name, "invocation" | "observation")
-        })
+        .find(|name| !MEMBERS.contains(name) && !matches!(*name, "invocation" | "observation"))
     {
         return Err(RequestDefect::new(
             format!("/{unknown}"),
@@ -248,7 +246,7 @@ fn invocation_ref(
 fn observation_identity(
     value: &Value,
     pointer: &str,
-) -> Result<fsl_foundation::witness::ObservationIdentity, RequestDefect> {
+) -> Result<filament_semantic_value::value_path::ObservationIdentity, RequestDefect> {
     let fields = object(value, pointer)?;
     const LABELS: [&str; 2] = ["authority", "identity"];
     if fields.len() != LABELS.len() || fields.keys().any(|key| !LABELS.contains(&key.as_str())) {
@@ -267,7 +265,7 @@ fn observation_identity(
         }
         Ok(value.to_owned())
     };
-    Ok(fsl_foundation::witness::ObservationIdentity {
+    Ok(filament_semantic_value::value_path::ObservationIdentity {
         authority: read("authority")?,
         identity: read("identity")?,
     })

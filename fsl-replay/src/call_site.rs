@@ -1323,7 +1323,7 @@ mod tests {
             replay_target: crate::RequestTargetWire::function(function, declaration),
             source: ReplaySource::Input(assignments),
             invocation: Some(crate::test_invocation_ref()),
-            observation: Some(fsl_foundation::witness::ObservationIdentity {
+            observation: Some(filament_semantic_value::value_path::ObservationIdentity {
                 authority: "test".to_owned(),
                 identity: "call-site-observation".to_owned(),
             }),

@@ -25,10 +25,10 @@ use crate::request::{
 };
 use crate::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use crate::witness::{CanonicalAssignment, ReplaySource};
-use fsl_foundation::witness::ObservationIdentity;
 use filament_exact::{Identifier, Origin, Role, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::source::{Source, SourceLabel};
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};

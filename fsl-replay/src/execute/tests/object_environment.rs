@@ -351,7 +351,7 @@ fn environment(
 }
 
 fn run(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
-    replay(wire, ReplayLimits::default())
+    replay_function_control(wire, ReplayLimits::default())
 }
 
 /// The call completed `false`: the replay reproduces the violation.

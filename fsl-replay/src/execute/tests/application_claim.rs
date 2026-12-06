@@ -135,7 +135,7 @@ fn run(
             value: value.clone(),
         })
         .collect();
-    replay(
+    replay_function_control(
         at(
             source,
             compiled,
@@ -205,7 +205,7 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
         )
     };
     assert_eq!(
-        settled(replay(
+        settled(replay_function_control(
             at(&source, &compiled, "r", &r_application, witness("0")),
             ReplayLimits::default()
         )),
@@ -248,7 +248,7 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
     identified.obligation_identity =
         crate::ObligationIdentity::new(crate::fixture_node(9), None, 0);
     assert_eq!(
-        settled(replay(identified, ReplayLimits::default())),
+        settled(replay_function_control(identified, ReplayLimits::default())),
         Settled::Verdicts(boolean(true))
     );
     // The identity is carried unchanged into the request the result settles
@@ -384,7 +384,7 @@ fn tc_444_binder_bodies_are_observed_and_unread_parameters_are_filled() {
         Witness::parse(format!("<<<assertion|h|c|{}=0>>>", crate::pn(&x))).unwrap(),
     );
     assert_eq!(
-        settled(replay(
+        settled(replay_function_control(
             at(&source, &compiled, "u", &u_application, transcript),
             ReplayLimits::default()
         )),
@@ -473,7 +473,7 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
             work_units: 0,
             ..UNLIMITED
         };
-        let refused = replay(limited, ReplayLimits::default()).unwrap_err();
+        let refused = replay_function_control(limited, ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::ClaimOccurrence {
             key: named,
             function: selected,
@@ -529,7 +529,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
     unknown.replay_target =
         crate::RequestTargetWire::function(name(&["nope"]), r_application.clone());
     assert!(matches!(
-        replay(unknown, ReplayLimits::default()).unwrap_err(),
+        replay_function_control(unknown, ReplayLimits::default()).unwrap_err(),
         ReplayRefusal::UnknownFunction { .. }
     ));
     let mut stray = build();
@@ -544,7 +544,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
         },
     ]);
     assert!(matches!(
-        replay(stray, ReplayLimits::default()).unwrap_err(),
+        replay_function_control(stray, ReplayLimits::default()).unwrap_err(),
         ReplayRefusal::ClaimOccurrence { .. }
     ));
 }
@@ -797,7 +797,8 @@ fn tc_1784_a_forged_recorded_mode_is_refused() {
         }]),
     );
     wire.package = crate::ReplayPackage::read(forged.as_bytes(), 1 << 30).expect("JSON");
-    let refusal = replay(wire, ReplayLimits::default()).expect_err("a forged mode is refused");
+    let refusal = replay_function_control(wire, ReplayLimits::default())
+        .expect_err("a forged mode is refused");
     assert!(format!("{refusal:?}").contains("Nonzero"), "{refusal:?}");
 }
 

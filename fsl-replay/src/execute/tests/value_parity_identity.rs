@@ -584,6 +584,7 @@ fn tc_1252_the_target_refusal_precedes_the_profile_refusal() {
             .try_into()
             .expect("the refusal-control target is external");
         wire.invocation = None;
+        wire.observation = None;
         wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         assert_wrong_target(

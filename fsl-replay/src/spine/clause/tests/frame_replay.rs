@@ -342,7 +342,7 @@ pub(super) fn request_from_package(
     };
     if function_target {
         wire.invocation = Some(crate::test_invocation_ref());
-        wire.observation = Some(fsl_foundation::witness::ObservationIdentity {
+        wire.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
             identity: "frame-replay-function-observation".to_owned(),
         });

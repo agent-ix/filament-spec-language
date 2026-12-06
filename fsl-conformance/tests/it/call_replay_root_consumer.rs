@@ -56,7 +56,7 @@ fn public_root_consumer_runs_builds_and_settles() {
         CallerLimits::default(),
         invocation_ref("source"),
         invocation_ref("product"),
-        fsl_foundation::witness::ObservationIdentity {
+        filament_semantic_value::value_path::ObservationIdentity {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         },

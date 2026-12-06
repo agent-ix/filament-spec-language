@@ -26,7 +26,7 @@ use crate::target::{
 use crate::witness::ReplaySource;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
-use fsl_foundation::witness::ObservationIdentity;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::BackendId;
 use fsl_foundation::Code;
 use fsl_foundation::{AccountingSetting, Setting, SettingName};
@@ -1720,16 +1720,14 @@ mod tests {
 
         let bound = u64::try_from(measured - 1).expect("fixture size fits the configured bound");
         let actual = u128::try_from(measured).expect("fixture size fits the measured count");
-        assert_eq!(
-            ReplayRequest::decode(
-                with_observation,
-                ReplayLimits::default().with_input_bytes(bound)
-            ),
-            Err(ReplayRequestRefusal::BoundExceeded(BoundExceeded {
-                bound,
-                actual,
-            }))
-        );
+        let Err(ReplayRequestRefusal::BoundExceeded(refusal)) = ReplayRequest::decode(
+            with_observation,
+            ReplayLimits::default().with_input_bytes(bound),
+        ) else {
+            panic!("both observation labels put the request over its input-byte bound");
+        };
+        assert_eq!(refusal.bound, bound);
+        assert_eq!(refusal.actual, actual);
     }
 
     #[trace("FR-071-AC-33", "FSpec-FR-323-AC-50")]
