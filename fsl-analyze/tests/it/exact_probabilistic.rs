@@ -6729,7 +6729,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     assert_eq!(numbers(&used), by_hand);
     assert_eq!(numbers(&unused), by_hand);
 
-    fn stopped(record: &AnalyzeRecord, what: &str) -> &IncompleteCause {
+    fn stopped<'a>(record: &'a AnalyzeRecord, what: &str) -> &'a IncompleteCause {
         let terminal = record.terminal().expect("a terminal record");
         assert!(terminal.exact_certificate_document().is_none(), "{what}");
         match terminal.value() {
