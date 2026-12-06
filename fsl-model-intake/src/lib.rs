@@ -726,6 +726,30 @@ mod conversion_tests {
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
 
+    #[trace("FR-056-AC-19", "FR-260-AC-2", "FR-260-AC-6", "FR-506-AC-2")]
+    #[test]
+    fn reader_cause_lists_preserve_valid_documents_and_single_failures() {
+        let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
+        let limits = super::IntakeLimits::default();
+        let document = super::parse_document_with_causes(bytes, limits)
+            .expect("the complete model document admits");
+        assert_eq!(
+            document.tree(),
+            &serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
+
+        for (input, limits) in [
+            (b"{".as_slice(), limits),
+            (bytes.as_slice(), limits.with_input_bytes(1)),
+            (bytes.as_slice(), limits.with_sequence_maximum(0)),
+        ] {
+            let summary = super::parse_document(input, limits).expect_err("the input refuses");
+            let causes = super::parse_document_with_causes(input, limits)
+                .expect_err("the same input refuses through the ordered API");
+            assert_eq!(causes.iter().collect::<Vec<_>>(), vec![&summary]);
+        }
+    }
+
     fn parsed(text: &str) -> agent_ix_semantic_ir::json::Json {
         agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
             text,
