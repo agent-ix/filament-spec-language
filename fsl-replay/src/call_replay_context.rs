@@ -744,7 +744,7 @@ mod tests {
         }
         let replayed = crate::replay(wire, ReplayLimits::default());
         let settled =
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed);
+            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
             settled.value(),
             TerminalValue::Inconclusive(crate::InconclusiveCause::ReplayParity(_))
@@ -806,7 +806,7 @@ mod tests {
         assert_eq!(wire.obligation_identity, expected);
         let replayed = crate::replay(wire, ReplayLimits::default());
         let refuted =
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed);
+            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
         assert_eq!(refuted.value(), &TerminalValue::Refuted);
         assert_eq!(refuted.backend(), Some(&plugin()));
     }
@@ -925,7 +925,7 @@ mod tests {
             TerminalRecord::from_plugin_counterexample(
                 RequestIndex::new(0),
                 plugin(),
-                &crate::replay(wire, ReplayLimits::default()),
+                crate::replay(wire, ReplayLimits::default()),
             )
         };
         let record = settle(kernel_member_request(&source, &undefined, "r", 0));

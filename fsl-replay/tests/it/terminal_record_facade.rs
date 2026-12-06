@@ -303,31 +303,49 @@ fn plugin_counterexample_settles_by_its_replay() {
         Category::Violation,
         Some(EvaluatedValue::Boolean(false)),
     ));
-    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), &reproduced);
-    assert_eq!(record.value(), &TerminalValue::Refuted);
+    let Ok(ReplayResult::Input(original)) = &reproduced else {
+        unreachable!("the fixture is an input replay");
+    };
+    let charges = original.charges();
+    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), reproduced);
+    assert!(matches!(record.value(), TerminalValue::Refuted));
     assert_eq!(record.backend(), Some(&plugin()));
-    assert_eq!(record.replay_result(), reproduced.as_ref().ok());
+    let Some(ReplayResult::Input(actual)) = record.replay_result() else {
+        panic!("the reproduced input arm must be retained");
+    };
+    assert_eq!(
+        actual.settlement(),
+        fsl_replay::InputSettlement::ReproducedWithoutWitness
+    );
+    assert_eq!(actual.category(), Category::Violation);
+    assert_eq!(actual.value(), Some(EvaluatedValue::Boolean(false)));
+    assert!(actual.disagreement().is_none());
+    assert!(actual.resolved_regions().is_empty());
+    assert_eq!(actual.charges(), charges);
+    assert!(actual.limit().is_none());
+    assert!(actual.pre_call_limit().is_none());
+    assert!(actual.function_parameter_paths().is_empty());
 
     for replayed in [
         input_replay(Category::Success, Some(EvaluatedValue::Boolean(true))),
         input_replay(Category::Violation, None),
     ] {
-        let record = TerminalRecord::from_plugin_counterexample(index, plugin(), &Ok(replayed));
+        let record = TerminalRecord::from_plugin_counterexample(index, plugin(), Ok(replayed));
         assert!(matches!(
             record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
         ));
         assert_eq!(record.value().category(), Category::Inconclusive);
-        assert_eq!(record.replay_result(), None);
+        assert!(record.replay_result().is_none());
     }
 
     let refusal = ReplayRefusal::Fault(InternalFault::new("plugin-arm", "replay"));
-    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), &Err(refusal));
-    assert_eq!(record.value(), &TerminalValue::Failed);
+    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), Err(refusal));
+    assert!(matches!(record.value(), TerminalValue::Failed));
 
     let witness = Ok(violating_replay());
-    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), &witness);
-    assert_eq!(record.value(), &TerminalValue::Failed);
+    let record = TerminalRecord::from_plugin_counterexample(index, plugin(), witness);
+    assert!(matches!(record.value(), TerminalValue::Failed));
 }
 
 /// FR-289-AC-6 / TC-773: a non-fault replay refusal settles
@@ -339,12 +357,16 @@ fn plugin_counterexample_refusal_matches_from_replay_refusal() {
     let record = TerminalRecord::from_plugin_counterexample(
         RequestIndex::new(0),
         BackendId::new("acme-prover"),
-        &Err(refusal()),
+        Err(refusal()),
     );
-    assert_eq!(
-        record.value(),
-        &TerminalValue::from_replay_refusal(&refusal())
-    );
+    let TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(expected)) =
+        TerminalValue::from_replay_refusal(&refusal())
+    else {
+        panic!("the non-fault refusal must settle replay-refused");
+    };
+    assert!(matches!(record.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(actual))
+            if *actual == expected));
 }
 
 /// FR-289-AC-10 / TC-773: a plugin proof is `proved`, `trusted`, names the
@@ -535,10 +557,10 @@ fn reproduced_non_violation_settles_failed() {
         let record = TerminalRecord::from_plugin_counterexample(
             RequestIndex::new(0),
             BackendId::new("acme-prover"),
-            &Ok(replay),
+            Ok(replay),
         );
-        assert_eq!(record.value(), &TerminalValue::Failed);
-        assert_eq!(record.replay_result(), None);
+        assert!(matches!(record.value(), TerminalValue::Failed));
+        assert!(record.replay_result().is_none());
     }
 }
 

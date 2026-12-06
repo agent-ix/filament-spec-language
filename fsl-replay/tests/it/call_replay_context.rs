@@ -355,7 +355,7 @@ fn member_request(
 
 fn settle(wire: ReplayRequestWire) -> TerminalRecord {
     let replayed = crate::replay_with_model_input(wire, ReplayLimits::default());
-    TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed)
+    TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
 }
 
 /// FR-290-AC-2: a provider counterexample that reproduces the function

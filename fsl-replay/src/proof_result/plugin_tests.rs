@@ -879,7 +879,7 @@ fn settle(
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
             let replayed = crate::replay(wire, ReplayLimits::default());
-            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed)
+            TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
     }

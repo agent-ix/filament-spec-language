@@ -1190,7 +1190,7 @@ mod tp4 {
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds");
-            TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), &settlement)
+            TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), settlement)
                 .expect("no cross-check handed")
         };
         let certified = proved(Some(certificate));
@@ -1465,13 +1465,13 @@ mod tp4 {
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds");
-            let record = TerminalRecord::from_smt_settlement(
+            let mut record = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
-                &settlement,
+                settlement,
             )
             .expect("the table has a row for the pair");
-            serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("item serializes")
+            serde_json::to_value(OutcomeItem::from_terminal(&mut record)).expect("item serializes")
         };
         let proved = |certification: &str, verdict: &str| {
             json!({"result": "proved", "certification": certification,
@@ -1541,29 +1541,49 @@ mod tp4 {
                 verdict: CrossCheckVerdict::Proved,
             }),
         ] {
-            let settlement = settle_smt_proof_with_evidence(
-                &request,
-                &SmtProofOutcome {
-                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
-                    certificate: Some(certificate.clone()),
-                },
-                Some(run),
-                &CertificateCheckLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the fixture native construction succeeds");
+            let settlement = || {
+                settle_smt_proof_with_evidence(
+                    &request,
+                    &SmtProofOutcome {
+                        basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                        certificate: Some(certificate.clone()),
+                    },
+                    Some(run.clone()),
+                    &CertificateCheckLimits::default(),
+                    &Cancel::new(),
+                )
+                .expect("the fixture native construction succeeds")
+            };
+            let original = settlement();
+            let TerminalValue::Proved {
+                basis,
+                certification,
+            } = original.value()
+            else {
+                panic!("the fixture proof must be certified before cross-check settlement");
+            };
+            let expected_basis = basis.clone();
+            let expected_certification = *certification;
             let refused = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
-                &settlement,
+                original,
             )
             .expect_err("an unnamed tool is refused, not dropped");
             assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
-            assert_eq!(refused.record.value(), settlement.value());
+            let TerminalValue::Proved {
+                basis,
+                certification,
+            } = refused.record.value()
+            else {
+                panic!("the refusal must retain the original proof settlement");
+            };
+            assert_eq!(basis, &expected_basis);
+            assert_eq!(*certification, expected_certification);
             assert!(fsl_replay::TerminalRecord::proved_by_smt_proof(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
-                &settlement,
+                settlement(),
             )
             .is_none());
         }
@@ -2186,7 +2206,7 @@ mod tp4 {
             TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
-                &settlement,
+                settlement,
             )
             .expect("no cross-check handed")
         };
