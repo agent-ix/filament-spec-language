@@ -62,9 +62,11 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
     )
     .expect("the explicit analysis request admits its output");
     let record = records.remove(0);
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{record:?}"
     );
     assert!(record.exact_probabilistic.is_none());
@@ -545,7 +547,10 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         )
         .expect("the explicit analysis request admits its output")
         .remove(0);
-        assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+        assert!(matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ));
         let witness = record
             .probabilistic_counterexample
             .as_ref()
