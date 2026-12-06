@@ -7,8 +7,8 @@ use filament_exact::{Cancel, Integer, Meter, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze, analyze_item, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Diagnostic,
-    Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
+    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Diagnostic, Engines,
+    ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
     ProbabilisticLimits, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -48,7 +48,7 @@ use crate::matrix::{
 
 /// The typed outcome of a case: an FR-286 document, or for a `prove` case
 /// the FR-286 item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Report {
     /// The operation's outcome document.
     Document(Box<OutcomeDocument>),
@@ -85,27 +85,6 @@ impl ExecuteResult {
         &self.0
     }
 }
-
-/// Two outcomes are equal when their documents or items, terminal records,
-/// exit codes and typed `execute` failures are equal. A completed `execute`
-/// result has no equality of its own, so two completed results are equal
-/// through the documents, which hold the same value.
-impl PartialEq for CaseOutcome {
-    fn eq(&self, other: &Self) -> bool {
-        let failure = |outcome: &Self| {
-            outcome
-                .execution
-                .as_ref()
-                .map(|execution| execution.0.as_ref().as_ref().err().cloned())
-        };
-        self.report == other.report
-            && self.records == other.records
-            && self.exit_code == other.exit_code
-            && failure(self) == failure(other)
-    }
-}
-
-impl Eq for CaseOutcome {}
 
 impl CaseOutcome {
     fn of(
@@ -195,7 +174,7 @@ pub enum CaseStage {
 /// Why a case could not be run to an outcome: the failure of running it as
 /// such, not an outcome of its operation, which is never an error whatever
 /// its category.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("running the case failed at stage {stage:?}")]
 pub struct CaseError {
     /// The stage that failed.
@@ -528,10 +507,10 @@ fn run_execute(
         None,
         cancel,
     );
-    Ok(Report::Document(Box::new(OutcomeDocument::from_run(
-        &mut result,
-        None,
-    )?)))
+    Ok(Report::Document(Box::new(
+        OutcomeDocument::from_run(&mut result, None)
+            .map_err(|cause| CaseError::item(OutcomeItemError::CauseProjection(cause)))?,
+    )))
 }
 
 /// The snapshot documents by the reference each names itself with.
@@ -770,6 +749,7 @@ fn stopped_document<C>(
     }
 }
 
+#[implements("FR-565-AC-2")]
 fn run_analyze(
     input: &AnalyzeInput,
     parameters: &RequestParameters,
@@ -805,7 +785,7 @@ fn run_analyze(
                 cancel,
             ) {
                 Ok(staged) => {
-                    let outcome = staged.into_value();
+                    let mut outcome = staged.into_value();
                     let document = outcome.document().map_err(CaseError::item)?;
                     settled.extend(outcome.records);
                     refuted.extend(outcome.counterexamples);
@@ -864,6 +844,7 @@ fn run_monitor(
     Ok(Report::Document(Box::new(document)))
 }
 
+#[implements("FR-565-AC-2")]
 fn run_prove(
     input: &ProveInput,
     parameters: &RequestParameters,
@@ -879,7 +860,7 @@ fn run_prove(
                 accounting: parameters.accounting,
                 ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
             };
-            let records = provider::run(
+            let mut records = provider::run(
                 subject.checked.package(),
                 &subject.binding(),
                 &subject.provision(),
@@ -889,15 +870,22 @@ fn run_prove(
                 cancel,
                 Default::default(),
             );
+            let index = match records.records.as_slice() {
+                [record] => record.request_index(),
+                _ => return Err(CaseError::at(CaseStage::Document)),
+            };
+            let item = records
+                .item(index)
+                .map_err(CaseError::item)?
+                .ok_or(CaseError::at(CaseStage::Document))?;
             let [record] = <[TerminalRecord; 1]>::try_from(records.records)
                 .map_err(|_| CaseError::at(CaseStage::Document))?;
-            let item = analyze_item(&record, &records.counterexamples).map_err(CaseError::item)?;
             refuted.extend(records.counterexamples);
             (record, item)
         }
         ProveInput::Plugin(settlement) => {
-            let record = plugin_record(*settlement);
-            let item = OutcomeItem::from_terminal(&record);
+            let mut record = plugin_record(*settlement);
+            let item = OutcomeItem::from_terminal(&mut record);
             (record, item)
         }
     };
