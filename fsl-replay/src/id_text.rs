@@ -5,6 +5,8 @@
 //! wire string member carries one identity without a digest or a hex
 //! spelling.
 
+pub(crate) mod funded;
+
 use filament_exact::{
     EffectiveId, Integer, NodeKey, OriginalDeclarationKey, UnitId, UniverseId, VariantId,
 };
