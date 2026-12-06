@@ -5,6 +5,7 @@
 //! `clocks` member is refused at stage `request`, naming it.
 
 use crate::command_harness::{compile_file, run_file, Output};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
     call_site, DependencyEntryWire, DependencyInput, QualifiedName, ReplayLimits, ReplayPackage,
@@ -305,7 +306,13 @@ impl Fixture {
             ReplayLimits::default(),
         )
         .expect("the in-process replay settles");
-        let expected: Value = serde_json::from_str(&expected.to_function_json().unwrap()).unwrap();
+        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        });
+        let expected: Value =
+            serde_json::from_str(&expected.to_function_json(Some(&mut output_owner)).unwrap())
+                .unwrap();
         assert_eq!(document, json!({"results": [expected]}));
         document["results"][0].clone()
     }
@@ -509,7 +516,12 @@ fn replay_with_limits_applies_the_callers_settings() {
         ReplayLimits::default(),
     )
     .unwrap();
-    let expected: Value = serde_json::from_str(&expected.to_function_json().unwrap()).unwrap();
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    });
+    let expected: Value =
+        serde_json::from_str(&expected.to_function_json(Some(&mut output_owner)).unwrap()).unwrap();
     assert_eq!(settled.value.as_value(), &json!({"results": [expected]}));
 
     let mut reader = CommandLimits::replay();
