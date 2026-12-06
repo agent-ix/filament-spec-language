@@ -210,14 +210,38 @@ impl Seen {
         }
     }
 
+    /// Arena::bind already admitted the moved payload. Vector growth moves old
+    /// initialized rows, so only the new metadata row needs admission.
     #[implements("FR-571-AC-4")]
-    fn bind_capture(&mut self, instance: u64, payload: Vec<u8>) {
+    fn bind_capture(
+        &mut self,
+        instance: u64,
+        payload: Vec<u8>,
+        owner: &mut OutputAdmission,
+    ) -> Result<(), ArenaError> {
         if let Err(index) = self
             .captures
             .binary_search_by_key(&instance, |(held, _)| *held)
         {
+            let count = self
+                .captures
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| observation_capacity(usize::MAX))?;
+            let bytes = count
+                .checked_mul(std::mem::size_of::<(u64, Vec<u8>)>())
+                .ok_or_else(|| observation_capacity(usize::MAX))?;
+            std::alloc::Layout::array::<(u64, Vec<u8>)>(count)
+                .map_err(|_| observation_capacity(bytes))?;
+            owner.admit_output_materialization(std::mem::size_of::<(u64, Vec<u8>)>())?;
+            self.captures.try_reserve_exact(1).map_err(|_| {
+                ArenaError::ValueCopy(filament_exact::ValueFundingError::Allocation {
+                    requested: bytes,
+                })
+            })?;
             self.captures.insert(index, (instance, payload));
         }
+        Ok(())
     }
 
     /// This play extended by `step`, when a role takes it.
@@ -282,6 +306,10 @@ impl Seen {
     /// every role holds (FR-218), then the role's own sends and receives in
     /// step order (PA-16). The one function the search, the strategy walk
     /// and the counterexample replay compute classes with.
+    ///
+    /// # Errors
+    /// Preserves the originating owner's work/storage denial or the native
+    /// identity-copy failure before the corresponding copied storage is used.
     #[must_use]
     #[implements("FR-571-AC-4")]
     pub fn observations(
@@ -295,20 +323,25 @@ impl Seen {
             owner.admit_work(capture_work)?;
             charge_observation_work(observations, owner)?;
         }
-        let observations = self
-            .steps
-            .iter()
-            .map(|own| {
-                self.captures
-                    .iter()
-                    .map(|(instance, payload)| Observed::Captures {
-                        instance: *instance,
-                        payload: payload.clone(),
-                    })
-                    .chain(own.iter().cloned())
-                    .collect()
-            })
-            .collect();
+        let mut observations = observation_storage(self.steps.len(), owner)?;
+        for own in &self.steps {
+            let count = self
+                .captures
+                .len()
+                .checked_add(own.len())
+                .ok_or_else(|| observation_capacity(usize::MAX))?;
+            let mut class = observation_storage(count, owner)?;
+            for (instance, payload) in &self.captures {
+                class.push(Observed::Captures {
+                    instance: *instance,
+                    payload: copy_observation_payload(payload, owner)?,
+                });
+            }
+            for observed in own {
+                class.push(copy_observation(observed, owner)?);
+            }
+            observations.push(class);
+        }
         Ok(observations)
     }
 
@@ -560,6 +593,7 @@ impl Arena<'_, '_> {
     /// # Errors
     ///
     /// [`ArenaError::Stopped`] when a capture does not evaluate.
+    /// Retains an original owner admission or native row-storage failure.
     #[implements("FR-571-AC-4")]
     pub fn bind(
         &self,
@@ -569,7 +603,7 @@ impl Arena<'_, '_> {
     ) -> Result<Seen, ArenaError> {
         for (instance, payload) in self.system.capture_bytes(state)? {
             owner.admit_output_bytes(payload.len())?;
-            seen.bind_capture(instance, payload);
+            seen.bind_capture(instance, payload, owner)?;
         }
         Ok(seen)
     }
@@ -593,9 +627,7 @@ mod retained_prefix_tests {
 
     fn history() -> Seen {
         let mut seen = Seen::new(2);
-        seen.bind_capture(9, vec![9, 8]);
-        seen.bind_capture(2, vec![2]);
-        seen.bind_capture(9, vec![0]);
+        seen.captures = vec![(2, vec![2]), (9, vec![9, 8])];
         seen.steps[0].push(Observed::Sent {
             node: node("sent"),
             payload: vec![3, 4, 5],
@@ -732,14 +764,21 @@ mod retained_prefix_tests {
         assert!(
             matches!(&next.steps[1][1], Observed::Sent { node, payload } if node.package.as_ref() == "arena-fixture" && node.ordinal == 7 && matches!(node.path.as_slice(), [CheckedNodePathSegment::Name(name)] if name.as_ref() == "next") && payload == &[8, 9])
         );
-        let observations = next
-            .observations(&mut owner)
-            .expect("the same owner funds class inspection");
-        for own in &observations {
-            assert!(
-                matches!(own.as_slice(), [Observed::Captures { instance: 2, payload: first }, Observed::Captures { instance: 9, payload: second }, ..] if first == &[2] && second == &[9, 8])
-            );
-        }
+        let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+            limit,
+            consumed,
+            requested,
+        })) = next.observations(&mut owner)
+        else {
+            panic!("class materialization must reuse the prefix's exhausted output allowance");
+        };
+        assert_eq!(limit, exact);
+        assert_eq!(consumed, exact);
+        assert_eq!(
+            requested,
+            u64::try_from(2 * std::mem::size_of::<ObservationClass>()).unwrap()
+        );
+        assert_eq!(owner.output_bytes(), exact);
         let mut denied = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
             output_bytes: exact - 1,
@@ -858,6 +897,261 @@ mod retained_prefix_tests {
                     .admit_value_funding(request))
                 .expect("the same request funds the exact identity comparison"),
             std::cmp::Ordering::Equal
+        );
+    }
+
+    /// The copied class, including every capture prefix, belongs to this owner.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn observation_denial_precedes_copied_class_allocation() {
+        let seen = history();
+        let original = seen.captures[0].1.as_ptr();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 0,
+        });
+        let _ = allocation_counter::measure(|| {});
+        let mut result = None;
+        let measured = allocation_counter::measure(|| {
+            result = Some(seen.observations(&mut owner));
+        });
+        assert_eq!(measured.count_total, 0);
+        let Some(Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+            limit: 0,
+            consumed: 0,
+            requested,
+        }))) = result
+        else {
+            panic!("the originating owner must deny the outer class buffer before copying");
+        };
+        assert_eq!(
+            requested,
+            u64::try_from(2 * std::mem::size_of::<ObservationClass>()).unwrap()
+        );
+        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(
+            owner.work_units(),
+            u64::try_from(2 * std::mem::size_of::<Observed>() + 12).unwrap()
+        );
+        assert_eq!(seen.captures[0].1.as_ptr(), original);
+        assert_eq!(seen.captures, [(2, vec![2]), (9, vec![9, 8])]);
+    }
+
+    /// Prefix and class copies share one explicit allowance, with no render reset.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn observation_classes_keep_order_at_exact_cumulative_storage() {
+        let seen = history();
+        let step = RoleStep {
+            role: 1,
+            action: StrategyAction::End,
+            observed: vec![Observed::Sent {
+                node: node("next"),
+                payload: vec![8, 9],
+            }],
+        };
+        let prefix_bytes = 2 * std::mem::size_of::<(u64, Vec<u8>)>()
+            + 3
+            + 2 * std::mem::size_of::<ObservationClass>()
+            + 3 * std::mem::size_of::<Observed>()
+            + 3 * std::mem::size_of::<CheckedNodePathSegment>()
+            + 7;
+        let class_bytes = 2 * std::mem::size_of::<ObservationClass>()
+            + 7 * std::mem::size_of::<Observed>()
+            + 3 * std::mem::size_of::<CheckedNodePathSegment>()
+            + 13;
+        let exact = u64::try_from(prefix_bytes + class_bytes).unwrap();
+        for limit in [exact - 1, exact] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: limit,
+            });
+            let next = seen
+                .extended(Some(&step), &mut owner)
+                .expect("this request admits the original prefix first");
+            assert_eq!(owner.output_bytes(), u64::try_from(prefix_bytes).unwrap());
+            let before_projection = owner.work_units();
+            let source_pointer = next.captures[0].1.as_ptr();
+            let observations = next.observations(&mut owner);
+            assert!(owner.work_units() > before_projection);
+            assert_eq!(next.captures[0].1.as_ptr(), source_pointer);
+            assert_eq!(next.captures, [(2, vec![2]), (9, vec![9, 8])]);
+            assert_eq!(next.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2]);
+            if limit < exact {
+                let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+                    limit: configured,
+                    consumed,
+                    requested,
+                })) = observations
+                else {
+                    panic!(
+                        "one byte below the combined allowance must preserve the original refusal"
+                    );
+                };
+                assert_eq!(configured, limit);
+                assert_eq!(owner.output_bytes(), consumed);
+                assert!(consumed + requested > limit);
+                continue;
+            }
+            let observations =
+                observations.expect("the complete prefix and class copies fit exactly");
+            assert_eq!(owner.output_bytes(), exact);
+            assert_eq!(
+                observations.iter().map(Vec::len).collect::<Vec<_>>(),
+                [3, 4]
+            );
+            for (role, own) in observations.iter().enumerate() {
+                assert!(
+                    matches!(own.as_slice(), [Observed::Captures { instance: 2, payload: first }, Observed::Captures { instance: 9, payload: second }, ..] if first == &[2] && second == &[9, 8])
+                );
+                for (original, copied) in next.steps[role].iter().zip(&own[2..]) {
+                    let ((
+                        Observed::Sent {
+                            node: original_node,
+                            payload: original_payload,
+                        },
+                        Observed::Sent {
+                            node: copied_node,
+                            payload: copied_payload,
+                        },
+                    )
+                    | (
+                        Observed::Received {
+                            node: original_node,
+                            payload: original_payload,
+                        },
+                        Observed::Received {
+                            node: copied_node,
+                            payload: copied_payload,
+                        },
+                    )) = (original, copied)
+                    else {
+                        panic!("each role retains the exact event variant and order after its captures");
+                    };
+                    assert_eq!(original_payload, copied_payload);
+                    assert_ne!(original_payload.as_ptr(), copied_payload.as_ptr());
+                    assert!(Arc::ptr_eq(&original_node.package, &copied_node.package));
+                    assert_eq!(original_node.ordinal, copied_node.ordinal);
+                    let (
+                        [CheckedNodePathSegment::Name(original_name)],
+                        [CheckedNodePathSegment::Name(copied_name)],
+                    ) = (original_node.path.as_slice(), copied_node.path.as_slice())
+                    else {
+                        panic!("the complete original event path is retained");
+                    };
+                    assert!(Arc::ptr_eq(original_name, copied_name));
+                }
+            }
+        }
+    }
+
+    /// Capture payload debits are supplied by bind; only a new metadata row is added here.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn capture_rows_admit_only_new_slots_and_keep_first_binding() {
+        let row = u64::try_from(std::mem::size_of::<(u64, Vec<u8>)>()).unwrap();
+        let exact = 2 * row + 6;
+        let _ = allocation_counter::measure(|| {});
+        for limit in [exact - 1, exact] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: limit,
+            });
+            let mut seen = Seen::new(0);
+            owner
+                .admit_output_bytes(2)
+                .expect("the actual original capture payload fits");
+            seen.bind_capture(7, vec![1, 2], &mut owner)
+                .expect("the first row fits");
+            assert_eq!(owner.output_bytes(), row + 2);
+            let original = seen.captures[0].1.as_ptr();
+            owner
+                .admit_output_bytes(1)
+                .expect("bind still charges the duplicate payload once");
+            seen.bind_capture(7, vec![99], &mut owner)
+                .expect("an existing ordinal needs no additional row");
+            assert_eq!(owner.output_bytes(), row + 3);
+            assert_eq!(seen.captures, [(7, vec![1, 2])]);
+            assert_eq!(seen.captures[0].1.as_ptr(), original);
+            owner
+                .admit_output_bytes(3)
+                .expect("the new original payload fits before its row");
+            let payload = vec![3, 4, 5];
+            let mut result = None;
+            let measured = allocation_counter::measure(|| {
+                result = Some(seen.bind_capture(3, payload, &mut owner));
+            });
+            assert_eq!(
+                owner.work_units(),
+                0,
+                "moving an owned row does not introduce a copy-work quota"
+            );
+            if limit < exact {
+                assert_eq!(
+                    measured.count_total, 0,
+                    "row denial precedes vector growth and insertion"
+                );
+                let Some(Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+                    limit: configured,
+                    consumed,
+                    requested,
+                }))) = result
+                else {
+                    panic!("the original owner must refuse the next metadata row");
+                };
+                assert_eq!(configured, limit);
+                assert_eq!(consumed, row + 6);
+                assert_eq!(requested, row);
+                assert_eq!(owner.output_bytes(), consumed);
+                assert_eq!(seen.captures, [(7, vec![1, 2])]);
+                assert_eq!(seen.captures[0].1.as_ptr(), original);
+            } else {
+                assert!(matches!(result, Some(Ok(()))));
+                assert_eq!(owner.output_bytes(), exact);
+                assert_eq!(seen.captures, [(3, vec![3, 4, 5]), (7, vec![1, 2])]);
+                assert_eq!(seen.captures[1].1.as_ptr(), original);
+            }
+        }
+    }
+
+    /// A class's actor copy retains the kernel's original refusal under the same owner.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn actor_observation_preserves_the_original_kernel_copy_denial() {
+        let object = filament_exact::ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            filament_exact::ObjectId::new("actor").expect("the original actor id"),
+        );
+        let mut seen = Seen::new(1);
+        seen.steps[0].push(Observed::ActingInstance { object });
+        let before_kernel = 2 + u64::try_from(std::mem::size_of::<Observed>()).unwrap();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: before_kernel,
+            output_bytes: 1_048_576,
+        });
+        let Err(ArenaError::ValueCopy(filament_exact::ValueFundingError::Policy(
+            OutputAdmissionFailure::Work {
+                limit,
+                consumed,
+                requested: 1,
+            },
+        ))) = seen.observations(&mut owner)
+        else {
+            panic!("class materialization must preserve the actual kernel policy denial");
+        };
+        assert_eq!(limit, before_kernel);
+        assert_eq!(consumed, before_kernel);
+        assert_eq!(owner.work_units(), before_kernel);
+        assert_eq!(
+            owner.output_bytes(),
+            u64::try_from(
+                std::mem::size_of::<ObservationClass>() + std::mem::size_of::<Observed>()
+            )
+            .unwrap()
+        );
+        assert!(
+            matches!(&seen.steps[0][0], Observed::ActingInstance { object } if object.object().as_str() == "actor")
         );
     }
 }
