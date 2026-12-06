@@ -2371,7 +2371,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(terminal.value(), &TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.backend().map(|b| b.as_str()), Some(SMT));
     let kept = record.value_check.as_ref().expect("the counterexample");
     assert_eq!(
@@ -2398,13 +2398,13 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     let terminal = record.terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(|b| b.as_str()), Some(SMT));
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &TerminalValue::Proved {
+        TerminalValue::Proved {
             basis: ProofBasis::Inductive { depth: 0 },
             certification: Certification::Uncertified,
         }
-    );
+    ));
     assert!(record.value_check.is_none());
 }
 
@@ -2515,14 +2515,13 @@ fn a_provider_proof_is_uncertified_first_party_and_trusted_as_a_plugin() {
             smt_descriptor_of(Mode::Unbounded, origin, None),
         );
         let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
-        assert_eq!(
-            terminal(&record),
-            &TerminalValue::Proved {
+        match terminal(&record) {
+            TerminalValue::Proved {
                 basis: ProofBasis::Inductive { depth: 0 },
-                certification,
-            },
-            "{origin:?}"
-        );
+                certification: actual,
+            } => assert_eq!(*actual, certification, "{origin:?}"),
+            other => panic!("{origin:?}: expected an inductive proof, got {other:?}"),
+        }
     }
 }
 
