@@ -237,6 +237,19 @@ pub enum ModelCheckSettlementError {
     },
 }
 
+impl ModelCheckSettlementError {
+    /// Borrow the output-admission failure, when settlement stopped because
+    /// retained output could not be admitted.
+    pub fn admission_failure(&self) -> Option<&OutputAdmissionFailure> {
+        match self {
+            Self::OutputAdmission { failure, .. }
+            | Self::ReplayRetention { failure, .. }
+            | Self::RunEndAdmission { failure } => Some(failure),
+            Self::NativeConstruction(_) => None,
+        }
+    }
+}
+
 impl From<ExpansionStop> for ModelCheckSettlementError {
     fn from(stop: ExpansionStop) -> Self {
         Self::NativeConstruction(stop)
