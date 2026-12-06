@@ -2727,7 +2727,8 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
-    use filament_exact::{CancelCause, ExactRational, Integer, Rational};
+    use crate::ExactRational;
+    use filament_exact::{CancelCause, Integer, Rational};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
