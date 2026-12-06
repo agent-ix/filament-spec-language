@@ -138,6 +138,9 @@ impl From<ArenaError> for RealizabilityRefusal {
             ArenaError::Admission(failure) => {
                 Self::Comparison(fsl_replay::ReplayRefusal::OutputAdmission(failure))
             }
+            ArenaError::ValueCopy(original) => {
+                Self::Comparison(fsl_replay::ReplayRefusal::ValueMaterialization(original))
+            }
             ArenaError::View(refusal) => Self::View(refusal),
             ArenaError::Stopped(stop) => Self::Stopped(stop),
             ArenaError::UnnamedNode(path) => Self::UnnamedNode(path),
