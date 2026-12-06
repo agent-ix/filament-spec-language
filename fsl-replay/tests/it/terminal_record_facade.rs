@@ -161,13 +161,11 @@ fn record_backend_must_match_provider_identity() {
         violating_replay(),
     )
     .unwrap();
-    let result = read_backend_provider_envelope(
-        &BackendProviderSource {
-            backend_identity: "manifest-backend".to_owned(),
-            items: vec![record],
-        },
-        fsl_replay::ReplayLimits::default(),
-    );
+    let source = BackendProviderSource {
+        backend_identity: "manifest-backend".to_owned(),
+        items: vec![record],
+    };
+    let result = read_backend_provider_envelope(&source, fsl_replay::ReplayLimits::default());
     assert!(matches!(
         result,
         Err(fsl_replay::ProofResultRefusal::BackendIdentityMismatch { .. })
@@ -195,27 +193,28 @@ fn non_refuted_records_are_constructible_through_the_facade() {
         TerminalRecord::proved(RequestIndex::new(2), backend.clone(), 1),
         TerminalRecord::failed(RequestIndex::new(3), backend.clone()),
     ];
-    let envelopes = read_backend_provider_envelope(
-        &BackendProviderSource {
-            backend_identity: backend.as_str().to_owned(),
-            items: records,
-        },
-        fsl_replay::ReplayLimits::default(),
-    )
-    .unwrap();
+    let source = BackendProviderSource {
+        backend_identity: backend.as_str().to_owned(),
+        items: records,
+    };
+    let envelopes =
+        read_backend_provider_envelope(&source, fsl_replay::ReplayLimits::default()).unwrap();
     assert_eq!(envelopes[0].record().value().category(), Category::Refusal);
     assert_eq!(
         envelopes[1].record().value().category(),
         Category::Inconclusive
     );
-    assert_eq!(
-        envelopes[2].record().value(),
-        &TerminalValue::Proved {
+    assert!(matches!(
+        envelopes[2].record().value().native_value(),
+        TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::Checks { success_checks: 1 },
             certification: fsl_replay::Certification::Certified,
         }
-    );
-    assert_eq!(envelopes[3].record().value(), &TerminalValue::Failed);
+    ));
+    assert!(matches!(
+        envelopes[3].record().value().native_value(),
+        TerminalValue::Failed
+    ));
 }
 
 /// FR-127-AC-2 / AC-9: the certificate rejection labels and typed query/proof-step loci
@@ -226,48 +225,79 @@ fn certificate_rejection_vocabulary_is_constructible_through_the_public_facade()
     use fsl_replay::{CertificateLocus, CertificateRule, QueryPart};
 
     let backend = BackendId::new("certificate-provider");
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 100,
+            output_bytes: 10_000,
+        },
+    );
     let values = [
         InconclusiveCause::CertificateRejected {
             rule: CertificateRule::QueryMismatch,
-            at: CertificateLocus::Query {
-                part: QueryPart::Unrolling,
-            },
+            at: fsl_replay::SharedCertificateLocus::try_new(
+                CertificateLocus::Query {
+                    part: QueryPart::Unrolling,
+                },
+                &mut owner,
+            )
+            .expect("the fixture owner admits the locus"),
         },
         InconclusiveCause::CertificateRejected {
             rule: CertificateRule::ProofStepInvalid,
-            at: CertificateLocus::ProofStep {
-                part: QueryPart::Step { row: None },
-                index: u64::MAX,
-            },
+            at: fsl_replay::SharedCertificateLocus::try_new(
+                CertificateLocus::ProofStep {
+                    part: QueryPart::Step { row: None },
+                    index: u64::MAX,
+                },
+                &mut owner,
+            )
+            .expect("the fixture owner admits the locus"),
         },
     ];
+    let expected_count = values.len();
     let source = BackendProviderSource {
         backend_identity: backend.as_str().to_owned(),
         items: values
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(index, cause)| {
-                TerminalRecord::inconclusive(
-                    RequestIndex::new(index),
-                    backend.clone(),
-                    cause.clone(),
-                )
+                TerminalRecord::inconclusive(RequestIndex::new(index), backend.clone(), cause)
             })
             .collect(),
     };
     let read =
         read_backend_provider_envelope(&source, fsl_replay::ReplayLimits::default()).unwrap();
-    assert_eq!(read.len(), values.len());
-    for (envelope, cause) in read.iter().zip(&values) {
+    assert_eq!(read.len(), expected_count);
+    for (index, envelope) in read.iter().enumerate() {
         assert_eq!(envelope.category(), Category::Inconclusive);
-        assert_eq!(
-            envelope.record().value(),
-            &TerminalValue::Inconclusive(cause.clone())
-        );
-        assert_eq!(
+        match (index, envelope.record().value().native_value()) {
+            (
+                0,
+                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+            ) => {
+                assert_eq!(*rule, CertificateRule::QueryMismatch);
+                assert!(matches!(
+                    at.as_locus(),
+                    CertificateLocus::Query {
+                        part: QueryPart::Unrolling
+                    }
+                ));
+            }
+            (
+                1,
+                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+            ) => {
+                assert_eq!(*rule, CertificateRule::ProofStepInvalid);
+                assert!(matches!(at.as_locus(), CertificateLocus::ProofStep {
+                    part: QueryPart::Step { row: None }, index
+                } if *index == u64::MAX));
+            }
+            other => panic!("unexpected certificate rejection record {other:?}"),
+        }
+        assert!(matches!(
             envelope.inconclusive_cause(),
-            Some(&ReportedInconclusiveCause::Cause(cause.clone()))
-        );
+            Some(ReportedInconclusiveCause::Cause(_))
+        ));
     }
 }
 
@@ -280,7 +310,7 @@ fn a_replay_fault_built_through_the_facade_settles_failed() {
     let fault = InternalFault::new("terminal-map", "kind-total");
     assert_eq!(fault.category(), Category::InternalFailure);
     let settled = TerminalValue::from_replay_refusal(&ReplayRefusal::Fault(fault));
-    assert_eq!(settled, TerminalValue::Failed);
+    assert!(matches!(settled.native_value(), TerminalValue::Failed));
     assert_eq!(settled.category(), Category::InternalFailure);
 }
 
@@ -291,7 +321,7 @@ fn a_replay_fault_built_through_the_facade_settles_failed() {
 fn a_call_site_fault_built_through_the_facade_settles_failed() {
     let fault = CallSiteRefusal::Fault(InternalFault::new("call-site", "function-node"));
     let settled = TerminalValue::from_call_site_refusal(&fault);
-    assert_eq!(settled, TerminalValue::Failed);
+    assert!(matches!(settled.native_value(), TerminalValue::Failed));
     assert_eq!(settled.category(), Category::InternalFailure);
 }
 
@@ -399,33 +429,31 @@ fn plugin_proof_is_trusted_and_names_the_plugin() {
         fsl_replay::ProofBasis::Exhaustive,
     )
     .unwrap();
-    assert_eq!(
-        record.value(),
-        &TerminalValue::Proved {
+    assert!(matches!(
+        record.value().native_value(),
+        TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::Exhaustive,
             certification: fsl_replay::Certification::Trusted,
         }
-    );
-    let envelopes = read_backend_provider_envelope(
-        &BackendProviderSource {
-            backend_identity: "acme-prover".to_owned(),
-            items: vec![record],
-        },
-        fsl_replay::ReplayLimits::default(),
-    )
-    .unwrap();
+    ));
+    let source = BackendProviderSource {
+        backend_identity: "acme-prover".to_owned(),
+        items: vec![record],
+    };
+    let envelopes =
+        read_backend_provider_envelope(&source, fsl_replay::ReplayLimits::default()).unwrap();
     assert_eq!(envelopes[0].category(), Category::Success);
     assert_eq!(envelopes[0].backend().as_str(), "acme-prover");
 
-    assert_eq!(
+    assert!(matches!(
         TerminalRecord::from_plugin_proof(
             RequestIndex::new(1),
             BackendId::new("acme-prover"),
             fsl_replay::ProofBasis::Checks { success_checks: 0 },
         ),
         Err(fsl_replay::PluginResultRefusal::CoreOnlyBasis)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         TerminalRecord::from_plugin_proof(
             RequestIndex::new(1),
             BackendId::new("acme-prover"),
@@ -434,8 +462,8 @@ fn plugin_proof_is_trusted_and_names_the_plugin() {
             },
         ),
         Err(fsl_replay::PluginResultRefusal::CoreOnlyBasis)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         TerminalRecord::from_plugin_proof(
             RequestIndex::new(1),
             BackendId::new("acme-prover"),
@@ -444,7 +472,7 @@ fn plugin_proof_is_trusted_and_names_the_plugin() {
             },
         ),
         Err(fsl_replay::PluginResultRefusal::CoreOnlyBasis)
-    );
+    ));
 }
 
 /// FR-289-AC-11 / TC-773: a plugin result naming an FSL-only cause kind is
@@ -467,7 +495,10 @@ fn plugin_result_claiming_a_fsl_only_cause_fails() {
         );
         assert_eq!(cause.as_str(), kind);
         let record = refusal.record(RequestIndex::new(2), BackendId::new("acme-prover"));
-        assert_eq!(record.value(), &TerminalValue::Failed);
+        assert!(matches!(
+            record.value().native_value(),
+            TerminalValue::Failed
+        ));
         assert_eq!(record.value().category(), Category::InternalFailure);
     }
     for cause in [
@@ -558,10 +589,10 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
         InconclusiveCause::NoInitialState,
     )
     .unwrap();
-    assert_eq!(
-        kept.value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
-    );
+    assert!(matches!(
+        kept.value().native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+    ));
 }
 
 /// FR-289-AC-8 / TC-773: a replay that reproduced something other than a
@@ -624,7 +655,10 @@ fn refused_plugin_results_carry_pl7_diagnostics() {
     assert_eq!(missing.cause(), Some("missing-member"));
     assert!(missing.message().contains("/counterexample"));
     let record = no_counterexample.record(RequestIndex::new(1), BackendId::new("acme-prover"));
-    assert_eq!(record.value(), &TerminalValue::Failed);
+    assert!(matches!(
+        record.value().native_value(),
+        TerminalValue::Failed
+    ));
 }
 
 /// Non-hybrid plugin proof bases settle through the generic entry, which
@@ -663,13 +697,36 @@ fn every_plugin_basis_is_trusted() {
             basis.clone(),
         )
         .unwrap();
-        assert_eq!(
-            record.value(),
-            &TerminalValue::Proved {
-                basis,
-                certification: fsl_replay::Certification::Trusted,
+        let TerminalValue::Proved {
+            basis: actual_basis,
+            certification,
+        } = record.value().native_value()
+        else {
+            panic!("the plugin result must remain proved: {:?}", record.value());
+        };
+        assert_eq!(*certification, fsl_replay::Certification::Trusted);
+        match (actual_basis, &basis) {
+            (ProofBasis::Exhaustive, ProofBasis::Exhaustive) => {}
+            (
+                ProofBasis::BoundedComplete { depth: actual },
+                ProofBasis::BoundedComplete { depth: expected },
+            )
+            | (
+                ProofBasis::Inductive { depth: actual },
+                ProofBasis::Inductive { depth: expected },
+            ) => {
+                assert_eq!(actual, expected);
             }
-        );
+            (
+                ProofBasis::Reduced { reductions: actual },
+                ProofBasis::Reduced {
+                    reductions: expected,
+                },
+            ) => {
+                assert_eq!(actual.len(), expected.len());
+            }
+            _ => panic!("plugin proof basis changed: actual={actual_basis:?} expected={basis:?}"),
+        }
         assert_eq!(record.backend().map(BackendId::as_str), Some("acme-prover"));
     }
 }
