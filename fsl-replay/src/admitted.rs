@@ -673,6 +673,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // new variant forces a decision.
             ReplayRefusal::ConsumingUse { .. }
             | ReplayRefusal::RuntimeValuePathComparison(_)
+            | ReplayRefusal::CertificateRetention { .. }
             | ReplayRefusal::FamilyIncomplete(_)
             | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)
