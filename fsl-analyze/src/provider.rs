@@ -750,7 +750,7 @@ pub enum ScalarQueryInconclusiveCause {
     /// Native value evaluation returned an internal fault.
     ReplayFault,
     /// Cancellation stopped preparation or replay.
-    Cancelled,
+    Cancelled(filament_exact::CancelCause),
 }
 
 /// The scalar query's first-party terminal and the optional Z3 observation.
@@ -830,25 +830,9 @@ pub fn settle_scalar_smt_query(
         });
     }
     let z3_status = z3.map(|run| run.status());
-    if cancel.cause().is_some() {
+    if let Some(cause) = cancel.cause() {
         return Ok(ScalarQuerySettlement::Inconclusive {
-            cause: ScalarQueryInconclusiveCause::Cancelled,
-            z3: z3_status,
-        });
-    }
-
-    if matches!(
-        (primary.status(), z3_status),
-        (
-            fsl_replay::SolverStatus::Unsat,
-            Some(fsl_replay::SolverStatus::Sat)
-        ) | (
-            fsl_replay::SolverStatus::Sat,
-            Some(fsl_replay::SolverStatus::Unsat)
-        )
-    ) {
-        return Ok(ScalarQuerySettlement::Inconclusive {
-            cause: ScalarQueryInconclusiveCause::CrossCheckDisagreement,
+            cause: ScalarQueryInconclusiveCause::Cancelled(cause),
             z3: z3_status,
         });
     }
@@ -871,7 +855,11 @@ pub fn settle_scalar_smt_query(
                 Err(failure) => {
                     if failure == ScalarSmtModelFailure::Cancelled {
                         return Ok(ScalarQuerySettlement::Inconclusive {
-                            cause: ScalarQueryInconclusiveCause::Cancelled,
+                            cause: ScalarQueryInconclusiveCause::Cancelled(
+                                cancel
+                                    .cause()
+                                    .unwrap_or(filament_exact::CancelCause::Requested),
+                            ),
                             z3: z3_status,
                         });
                     }
@@ -881,9 +869,9 @@ pub fn settle_scalar_smt_query(
                     });
                 }
             };
-            if cancel.cause().is_some() {
+            if let Some(cause) = cancel.cause() {
                 return Ok(ScalarQuerySettlement::Inconclusive {
-                    cause: ScalarQueryInconclusiveCause::Cancelled,
+                    cause: ScalarQueryInconclusiveCause::Cancelled(cause),
                     z3: z3_status,
                 });
             }
@@ -913,7 +901,11 @@ pub fn settle_scalar_smt_query(
                 Ok(fsl_replay::value_check::Verdict::Stopped(
                     fsl_replay::value_check::Stop::Cancelled(_),
                 )) => Ok(ScalarQuerySettlement::Inconclusive {
-                    cause: ScalarQueryInconclusiveCause::Cancelled,
+                    cause: ScalarQueryInconclusiveCause::Cancelled(
+                        cancel
+                            .cause()
+                            .unwrap_or(filament_exact::CancelCause::Requested),
+                    ),
                     z3: z3_status,
                 }),
                 Ok(fsl_replay::value_check::Verdict::Stopped(_)) => {
@@ -950,18 +942,58 @@ pub fn settle_scalar_smt_provider_answer(
     cancel: &Cancel,
 ) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
     let settled = settle_scalar_smt_query(selection, query, evidence, output_admission, cancel)?;
-    let verdict = match settled {
-        ScalarQuerySettlement::Proved { .. } => ProviderVerdict::Proved,
-        ScalarQuerySettlement::Refuted { assignment, .. } => ProviderVerdict::Refuted {
-            counterexample: assignment,
-        },
-        ScalarQuerySettlement::Inconclusive { .. } => ProviderVerdict::Unknown,
+    let (verdict, inconclusive, z3_status) = match settled {
+        ScalarQuerySettlement::Proved { z3 } => (ProviderVerdict::Proved, None, z3),
+        ScalarQuerySettlement::Refuted { assignment, z3 } => (
+            ProviderVerdict::Refuted {
+                counterexample: assignment,
+            },
+            None,
+            z3,
+        ),
+        ScalarQuerySettlement::Inconclusive { cause, z3 } => {
+            let ordinary_unknown = matches!(
+                &cause,
+                ScalarQueryInconclusiveCause::Solver(fsl_replay::SolverStatus::Unknown)
+            );
+            (
+                ProviderVerdict::Unknown,
+                (!ordinary_unknown).then_some(cause),
+                z3,
+            )
+        }
     };
     output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     // This index is copied from an already admitted ProviderRequest item, so
     // constructing its existing accounting record cannot fail its index check.
-    Ok(ProviderAnswer::new(selection.request_index(), verdict)
-        .expect("the selected provider request index admits an accounting record"))
+    let mut answer = ProviderAnswer::new(selection.request_index(), verdict)
+        .expect("the selected provider request index admits an accounting record");
+    if let Some(cause) = inconclusive {
+        answer = answer.with_plugin_input(ProviderPluginInput::ScalarSmtInconclusive(cause));
+    }
+    if evidence.z3().is_none() || z3_status == Some(fsl_replay::SolverStatus::MissingTool) {
+        output_admission.admit_output_materialization(
+            std::mem::size_of::<fsl_replay::CrossCheckRun>() + "z3".len(),
+        )?;
+        answer = answer.with_cross_check(fsl_replay::CrossCheckRun::Absent {
+            tool: "z3".to_owned(),
+        });
+    } else {
+        let z3_status = z3_status.expect("a captured Z3 execution has a typed status");
+        let verdict = match z3_status {
+            fsl_replay::SolverStatus::Unsat => fsl_replay::CrossCheckVerdict::Proved,
+            fsl_replay::SolverStatus::Sat => fsl_replay::CrossCheckVerdict::Refuted,
+            _ => fsl_replay::CrossCheckVerdict::Inconclusive,
+        };
+        output_admission.admit_output_materialization(
+            std::mem::size_of::<fsl_replay::CrossCheckRun>() + "z3".len(),
+        )?;
+        answer = answer.with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict,
+        }));
+    }
+    Ok(answer)
 }
 
 /// Convert an FSL encoding refusal into the existing typed provider terminal.
@@ -980,6 +1012,7 @@ pub fn scalar_smt_encoding_refusal_answer(
         ) => true,
         ScalarQueryEncodingRefusal::Encoding(_) => false,
     };
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     let answer = ProviderAnswer::new(selection.request_index(), ProviderVerdict::Unknown)
         .expect("the selected provider request index admits an accounting record");
     let answer = if unsupported {
@@ -995,7 +1028,6 @@ pub fn scalar_smt_encoding_refusal_answer(
     } else {
         answer
     };
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     Ok(answer)
 }
 
@@ -1007,11 +1039,19 @@ pub fn scalar_query_selection_refusal_answer(
     refusal: ScalarQuerySelectionRefusal,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let message = "scalar query selection does not match the original provider item";
+    output_admission.admit_output_materialization(
+        std::mem::size_of::<ProviderAnswer>()
+            + message.len()
+            + "invalid-input".len()
+            + Code::InvalidRequest.as_str().len(),
+    )?;
+    let _ = refusal;
     let diagnostic = fsl_replay::OutcomeDiagnostic::new(
         Some("invalid-input"),
         fsl_foundation::diagnostic::Code::InvalidRequest.as_str(),
         None,
-        format!("scalar query selection refused: {refusal:?}"),
+        message,
     );
     let answer = ProviderAnswer::new(request_index, ProviderVerdict::Unknown)
         .expect("the existing provider request index admits an accounting record")
@@ -1022,7 +1062,6 @@ pub fn scalar_query_selection_refusal_answer(
             }),
             diagnostic: Some(Box::new(diagnostic)),
         });
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     Ok(answer)
 }
 
@@ -1034,11 +1073,19 @@ pub fn scalar_smt_association_refusal_answer(
     refusal: ScalarSmtAssociationRefusal,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let message = "scalar query binding does not match the original request selection";
+    output_admission.admit_output_materialization(
+        std::mem::size_of::<ProviderAnswer>()
+            + message.len()
+            + "invalid-input".len()
+            + Code::InvalidRequest.as_str().len(),
+    )?;
+    let _ = refusal;
     let diagnostic = fsl_replay::OutcomeDiagnostic::new(
         Some("invalid-input"),
         Code::InvalidRequest.as_str(),
         None,
-        format!("scalar query binding refused: {refusal:?}"),
+        message,
     );
     let answer = ProviderAnswer::new(request_index, ProviderVerdict::Unknown)
         .expect("the existing provider request index admits an accounting record")
@@ -1049,7 +1096,6 @@ pub fn scalar_smt_association_refusal_answer(
             }),
             diagnostic: Some(Box::new(diagnostic)),
         });
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     Ok(answer)
 }
 
@@ -1060,9 +1106,9 @@ pub fn scalar_smt_attempt_unavailable_answer(
     selection: &ScalarQuerySelection<'_, '_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     let answer = ProviderAnswer::new(selection.request_index(), ProviderVerdict::Unknown)
         .expect("the selected provider request index admits an accounting record");
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     Ok(answer)
 }
 
@@ -1710,6 +1756,9 @@ pub enum ProviderPluginInput {
     },
     /// An owner diagnostic reported beside the ordinary verdict.
     Diagnostic(Box<fsl_replay::OutcomeDiagnostic>),
+    /// An FSL-authenticated scalar nonterminal whose exact internal cause
+    /// must survive until FSL selects the existing wire terminal.
+    ScalarSmtInconclusive(ScalarQueryInconclusiveCause),
     /// A refusal returned by the plugin result owner reader.
     ResultRefusal {
         /// The typed reader refusal.
@@ -1734,6 +1783,7 @@ pub enum ProviderPluginInput {
 pub struct ProviderAnswer {
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
+    cross_check: Option<fsl_replay::CrossCheckRun>,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
 }
 
@@ -1746,6 +1796,7 @@ impl ProviderAnswer {
         Ok(Self {
             verdict,
             plugin: None,
+            cross_check: None,
             accounting: fsl_replay::outcome::accounting::AccountingRecord::new(
                 local_request_index,
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -1767,6 +1818,11 @@ impl ProviderAnswer {
         accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     ) -> Self {
         self.accounting = accounting;
+        self
+    }
+
+    fn with_cross_check(mut self, cross_check: fsl_replay::CrossCheckRun) -> Self {
+        self.cross_check = Some(cross_check);
         self
     }
 }
@@ -1939,6 +1995,13 @@ pub(crate) enum ProviderReport {
         report: Box<ProviderReport>,
         /// The shared accounting record, moved from the answer without cloning.
         accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+    },
+    /// A completed scalar SMT settlement with the same-query FR-349 Z3 run.
+    CrossChecked {
+        /// The primary FSL-selected settlement.
+        report: Box<ProviderReport>,
+        /// The optional authenticated Z3 result or its absence.
+        run: fsl_replay::CrossCheckRun,
     },
     /// The provider proved the claim.
     Proved,
@@ -2769,7 +2832,11 @@ pub(crate) fn settle_items(
                     Some(*result_index)
                 }
                 Some(ProviderPluginInput::EntryRefusal { refusal, .. }) => Some(refusal.item_index),
-                Some(ProviderPluginInput::Terminal { .. } | ProviderPluginInput::Diagnostic(_))
+                Some(
+                    ProviderPluginInput::Terminal { .. }
+                    | ProviderPluginInput::Diagnostic(_)
+                    | ProviderPluginInput::ScalarSmtInconclusive(_),
+                )
                 | None => None,
             };
             if refusal_index.is_some_and(|refusal_index| refusal_index != local_position) {
@@ -2867,6 +2934,7 @@ pub(crate) fn finish(
     };
     let verdict = answer.verdict;
     let accounting = answer.accounting;
+    let cross_check = answer.cross_check;
     if let Some(plugin) = answer.plugin {
         return match plugin {
             ProviderPluginInput::Terminal { value, diagnostic } => {
@@ -2900,6 +2968,15 @@ pub(crate) fn finish(
                     refusal => refusal,
                 }
             }
+            ProviderPluginInput::ScalarSmtInconclusive(cause) => {
+                let record = scalar_smt_inconclusive_record(index, engine.id().clone(), cause);
+                let record = if let Some(run) = cross_check {
+                    apply_cross_check(record, run)
+                } else {
+                    record
+                };
+                account_report(admitted_owner_result(record, None), accounting)
+            }
             input @ (ProviderPluginInput::ResultRefusal { .. }
             | ProviderPluginInput::EntryRefusal { .. }) => {
                 match settle_plugin_input(input, index, engine.id().clone()) {
@@ -2909,18 +2986,16 @@ pub(crate) fn finish(
             }
         };
     }
-    account_engine_report(
-        finish_supported(
-            verdict,
-            cancel,
-            engine,
-            target,
-            contract,
-            declared,
-            composition,
-        ),
-        accounting,
-    )
+    let report = finish_supported(
+        verdict,
+        cancel,
+        engine,
+        target,
+        contract,
+        declared,
+        composition,
+    );
+    account_engine_report(with_cross_check(report, cross_check), accounting)
 }
 
 fn account_report(
@@ -2942,6 +3017,90 @@ fn account_engine_report(
             EngineReport::Provider(Box::new(ProviderReport::Accounted { report, accounting }))
         }
         refusal => refusal,
+    }
+}
+
+fn with_cross_check(
+    report: EngineReport,
+    cross_check: Option<fsl_replay::CrossCheckRun>,
+) -> EngineReport {
+    match (report, cross_check) {
+        (EngineReport::Provider(report), Some(run)) => {
+            EngineReport::Provider(Box::new(ProviderReport::CrossChecked { report, run }))
+        }
+        (report, _) => report,
+    }
+}
+
+#[implements("FR-1065-AC-6", "FR-1065-AC-8")]
+fn apply_cross_check(record: TerminalRecord, run: fsl_replay::CrossCheckRun) -> TerminalRecord {
+    match record.with_cross_check(run) {
+        Ok(record) => record,
+        Err(refused) => refused.record,
+    }
+}
+
+#[implements("FR-1065-AC-6", "FR-1065-AC-8", "FR-1065-AC-9")]
+fn scalar_smt_inconclusive_record(
+    index: RequestIndex,
+    backend: BackendId,
+    cause: ScalarQueryInconclusiveCause,
+) -> TerminalRecord {
+    use fsl_replay::{IncompleteCause, InconclusiveCause, SolverStatus, TerminalRecord};
+    match cause {
+        ScalarQueryInconclusiveCause::Cancelled(source) => {
+            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+        }
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::MissingTool) => {
+            TerminalRecord::unsupported(
+                index,
+                backend,
+                fsl_replay::UnavailabilityCause::SolverAbsent,
+            )
+        }
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::ProcessFailed) => {
+            TerminalRecord::tool_failed(index, backend, fsl_replay::ToolFailure::Crash)
+        }
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::StoppedAtWallClockLimit) => {
+            TerminalRecord::incomplete(index, backend, IncompleteCause::TimedOut)
+        }
+        ScalarQueryInconclusiveCause::Solver(
+            SolverStatus::StoppedAtInputLimit | SolverStatus::StoppedAtOutputLimit,
+        ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::Cancelled) => {
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested,
+                },
+            )
+        }
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::Sat | SolverStatus::Unsat) => {
+            TerminalRecord::failed(index, backend)
+        }
+        ScalarQueryInconclusiveCause::Model(
+            ScalarSmtModelFailure::TooManyBytes
+            | ScalarSmtModelFailure::TooComplex
+            | ScalarSmtModelFailure::TooManyDigits,
+        ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
+        ScalarQueryInconclusiveCause::ReplayParity => replay_parity_record(index, backend),
+        ScalarQueryInconclusiveCause::ReplayFault => TerminalRecord::failed(index, backend),
+        ScalarQueryInconclusiveCause::Association
+        | ScalarQueryInconclusiveCause::CrossCheckDisagreement
+        | ScalarQueryInconclusiveCause::Solver(
+            SolverStatus::Unknown
+            | SolverStatus::MalformedResponse
+            | SolverStatus::StoppedAtMemoryLimit,
+        )
+        | ScalarQueryInconclusiveCause::Model(_) => TerminalRecord::inconclusive(
+            index,
+            backend,
+            InconclusiveCause::SolverInconclusive {
+                trace: None,
+                replay: None,
+            },
+        ),
     }
 }
 
@@ -2994,7 +3153,9 @@ fn settle_plugin_input(
         ProviderPluginInput::EntryRefusal { refusal, received } => {
             Ok(plugin_entry_refusal(refusal, index, backend, &received))
         }
-        ProviderPluginInput::Terminal { .. } | ProviderPluginInput::Diagnostic(_) => {
+        ProviderPluginInput::Terminal { .. }
+        | ProviderPluginInput::Diagnostic(_)
+        | ProviderPluginInput::ScalarSmtInconclusive(_) => {
             unreachable!(
                 "terminal and diagnostic-only plugin inputs are settled by their own paths"
             )
@@ -3158,6 +3319,7 @@ fn replay_parity_record(index: RequestIndex, backend: BackendId) -> TerminalReco
 
 /// Settle the arm's report as the item's FR-331 terminal record, with the
 /// counterexample a `refuted` item keeps.
+#[implements("FR-1065-AC-6", "FR-1065-AC-8")]
 pub(crate) fn settle_record(
     report: ProviderReport,
     index: RequestIndex,
@@ -3167,6 +3329,10 @@ pub(crate) fn settle_record(
     match report {
         ProviderReport::Accounted { report, .. } | ProviderReport::Reported { report, .. } => {
             settle_record(*report, index, backend, origin)
+        }
+        ProviderReport::CrossChecked { report, run } => {
+            let (record, counterexample) = settle_record(*report, index, backend, origin);
+            (apply_cross_check(record, run), counterexample)
         }
         ProviderReport::Admitted { record, .. } => (*record, None),
         ProviderReport::Proved => (

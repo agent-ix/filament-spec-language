@@ -137,7 +137,7 @@ pub fn encode_scalar_smt_query(
         .ok_or_else(|| unsupported("unlocated scalar occurrence", target, 0))?;
     let mut pending = vec![(
         root,
-        Vec::<(CheckedNode<'_>, filament_semantics::source::NodeId)>::new(),
+        Vec::<(CheckedNode<'_>, fsl_semantics::source::NodeId)>::new(),
     )];
     let mut selected = None;
     while let Some((node, path)) = pending.pop() {
@@ -195,13 +195,14 @@ pub fn encode_scalar_smt_query(
     let parameters = target.parameters();
     let parameter_count = u64::try_from(parameters.len()).unwrap_or(u64::MAX);
     if parameter_count > limits.max_constants {
-        return Err(Refusal::TooLarge {
-            measure: Measure::Constants,
-            value: parameter_count,
-            limit: limits.max_constants,
-            setting: Measure::Constants.setting(),
-        }
-        .into());
+        return Err(ScalarSmtEncodingRefusal::Unsupported(
+            SmtEncodingRefusal::from(Refusal::TooLarge {
+                measure: Measure::Constants,
+                value: parameter_count,
+                limit: limits.max_constants,
+                setting: Measure::Constants.setting(),
+            }),
+        ));
     }
     let mut script = Script::with_max_bytes(limits.max_script_bytes);
     let mut assumptions = Vec::new();
@@ -368,7 +369,7 @@ pub fn encode_scalar_smt_query(
                     &mut locals,
                     0,
                 )?;
-                locals.push((*slot, value));
+                locals.push((slot, value));
             }
         }
     }
