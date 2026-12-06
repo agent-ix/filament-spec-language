@@ -100,6 +100,64 @@ pub struct HyperRecord {
     pub counterexample: Option<HyperCounterexample>,
 }
 
+impl HyperRecord {
+    /// Consume an explicit-state certified holding record to restore its source.
+    ///
+    /// Pass `None` for the original `Holds` variant. For `HoldsReduced`, save
+    /// its original scalar scope before settlement and pass `Some(scope)`.
+    /// The original certificates, reductions and exploration counts are moved
+    /// back; no record remains after restoration.
+    ///
+    /// # Errors
+    /// Returns this record unchanged if it is not a native certified holding
+    /// proof with exploration counts, or its proof basis and scope disagree.
+    pub fn try_into_holding_outcome(
+        self,
+        reduced_scope: Option<super::hyper_outcome::HyperReducedScope>,
+    ) -> Result<HyperOutcome, Self> {
+        if self.method != EXPLICIT_STATE {
+            return Err(self);
+        }
+        match (self, reduced_scope) {
+            (
+                Self {
+                    certificates,
+                    exploration: Some(stats),
+                    value:
+                        TerminalValue::Proved {
+                            basis: ProofBasis::Exhaustive,
+                            certification: Certification::Certified,
+                        },
+                    ..
+                },
+                None,
+            ) if !certificates.is_empty() => Ok(HyperOutcome::Holds {
+                certificates,
+                stats,
+            }),
+            (
+                Self {
+                    certificates,
+                    exploration: Some(stats),
+                    value:
+                        TerminalValue::Proved {
+                            basis: ProofBasis::Reduced { reductions },
+                            certification: Certification::Certified,
+                        },
+                    ..
+                },
+                Some(scope),
+            ) => Ok(HyperOutcome::HoldsReduced {
+                certificates,
+                scope,
+                reductions,
+                stats,
+            }),
+            (record, _) => Err(record),
+        }
+    }
+}
+
 /// FR-173, FR-182: a hyper item S3 classified into HP-4 settles
 /// `unsupported`, `unsupported-requested-capability` at negotiation, naming its
 /// rule, and no engine runs for it. `None` for every admitted form, which an
@@ -1164,13 +1222,24 @@ mod holding_source_tests {
         .expect("closed execution scope is certified without a product certificate");
         assert!(source.is_none());
         assert_eq!(record.exploration, Some(stats));
-        let TerminalValue::Proved {
-            basis: ProofBasis::Reduced { reductions },
-            certification: Certification::Certified,
-        } = record.value
+        let record = record
+            .try_into_holding_outcome(None)
+            .expect_err("a reduced proof cannot restore a plain holding source");
+        assert_eq!(record.exploration, Some(stats));
+        let restored = record
+            .try_into_holding_outcome(Some(HyperReducedScope::ClosedExecutions))
+            .expect("consuming the record restores its original reduced source");
+        let HyperOutcome::HoldsReduced {
+            reductions,
+            scope,
+            stats: restored_stats,
+            ..
+        } = restored
         else {
-            panic!("the closed proof keeps its reduced certification")
+            panic!("restoration keeps the original holding variant")
         };
+        assert_eq!(scope, HyperReducedScope::ClosedExecutions);
+        assert_eq!(restored_stats, stats);
         assert_eq!(reductions.as_ptr(), original);
         let AppliedReduction::CopySwap { classes } = &reductions[0] else {
             panic!("the original reduction must survive settlement")
@@ -1178,6 +1247,39 @@ mod holding_source_tests {
         assert_eq!(classes[0][0], "left");
         assert_eq!(classes[0][0].as_ptr(), original_name);
         assert_eq!(output.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+    fn closed_tuple_proof_does_not_restore_as_an_infinite_product_proof() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let record = settle_hyper_check(
+            HyperOutcome::HoldsClosed {
+                stats: RunStats::default(),
+            },
+            &ModelCheckLimits::default(),
+            &[],
+            None,
+            &mut output,
+            &Cancel::new(),
+            |_, _| unreachable!("a closed proof has no counterexample"),
+        )
+        .expect("the complete closed tuple scope holds");
+        let record = record
+            .try_into_holding_outcome(None)
+            .expect_err("there is no original infinite-product certificate source");
+        assert_eq!(record.label, ResultLabel::Proved);
+        assert!(record.certificates.is_empty());
+        assert!(matches!(
+            record.value,
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                ..
+            }
+        ));
     }
 }
 
