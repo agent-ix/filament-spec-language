@@ -258,7 +258,7 @@ pub enum SampleHalt {
     Expansion(ExpansionStop),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// A retained semantic family stop, preserving its original allocation.
+    /// The original semantic family cause retained by its producing request.
     FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The sampler is not `filament.simulation.sampler/v1`.
     GeneratorMismatch {

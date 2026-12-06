@@ -201,17 +201,17 @@ fn the_checker_accepts_the_engines_rank_certificates() {
         .collect();
     assert_eq!(ranks_of(&certificate), expected);
     assert!(certificate.counts.is_empty());
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &world,
             AB,
             "ReachesTwo",
             over,
             &certificate,
             &ModelCheckLimits::default()
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 
     let game = game_world(false, false, GUARDED);
     let mut result = run(
@@ -233,17 +233,17 @@ fn the_checker_accepts_the_engines_rank_certificates() {
         BTreeMap::from([(phase(3), 0), (phase(1), 1), (phase(0), 2)])
     );
     assert_eq!(certificate.closure.len(), 4);
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &game,
             &["g"],
             "Guarded",
             instance.over.clone(),
             certificate,
             &ModelCheckLimits::default()
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// The successor state keys of each reachable state of `world`, one per edge.
@@ -322,17 +322,17 @@ fn the_checker_accepts_the_engines_count_certificate() {
             assert!(order[target] < order[source], "reverse topological order");
         }
     }
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &world,
             &["j"],
             "InOneWay",
             instance.over.clone(),
             certificate,
             &ModelCheckLimits::default()
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// FR-169-AC-10 (check half): AC-9's `ReachesTwo` certificate with `(2, 2)`
@@ -345,6 +345,12 @@ fn the_checker_accepts_the_engines_count_certificate() {
 #[trace("TC-644", "FR-169-AC-10")]
 #[test]
 fn the_checker_rejects_altered_rank_certificates() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let (over, certificate) = reaches_two(&world);
     let ranks = ranks_of(&certificate);
@@ -393,7 +399,11 @@ fn the_checker_rejects_altered_rank_certificates() {
         value: 2,
         required: None,
     });
-    assert_eq!(checked(&certificate, &limits), stopped);
+    crate::state_graph::assert_certificate_fields(
+        &(checked(&certificate, &limits)),
+        &(stopped),
+        &mut graph_output_owner,
+    );
 }
 
 /// FR-169-AC-14 (TC-1197): each malformed closure, rank or count shape is
@@ -445,12 +455,13 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
     let mut out_of_range_rank = certificate.clone();
     let closure_len = u64::try_from(certificate.closure.len()).expect("closure length");
     out_of_range_rank.ranks.push((closure_len, 0));
-    assert_eq!(
-        check_reaches(&out_of_range_rank),
-        TemporalCertificateCheck::Rejected(CertificateRejection {
+    crate::state_graph::assert_certificate_fields(
+        &(check_reaches(&out_of_range_rank)),
+        &(TemporalCertificateCheck::Rejected(CertificateRejection {
             rule: CertificateRule::Malformed,
             at: CertificateLocus::Entry { index: closure_len },
-        })
+        })),
+        &mut graph_output_owner,
     );
 
     let mut descending = certificate.clone();
@@ -518,31 +529,32 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
     );
     let mut missing_count_entry = certificate.clone();
     missing_count_entry.counts.push((9, 1, 0));
-    assert_eq!(
-        check(
+    crate::state_graph::assert_certificate_fields(
+        &(check(
             &world,
             AB,
             "ReachesTwo",
             over.clone(),
             &missing_count_entry,
-            &ModelCheckLimits::default()
-        ),
-        TemporalCertificateCheck::Rejected(CertificateRejection {
+            &ModelCheckLimits::default(),
+        )),
+        &(TemporalCertificateCheck::Rejected(CertificateRejection {
             rule: CertificateRule::Malformed,
             at: CertificateLocus::Entry { index: 9 },
-        })
+        })),
+        &mut graph_output_owner,
     );
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &world,
             AB,
             "ReachesTwo",
             over,
             &certificate,
             &ModelCheckLimits::default()
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 
     let world = job_world(true, false);
     let mut result = run(
@@ -566,17 +578,17 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
         ),
         rejected(CertificateRule::Malformed, certificate.closure[0].clone())
     );
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &world,
             &["j"],
             "InOneWay",
             instance.over.clone(),
             certificate,
             &ModelCheckLimits::default()
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// FR-169-AC-10 (check half): a hand-built certificate for FR-168-AC-5's
@@ -725,72 +737,81 @@ fn the_checker_rejects_altered_count_certificates() {
 #[trace("TC-644")]
 #[test]
 fn the_checker_stops_at_its_budgets_and_on_cancellation() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let (over, certificate) = reaches_two(&world);
     assert_eq!(certificate.closure.len(), 9);
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 8;
-    assert_eq!(
-        check(
+    crate::state_graph::assert_certificate_fields(
+        &(check(
             &world,
             AB,
             "ReachesTwo",
             over.clone(),
             &certificate,
-            &limits
-        ),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+            &limits,
+        )),
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 8,
             required: None,
-        })
+        })),
+        &mut graph_output_owner,
     );
     limits.limits.max_states = 9;
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &world,
             AB,
             "ReachesTwo",
             over.clone(),
             &certificate,
             &limits
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 1;
-    assert_eq!(
-        check(
+    crate::state_graph::assert_certificate_fields(
+        &(check(
             &world,
             AB,
             "ReachesTwo",
             over.clone(),
             &certificate,
-            &limits
-        ),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+            &limits,
+        )),
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxTransitions,
             value: 1,
             required: None,
-        })
+        })),
+        &mut graph_output_owner,
     );
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    assert_eq!(
-        check_cancelled(
+    crate::state_graph::assert_certificate_fields(
+        &(check_cancelled(
             &world,
             AB,
             "ReachesTwo",
             over,
             &certificate,
             &ModelCheckLimits::default(),
-            &cancel
-        ),
-        TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
+            &cancel,
+        )),
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
-        })
+        })),
+        &mut graph_output_owner,
     );
 }
 
@@ -877,17 +898,17 @@ fn a_count_two_cycle_certifies_only_where_no_from_node_sits() {
             (pos(4), 1)
         ])
     );
-    assert_eq!(
-        check(
+    assert!(matches!(
+        &(check(
             &world,
             &["f"],
             "FromTwo",
             instance.over.clone(),
             certificate,
             &ModelCheckLimits::default()
-        ),
+        )),
         TemporalCertificateCheck::Accepted
-    );
+    ));
     assert_eq!(
         check(
             &world,
@@ -935,7 +956,10 @@ fn an_undefined_guard_at_a_reached_state_rejects_bad_state() {
     };
     let (guarded, two) = checked(GUARD);
     assert_eq!(guarded, rejected(CertificateRule::BadState, two));
-    assert_eq!(checked("").0, TemporalCertificateCheck::Accepted);
+    assert!(matches!(
+        &(checked("").0),
+        TemporalCertificateCheck::Accepted
+    ));
 }
 
 /// FR-169-AC-18: a hand-built certificate of the 4 states of a counter that
@@ -991,11 +1015,10 @@ fn a_terminal_predicate_without_a_value_rejects_bad_state() {
         "terminal Done using v on C when { self.value = 3 };\n",
         "terminal Done using v on C when { false };\n",
     ] {
-        assert_eq!(
-            checked(terminals).0,
-            TemporalCertificateCheck::Accepted,
-            "{terminals}"
-        );
+        assert!(matches!(
+            &(checked(terminals).0),
+            TemporalCertificateCheck::Accepted
+        ));
     }
 }
 

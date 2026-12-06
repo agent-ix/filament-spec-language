@@ -549,6 +549,12 @@ fn assert_terminal_node_is_the_only_open_successor(
 )]
 #[test]
 fn terminal_state_graph_settlements_match_strict_package_claim_route() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let rows = [
         (
             "unknown-witness",
@@ -605,24 +611,30 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     ),
                     "source: {source:?}"
                 );
-                assert_eq!(
-                    package,
-                    fsl_replay::TerminalValue::Inconclusive(
+                crate::state_graph::assert_terminal_fields(
+                    &(package),
+                    &(fsl_replay::TerminalValue::Inconclusive(
                         fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
                             sources: vec![fsl_replay::WitnessSource::Explored],
-                        }
-                    )
+                        },
+                    )),
+                    &mut graph_output_owner,
                 );
-                assert_eq!(
-                    package_record.value,
-                    fsl_replay::TerminalValue::Inconclusive(
+                crate::state_graph::assert_terminal_fields(
+                    &(package_record.value),
+                    &(fsl_replay::TerminalValue::Inconclusive(
                         fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
                             sources: vec![fsl_replay::WitnessSource::Explored],
-                        }
-                    )
+                        },
+                    )),
+                    &mut graph_output_owner,
                 );
                 assert_eq!(package_record.method, "explicit-state");
-                assert_eq!(package_record.end, Some(fsl_replay::RunEnd::Completed));
+                crate::state_graph::assert_optional_end_fields(
+                    &(package_record.end),
+                    &(Some(fsl_replay::RunEnd::Completed)),
+                    &mut graph_output_owner,
+                );
                 assert_eq!(
                     package_record.limits,
                     [
@@ -647,7 +659,11 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     "true holds at the initial state"
                 );
                 assert_eq!(paths[0].source, fsl_replay::WitnessSource::Explored);
-                assert_eq!(*end, fsl_replay::RunEnd::Completed);
+                crate::state_graph::assert_end_fields(
+                    &(*end),
+                    &(fsl_replay::RunEnd::Completed),
+                    &mut graph_output_owner,
+                );
                 assert_eq!(
                     *open,
                     std::collections::BTreeSet::from([fsl_replay::OpenCause::UndecidedSuccessor])
@@ -669,25 +685,31 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     package_paths, paths,
                     "package retains the exact witness path"
                 );
-                assert_eq!(*package_end, fsl_replay::RunEnd::Completed);
+                crate::state_graph::assert_end_fields(
+                    &(*package_end),
+                    &(fsl_replay::RunEnd::Completed),
+                    &mut graph_output_owner,
+                );
                 assert_eq!(*package_open, *open);
                 assert_terminal_node_is_the_only_open_successor(&world, &package_run);
             }
             "unknown-no-witness" => {
-                assert_eq!(
-                    source,
-                    fsl_replay::StateGraphOutcome::NoDecision {
+                crate::state_graph::assert_outcome_fields(
+                    &(source),
+                    &(fsl_replay::StateGraphOutcome::NoDecision {
                         end: fsl_replay::RunEnd::Completed,
                         open: std::collections::BTreeSet::from([
-                            fsl_replay::OpenCause::UndecidedSuccessor
+                            fsl_replay::OpenCause::UndecidedSuccessor,
                         ]),
-                    }
+                    }),
+                    &mut graph_output_owner,
                 );
-                assert_eq!(
-                    package,
-                    fsl_replay::TerminalValue::Inconclusive(
+                crate::state_graph::assert_terminal_fields(
+                    &(package),
+                    &(fsl_replay::TerminalValue::Inconclusive(
                         fsl_replay::InconclusiveCause::UndecidedSuccessor,
-                    )
+                    )),
+                    &mut graph_output_owner,
                 );
             }
             "intended-v-terminal" | "intended-n-terminal" => {
@@ -776,6 +798,10 @@ fn world_keys(world: &Two) -> fsl_semantics::check::TerminalKeys {
 #[trace("TC-539", "FR-128-AC-6")]
 #[test]
 fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route() {
+    let graph_output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = two_models(&format!("{UNDEFINED_WHEN}{OTHER_FALSE}")).reading_vault_only();
     let selection = world
         .package
@@ -824,7 +850,11 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     };
     let from_source = check(source_item()).expect("the source checks");
     let from_package = check(package_item()).expect("the package checks");
-    assert_eq!(format!("{from_package:?}"), format!("{from_source:?}"));
+    crate::state_graph::assert_model_outcome_fields(
+        &from_package,
+        &from_source,
+        &mut graph_output_owner,
+    );
     let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = from_source else {
         panic!("the undefined terminal refutes the item: {from_source:?}");
     };
@@ -835,19 +865,33 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
         ),
         "{counterexample:?}"
     );
-    let source_replay = (source_item().replay)(&counterexample, &filament_exact::Cancel::new())
-        .expect("the source replays");
-    let package_replay = (package_item().replay)(&counterexample, &filament_exact::Cancel::new())
-        .expect("the bytes replay");
-    assert!(
-        format!("{:?}", source_replay.settlement).contains("Reproduced"),
-        "{:?}",
-        source_replay.settlement
-    );
-    assert_eq!(
-        format!("{:?}", package_replay.settlement),
-        format!("{:?}", source_replay.settlement)
-    );
+    let source_replay = (source_item().replay)(
+        &counterexample,
+        &filament_exact::Cancel::new(),
+        &mut graph_output_owner,
+    )
+    .expect("the source replays");
+    let package_replay = (package_item().replay)(
+        &counterexample,
+        &filament_exact::Cancel::new(),
+        &mut graph_output_owner,
+    )
+    .expect("the bytes replay");
+    let (
+        fsl_replay::ModelTraceSettlement::Reproduced {
+            value: source_value,
+            trace_position: source_position,
+        },
+        fsl_replay::ModelTraceSettlement::Reproduced {
+            value: package_value,
+            trace_position: package_position,
+        },
+    ) = (&source_replay.settlement, &package_replay.settlement)
+    else {
+        panic!("both original model replays must reproduce their native result");
+    };
+    assert_eq!(source_value, package_value);
+    assert_eq!(source_position, package_position);
     assert_eq!(
         source_replay.terminals.mismatch(&package_replay.terminals),
         None

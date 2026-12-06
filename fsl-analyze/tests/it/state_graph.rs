@@ -58,8 +58,728 @@ pub(crate) mod replay_route_rules;
 
 pub(crate) const AB: &[&str] = &["a", "b"];
 
-pub(crate) fn run(request: StateGraphRequest<'_>) -> StateGraphRun {
-    check_state_graph(request, &Cancel::new()).expect("the subject is checked")
+pub(crate) fn run(
+    request: StateGraphRequest<'_>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> StateGraphRun {
+    check_state_graph(request, output_owner, &Cancel::new()).expect("the subject is checked")
+}
+
+// These assertions inspect native fields; they do not supply Eq on runtime carriers.
+pub(crate) fn assert_incomplete_fields(
+    actual: &IncompleteCause,
+    expected: &IncompleteCause,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    if let (Some(actual), Some(expected)) = (actual.semantic_cause(), expected.semantic_cause()) {
+        assert!(
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                actual, expected, owner
+            )
+            .expect("the same request funds typed cause comparison")
+        );
+        return;
+    }
+    match (actual, expected) {
+        (IncompleteCause::TimedOut, IncompleteCause::TimedOut)
+        | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted)
+        | (IncompleteCause::UnresolvedDynamics, IncompleteCause::UnresolvedDynamics)
+        | (IncompleteCause::CertificateUnchecked, IncompleteCause::CertificateUnchecked)
+        | (
+            IncompleteCause::RouteUnavailableRegionMdp,
+            IncompleteCause::RouteUnavailableRegionMdp,
+        ) => {}
+        (
+            IncompleteCause::Cancelled { source: actual },
+            IncompleteCause::Cancelled { source: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            IncompleteCause::LimitReached {
+                limit: al,
+                value: av,
+                required: ar,
+            },
+            IncompleteCause::LimitReached {
+                limit: el,
+                value: ev,
+                required: er,
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_eq!(av, ev);
+            assert_eq!(ar, er);
+        }
+        (
+            IncompleteCause::PrecisionBudget {
+                lower: al,
+                upper: au,
+            },
+            IncompleteCause::PrecisionBudget {
+                lower: el,
+                upper: eu,
+            },
+        ) => {
+            assert_eq!(
+                al.value()
+                    .compare_with_funding(el.value(), &mut |charge| owner
+                        .admit_value_funding(charge))
+                    .expect("the parent owner admits exact endpoint comparison"),
+                std::cmp::Ordering::Equal
+            );
+            assert_eq!(
+                au.value()
+                    .compare_with_funding(eu.value(), &mut |charge| owner
+                        .admit_value_funding(charge))
+                    .expect("the parent owner admits exact endpoint comparison"),
+                std::cmp::Ordering::Equal
+            );
+        }
+        (
+            IncompleteCause::IdleTailUndecided(actual),
+            IncompleteCause::IdleTailUndecided(expected),
+        ) => {
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.reason, expected.reason);
+        }
+        _ => panic!("the native incomplete variants must match"),
+    }
+}
+
+pub(crate) fn assert_end_fields(
+    actual: &RunEnd,
+    expected: &RunEnd,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    fn stopped(end: &RunEnd) -> Option<(&IncompleteCause, &Option<ReachedLimit>)> {
+        match end {
+            RunEnd::Completed => None,
+            RunEnd::Stopped { cause, limit } => Some((cause, limit)),
+            RunEnd::StoppedShared { cause, limit } => Some((cause.as_ref(), limit)),
+        }
+    }
+    match (stopped(actual), stopped(expected)) {
+        (None, None) => {}
+        (Some((actual, al)), Some((expected, el))) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        _ => panic!("completed and stopped ends must remain distinct"),
+    }
+}
+
+pub(crate) fn assert_terminal_fields(
+    actual: &TerminalValue,
+    expected: &TerminalValue,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::InconclusiveCause as Cause;
+    match (actual.incomplete_cause(), expected.incomplete_cause()) {
+        (Some(actual), Some(expected)) => {
+            assert_incomplete_fields(actual, expected, owner);
+            return;
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            panic!("only an incomplete value may carry an incomplete cause")
+        }
+        (None, None) => {}
+    }
+    match (actual.native_value(), expected.native_value()) {
+        (
+            TerminalValue::Proved {
+                basis: ab,
+                certification: ac,
+            },
+            TerminalValue::Proved {
+                basis: eb,
+                certification: ec,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(ac, ec);
+        }
+        (TerminalValue::Refuted, TerminalValue::Refuted)
+        | (TerminalValue::Failed, TerminalValue::Failed)
+        | (TerminalValue::Tested, TerminalValue::Tested) => {}
+        (TerminalValue::Inconclusive(actual), TerminalValue::Inconclusive(expected)) => {
+            match (actual, expected) {
+                (Cause::NoInitialState, Cause::NoInitialState)
+                | (Cause::NoInstance, Cause::NoInstance)
+                | (Cause::UndecidedSuccessor, Cause::UndecidedSuccessor) => {}
+                (
+                    Cause::BoundReached { depth: actual },
+                    Cause::BoundReached { depth: expected },
+                ) => assert_eq!(actual, expected),
+                (
+                    Cause::ConstraintReached {
+                        boundary_states: actual,
+                    },
+                    Cause::ConstraintReached {
+                        boundary_states: expected,
+                    },
+                ) => assert_eq!(actual, expected),
+                (
+                    Cause::WellDefinednessUnchecked { sources: actual },
+                    Cause::WellDefinednessUnchecked { sources: expected },
+                ) => assert_eq!(actual, expected),
+                (
+                    Cause::StateGraphReductionNotPreserving {
+                        reduction: ar,
+                        form: af,
+                    },
+                    Cause::StateGraphReductionNotPreserving {
+                        reduction: er,
+                        form: ef,
+                    },
+                ) => {
+                    assert_eq!(ar, er);
+                    assert_eq!(af, ef);
+                }
+                (
+                    Cause::CertificateRejected { rule: ar, at: aa },
+                    Cause::CertificateRejected { rule: er, at: ea },
+                ) => {
+                    assert_eq!(ar, er);
+                    assert_graph_locus_fields(aa.as_locus(), ea.as_locus());
+                }
+                _ => panic!("the native inconclusive fields must match the authored control"),
+            }
+        }
+        _ => panic!("the native terminal variant must match the authored control"),
+    }
+}
+
+pub(crate) fn assert_outcome_fields(
+    actual: &StateGraphOutcome,
+    expected: &StateGraphOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (
+            StateGraphOutcome::Witnessed {
+                paths: ap,
+                certificate: ac,
+            },
+            StateGraphOutcome::Witnessed {
+                paths: ep,
+                certificate: ec,
+            },
+        ) => {
+            assert_eq!(ap, ep);
+            assert_eq!(ac, ec);
+        }
+        (
+            StateGraphOutcome::WitnessedUnchecked {
+                paths: ap,
+                end: ae,
+                open: ao,
+            },
+            StateGraphOutcome::WitnessedUnchecked {
+                paths: ep,
+                end: ee,
+                open: eo,
+            },
+        ) => {
+            assert_eq!(ap, ep);
+            assert_eq!(ao, eo);
+            assert_end_fields(ae, ee, owner);
+        }
+        (
+            StateGraphOutcome::Trapped { stem: actual },
+            StateGraphOutcome::Trapped { stem: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            StateGraphOutcome::PathPair {
+                stem: as_,
+                first: af,
+                second: at,
+            },
+            StateGraphOutcome::PathPair {
+                stem: es,
+                first: ef,
+                second: et,
+            },
+        ) => {
+            assert_eq!(as_, es);
+            assert_eq!(af, ef);
+            assert_eq!(at, et);
+        }
+        (
+            StateGraphOutcome::Holds {
+                certificate: actual,
+            },
+            StateGraphOutcome::Holds {
+                certificate: expected,
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            StateGraphOutcome::HoldsReduced {
+                reductions: ar,
+                witnesses: aw,
+            },
+            StateGraphOutcome::HoldsReduced {
+                reductions: er,
+                witnesses: ew,
+            },
+        ) => {
+            assert_eq!(ar, er);
+            assert_eq!(aw, ew);
+        }
+        (
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: ab,
+                fingerprint_seed: as_,
+                fingerprint_key_inputs: ai,
+            },
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: eb,
+                fingerprint_seed: es,
+                fingerprint_key_inputs: ei,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(as_, es);
+            assert_eq!(ai, ei);
+        }
+        (
+            StateGraphOutcome::ReductionNotPreserving {
+                reduction: ar,
+                form: af,
+            },
+            StateGraphOutcome::ReductionNotPreserving {
+                reduction: er,
+                form: ef,
+            },
+        ) => {
+            assert_eq!(ar, er);
+            assert_eq!(af, ef);
+        }
+        (
+            StateGraphOutcome::NoDecision { end: ae, open: ao },
+            StateGraphOutcome::NoDecision { end: ee, open: eo },
+        ) => {
+            assert_eq!(ao, eo);
+            assert_end_fields(ae, ee, owner);
+        }
+        (
+            StateGraphOutcome::Undefined {
+                stem: as_,
+                undefined: au,
+            },
+            StateGraphOutcome::Undefined {
+                stem: es,
+                undefined: eu,
+            },
+        ) => {
+            assert_eq!(as_, es);
+            assert_eq!(au, eu);
+        }
+        (StateGraphOutcome::NoInitialState, StateGraphOutcome::NoInitialState)
+        | (StateGraphOutcome::NoInstance, StateGraphOutcome::NoInstance) => {}
+        _ => panic!("the native state-graph decision variant must match"),
+    }
+}
+
+pub(crate) fn assert_item_fields(
+    actual: &[Vec<fsl_replay::StateGraphInstanceOutcome>],
+    expected: &[Vec<fsl_replay::StateGraphInstanceOutcome>],
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert_eq!(actual.over, expected.over);
+            assert_eq!(actual.sampled, expected.sampled);
+            assert_eq!(actual.walks_stopped, expected.walks_stopped);
+            assert_eq!(actual.boundary_states, expected.boundary_states);
+            assert_outcome_fields(&actual.outcome, &expected.outcome, owner);
+        }
+    }
+}
+
+pub(crate) fn assert_graph_fields(
+    actual: &fsl_analyze::model_check::ExploredStateGraph,
+    expected: &fsl_analyze::model_check::ExploredStateGraph,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_eval::simulation::model::{ClauseOutcome, PredicateReading};
+    assert_eq!(actual.nodes.len(), expected.nodes.len());
+    for (actual, expected) in actual.nodes.iter().zip(&expected.nodes) {
+        assert_eq!(actual.key, expected.key);
+        assert_eq!(actual.identity, expected.identity);
+        assert_eq!(actual.depth, expected.depth);
+        assert_eq!(actual.labels.len(), expected.labels.len());
+        for (actual, expected) in actual.labels.iter().zip(&expected.labels) {
+            assert_eq!(actual.item, expected.item);
+            assert_eq!(actual.instance, expected.instance);
+            assert_eq!(actual.role, expected.role);
+            match (&actual.reading, &expected.reading) {
+                (PredicateReading::True, PredicateReading::True)
+                | (PredicateReading::False, PredicateReading::False) => {}
+                (
+                    PredicateReading::Undefined {
+                        cause: ac,
+                        location: al,
+                    },
+                    PredicateReading::Undefined {
+                        cause: ec,
+                        location: el,
+                    },
+                ) => {
+                    assert_eq!(ac, ec);
+                    assert_eq!(al, el);
+                }
+                (PredicateReading::Refused(actual), PredicateReading::Refused(expected)) => {
+                    match (actual.as_ref(), expected.as_ref()) {
+                        (
+                            ClauseOutcome::Allocation {
+                                requested: ar,
+                                location: al,
+                            },
+                            ClauseOutcome::Allocation {
+                                requested: er,
+                                location: el,
+                            },
+                        ) => {
+                            assert_eq!(ar, er);
+                            assert_eq!(al, el);
+                        }
+                        (
+                            ClauseOutcome::KernelUndefined(actual),
+                            ClauseOutcome::KernelUndefined(expected),
+                        ) => assert_eq!(actual, expected),
+                        (
+                            ClauseOutcome::KernelRefused(actual),
+                            ClauseOutcome::KernelRefused(expected),
+                        ) => assert_eq!(actual, expected),
+                        (
+                            ClauseOutcome::FamilyUndefined(actual),
+                            ClauseOutcome::FamilyUndefined(expected),
+                        ) => assert_eq!(actual, expected),
+                        (
+                            ClauseOutcome::FamilyRefused(actual),
+                            ClauseOutcome::FamilyRefused(expected),
+                        )
+                        | (ClauseOutcome::Stopped(actual), ClauseOutcome::Stopped(expected)) => {
+                            assert_eq!(actual, expected)
+                        }
+                        (
+                            ClauseOutcome::Incomplete(actual),
+                            ClauseOutcome::Incomplete(expected),
+                        ) => {
+                            assert_eq!(actual, expected)
+                        }
+                        (ClauseOutcome::NotBoolean, ClauseOutcome::NotBoolean) => {}
+                        (
+                            ClauseOutcome::FamilyIncomplete(actual),
+                            ClauseOutcome::FamilyIncomplete(expected),
+                        ) => assert!(
+                        fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                            actual, expected, owner
+                        )
+                        .expect("the parent owner funds exact clause-cause comparison")
+                    ),
+                        _ => panic!("the native predicate refusal variants must match"),
+                    }
+                }
+                _ => panic!("the native predicate reading variants must match"),
+            }
+        }
+    }
+    assert_eq!(actual.edges, expected.edges);
+    assert_eq!(actual.open, expected.open);
+    assert_eq!(actual.stats, expected.stats);
+    assert_eq!(actual.fingerprint, expected.fingerprint);
+    assert_eq!(actual.transitions(), expected.transitions());
+    assert_eq!(actual.initial(), expected.initial());
+    let handles = actual
+        .initial()
+        .iter()
+        .copied()
+        .chain(
+            actual
+                .edges
+                .iter()
+                .flat_map(|edge| [edge.source, edge.target]),
+        )
+        .chain(actual.open.keys().copied());
+    for node in handles {
+        assert_eq!(
+            actual.outgoing(node).count(),
+            expected.outgoing(node).count()
+        );
+        for (actual, expected) in actual.outgoing(node).zip(expected.outgoing(node)) {
+            assert_eq!(actual, expected);
+        }
+    }
+    assert_end_fields(&actual.end, &expected.end, owner);
+}
+
+pub(crate) fn assert_model_outcome_fields(
+    actual: &fsl_replay::ModelCheckOutcome,
+    expected: &fsl_replay::ModelCheckOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::ModelCheckOutcome as Outcome;
+    assert_eq!(actual.stats(), expected.stats());
+    match (actual, expected) {
+        (
+            Outcome::Holds {
+                certificate: actual,
+                ..
+            },
+            Outcome::Holds {
+                certificate: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::HoldsReduced {
+                reductions: actual, ..
+            },
+            Outcome::HoldsReduced {
+                reductions: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::FingerprintComplete {
+                fingerprint_bits: ab,
+                fingerprint_seed: as_,
+                fingerprint_key_inputs: ai,
+                ..
+            },
+            Outcome::FingerprintComplete {
+                fingerprint_bits: eb,
+                fingerprint_seed: es,
+                fingerprint_key_inputs: ei,
+                ..
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(as_, es);
+            assert_eq!(ai, ei);
+        }
+        (
+            Outcome::Reduction { cause: actual, .. },
+            Outcome::Reduction {
+                cause: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Memory { cause: actual, .. },
+            Outcome::Memory {
+                cause: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::RecoveryView {
+                predicate: actual, ..
+            },
+            Outcome::RecoveryView {
+                predicate: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Violated {
+                counterexample: actual,
+                ..
+            },
+            Outcome::Violated {
+                counterexample: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::RefutedIgnoringConstraints { .. },
+            Outcome::RefutedIgnoringConstraints { .. },
+        ) => {}
+        (
+            Outcome::BoundReached { depth: actual, .. },
+            Outcome::BoundReached {
+                depth: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Undecided { cause: actual, .. },
+            Outcome::Undecided {
+                cause: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Stopped {
+                cause: actual,
+                limit: al,
+                ..
+            },
+            Outcome::Stopped {
+                cause: expected,
+                limit: el,
+                ..
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        (
+            Outcome::StoppedShared {
+                cause: actual,
+                limit: al,
+                ..
+            },
+            Outcome::StoppedShared {
+                cause: expected,
+                limit: el,
+                ..
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        (
+            Outcome::Stopped {
+                cause: actual,
+                limit: al,
+                ..
+            },
+            Outcome::StoppedShared {
+                cause: expected,
+                limit: el,
+                ..
+            },
+        )
+        | (
+            Outcome::StoppedShared {
+                cause: expected,
+                limit: el,
+                ..
+            },
+            Outcome::Stopped {
+                cause: actual,
+                limit: al,
+                ..
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        _ => panic!("the native model outcome variants must match"),
+    }
+}
+
+pub(crate) fn assert_run_fields(
+    actual: &StateGraphRun,
+    expected: &StateGraphRun,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_graph_fields(&actual.graph, &expected.graph, owner);
+    assert_item_fields(&actual.items, &expected.items, owner);
+    assert_eq!(actual.seed, expected.seed);
+    assert_eq!(actual.phase_zero_started, expected.phase_zero_started);
+    assert_eq!(actual.exploration_started, expected.exploration_started);
+    assert_eq!(
+        actual.fingerprint_key_inputs,
+        expected.fingerprint_key_inputs
+    );
+    match (&actual.deadlock, &expected.deadlock) {
+        (Some(actual), Some(expected)) => assert_model_outcome_fields(actual, expected, owner),
+        (None, None) => {}
+        _ => panic!("the deadlock item presence must match"),
+    }
+}
+
+pub(crate) fn assert_optional_end_fields(
+    actual: &Option<RunEnd>,
+    expected: &Option<RunEnd>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (Some(actual), Some(expected)) => assert_end_fields(actual, expected, owner),
+        (None, None) => {}
+        _ => panic!("the native terminal end presence must match"),
+    }
+}
+
+pub(crate) fn assert_deadlock_fields(
+    actual: &Option<ModelCheckOutcome>,
+    expected: &Option<ModelCheckOutcome>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (Some(actual), Some(expected)) => assert_model_outcome_fields(actual, expected, owner),
+        (None, None) => {}
+        _ => panic!("the native deadlock outcome presence must match"),
+    }
+}
+
+pub(crate) fn assert_graph_locus_fields(
+    actual: &fsl_replay::CertificateLocus,
+    expected: &fsl_replay::CertificateLocus,
+) {
+    use fsl_replay::CertificateLocus as Locus;
+    match (actual, expected) {
+        (Locus::ModelKey(actual), Locus::ModelKey(expected))
+        | (Locus::ModelState(actual), Locus::ModelState(expected)) => assert_eq!(actual, expected),
+        (Locus::Entry { index: actual }, Locus::Entry { index: expected }) => {
+            assert_eq!(actual, expected)
+        }
+        (Locus::Query { part: actual }, Locus::Query { part: expected }) => {
+            assert_eq!(actual, expected)
+        }
+        _ => panic!("the graph certificate rule must retain its complete typed locus"),
+    }
+}
+
+pub(crate) fn assert_certificate_fields(
+    actual: &fsl_replay::TemporalCertificateCheck,
+    expected: &fsl_replay::TemporalCertificateCheck,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::TemporalCertificateCheck as Check;
+    match (actual, expected) {
+        (Check::Accepted, Check::Accepted) => {}
+        (Check::Rejected(actual), Check::Rejected(expected)) => {
+            assert_eq!(actual.rule, expected.rule);
+            assert_graph_locus_fields(&actual.at, &expected.at);
+        }
+        (Check::Stopped(actual), Check::Stopped(expected)) => {
+            assert_incomplete_fields(actual, expected, owner)
+        }
+        (Check::FamilyIncomplete(actual), Check::FamilyIncomplete(expected)) => assert!(
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                actual, expected, owner
+            )
+            .expect("the parent owner funds exact checker-cause comparison")
+        ),
+        (
+            Check::MemoryBoundReached {
+                bound: ab,
+                states: ac,
+            },
+            Check::MemoryBoundReached {
+                bound: eb,
+                states: ec,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(ac, ec);
+        }
+        (
+            Check::InstanceBoundReached {
+                bound: ab,
+                states: ac,
+            },
+            Check::InstanceBoundReached {
+                bound: eb,
+                states: ec,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(ac, ec);
+        }
+        _ => panic!("the native checker status must match its original control"),
+    }
 }
 
 pub(crate) fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
@@ -571,12 +1291,12 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
             witness.path.clone(),
             witness.source.clone(),
             &["a", "b", "c"],
+            &mut graph_output_owner,
         );
-        assert_eq!(
-            replay.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced,
-            "each returned path reproduces with its evaluated witness"
-        );
+        assert!(matches!(
+            &(replay.settlement),
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(replay.evaluated_predicates, [(PredicateRole::Target, true)]);
     }
 }
@@ -697,12 +1417,12 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
             witness.path.clone(),
             witness.source.clone(),
             &["a", "b", "c"],
+            &mut graph_output_owner,
         );
-        assert_eq!(
-            replay.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced,
-            "each symmetric witness reproduces with its evaluated target"
-        );
+        assert!(matches!(
+            &(replay.settlement),
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(replay.evaluated_predicates, [(PredicateRole::Target, true)]);
     }
 }
@@ -848,12 +1568,12 @@ fn combined_reductions_are_reported_in_canonical_order() {
             witness.path.clone(),
             witness.source.clone(),
             &["a", "b", "c"],
+            &mut graph_output_owner,
         );
-        assert_eq!(
-            replay.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced,
-            "each combined-reduction witness reproduces with its evaluated target"
-        );
+        assert!(matches!(
+            &(replay.settlement),
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(replay.evaluated_predicates, [(PredicateRole::Target, true)]);
     }
     assert!(matches!(
@@ -1142,7 +1862,11 @@ fn each_worked_example_explores_once_to_its_graph() {
     assert_eq!(result.graph.stats.nodes, 9);
     assert_eq!(result.graph.stats.edges, 18);
     assert!(result.graph.open.is_empty(), "{:?}", result.graph.open);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let keys: BTreeSet<_> = result
         .graph
         .nodes
@@ -1206,7 +1930,11 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
     request.max_depth = Some(1);
     let mut result = run(request, &mut graph_output_owner);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let open: BTreeMap<StateKey, OpenCause> = result
         .graph
         .open
@@ -1236,7 +1964,11 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
         max_states(no_samples(), 3),
     );
     let mut result = run(request, &mut graph_output_owner);
-    assert_eq!(result.graph.end, stopped_at(ModelCheckLimit::MaxStates, 3));
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(stopped_at(ModelCheckLimit::MaxStates, 3)),
+        &mut graph_output_owner,
+    );
     // (0, 0) expanded to (1, 0) and (0, 1); (1, 0)'s expansion found (2, 0)
     // with the state budget spent: it and (0, 1) were never fully expanded.
     assert_eq!(result.graph.nodes.len(), 3);
@@ -1270,7 +2002,11 @@ fn an_undecided_contract_conjunction_leaves_only_its_node_open() {
         world.request(&["a"], vec![world.item("ReachesTwo")], no_samples()),
         &mut graph_output_owner,
     );
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let (states, _) = reachable(&world, &["a"]);
     assert_eq!(result.graph.nodes.len(), states.len());
     let versions: Vec<i64> = result
@@ -1304,6 +2040,12 @@ fn an_undecided_contract_conjunction_leaves_only_its_node_open() {
 #[trace("TC-592", "FR-167-AC-3")]
 #[test]
 fn the_deadlock_item_and_the_subject_refusals() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let game = game_world(false, false, CAN_STILL_WIN);
     let mut request = game.request(&["g"], vec![game.item("CanStillWin")], no_samples());
     request.deadlock_freedom = true;
@@ -1351,7 +2093,11 @@ fn the_deadlock_item_and_the_subject_refusals() {
     request.deadlock_freedom = true;
     let mut result = run(request, &mut graph_output_owner);
     for instance in &result.items[0] {
-        assert_eq!(instance.outcome, StateGraphOutcome::NoInitialState);
+        crate::state_graph::assert_outcome_fields(
+            &(instance.outcome),
+            &(StateGraphOutcome::NoInitialState),
+            &mut graph_output_owner,
+        );
     }
     assert!(matches!(
         result.deadlock,
@@ -1383,6 +2129,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
     );
     let refusal = check_state_graph(
         world.request(&["c"], vec![world.item("Big")], no_samples()),
+        &mut graph_output_owner,
         &Cancel::new(),
     )
     .expect_err("an unbounded root refuses");
@@ -1411,7 +2158,11 @@ fn the_explored_graph_is_a_function_of_the_request() {
         )
     };
     let (first, second) = (once(), once());
-    assert_eq!(first.graph, second.graph);
+    crate::state_graph::assert_graph_fields(
+        &(first.graph),
+        &(second.graph),
+        &mut graph_output_owner,
+    );
     assert!(first.graph.nodes.iter().all(|node| !node.labels.is_empty()));
 }
 
@@ -1421,21 +2172,40 @@ fn the_explored_graph_is_a_function_of_the_request() {
 #[trace("TC-3245", "FR-126-AC-34")]
 #[test]
 fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let counter = counter_kernel_world("", "");
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed");
-    let run = |spill_memory_ceiling_bytes, fingerprint| {
+    let mut run = |spill_memory_ceiling_bytes, fingerprint| {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         request.fingerprint = fingerprint;
-        check_state_graph(request, &Cancel::new()).expect("the state graph is explored")
+        check_state_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the state graph is explored")
     };
     let exact_memory = run(None, None);
     let exact_spill = run(Some(1024), None);
-    assert_eq!(exact_spill.graph, exact_memory.graph);
-    assert_eq!(exact_spill.items, exact_memory.items);
-    assert_eq!(exact_spill.deadlock, exact_memory.deadlock);
+    crate::state_graph::assert_graph_fields(
+        &(exact_spill.graph),
+        &(exact_memory.graph),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_item_fields(
+        &(exact_spill.items),
+        &(exact_memory.items),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_deadlock_fields(
+        &(exact_spill.deadlock),
+        &(exact_memory.deadlock),
+        &mut graph_output_owner,
+    );
 
     let fingerprint = Some(FingerprintOptions {
         bits: FingerprintBits::Bits64,
@@ -1459,14 +2229,27 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
             .all(|node| node.key.is_none()
                 && node.identity.as_ref().is_some_and(|key| key.len() == 8))
     );
-    assert_eq!(fingerprint_spill.graph, fingerprint_memory.graph);
-    assert_eq!(fingerprint_spill.items, fingerprint_memory.items);
-    assert_eq!(fingerprint_spill.deadlock, fingerprint_memory.deadlock);
+    crate::state_graph::assert_graph_fields(
+        &(fingerprint_spill.graph),
+        &(fingerprint_memory.graph),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_item_fields(
+        &(fingerprint_spill.items),
+        &(fingerprint_memory.items),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_deadlock_fields(
+        &(fingerprint_spill.deadlock),
+        &(fingerprint_memory.deadlock),
+        &mut graph_output_owner,
+    );
 
     let too_small = run(Some(1), None);
-    assert_eq!(
-        too_small.graph.end,
-        stopped_at(ModelCheckLimit::SpillMemoryBytes, 1)
+    crate::state_graph::assert_end_fields(
+        &(too_small.graph.end),
+        &(stopped_at(ModelCheckLimit::SpillMemoryBytes, 1)),
+        &mut graph_output_owner,
     );
     assert!(matches!(
         too_small.deadlock,
@@ -1486,6 +2269,12 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
 #[trace("TC-3245", "FR-126-AC-34", "NFR-139-AC-3")]
 #[test]
 fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     const CHILD: &str = "QSL3542_SPILL_SCRATCH_CHILD";
     const TEST: &str = "state_graph::state_graph_spill_scratch_is_lazy_and_cleaned_up";
     const FINISHED: &str = "QSL3542_SPILL_LAZY_AND_CLEANUP_CHECKED";
@@ -1529,11 +2318,12 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
             .collect()
     };
     let counter = counter_kernel_world("", "");
-    let run = |spill_memory_ceiling_bytes| {
+    let mut run = |spill_memory_ceiling_bytes| {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
-        check_state_graph(request, &Cancel::new()).expect("the state graph is explored")
+        check_state_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the state graph is explored")
     };
 
     let before = scratch_paths();
@@ -1559,6 +2349,12 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
 #[trace("TC-3245", "FR-126-AC-35")]
 #[test]
 fn spill_storage_operation_failures_are_typed_refusals() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let counter = counter_kernel_world("", "");
     for (store, operation) in [
@@ -1580,7 +2376,7 @@ fn spill_storage_operation_failures_are_typed_refusals() {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = Some(1024);
-        let refusal = check_state_graph(request, &Cancel::new())
+        let refusal = check_state_graph(request, &mut graph_output_owner, &Cancel::new())
             .expect_err("an injected scratch failure refuses the check");
         let ModelCheckRefusal::SpillStorage(error) = refusal else {
             panic!("typed spill storage refusal: {refusal:?}");
@@ -1747,7 +2543,11 @@ fn trace_indices_and_seeds_name_each_walk() {
             provenance.trace
         );
     }
-    assert_eq!(unseeded.items, request(None).items);
+    crate::state_graph::assert_item_fields(
+        &(unseeded.items),
+        &(request(None).items),
+        &mut graph_output_owner,
+    );
     let seeded = request(Some(7));
     assert_eq!(seeded.seed, 7);
     for instance in &seeded.items[0] {
@@ -1766,6 +2566,12 @@ fn trace_indices_and_seeds_name_each_walk() {
 #[trace("TC-591", "FR-166-AC-4")]
 #[test]
 fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1)]);
     let limits = ModelCheckLimits {
         witness_samples: u64::MAX,
@@ -1776,20 +2582,24 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
         &mut graph_output_owner,
     );
     let end = stopped_at(ModelCheckLimit::WitnessSamples, u64::MAX);
-    assert_eq!(result.graph.end, end);
+    crate::state_graph::assert_end_fields(&(result.graph.end), &(end), &mut graph_output_owner);
     assert!(result.graph.nodes.is_empty());
     assert_eq!(
         ModelCheckLimit::WitnessSamples.setting(),
         "model_check.witness_samples"
     );
     for instance in &result.items[0] {
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::NoDecision {
-                end: end.clone(),
-                open: BTreeSet::new()
-            }
-        );
+        {
+            let StateGraphOutcome::NoDecision {
+                end: native_end,
+                open: native_open,
+            } = &(instance.outcome)
+            else {
+                panic!("the original outcome must remain undecided");
+            };
+            crate::state_graph::assert_end_fields(native_end, &end, &mut graph_output_owner);
+            assert_eq!(native_open, &(BTreeSet::new()));
+        };
     }
 
     let cancel = Cancel::new();
@@ -1800,6 +2610,7 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
             vec![world.item("ReachesTwo")],
             ModelCheckLimits::default(),
         ),
+        &mut graph_output_owner,
         &cancel,
     )
     .expect("checked");
@@ -1809,7 +2620,11 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
         },
         limit: None,
     };
-    assert_eq!(result.graph.end, cancelled);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(cancelled),
+        &mut graph_output_owner,
+    );
     assert!(result.graph.nodes.is_empty());
     for instance in &result.items[0] {
         assert!(instance.sampled.is_empty());
@@ -1842,7 +2657,11 @@ fn a_sampled_witness_never_hides_an_undefined_target() {
     };
     assert!(matches!(sampled.source, WitnessSource::Sampled(_)));
     assert_eq!(versions(&world, &sampled.path).last().map(|v| v.0), Some(1));
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     assert_eq!(result.graph.nodes.len(), 9);
     let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
         panic!("undefined: {:?}", instance.outcome);
@@ -1863,7 +2682,11 @@ fn a_sampled_witness_never_hides_an_undefined_target() {
         &mut graph_output_owner,
     );
     assert!(result.graph.open.is_empty());
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
             panic!("witnessed: {:?}", instance.outcome);
@@ -1905,7 +2728,7 @@ fn a_stopped_exploration_leaves_sampled_witnesses_unchecked() {
         else {
             panic!("unchecked: {:?}", instance.outcome);
         };
-        assert_eq!(*ended, end);
+        crate::state_graph::assert_end_fields(&(*ended), &(end), &mut graph_output_owner);
         assert_eq!(*open, BTreeSet::from([OpenCause::NotExpanded]));
         assert!(matches!(paths[0].source, WitnessSource::Sampled(_)));
     }
@@ -1918,13 +2741,17 @@ fn a_stopped_exploration_leaves_sampled_witnesses_unchecked() {
         &mut graph_output_owner,
     );
     for instance in &result.items[0] {
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::NoDecision {
-                end: end.clone(),
-                open: BTreeSet::from([OpenCause::NotExpanded])
-            }
-        );
+        {
+            let StateGraphOutcome::NoDecision {
+                end: native_end,
+                open: native_open,
+            } = &(instance.outcome)
+            else {
+                panic!("the original outcome must remain undecided");
+            };
+            crate::state_graph::assert_end_fields(native_end, &end, &mut graph_output_owner);
+            assert_eq!(native_open, &(BTreeSet::from([OpenCause::NotExpanded])));
+        };
     }
 }
 
@@ -1949,19 +2776,23 @@ fn a_state_limit_below_the_initial_states_decides_nothing() {
         ),
         &mut graph_output_owner,
     );
-    assert_eq!(result.graph.end, end);
+    crate::state_graph::assert_end_fields(&(result.graph.end), &(end), &mut graph_output_owner);
     assert_eq!(result.graph.stats.generated_model_initial_states, 1);
     assert!(result.graph.nodes.is_empty());
     for instance in &result.items[0] {
         assert!(instance.sampled.is_empty());
         assert_eq!(instance.walks_stopped, 0);
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::NoDecision {
-                end: end.clone(),
-                open: BTreeSet::new()
-            }
-        );
+        {
+            let StateGraphOutcome::NoDecision {
+                end: native_end,
+                open: native_open,
+            } = &(instance.outcome)
+            else {
+                panic!("the original outcome must remain undecided");
+            };
+            crate::state_graph::assert_end_fields(native_end, &end, &mut graph_output_owner);
+            assert_eq!(native_open, &(BTreeSet::new()));
+        };
     }
 }
 
@@ -1999,7 +2830,11 @@ fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
             classes: vec![vec!["b".to_owned(), "c".to_owned()]],
         });
     let mut result = run(request, &mut graph_output_owner);
-    assert_eq!(result.graph.end, stopped_at(ModelCheckLimit::MaxStates, 1));
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(stopped_at(ModelCheckLimit::MaxStates, 1)),
+        &mut graph_output_owner,
+    );
     assert_eq!(result.graph.stats.generated_model_initial_states, 1);
     let Some(ModelCheckOutcome::Stopped { stats, .. }) = &result.deadlock else {
         panic!("a stopped deadlock item: {:?}", result.deadlock);
@@ -2243,7 +3078,11 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
     let mut result = run(symmetry, &mut graph_output_owner);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
         panic!(
@@ -2270,12 +3109,13 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["a", "b", "c"],
             Default::default(),
+            &mut graph_output_owner,
         )
         .expect("the trap replays over the concrete closure");
-    assert_eq!(
-        replay.settlement,
+    assert!(matches!(
+        &(replay.settlement),
         fsl_replay::GraphReplaySettlement::Reproduced
-    );
+    ));
 
     let job = job_world_with_claims(
         false,
@@ -2285,7 +3125,11 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
     let mut por = job.request(&["j"], vec![job.item("Impossible")], no_samples());
     por.reductions.partial_order = true;
     let mut result = run(por, &mut graph_output_owner);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
         panic!(
@@ -2312,12 +3156,13 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["j"],
             Default::default(),
+            &mut graph_output_owner,
         )
         .expect("the POR trap replays over the concrete closure");
-    assert_eq!(
-        replay.settlement,
+    assert!(matches!(
+        &(replay.settlement),
         fsl_replay::GraphReplaySettlement::Reproduced
-    );
+    ));
 }
 
 // ---------------------------------------------------------------- FR-168
@@ -2370,14 +3215,15 @@ fn explored_witnesses_and_an_initial_trap() {
         vec![(0, 0), (1, 0), (2, 0)]
     );
     for instance in &result.items[1] {
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::Trapped {
+        crate::state_graph::assert_outcome_fields(
+            &(instance.outcome),
+            &(StateGraphOutcome::Trapped {
                 stem: ModelPath {
                     initial: 0,
-                    steps: Vec::new()
-                }
-            }
+                    steps: Vec::new(),
+                },
+            }),
+            &mut graph_output_owner,
         );
     }
 }
@@ -2403,7 +3249,11 @@ fn always_possible_traps_and_holds() {
             )
         };
         let (mut first, second) = (once(), once());
-        assert_eq!(first.items, second.items);
+        crate::state_graph::assert_item_fields(
+            &(first.items),
+            &(second.items),
+            &mut graph_output_owner,
+        );
         (world, first.items[0].remove(0).outcome)
     };
     let (world, outcome) = decide(false, CAN_STILL_WIN, "CanStillWin");
@@ -2454,7 +3304,11 @@ fn fingerprint_state_graph_replays_found_trap_with_exact_path() {
         exact.items[0][0].outcome,
         StateGraphOutcome::Trapped { .. }
     ));
-    assert_eq!(fingerprint.items[0][0].outcome, exact.items[0][0].outcome);
+    crate::state_graph::assert_outcome_fields(
+        &(fingerprint.items[0][0].outcome),
+        &(exact.items[0][0].outcome),
+        &mut graph_output_owner,
+    );
     let StateGraphOutcome::Trapped { stem } = &fingerprint.items[0][0].outcome else {
         panic!("fingerprint mode reconstructs the trap path");
     };
@@ -2617,13 +3471,13 @@ fn a_unique_path_under_a_horizon_is_never_trapped_by_open_nodes() {
         let root = result.graph.initial()[0];
         assert!(!result.graph.open.contains_key(&root), "the premise");
         assert!(!result.graph.open.is_empty());
-        assert_eq!(
-            result.items[0][0].outcome,
-            StateGraphOutcome::NoDecision {
+        crate::state_graph::assert_outcome_fields(
+            &(result.items[0][0].outcome),
+            &(StateGraphOutcome::NoDecision {
                 end: RunEnd::Completed,
-                open: BTreeSet::from([OpenCause::MaxDepth])
-            },
-            "sequenced: {sequenced}"
+                open: BTreeSet::from([OpenCause::MaxDepth]),
+            }),
+            &mut graph_output_owner,
         );
     }
 }
@@ -2661,12 +3515,13 @@ fn a_trap_counts_past_a_horizon_and_an_unreached_target_does_not() {
         panic!("trapped: {:?}", result.items[0][0].outcome);
     };
     assert_eq!(names(&stem.steps), ["play", "lose"]);
-    assert_eq!(
-        result.items[1][0].outcome,
-        StateGraphOutcome::NoDecision {
+    crate::state_graph::assert_outcome_fields(
+        &(result.items[1][0].outcome),
+        &(StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
-            open: BTreeSet::from([OpenCause::MaxDepth])
-        }
+            open: BTreeSet::from([OpenCause::MaxDepth]),
+        }),
+        &mut graph_output_owner,
     );
 }
 
@@ -2728,6 +3583,12 @@ fn settle_undefined(
     claim: &str,
     over: &ModelInstance,
 ) -> SettledStateGraphRun {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let claim = world.claim(claim);
     let mut request = world.request(
         keys,
@@ -2735,21 +3596,27 @@ fn settle_undefined(
         no_samples(),
     );
     request.deadlock_freedom = true;
-    check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-        let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-            panic!("an undefined evaluation: {:?}", instance.outcome);
-        };
-        world.replay_evidence(
-            claim,
-            GraphEvidence::Undefined {
-                stem: stem.clone(),
-                undefined: undefined.clone(),
-                over: vec![over.clone()],
-            },
-            keys,
-            ReplayLimits::default(),
-        )
-    })
+    check_and_settle_state_graph(
+        request,
+        &mut graph_output_owner,
+        &Cancel::new(),
+        |instance, replay_owner| {
+            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+                panic!("an undefined evaluation: {:?}", instance.outcome);
+            };
+            world.replay_evidence(
+                claim,
+                GraphEvidence::Undefined {
+                    stem: stem.clone(),
+                    undefined: undefined.clone(),
+                    over: vec![over.clone()],
+                },
+                keys,
+                ReplayLimits::default(),
+                &mut graph_output_owner,
+            )
+        },
+    )
     .expect("the subject is checked")
 }
 
@@ -2962,17 +3829,17 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
                     assert_eq!((claim, causes), ("AtThree", &open), "{sibling}");
                     witness = Some(paths[0].path.clone());
                 }
-                outcome => assert_eq!(
-                    (claim, outcome),
-                    (
-                        "CanReachThree",
+                outcome => {
+                    assert_eq!(claim, "CanReachThree", "{sibling}");
+                    assert_outcome_fields(
+                        outcome,
                         &StateGraphOutcome::NoDecision {
                             end: RunEnd::Completed,
-                            open
-                        }
-                    ),
-                    "{sibling}"
-                ),
+                            open,
+                        },
+                        &mut graph_output_owner,
+                    );
+                }
             }
             let at = node_of(&result, three(&world));
             assert_eq!(
@@ -3033,6 +3900,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
             },
             &["c"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the evidence is replayed");
     assert!(
@@ -3103,6 +3971,12 @@ fn terminal_alias_world(terminals: &str, possible_item: &str, extra_functions: &
 #[trace("FSpec-FR-391-AC-13")]
 #[test]
 fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let body = "terminal Done using v on C when { remainder(3 - self.value) = 0 };\n\
          terminal Stop using v on N when { narrow(self.value) = 0 };\n\
          possible AlwaysTrue using v over (c: C::Counter) { true }\n";
@@ -3110,33 +3984,40 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
     let claim = world.claim("AlwaysTrue");
     let over = bound_to(&world, &["c"], "c");
     let request = world.request(&["c"], vec![world.item("AlwaysTrue")], no_samples());
-    let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-        let StateGraphOutcome::WitnessedUnchecked { paths, .. } = &instance.outcome else {
-            panic!(
-                "an unknown terminal leaves the witness unchecked: {:?}",
-                instance.outcome
-            );
-        };
-        let witness = paths.first().expect("one initial-state witness");
-        Ok(world.replay_witness(
-            claim,
-            Some(over.clone()),
-            witness.path.clone(),
-            witness.source.clone(),
-            &["c"],
-        ))
-    })
+    let settled = check_and_settle_state_graph(
+        request,
+        &mut graph_output_owner,
+        &Cancel::new(),
+        |instance, replay_owner| {
+            let StateGraphOutcome::WitnessedUnchecked { paths, .. } = &instance.outcome else {
+                panic!(
+                    "an unknown terminal leaves the witness unchecked: {:?}",
+                    instance.outcome
+                );
+            };
+            let witness = paths.first().expect("one initial-state witness");
+            Ok(world.replay_witness(
+                claim,
+                Some(over.clone()),
+                witness.path.clone(),
+                witness.source.clone(),
+                &["c"],
+                &mut graph_output_owner,
+            ))
+        },
+    )
     .expect("the state-graph run and witness replay complete");
 
     assert!(matches!(
         settled.run.items[0][0].outcome,
         StateGraphOutcome::WitnessedUnchecked { .. }
     ));
-    assert_eq!(
-        settled.records[0][0].value,
-        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
-            sources: vec![WitnessSource::Explored]
-        })
+    crate::state_graph::assert_terminal_fields(
+        &(settled.records[0][0].value),
+        &(TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
+            sources: vec![WitnessSource::Explored],
+        })),
+        &mut graph_output_owner,
     );
     assert_eq!(settled.records[0][0].basis, SettlementBasis::Unsettled);
     let unknown = state_key_where(&world, &["c"], |state| {
@@ -3153,6 +4034,12 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
 #[trace("FSpec-FR-391-AC-16")]
 #[test]
 fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = terminal_alias_world(
         "terminal Done using v on M when { q(1 - self.l) = 0 };\n\
          terminal Stop using v on N when { narrow(self.l) = 0 };",
@@ -3160,21 +4047,26 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
         "function narrow using v(x: Integer): Int[0, 0] pure { x }\n",
     );
     let request = world.request(&["v"], vec![world.item("Never")], no_samples());
-    let settled = check_and_settle_state_graph(request, &Cancel::new(), |_| {
-        panic!("a no-witness item has no evidence to replay")
-    })
+    let settled = check_and_settle_state_graph(
+        request,
+        &mut graph_output_owner,
+        &Cancel::new(),
+        |_, _replay_owner| panic!("a no-witness item has no evidence to replay"),
+    )
     .expect("the completed state-graph run settles");
 
-    assert_eq!(
-        settled.run.items[0][0].outcome,
-        StateGraphOutcome::NoDecision {
+    crate::state_graph::assert_outcome_fields(
+        &(settled.run.items[0][0].outcome),
+        &(StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
             open: BTreeSet::from([OpenCause::UndecidedSuccessor]),
-        }
+        }),
+        &mut graph_output_owner,
     );
-    assert_eq!(
-        settled.records[0][0].value,
-        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::UndecidedSuccessor)
+    crate::state_graph::assert_terminal_fields(
+        &(settled.records[0][0].value),
+        &(TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::UndecidedSuccessor)),
+        &mut graph_output_owner,
     );
 
     let terminal_path = ModelPath {
@@ -3198,6 +4090,12 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
 #[trace("FSpec-FR-391-AC-15", "FSpec-FR-366-AC-12")]
 #[test]
 fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for terminals in [
         "terminal Done using v on M when { q(1 - self.l) = 0 };\n\
          terminal Stop using v on N when { true };",
@@ -3212,22 +4110,28 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
         let claim = world.claim("AlwaysTrue");
         let over = bound_to(&world, &["v"], "v");
         let request = world.request(&["v"], vec![world.item("AlwaysTrue")], no_samples());
-        let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-            let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
-                panic!(
-                    "intended terminal keeps the witness decisive: {:?}",
-                    instance.outcome
-                );
-            };
-            let witness = paths.first().expect("one initial-state witness");
-            Ok(world.replay_witness(
-                claim,
-                Some(over.clone()),
-                witness.path.clone(),
-                witness.source.clone(),
-                &["v"],
-            ))
-        })
+        let settled = check_and_settle_state_graph(
+            request,
+            &mut graph_output_owner,
+            &Cancel::new(),
+            |instance, replay_owner| {
+                let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+                    panic!(
+                        "intended terminal keeps the witness decisive: {:?}",
+                        instance.outcome
+                    );
+                };
+                let witness = paths.first().expect("one initial-state witness");
+                Ok(world.replay_witness(
+                    claim,
+                    Some(over.clone()),
+                    witness.path.clone(),
+                    witness.source.clone(),
+                    &["v"],
+                    &mut graph_output_owner,
+                ))
+            },
+        )
         .expect("the state-graph run and witness replay complete");
 
         assert!(settled.run.graph.open.is_empty());
@@ -3251,6 +4155,12 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
 #[trace("FSpec-FR-391-AC-17")]
 #[test]
 fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = terminal_alias_world(
         "terminal Done using v on M when { q(1 - self.l) = 0 };\n\
          terminal Stop using v on N when { q(1 - self.l) = 0 };",
@@ -3266,7 +4176,11 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
         );
     };
 
-    assert_eq!(settled.run.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(settled.run.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     assert!(matches!(
         (settled.records[0][0].value).native_value(),
         TerminalValue::Refuted
@@ -3318,14 +4232,23 @@ const LOW: &str = "invariant Bounded using v on Config::ConfigVersion at current
 #[trace("TC-594", "FR-169-AC-19")]
 #[test]
 fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for (start, stored) in [(0, 2), (1, 1)] {
         let world = config_world_over(LOW, REACHES_TWO, &["a"], &[vec![start]]);
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some("Low".to_owned());
         request.deadlock_freedom = true;
-        let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-            panic!("no evidence to replay: {:?}", instance.outcome)
-        })
+        let settled = check_and_settle_state_graph(
+            request,
+            &mut graph_output_owner,
+            &Cancel::new(),
+            |instance, _replay_owner| panic!("no evidence to replay: {:?}", instance.outcome),
+        )
         .expect("the subject is checked");
         let result = &settled.run;
         assert_eq!(result.graph.nodes.len(), stored);
@@ -3340,12 +4263,13 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
             result.graph.open,
             BTreeMap::from([(boundary, OpenCause::ConstraintBoundary)])
         );
-        assert_eq!(
-            result.items[0][0].outcome,
-            StateGraphOutcome::NoDecision {
+        crate::state_graph::assert_outcome_fields(
+            &(result.items[0][0].outcome),
+            &(StateGraphOutcome::NoDecision {
                 end: RunEnd::Completed,
-                open: BTreeSet::from([OpenCause::ConstraintBoundary])
-            }
+                open: BTreeSet::from([OpenCause::ConstraintBoundary]),
+            }),
+            &mut graph_output_owner,
         );
         assert!(matches!(
             result.deadlock,
@@ -3354,11 +4278,12 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
                 ..
             })
         ));
-        assert_eq!(
-            settled.records[0][0].value,
-            fsl_replay::TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::ConstraintReached { boundary_states: 1 }
-            )
+        crate::state_graph::assert_terminal_fields(
+            &(settled.records[0][0].value),
+            &(fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::ConstraintReached { boundary_states: 1 },
+            )),
+            &mut graph_output_owner,
         );
     }
 }
@@ -3368,11 +4293,17 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
 #[trace("TC-592", "FR-167-AC-7")]
 #[test]
 fn a_state_graph_request_naming_no_constraint_is_refused() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world_over(LOW, REACHES_TWO, &["a"], &[vec![0]]);
     for name in ["Absent", "Bounded", "Advance"] {
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some(name.to_owned());
-        let refused = check_state_graph(request, &Cancel::new());
+        let refused = check_state_graph(request, &mut graph_output_owner, &Cancel::new());
         assert!(
             matches!(
                 &refused,
@@ -3453,15 +4384,15 @@ fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
     };
     assert_eq!(targets(at(1)), vec![at(3)]);
     assert_eq!(targets(at(2)), vec![at(4)]);
-    assert_eq!(
+    assert!(matches!(
         result.graph.reading(at(4), 0, 0, PredicateRole::Target),
-        Some(&PredicateReading::True)
-    );
+        Some(PredicateReading::True)
+    ));
     let StateGraphOutcome::WitnessedUnchecked { paths, end, open } = &result.items[0][0].outcome
     else {
         panic!("unchecked: {:?}", result.items[0][0].outcome);
     };
-    assert_eq!(*end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(&(*end), &(RunEnd::Completed), &mut graph_output_owner);
     assert_eq!(*open, BTreeSet::from([OpenCause::MaxDepth]));
     assert_eq!(names(&paths[0].path.steps), ["toB", "fromB"]);
     let last = positions(&world, &["f"], &paths[0].path)
@@ -3603,6 +4534,12 @@ fn graph_evidence_states_match_the_provider_schema() {
 #[trace("FR-170-AC-4")]
 #[test]
 fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
     let claim = world.claim("ReachesThree");
     let occurrence = claim
@@ -3638,14 +4575,15 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             document,
             &["a", "b", "c"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
     };
-    assert_eq!(
-        replay_at(occurrence)
+    assert!(matches!(
+        &(replay_at(occurrence)
             .expect("the claim's own occurrence replays")
-            .settlement,
+            .settlement),
         GraphReplaySettlement::Reproduced
-    );
+    ));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         occurrence.node().clone(),
         filament_exact::Origin::new(
@@ -3670,6 +4608,12 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
 #[trace("FR-170-AC-4")]
 #[test]
 fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::temporal_config_world();
     let own = world.package.graph().hyper_clauses()[0]
         .assembled_occurrence()
@@ -3698,6 +4642,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             document,
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
     };
     let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {

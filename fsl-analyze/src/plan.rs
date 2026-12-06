@@ -1293,7 +1293,13 @@ fn types_consume_value_bits(
 #[implements("FSpec-FR-520-AC-11")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
-        crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
+        crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
+        | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ProtocolMetadataRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ModelTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
         | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
@@ -1301,9 +1307,6 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
         | crate::analyze::AnalyzeRefusal::TaskProofRetention { .. }
         | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
-        | crate::analyze::AnalyzeRefusal::ModelValueRetention { .. }
-        | crate::analyze::AnalyzeRefusal::ProtocolValueRetention { .. }
-        | crate::analyze::AnalyzeRefusal::HyperValueRetention { .. }
         | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }

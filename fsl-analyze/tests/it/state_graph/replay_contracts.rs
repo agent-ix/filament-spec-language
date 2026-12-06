@@ -68,6 +68,12 @@ pub(super) fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvi
 #[trace("FR-170-AC-1", "FR-170-AC-4")]
 #[test]
 fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for sampled in [false, true] {
         let (world, over, paths) = returned(&[vec![0], vec![1]], sampled);
         assert_eq!(paths.len(), 2);
@@ -95,9 +101,13 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
                 evidence(&paths, &over),
                 &["a"],
                 ReplayLimits::default(),
+                &mut graph_output_owner,
             )
             .expect("returned evidence admits");
-        assert_eq!(first.settlement, GraphReplaySettlement::Reproduced);
+        assert!(matches!(
+            &(first.settlement),
+            GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(
             first.evaluated_predicates,
             [(fsl_semantics::check::PredicateRole::Target, true); 2]
@@ -108,6 +118,7 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
                 evidence(&paths, &over),
                 &["a"],
                 ReplayLimits::default(),
+                &mut graph_output_owner,
             )
             .expect("the same evidence admits");
         assert_eq!(second, first);
@@ -117,6 +128,12 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
 #[trace("FR-170-AC-3")]
 #[test]
 fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let (world, over, mut paths) = returned(&[vec![0]], false);
     assert_eq!(paths[0].path.steps.len(), 2);
     paths[0].path.steps.pop();
@@ -126,6 +143,7 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
             evidence(&paths, &over),
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the truncated path is still a real path");
     assert!(matches!(
@@ -143,6 +161,12 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
 #[trace("FR-170-AC-4", "FSpec-FR-393-AC-3")]
 #[test]
 fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
     let refused = |paths: &[GraphWitness]| {
         let error = world
@@ -151,6 +175,7 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
                 evidence(paths, &over),
                 &["a"],
                 ReplayLimits::default(),
+                &mut graph_output_owner,
             )
             .expect_err("malformed evidence must not settle");
         assert_eq!(error.code().as_str(), "invalid_runtime_input");
@@ -169,6 +194,12 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
 #[trace("FR-170-AC-4")]
 #[test]
 fn replacing_a_recorded_edge_target_by_a_different_real_state_is_refused() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let (world, over, mut paths) = returned(&[vec![0]], false);
     let second = paths[0].path.steps[1].post_state.clone();
     paths[0].path.steps[0].post_state = second.clone();
@@ -178,6 +209,7 @@ fn replacing_a_recorded_edge_target_by_a_different_real_state_is_refused() {
             evidence(&paths, &over),
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect_err("an enabled edge cannot reach its second successor in one step");
     assert_eq!(error.code().as_str(), "stale_dependency");
@@ -232,7 +264,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             &crate::fill::tcb_01_event_position_selection(&world.package),
             &mut graph_output_owner,
             &Cancel::new(),
-            |offered| {
+            |offered, replay_owner| {
                 let StateGraphOutcome::Trapped { stem } = &offered.outcome else {
                     panic!("settlement must replay its returned trap")
                 };
@@ -245,6 +277,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
                     },
                     &["g"],
                     ReplayLimits::default(),
+                    &mut graph_output_owner,
                 )?;
                 observed = Some((
                     matches!(&replay.settlement, GraphReplaySettlement::Reproduced),
@@ -282,6 +315,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             },
             &["g"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the shorter stem is a real path to Mid");
     assert!(matches!(
@@ -313,6 +347,12 @@ const UNDEFINED_TERMINAL: &str =
 #[trace("TC-612", "FR-170-AC-7")]
 #[test]
 fn undefined_subject_evidence_replays_from_its_expression_locus() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for (extra, keys, constraint) in [
         (HALF, &["a"][..], Some("Half")),
         (UNDEFINED_GUARD, AB, None),
@@ -327,18 +367,22 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
                 .clone(),
             key: "a".to_owned(),
         };
-        let replay = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
-            world.replay_evidence(
-                claim,
-                GraphEvidence::Undefined {
-                    stem: stem.clone(),
-                    undefined: undefined.clone(),
-                    over: vec![over.clone()],
-                },
-                keys,
-                ReplayLimits::default(),
-            )
-        };
+        let replay =
+            |stem: &ModelPath,
+             undefined: &fsl_replay::GraphUndefined,
+             output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                world.replay_evidence(
+                    claim,
+                    GraphEvidence::Undefined {
+                        stem: stem.clone(),
+                        undefined: undefined.clone(),
+                        over: vec![over.clone()],
+                    },
+                    keys,
+                    ReplayLimits::default(),
+                    output_owner,
+                )
+            };
         let mut request = world.request(
             keys,
             vec![StateGraphItem::for_binding(claim, over.clone())],
@@ -346,13 +390,18 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         );
         request.reductions.constraint = constraint.map(str::to_owned);
         let mut offered = None;
-        let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-                panic!("undefined: {:?}", instance.outcome);
-            };
-            offered = Some((stem.clone(), undefined.clone()));
-            replay(stem, undefined)
-        })
+        let settled = check_and_settle_state_graph(
+            request,
+            &mut graph_output_owner,
+            &Cancel::new(),
+            |instance, replay_owner| {
+                let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+                    panic!("undefined: {:?}", instance.outcome);
+                };
+                offered = Some((stem.clone(), undefined.clone()));
+                replay(stem, undefined, &mut graph_output_owner)
+            },
+        )
         .expect("the subject is checked");
         let (stem, undefined) = offered.expect("an undefined evaluation is replayed");
         assert_eq!(stem.steps.len(), 2, "{extra}");
@@ -370,7 +419,8 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         assert_eq!(record.undefined.as_ref(), Some(&undefined));
 
         let disagrees = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
-            let replayed = replay(stem, undefined).expect("the evidence is admitted");
+            let replayed =
+                replay(stem, undefined, &mut graph_output_owner).expect("the evidence is admitted");
             assert!(
                 matches!(
                     replayed.settlement,
@@ -497,6 +547,12 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
 #[trace("TC-612", "FR-170-AC-7", "FSpec-FR-393-AC-1")]
 #[test]
 fn an_undefined_evaluation_with_no_located_expression_is_read() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let claims = "possible Divides using v over (c: Config::ConfigVersion) \
          { quotient(2 - c.versionNumber) >= 1 }\n";
     let keys = &["a"][..];
@@ -514,22 +570,28 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
         no_samples(),
     );
     let mut offered = None;
-    check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-        let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-            panic!("undefined: {:?}", instance.outcome);
-        };
-        offered = Some((stem.clone(), undefined.clone()));
-        world.replay_evidence(
-            claim,
-            GraphEvidence::Undefined {
-                stem: stem.clone(),
-                undefined: undefined.clone(),
-                over: vec![over.clone()],
-            },
-            keys,
-            ReplayLimits::default(),
-        )
-    })
+    check_and_settle_state_graph(
+        request,
+        &mut graph_output_owner,
+        &Cancel::new(),
+        |instance, replay_owner| {
+            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+                panic!("undefined: {:?}", instance.outcome);
+            };
+            offered = Some((stem.clone(), undefined.clone()));
+            world.replay_evidence(
+                claim,
+                GraphEvidence::Undefined {
+                    stem: stem.clone(),
+                    undefined: undefined.clone(),
+                    over: vec![over.clone()],
+                },
+                keys,
+                ReplayLimits::default(),
+                &mut graph_output_owner,
+            )
+        },
+    )
     .expect("the subject is checked");
     let (stem, mut undefined) = offered.expect("an undefined evaluation is replayed");
     assert!(undefined.predicate.is_some());
@@ -550,6 +612,7 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
             },
             keys,
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("a document with no located expression is read");
     assert!(matches!(

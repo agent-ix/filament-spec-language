@@ -116,7 +116,7 @@ fn on_each_fork_window_world() -> timed_world::World {
     )
 }
 
-fn settle(world: &timed_world::World) -> AnalyzeRecord {
+fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let request = fsl_analyze::exact_probabilistic::ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
@@ -131,24 +131,29 @@ fn settle(world: &timed_world::World) -> AnalyzeRecord {
         limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+    let analysis_request = request;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            work_units: output_limits.accounting.work_units,
+            output_bytes: output_limits.emit.output_bytes,
         },
     );
-    fsl_analyze::analyze::analyze_items(
+    let record = fsl_analyze::analyze::analyze_items(
         &engines,
         vec![fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
-            request,
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
+        &mut output_admission,
     )
-    .expect("the item settles")
-    .remove(0)
+    .expect("the explicit analysis request admits its output")
+    .remove(0);
+    (record, output_admission)
 }
 
 fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
@@ -167,14 +172,16 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
     Rational::new(integer("numerator")?, integer("denominator")?).ok()
 }
 
-fn settled_record(record: &AnalyzeRecord, context: &str) -> (String, Option<Rational>) {
+fn settled_record(
+    record: &AnalyzeRecord,
+    context: &str,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> (String, Option<Rational>) {
     let Some(terminal) = record.terminal() else {
         panic!("{context}: expected a terminal result for this exact route: {record:#?}");
     };
-    let outcome = serde_json::to_value(
-        fsl_replay::OutcomeItem::from_terminal(terminal).expect("terminal projects"),
-    )
-    .expect("the outcome serializes");
+    let outcome = fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission)
+        .expect("the outcome serializes");
     let word = outcome["result"]
         .as_str()
         .expect("a result word")
@@ -196,7 +203,8 @@ fn settled_record(record: &AnalyzeRecord, context: &str) -> (String, Option<Rati
 }
 
 fn exact_settled(world: &timed_world::World, context: &str) -> (String, Option<Rational>) {
-    settled_record(&settle(world), context)
+    let (record, mut output_admission) = settle(world);
+    settled_record(&record, context, &mut output_admission)
 }
 
 fn proved(value: Rational) -> (String, Option<Rational>) {
@@ -350,14 +358,13 @@ fn exact_on_each_windows_reset_and_condition_on_activation() {
 #[trace("TC-709", "FR-204-AC-57")]
 #[test]
 fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
-    let record = settle(&on_each_multi_instance_world());
+    let (record, mut output_admission) = settle(&on_each_multi_instance_world());
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
-    let outcome = serde_json::to_value(
-        fsl_replay::OutcomeItem::from_terminal(terminal).expect("terminal projects"),
-    )
-    .expect("the outcome serializes");
+    let outcome =
+        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+            .expect("the outcome serializes");
     assert_eq!(outcome["result"], "refuted", "{record:#?}");
     let document = record
         .probabilistic_counterexample
@@ -436,7 +443,7 @@ fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(),
 }
 
 fn honest_window_document(world: &timed_world::World) -> Json {
-    let record = settle(world);
+    let (record, _output_admission) = settle(world);
     let terminal = record.terminal().expect("a terminal result");
     let bytes = terminal
         .exact_certificate_document()

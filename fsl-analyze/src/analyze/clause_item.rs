@@ -343,7 +343,9 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload, cancel| subject.replay(payload, cancel)),
+                        replay: Box::new(|payload, cancel, output_owner| {
+                            subject.replay(payload, cancel, output_owner)
+                        }),
                     },
                     output_owner,
                     cancel,
@@ -386,8 +388,9 @@ impl<'a> ClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay(payload, cancel)
+        self.replay(payload, cancel, output_owner)
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
@@ -421,6 +424,7 @@ impl<'a> ClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         poll_replay_cancel(cancel)?;
         let fault =
@@ -455,9 +459,9 @@ impl<'a> ClauseSubject<'a> {
         let envelope = match retained {
             Some(envelope) => envelope,
             None if clause_has_reference_literal(self.package.graph(), self.node) => {
-                replay_wire(&inputs, shape, payload)?.1
+                replay_wire(&inputs, shape, payload, output_owner)?.1
             }
-            None => return replay_over(&inputs, shape, payload),
+            None => return replay_over(&inputs, shape, payload, output_owner),
         };
         let subject = fsl_replay::checked_subject(&self.simulation(), self.proof_bounds.clone())
             .ok_or_else(|| fault("checked-source-subject"))?;
@@ -589,9 +593,10 @@ pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_replay_cancel(inputs.cancel)?;
-    let (wire, envelope) = replay_wire(inputs, shape, payload)?;
+    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
     replay_model_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
@@ -689,6 +694,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample<T>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
@@ -716,6 +722,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
         },
         shape,
         payload,
+        output_owner,
     )
 }
 
@@ -747,6 +754,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
     parts: WireParts<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample<T>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
@@ -793,7 +801,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(binding)?,
+        documents: super::replay_documents(binding, output_owner)?,
     };
     let envelope = replay_envelope(&shape, payload, limits, backend)?;
     Ok((wire, envelope))
@@ -809,6 +817,7 @@ pub(super) fn request_and_envelope_model_subject<
     parts: WireParts<'_, '_>,
     occurrence: &OccurrenceKey,
     payload: &TemporalCounterexample<T>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (
         ReplayRequestWire,
@@ -851,7 +860,7 @@ pub(super) fn request_and_envelope_model_subject<
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(binding)?,
+        documents: super::replay_documents(binding, output_owner)?,
     };
     let envelope = WitnessEnvelope::reconstruct_model_subject(
         WitnessPacket {
@@ -962,6 +971,7 @@ pub(crate) fn replay_protocol_over(
     inputs: &ProtocolReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let ReplayShape {
@@ -1005,7 +1015,7 @@ pub(crate) fn replay_protocol_over(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision: inputs.provision.wire_entries(),
-        documents: super::replay_documents(inputs.binding)?,
+        documents: super::replay_documents(inputs.binding, output_owner)?,
     };
     let envelope = WitnessEnvelope::reconstruct(
         WitnessPacket {
@@ -1256,8 +1266,13 @@ impl<'a> PackageClauseSubject<'a> {
                             },
                         },
                         certificate_limits: certificate_limits(&subject.limits.engines),
-                        replay: Box::new(|payload, cancel| {
-                            subject.replay_with_timing(payload, subject.replay_timing(), cancel)
+                        replay: Box::new(|payload, cancel, output_owner| {
+                            subject.replay_with_timing(
+                                payload,
+                                subject.replay_timing(),
+                                cancel,
+                                output_owner,
+                            )
                         }),
                     },
                     output_owner,
@@ -1382,7 +1397,9 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload, cancel| subject.replay(payload, cancel)),
+                        replay: Box::new(|payload, cancel, output_owner| {
+                            subject.replay(payload, cancel, output_owner)
+                        }),
                     },
                     output_owner,
                     cancel,
@@ -1456,8 +1473,9 @@ impl<'a> PackageClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay_with_timing(payload, self.replay_timing(), cancel)
+        self.replay_with_timing(payload, self.replay_timing(), cancel, output_owner)
     }
 
     fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
@@ -1483,8 +1501,9 @@ impl<'a> PackageClauseSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay_with_timing(payload, None, cancel)
+        self.replay_with_timing(payload, None, cancel, output_owner)
     }
 
     #[implements("FR-940-AC-6", "FR-850-AC-2")]
@@ -1493,6 +1512,7 @@ impl<'a> PackageClauseSubject<'a> {
         payload: &TemporalCounterexample,
         timed: Option<fsl_replay::TimedReplay>,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         poll_replay_cancel(cancel)?;
         let fault =
@@ -1525,6 +1545,7 @@ impl<'a> PackageClauseSubject<'a> {
                 transcript: CLAUSE_TRANSCRIPT,
             },
             payload,
+            output_owner,
         )?;
         fsl_replay::replay_model_trace_from_package(
             wire,
@@ -1873,8 +1894,8 @@ impl<'a> PackageProtocolWork<'a> {
                     max_messages: self.form.max_messages,
                     max_live_instances: self.form.max_live_instances,
                 };
-                let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>| {
-                    self.replay(&trace, payload)
+                let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                    self.replay(&trace, payload, output_owner)
                 });
                 let report = settle_protocol_item(
                     index,
@@ -1920,6 +1941,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         &self,
         trace: &ProtocolTraceSubject,
         payload: &TemporalCounterexample<ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
@@ -1963,6 +1985,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
             },
             shape,
             payload,
+            output_owner,
         )?;
         replay_protocol_trace_from_package(
             wire,
@@ -2151,6 +2174,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             universes: vec![],
         };
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
+        let output_owner = &mut replay_owner;
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "agent-ix".to_owned(),
             identity: "ix://test/run".to_owned(),
@@ -2202,6 +2232,7 @@ protocol Flow using p over (input: M::Widget) on origin {
                 transcript: "<<<assertion|model_check|deadlock|>>>",
             },
             &payload,
+            output_owner,
         )
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));

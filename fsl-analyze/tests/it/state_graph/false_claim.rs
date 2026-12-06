@@ -74,6 +74,7 @@ fn r54_a_trap_forged_for_a_true_always_possible_claim_is_not_reproduced() {
             },
             &["g"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the trap's stem is a real path of the game");
     assert!(

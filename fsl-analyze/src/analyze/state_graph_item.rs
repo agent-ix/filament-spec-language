@@ -221,10 +221,10 @@ fn run_with_accounting(
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     if read.digital {
-        return Ok(run_digital(read, cancel, accounting));
+        return Ok(run_digital(read, cancel, accounting, owner));
     }
     if read.timed {
-        return Ok(run_timed(read, cancel, accounting));
+        return Ok(run_timed(read, cancel, accounting, owner));
     }
     let Run { claim, form, .. } = *read;
     let Ok(system) = ModelSystem::new(read.simulation()) else {
@@ -261,7 +261,7 @@ fn run_with_accounting(
         }
         Ok(())
     });
-    let replay = |instance: &StateGraphInstanceOutcome| {
+    let replay = |instance: &StateGraphInstanceOutcome, output_owner: &mut OutputAdmission| {
         #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
         let mut evidence = evidence_of(&system, claim, instance)
             .ok_or_else(|| ReplayRefusal::Fault(InternalFault::new("analyze", "graph-evidence")))?;
@@ -269,7 +269,7 @@ fn run_with_accounting(
         if let Some(alter) = read.alter {
             alter(&mut evidence);
         }
-        replay_instance(read, evidence, None, false).map_err(|refusal| *refusal)
+        replay_instance(read, evidence, None, false, output_owner).map_err(|refusal| *refusal)
     };
     let settled = match check_and_settle_state_graph_with_accounting(
         request, owner, cancel, replay, accounting,
@@ -405,6 +405,7 @@ fn run_digital(
     read: &Run<'_, '_>,
     cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    output_owner: &mut OutputAdmission,
 ) -> EngineReport {
     let Some(model) = read
         .input
@@ -662,9 +663,12 @@ fn run_digital(
             }
         };
         if let Some(evidence) = evidence.as_ref() {
-            match replay_instance(read, evidence.clone(), None, true) {
+            match replay_instance(read, evidence.clone(), None, true, output_owner) {
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
+                    if super::is_replay_materialization_failure(refusal.as_ref()) {
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(*refusal));
+                    }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
                     return allocation.report().unwrap_or_else(|| {
@@ -1371,6 +1375,7 @@ fn run_timed(
     read: &Run<'_, '_>,
     cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    output_owner: &mut OutputAdmission,
 ) -> EngineReport {
     let Some(model) = read
         .input
@@ -1530,9 +1535,18 @@ fn run_timed(
             Err(refusal) => return stopped(refusal, read, cancel),
         };
         if let Some(evidence) = evidence.as_ref() {
-            match replay_instance(read, evidence.clone(), Some(&certificate), false) {
+            match replay_instance(
+                read,
+                evidence.clone(),
+                Some(&certificate),
+                false,
+                output_owner,
+            ) {
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
+                    if super::is_replay_materialization_failure(refusal.as_ref()) {
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(*refusal));
+                    }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
                     return allocation.report().unwrap_or_else(|| {
@@ -1964,6 +1978,7 @@ fn replay_instance(
     evidence: GraphEvidence,
     certificate: Option<&fsl_replay::ZoneCertificate<ItemObligation<()>>>,
     digital: bool,
+    output_owner: &mut OutputAdmission,
 ) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
     let fault =
         |cause: &'static str| Box::new(ReplayRefusal::Fault(InternalFault::new("analyze", cause)));
@@ -2042,7 +2057,7 @@ fn replay_instance(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(read.binding)?,
+        documents: super::replay_documents(read.binding, output_owner)?,
     };
     let timed = (digital || certificate.is_some())
         .then(|| {

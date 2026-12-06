@@ -1122,7 +1122,10 @@ pub fn check_and_settle_state_graph(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    replay: impl FnMut(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
     check_and_settle_state_graph_until(request, output_owner, cancel, replay, None)
 }
@@ -1137,7 +1140,10 @@ pub fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    replay: impl FnMut(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
     check_and_settle_state_graph_until(request, output_owner, cancel, replay, Some(accounting))
@@ -1152,7 +1158,10 @@ fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    mut replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    mut replay: impl FnMut(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
     let max_depth = request
@@ -1203,8 +1212,8 @@ fn check_and_settle_state_graph_until(
                 &temporal_clock_selections,
                 output_owner,
                 cancel,
-                |instance, _output_owner| {
-                    let result = replay(instance);
+                |instance, loan| {
+                    let result = replay(instance, loan);
                     if let Err(ReplayRefusal::Admission(
                         AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
                     )) = &result
