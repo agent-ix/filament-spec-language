@@ -51,7 +51,10 @@ fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        &(record.terminal().unwrap().value()),
+        TerminalValue::Refuted
+    ));
     assert!(record.exact_probabilistic.is_none());
     record
         .probabilistic_counterexample
@@ -451,10 +454,10 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
         )
         .expect("the explicit analysis request admits its output")
         .remove(0);
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
-        );
+        assert!(matches!(
+            &(record.terminal().unwrap().value()),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+        ));
         assert!(record.probabilistic_counterexample.is_none());
     }
 }
@@ -772,10 +775,10 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
     };
     let live = Cancel::new();
     let _count = live.count_charges();
-    assert_eq!(
-        run(&live).terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        &(run(&live).terminal().unwrap().value()),
+        TerminalValue::Refuted
+    ));
     let final_poll = live.charges();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let slot = Arc::new(OnceLock::<Cancel>::new());
@@ -789,10 +792,10 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
         });
         slot.set(cancel.clone()).unwrap();
         let record = run(&cancel);
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
-        );
+        assert!(matches!(
+            &(record.terminal().unwrap().value()),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+        ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
         assert_eq!(seen.load(Ordering::Relaxed), final_poll);
@@ -844,14 +847,14 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+    assert!(matches!(
+        &(record.terminal().unwrap().value()),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
             value: 1,
             required: None,
         })
-    );
+    ));
     assert!(record.probabilistic_counterexample.is_none());
 }
 
@@ -910,17 +913,17 @@ fn fix_round_producer_path_exhaustion_settles_incomplete_without_evidence() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record
+    assert!(matches!(
+        &(record
             .terminal()
             .expect("producer exhaustion must settle an incomplete terminal record")
-            .value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            .value()),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
             value: 0,
             required: None,
         })
-    );
+    ));
     assert!(record.probabilistic_counterexample.is_none());
     assert!(record.exact_probabilistic.is_none());
 }
@@ -1114,10 +1117,10 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record.terminal().expect("the fair maximum settles").value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        &(record.terminal().expect("the fair maximum settles").value()),
+        TerminalValue::Refuted
+    ));
     let token = record
         .probabilistic_counterexample
         .as_ref()
