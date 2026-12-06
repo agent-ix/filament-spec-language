@@ -205,11 +205,10 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
 }
 
 pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
-    match value.native_value() {
-        TerminalValue::Proved {
-            basis: ProofBasis::Reduced { reductions },
-            ..
-        } if !reductions.is_empty() => AccountingMethod::ReducedExploration,
+    match value.proof_view() {
+        Some((ProofBasis::Reduced { reductions }, _)) if !reductions.is_empty() => {
+            AccountingMethod::ReducedExploration
+        }
         _ => AccountingMethod::Exploration,
     }
 }
@@ -290,4 +289,84 @@ pub(crate) fn incomplete_stop(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use fsl_replay::{AppliedReduction, Certification, Proviso};
+    use ix_trace_rs::trace;
+
+    use super::{exploration_method, AccountingMethod, ProofBasis, TerminalValue};
+
+    #[test]
+    #[trace("FR-621-AC-37")]
+    fn reduced_method_preserves_native_basis_through_shared_certification_views() {
+        for nonempty in [false, true] {
+            let reductions = || {
+                if nonempty {
+                    vec![AppliedReduction::PartialOrder {
+                        proviso: Proviso::BreadthFirstRevisit,
+                    }]
+                } else {
+                    Vec::new()
+                }
+            };
+            let expected = if nonempty {
+                AccountingMethod::ReducedExploration
+            } else {
+                AccountingMethod::Exploration
+            };
+            let native = TerminalValue::Proved {
+                basis: ProofBasis::Reduced {
+                    reductions: reductions(),
+                },
+                certification: Certification::Uncertified,
+            };
+            assert_eq!(exploration_method(&native), expected);
+            assert_eq!(native.certification(), Some(Certification::Uncertified));
+
+            // Authored storage-observer input, not a checker-produced reduced proof.
+            // The source certification tests the view's effective ceiling separately
+            // from the actual producer's Uncertified case above.
+            let original = Arc::new(TerminalValue::Proved {
+                basis: ProofBasis::Reduced {
+                    reductions: reductions(),
+                },
+                certification: Certification::Certified,
+            });
+            assert_eq!(exploration_method(original.as_ref()), expected);
+            let original_basis = original.proof_view().expect("authored proof source").0;
+            let ProofBasis::Reduced { reductions } = original_basis else {
+                panic!("the fixture retains its original reduction metadata");
+            };
+            let original_storage = reductions.as_ptr();
+            let shared = TerminalValue::Shared(Arc::clone(&original));
+            assert_eq!(exploration_method(&shared), expected);
+            let capped = shared.cap_certification_from_bytes();
+            assert_eq!(exploration_method(&capped), expected);
+            let (basis, certification) = capped.proof_view().expect("capped original proof");
+            assert!(std::ptr::eq(basis, original_basis));
+            assert_eq!(certification, Certification::Uncertified);
+            assert_eq!(original.certification(), Some(Certification::Certified));
+            let ProofBasis::Reduced { reductions } = basis else {
+                panic!("the accounting observer must preserve the native basis");
+            };
+            assert_eq!(reductions.as_ptr(), original_storage);
+            assert_eq!(reductions.len(), usize::from(nonempty));
+            if nonempty {
+                assert!(matches!(
+                    reductions.as_slice(),
+                    [AppliedReduction::PartialOrder {
+                        proviso: Proviso::BreadthFirstRevisit,
+                    }]
+                ));
+            }
+        }
+        assert_eq!(
+            exploration_method(&TerminalValue::Failed),
+            AccountingMethod::Exploration
+        );
+    }
 }
