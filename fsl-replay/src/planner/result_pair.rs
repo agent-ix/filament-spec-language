@@ -505,8 +505,10 @@ fn valid_effective_type(identity: &Value) -> bool {
 
 #[implements("FR-530-AC-18")]
 fn valid_proof_basis(basis: &Value) -> bool {
-    if crate::read_plugin_basis(basis).is_ok() {
-        return true;
+    match crate::read_plugin_basis(basis) {
+        Ok(crate::proof_result::ProofBasis::Reduced { .. }) => return false,
+        Ok(_) => return true,
+        Err(_) => {}
     }
     let Some(basis) = basis.as_object() else {
         return false;
@@ -725,34 +727,75 @@ fn valid_object_reference(value: &Value) -> bool {
         && reference
             .get("identity")
             .and_then(Value::as_str)
-            .is_some_and(|identity| {
-                !identity.is_empty()
-                    && identity.len() % 2 == 0
-                    && identity
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
+            .is_some_and(valid_utf8_hex_identity)
 }
 
 #[implements("FR-530-AC-18")]
 fn valid_node_key(value: &Value) -> bool {
-    let Some(node) = value.as_object() else {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        let Some(node) = value.as_object() else {
+            return false;
+        };
+        if exact_members(
+            node,
+            &["package", "path", "ordinal"],
+            "/result/cause/basis/reference/universe",
+        )
+        .is_err()
+            || !node
+                .get("package")
+                .and_then(Value::as_str)
+                .is_some_and(|package| !package.is_empty())
+            || node.get("ordinal").and_then(Value::as_u64).is_none()
+        {
+            return false;
+        }
+        let Some(path) = node.get("path").and_then(Value::as_array) else {
+            return false;
+        };
+        if path.is_empty() {
+            return false;
+        }
+        for segment in path {
+            if segment.is_string() {
+                continue;
+            }
+            if segment.is_object() {
+                pending.push(segment);
+            } else {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[implements("FR-530-AC-18")]
+fn valid_utf8_hex_identity(identity: &str) -> bool {
+    if identity.is_empty() || identity.len() % 2 != 0 {
         return false;
-    };
-    exact_members(
-        node,
-        &["package", "node"],
-        "/result/cause/basis/reference/universe",
-    )
-    .is_ok()
-        && node
-            .get("package")
-            .and_then(Value::as_str)
-            .is_some_and(|package| !package.is_empty())
-        && node
-            .get("node")
-            .and_then(Value::as_str)
-            .is_some_and(|node| !node.is_empty())
+    }
+    let mut decoded = Vec::new();
+    if decoded.try_reserve_exact(identity.len() / 2).is_err() {
+        return false;
+    }
+    for pair in identity.as_bytes().chunks_exact(2) {
+        let (Some(high), Some(low)) = (hex_nibble(pair[0]), hex_nibble(pair[1])) else {
+            return false;
+        };
+        decoded.push((high << 4) | low);
+    }
+    std::str::from_utf8(&decoded).is_ok()
+}
+
+#[implements("FR-530-AC-18")]
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
 }
 
 #[implements("FR-530-AC-18")]
@@ -870,7 +913,12 @@ fn valid_symmetry_class(value: &Value) -> bool {
                     && keys
                         .iter()
                         .all(|key| key.as_str().is_some_and(|key| !key.is_empty()))
-                    && keys.windows(2).all(|pair| pair[0] < pair[1])
+                    && keys.windows(2).all(|pair| {
+                        pair[0]
+                            .as_str()
+                            .zip(pair[1].as_str())
+                            .is_some_and(|(left, right)| left < right)
+                    })
             })
 }
 

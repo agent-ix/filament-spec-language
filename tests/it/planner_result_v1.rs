@@ -226,7 +226,7 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
             instance: None,
             value: ExactOrBounds::Bounds {
                 lower: rational.clone(),
-                upper: ExactBound::Finite(rational),
+                upper: ExactBound::Finite(rational.clone()),
             },
             extremum: Some(Extremum::Min),
         }],
@@ -259,9 +259,11 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
             "owner_effective_type": null
         },
         "type": "reference",
-        "universe": {"package": "model", "node": "World"}
+        "universe": {"package": "model", "path": ["World"], "ordinal": 0}
     });
     assert!(PlannerResultPair::read(empty_binding.clone()).is_ok());
+    empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"]["identity"] = json!("ff");
+    assert!(PlannerResultPair::read(empty_binding.clone()).is_err());
     empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"] = json!({});
     assert!(PlannerResultPair::read(empty_binding).is_err());
 
@@ -295,6 +297,17 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     let mut null_stabiliser = reduced_pair;
     null_stabiliser["result"]["cause"]["basis"]["reductions"][0]["stabiliser"][0] = Value::Null;
     assert!(PlannerResultPair::read(null_stabiliser).is_err());
+
+    let mut plugin_reduction_row = emitted.clone();
+    plugin_reduction_row["result"]["cause"]["basis"] = json!({
+        "type": "reduced",
+        "reductions": [{
+            "reduction": "partial-order",
+            "parameters": {"proviso": "breadth-first-revisit"},
+            "row": "plugin-row"
+        }]
+    });
+    assert!(PlannerResultPair::read(plugin_reduction_row).is_err());
 
     let mut witnessed = emitted.clone();
     witnessed["result"]["cause"]["basis"] = serde_json::to_value(ProofBasis::Witness {
