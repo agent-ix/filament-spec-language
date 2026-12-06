@@ -3087,10 +3087,6 @@ mod tests {
     #[trace("FR-145-AC-15", "FSpec-FR-331-AC-87")]
     fn retained_refinement_replay_shares_only_admitted_original_inconclusive_source() {
         let original = RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));
-        let original_cause = match &original {
-            RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
-            _ => unreachable!(),
-        };
         let requested = u64::try_from(RetainedRefinementTraceSettlement::retained_bytes()).unwrap();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
@@ -3099,31 +3095,34 @@ mod tests {
 
         let retained = RetainedRefinementTraceSettlement::try_retain(original, &mut owner)
             .expect("the request owner admits the one shared native settlement");
+        assert_eq!(owner.output_bytes(), requested);
         let RefinementTraceSettlement::Inconclusive(cause) = retained.borrowed_settlement() else {
             panic!("the source remains its original inconclusive settlement")
         };
         let parity = retained
             .replay_parity_handle()
             .expect("the admitted inconclusive source yields its checked handle");
-        assert!(std::ptr::eq(original_cause, cause as *const _));
         assert!(std::ptr::eq(cause as *const _, parity.cause() as *const _));
 
         let denied_original =
             RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));
-        let denied_cause = match &denied_original {
-            RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
-            _ => unreachable!(),
-        };
         let (returned, failure) =
             RetainedRefinementTraceSettlement::try_retain(denied_original, &mut owner)
                 .expect_err("the same owner rejects an unbudgeted second source");
         let RefinementTraceSettlement::Inconclusive(returned_cause) = returned else {
             panic!("denial preserves the original settlement variant")
         };
-        assert!(std::ptr::eq(
-            denied_cause as *const _,
-            returned_cause as *const _
-        ));
+        let crate::result::DisagreementCause::Verdicts { proved, replayed } = returned_cause else {
+            panic!("denial preserves the original typed verdict disagreement")
+        };
+        assert_eq!(
+            proved.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+        assert_eq!(
+            replayed.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
         assert_eq!(
             failure,
             OutputAdmissionFailure::OutputBytes {
@@ -3132,6 +3131,7 @@ mod tests {
                 requested,
             }
         );
+        assert_eq!(owner.output_bytes(), requested);
 
         let mut inline_owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
@@ -3150,6 +3150,7 @@ mod tests {
             RetainedRefinementTraceStorage::Inline(RefinementTraceSettlement::Stopped(_))
         ));
         assert!(inline.replay_parity_handle().is_none());
+        assert_eq!(inline_owner.output_bytes(), 0);
     }
 
     /// One concrete step of [`failing_compensation`]: in the candidate graph
