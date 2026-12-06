@@ -221,8 +221,8 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
 #[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
 #[test]
 fn value_materialization_preserves_funding_failure_kind() {
-    use fsl_foundation::budget::OutputAdmissionFailure;
     use filament_exact::ValueFundingError;
+    use fsl_foundation::budget::OutputAdmissionFailure;
 
     let policy = ReplayRefusal::ValueMaterialization(ValueFundingError::Policy(
         OutputAdmissionFailure::Work {
@@ -242,22 +242,67 @@ fn value_materialization_preserves_funding_failure_kind() {
         })
     ));
     assert_eq!(policy.native_allocation_requested(), None);
+    let policy_document =
+        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&policy))
+            .expect("policy refusal document");
+    assert_eq!(policy_document["last_stage"], "S8");
+    assert_eq!(policy_document["category"], "resource_exhausted");
+    assert_eq!(
+        policy_document["diagnostics"][0]["code"],
+        "resource_exhausted"
+    );
+    assert_eq!(
+        policy_document["diagnostics"][0]["cause"],
+        "insufficient-next-charge"
+    );
+    assert_eq!(
+        policy_document["diagnostics"][0]["details"],
+        serde_json::json!({
+            "limit_kind": "work", "limit": 17, "consumed": 16,
+        })
+    );
 
-    let allocation = ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation {
-        requested: 47,
-    });
+    let allocation =
+        ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation { requested: 47 });
     assert_eq!(allocation.code(), Code::ResourceExhausted);
     assert_eq!(allocation.cause(), Some("allocation-failed"));
     assert_eq!(allocation.output_admission_failure(), None);
     assert_eq!(allocation.native_allocation_requested(), Some(47));
+    let allocation_document =
+        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&allocation))
+            .expect("allocation refusal document");
+    assert_eq!(allocation_document["last_stage"], "S8");
+    assert_eq!(allocation_document["category"], "resource_exhausted");
+    assert_eq!(
+        allocation_document["diagnostics"][0]["cause"],
+        "allocation-failed"
+    );
+    assert_eq!(
+        allocation_document["diagnostics"][0]["details"],
+        serde_json::json!({
+            "requested": "47",
+        })
+    );
 
-    let capacity = ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity {
-        requested: 53,
-    });
+    let capacity =
+        ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested: 53 });
     assert_eq!(capacity.code(), Code::ResourceExhausted);
     assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
     assert_eq!(capacity.output_admission_failure(), None);
     assert_eq!(capacity.native_allocation_requested(), None);
+    let capacity_document =
+        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&capacity))
+            .expect("capacity refusal document");
+    assert_eq!(capacity_document["last_stage"], "S8");
+    assert_eq!(capacity_document["category"], "resource_exhausted");
+    assert_eq!(
+        capacity_document["diagnostics"][0]["cause"],
+        "reservation-size-overflow"
+    );
+    assert_eq!(
+        capacity_document["diagnostics"][0]["details"],
+        serde_json::Value::Null
+    );
 }
 
 /// Replay materialization keeps the allocator and reservation-size leaves
