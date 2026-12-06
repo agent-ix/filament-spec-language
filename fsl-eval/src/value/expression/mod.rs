@@ -38,8 +38,8 @@ pub use causes::{
 pub mod chain_oracle;
 mod clause_set;
 pub(crate) use clause_set::{
-    evaluate_with_meter_factory as evaluate_clause_set_using, ClauseHost,
-    Verdict as ClauseSetVerdict,
+    evaluate_policy as evaluate_clause_set_policy,
+    evaluate_with_meter_factory as evaluate_clause_set_using, ClauseHost, ClauseSetPolicy,
 };
 
 mod closure;

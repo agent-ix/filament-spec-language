@@ -24,7 +24,7 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::trace;
 
-use super::{run_group, verdict, ClauseHost, ClauseSetEntry, Verdict};
+use super::{run_group, verdict, ClauseHost, ClauseSetEntry, ClauseSetOutcome, ClauseSetPolicy};
 use crate::value::{CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 
 fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservations)])) {
@@ -140,7 +140,7 @@ struct Host<'a> {
     first: RefCell<Option<BudgetStop>>,
     events: RefCell<Vec<&'static str>>,
     bodies: Cell<usize>,
-    native_verdict: Cell<Option<Verdict>>,
+    native_verdict: Cell<Option<ClauseSetOutcome>>,
 }
 impl<'a> Host<'a> {
     fn new(
@@ -160,13 +160,25 @@ impl<'a> Host<'a> {
         }
     }
 }
-impl ClauseHost for Host<'_> {
-    type Evaluation = ClauseEvaluation;
-    fn allocation_failed(&self, original: &ClauseEvaluation) -> bool {
-        super::allocation_failed(original)
+impl ClauseSetPolicy for Host<'_> {
+    type Input = AdmittedObservations;
+    type Evaluation = (ClauseEvaluation, Meter);
+    type Entry = ClauseSetEntry;
+    fn entry(&self, name: QualifiedName, (evaluation, meter): Self::Evaluation) -> Self::Entry {
+        ClauseSetEntry {
+            name,
+            evaluation,
+            meter,
+        }
     }
-    fn verdict(&self, original: &ClauseEvaluation) -> Verdict {
-        let result = verdict(original);
+    fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation) {
+        (entry.name, (entry.evaluation, entry.meter))
+    }
+    fn allocation_failed(&self, original: &Self::Evaluation) -> bool {
+        super::allocation_failed(&original.0)
+    }
+    fn verdict(&self, original: &Self::Evaluation) -> ClauseSetOutcome {
+        let result = verdict(&original.0);
         self.native_verdict.set(Some(result));
         result
     }
@@ -181,17 +193,17 @@ impl ClauseHost for Host<'_> {
         if self.prepared {
             self.clone_name(name).map(Some)
         } else {
-            <CheckedPackage as ClauseHost>::prepare_name(self.package, name)
+            Ok(None)
         }
     }
     fn clone_name(&self, name: &QualifiedName) -> Result<QualifiedName, CallFailure> {
         self.events.borrow_mut().push("name");
-        <CheckedPackage as ClauseHost>::clone_name(self.package, name)
+        Ok(name.clone())
     }
     fn before_push<T>(&self, values: &mut Vec<T>) -> Result<(), CallFailure> {
         self.events.borrow_mut().push("slot");
         let Some(owner) = self.slots else {
-            return <CheckedPackage as ClauseHost>::before_push(self.package, values);
+            return Ok(());
         };
         if let Err(original) = owner.retain(u64::try_from(size_of::<T>()).expect("native slot")) {
             self.first.borrow_mut().get_or_insert(original);
@@ -212,23 +224,29 @@ impl ClauseHost for Host<'_> {
     ) -> Result<ClauseObservation, CallFailure> {
         <CheckedPackage as ClauseHost>::clause_observation(self.package, name, observations)
     }
-    fn clause(
+    fn clause_using(
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
         types: &TypeEnvironment,
-        meter: &mut Meter,
-    ) -> Result<ClauseEvaluation, CallFailure> {
+        fresh_meter: &mut dyn FnMut() -> Meter,
+    ) -> Result<Self::Evaluation, CallFailure> {
+        let mut meter = fresh_meter();
         self.events.borrow_mut().push("body");
         self.bodies.set(self.bodies.get() + 1);
-        let original =
-            <CheckedPackage as ClauseHost>::clause(self.package, name, observations, types, meter);
+        let original = <CheckedPackage as ClauseHost>::clause(
+            self.package,
+            name,
+            observations,
+            types,
+            &mut meter,
+        );
         if self.cancel_after_body {
             self.slots
                 .expect("this control supplied the real slot owner")
                 .cancel(CancelCause::Requested);
         }
-        original
+        original.map(|evaluation| (evaluation, meter))
     }
 }
 
@@ -270,13 +288,13 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             );
             assert!(host.first.borrow().is_none());
             if stopped {
-                assert!(seen[0] == Verdict::Incomplete);
+                assert!(seen[0] == ClauseSetOutcome::Incomplete);
                 assert!(
                     matches!(&results[0].evaluation.evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(original)) if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == 0 && original.consumed == 0)
                 );
                 assert_eq!(super::combine(&seen), super::ClauseSetOutcome::Incomplete);
             } else {
-                assert!(seen[0] == Verdict::False);
+                assert!(seen[0] == ClauseSetOutcome::False);
                 assert_eq!(super::combine(&seen), super::ClauseSetOutcome::False);
                 assert!(matches!(
                     results[0].evaluation.evaluation.outcome,
@@ -311,7 +329,7 @@ fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
             1,
             "capacity preflight owns no future result LEN"
         );
-        assert!(host.native_verdict.get() == Some(Verdict::False));
+        assert!(host.native_verdict.get() == Some(ClauseSetOutcome::False));
         assert!(results.is_empty());
         assert!(seen.is_empty());
         assert_eq!(
@@ -350,7 +368,7 @@ fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
             *host.events.borrow(),
             ["body", "slot", "name", "slot", "body", "slot", "name", "slot"]
         );
-        assert!(seen == [Verdict::False, Verdict::True]);
+        assert!(seen == [ClauseSetOutcome::False, ClauseSetOutcome::True]);
         assert_eq!(super::combine(&seen), super::ClauseSetOutcome::False);
         let ordinary_entries: Vec<_> = clauses
             .iter()

@@ -20,7 +20,7 @@ use super::super::domain::values::Values;
 use super::super::walk::{stop, Walk};
 use super::super::{ClauseInfo, ModelKeyError, ModelKeyExpansionError, BROKEN};
 use crate::simulation::ExpansionStop;
-use crate::value::{ClauseHost, ClauseSetOutcome, ClauseSetVerdict, QualifiedName};
+use crate::value::{ClauseSetOutcome, ClauseSetPolicy, QualifiedName};
 
 type Original = DiagnosticEvaluation<ReferenceOrigins>;
 struct Retained<'points> {
@@ -46,6 +46,11 @@ impl<'points> Retained<'points> {
     }
 }
 
+struct RetainedEntry<'points> {
+    name: QualifiedName,
+    evaluation: Retained<'points>,
+}
+
 enum Clauses<'prepared> {
     Source(&'prepared fsl_package::CheckedPackage),
     Package(super::super::walk::DiagnosticPackageClauses<'prepared>),
@@ -65,13 +70,14 @@ impl Resolved<'_> {
     }
 }
 
-struct Host<'walk, 'state, 'tree> {
+struct Host<'walk, 'state, 'tree, O> {
+    observations: std::marker::PhantomData<O>,
     walk: &'walk Walk<'state, 'tree>,
     clauses: Clauses<'walk>,
     expansion: RefCell<Option<ExpansionStop>>,
 }
 
-impl<'walk, 'state, 'tree> Host<'walk, 'state, 'tree> {
+impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
     fn unwind(&self, original: ExpansionStop) -> CallFailure {
         self.expansion.borrow_mut().get_or_insert(original);
         // Private synchronous unwind only: conjunction retrieves the original
@@ -146,10 +152,10 @@ impl<'walk, 'state, 'tree> Host<'walk, 'state, 'tree> {
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn native_clause<O: std::borrow::Borrow<Observation>>(
+    fn native_clause<Q: std::borrow::Borrow<Observation>>(
         &self,
         name: &QualifiedName,
-        observations: &AdmittedObservations<O>,
+        observations: &AdmittedObservations<Q>,
     ) -> Result<Retained<'state>, CallFailure> {
         let clause = self.resolve(name, observations)?;
         let evaluated = match clause {
@@ -182,10 +188,10 @@ impl<'walk, 'state, 'tree> Host<'walk, 'state, 'tree> {
         })
     }
 
-    fn resolve<O>(
+    fn resolve<Q>(
         &self,
         name: &QualifiedName,
-        observations: &AdmittedObservations<O>,
+        observations: &AdmittedObservations<Q>,
     ) -> Result<Resolved<'_>, CallFailure> {
         let Some(selected) = name.as_unqualified() else {
             return Err(InputRefusal::UnknownClause(self.display_name(name)?).into());
@@ -234,10 +240,18 @@ impl<'walk, 'state, 'tree> Host<'walk, 'state, 'tree> {
     }
 }
 
-impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
-    for Host<'walk, 'state, 'tree>
+impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
+    for Host<'walk, 'state, 'tree, O>
 {
+    type Input = AdmittedObservations<O>;
     type Evaluation = Retained<'state>;
+    type Entry = RetainedEntry<'state>;
+    fn entry(&self, name: QualifiedName, evaluation: Self::Evaluation) -> Self::Entry {
+        RetainedEntry { name, evaluation }
+    }
+    fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation) {
+        (entry.name, entry.evaluation)
+    }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn allocation_failed(&self, evaluation: &Retained<'state>) -> bool {
@@ -263,26 +277,26 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn verdict(&self, evaluation: &Retained<'state>) -> ClauseSetVerdict {
+    fn verdict(&self, evaluation: &Retained<'state>) -> ClauseSetOutcome {
         match evaluation.original() {
             DiagnosticEvaluation::Completed {
                 value: Value::Boolean(true),
                 ..
-            } => ClauseSetVerdict::True,
+            } => ClauseSetOutcome::True,
             DiagnosticEvaluation::Completed {
                 value: Value::Boolean(false),
                 ..
-            } => ClauseSetVerdict::False,
+            } => ClauseSetOutcome::False,
             DiagnosticEvaluation::FamilyIncomplete { .. }
             | DiagnosticEvaluation::Stopped {
                 cause: DiagnosticStop::KernelAccounting { .. } | DiagnosticStop::Budget(_),
                 ..
-            } => ClauseSetVerdict::Incomplete,
+            } => ClauseSetOutcome::Incomplete,
             DiagnosticEvaluation::Completed { .. }
             | DiagnosticEvaluation::Stopped { .. }
             | DiagnosticEvaluation::Unavailable { .. }
             | DiagnosticEvaluation::FamilyRefused { .. }
-            | DiagnosticEvaluation::FamilyUndefined { .. } => ClauseSetVerdict::Undecided,
+            | DiagnosticEvaluation::FamilyUndefined { .. } => ClauseSetOutcome::Undecided,
         }
     }
 
@@ -314,7 +328,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
                 ..
             }
         ) {
-            <Self as ClauseHost<O>>::before_push(self, values)?;
+            <Self as ClauseSetPolicy>::before_push(self, values)?;
             return Ok(evaluation);
         }
         let retain = self.walk.diagnostic_clause_storage.ok_or_else(|| {
@@ -325,7 +339,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
         })?;
         let (original, selection) = evaluation.into_parts();
         match retain(original, &mut || {
-            <Self as ClauseHost<O>>::before_push(self, values)
+            <Self as ClauseSetPolicy>::before_push(self, values)
         }) {
             Ok(original) => Ok(Retained {
                 original: Some(original),
@@ -343,11 +357,9 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
 
     fn with_prior_results<T>(
         &self,
-        results: &mut Vec<crate::value::ClauseSetEntry<Retained<'state>>>,
+        results: &mut Vec<RetainedEntry<'state>>,
         index: usize,
-        run: &mut dyn FnMut(
-            &mut Vec<crate::value::ClauseSetEntry<Retained<'state>>>,
-        ) -> Result<T, CallFailure>,
+        run: &mut dyn FnMut(&mut Vec<RetainedEntry<'state>>) -> Result<T, CallFailure>,
     ) -> Result<T, CallFailure> {
         let valid = results.get(index).is_some_and(|entry| {
             !matches!(
@@ -402,7 +414,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
 
     #[implements("FR-226-AC-13")]
     fn prepare_name(&self, name: &QualifiedName) -> Result<Option<QualifiedName>, CallFailure> {
-        <Self as ClauseHost<O>>::clone_name(self, name).map(Some)
+        <Self as ClauseSetPolicy>::clone_name(self, name).map(Some)
     }
 
     fn clone_name(&self, name: &QualifiedName) -> Result<QualifiedName, CallFailure> {
@@ -476,16 +488,6 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
     ) -> Result<Retained<'state>, CallFailure> {
         self.native_clause(name, observations)
     }
-
-    fn clause(
-        &self,
-        name: &QualifiedName,
-        observations: &AdmittedObservations<O>,
-        _types: &filament_semantic_value::declaration::TypeEnvironment,
-        _meter: &mut filament_exact::Meter,
-    ) -> Result<Retained<'state>, CallFailure> {
-        self.native_clause(name, observations)
-    }
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -508,6 +510,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
     };
     let host = Host {
         walk,
+        observations: std::marker::PhantomData,
         clauses: authority,
         expansion: RefCell::new(None),
     };
@@ -532,10 +535,11 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
             values.required(list)
         })?;
     for (clause, observations) in clauses.iter().zip(&observations) {
-        let name = match <Host<'_, '_, '_> as ClauseHost<O>>::clone_name(&host, &clause.qualified) {
-            Ok(name) => name,
-            Err(original) => return stop_call(walk, &host, original),
-        };
+        let name =
+            match <Host<'_, '_, '_, O> as ClauseSetPolicy>::clone_name(&host, &clause.qualified) {
+                Ok(name) => name,
+                Err(original) => return stop_call(walk, &host, original),
+            };
         let mut ready = Some((name, observations));
         walk.prepare_native_values(&mut |values| {
             let ready = ready
@@ -546,7 +550,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
         })?;
     }
     let evaluated =
-        crate::value::evaluate_clause_set_using(&host, &set, walk.system.types, &mut || {
+        crate::value::evaluate_clause_set_policy(&host, &set, walk.system.types, &mut || {
             walk.system.fresh_meter()
         });
     if let Some(original) = host.expansion.borrow_mut().take() {
@@ -621,9 +625,9 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
     }
 }
 
-fn stop_call<T>(
+fn stop_call<T, O>(
     walk: &Walk<'_, '_>,
-    host: &Host<'_, '_, '_>,
+    host: &Host<'_, '_, '_, O>,
     original: CallFailure,
 ) -> Result<T, ExpansionStop> {
     if let Some(original) = host.expansion.borrow_mut().take() {

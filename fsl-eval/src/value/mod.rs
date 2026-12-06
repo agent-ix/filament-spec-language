@@ -34,9 +34,9 @@ pub use expression::{
     ModelRelationEvaluation, S6aRewardEvaluator,
 };
 pub(crate) use expression::{
-    evaluate_clause_set_using, evaluate_hyper_holds_with_component_bindings,
-    evaluate_model_relation_tuple, evaluate_state_clause_frame_diagnostic, ClauseHost,
-    ClauseSetVerdict,
+    evaluate_clause_set_policy, evaluate_clause_set_using,
+    evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple,
+    evaluate_state_clause_frame_diagnostic, ClauseHost, ClauseSetPolicy,
 };
 pub(crate) use expression::{
     evaluate_join_predicate_with_points_diagnostic,
