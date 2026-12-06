@@ -122,7 +122,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             if *request_index == foreign_index
     ));
     let record = refusal.record(foreign_index, plugin.clone());
-    assert_eq!(record.value(), &TerminalValue::Failed);
+    assert!(matches!(record.value(), TerminalValue::Failed));
     assert_eq!(record.backend(), Some(&plugin));
 }
 
