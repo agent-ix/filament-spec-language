@@ -2200,6 +2200,7 @@ impl OutcomeItem {
         Ok(item)
     }
 
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn admit_wire_bytes(
         item: &impl Serialize,
         owner: &mut fsl_foundation::budget::OutputAdmission,
