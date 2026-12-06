@@ -3637,6 +3637,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)
         }
+        AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
         AnalyzeDocumentError::CauseCodec(error) => {
             RunCause::ClauseOutput(NativeRunResultError::Witness(error))
         }

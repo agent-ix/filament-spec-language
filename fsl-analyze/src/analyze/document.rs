@@ -4886,6 +4886,9 @@ pub enum AnalyzeDocumentError {
     /// The actual runtime's reference catalog or output policy refused.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// Native accounting retained its original warning-storage refusal.
+    #[error(transparent)]
+    Accounting(fsl_replay::outcome::accounting::AccountingError),
     /// The request output owner refused semantic-incomplete materialization.
     #[error("analyze output admission failed: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
@@ -6694,7 +6697,7 @@ fn accounting_document_error(
         fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
             AnalyzeDocumentError::OutputAdmission(failure)
         }
-        _ => AnalyzeDocumentError::Fault,
+        original => AnalyzeDocumentError::Accounting(original),
     }
 }
 

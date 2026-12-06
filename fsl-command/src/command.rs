@@ -1299,6 +1299,9 @@ pub enum RunCause {
     /// An analyze run faulted while writing its document.
     #[error("the analyze run faulted")]
     AnalyzeFault,
+    /// Original native warning accounting refusal.
+    #[error(transparent)]
+    AnalyzeAccounting(fsl_replay::outcome::accounting::AccountingError),
     /// The plan's real output owner refused a projected field, value path or
     /// trace materialization charge.
     #[error("plan output admission failed: {0:?}")]
@@ -1578,6 +1581,15 @@ impl RunCause {
                 .and_then(|diagnostic| Code::from_code(diagnostic.code()))
                 .unwrap_or(Code::RuntimeInvariant),
             Self::AnalyzeEmission(cause) => cause.code(),
+            Self::AnalyzeAccounting(original) => match original {
+                fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
+                    Code::ResourceExhausted
+                }
+                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(_) => {
+                    Code::ResourceExhausted
+                }
+                _ => Code::RuntimeInvariant,
+            },
             Self::PlanOutputAdmission(_) => Code::ResourceExhausted,
             Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault | Self::MonitorCancelled => {
                 Code::RuntimeInvariant
@@ -1986,6 +1998,23 @@ impl RunError {
                         "path".to_owned(),
                         serde_json::Value::String(member.clone()),
                     )]))),
+                ])
+            }
+            RunCause::AnalyzeAccounting(original) => {
+                let cause = match original {
+                    fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
+                        Some("reservation-size-overflow")
+                    }
+                    fsl_replay::outcome::accounting::AccountingError::OutputOwnerRequired => None,
+                    _ => None,
+                };
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        cause,
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    ),
                 ])
             }
             RunCause::AnalyzeComposition(refusal) => {
