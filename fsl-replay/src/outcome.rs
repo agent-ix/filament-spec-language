@@ -1681,6 +1681,15 @@ impl<D> OutcomeItem<D> {
             ProofBasisOutput::Backend(_) => None,
         }
     }
+    /// The existing backend proof basis, when this storage carries one.
+    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+        match self.basis.as_ref()? {
+            ProofBasisOutput::Backend(basis) => Some(basis),
+            ProofBasisOutput::Native(_)
+            | ProofBasisOutput::Funded(_)
+            | ProofBasisOutput::SharedSource(_) => None,
+        }
+    }
     /// Whether a proof basis is stored, including a backend or funded solver basis.
     pub fn has_basis(&self) -> bool {
         self.basis.is_some()
@@ -1694,6 +1703,10 @@ impl<D> OutcomeItem<D> {
         &self,
     ) -> Result<Option<&accounting::ItemAccounting>, &accounting::AccountingError> {
         self.accounting.core()
+    }
+    /// The original record settlement, absent when no record is stored.
+    pub fn record_settlement(&self) -> Option<accounting::AccountingSettlement> {
+        self.record.as_ref().map(|record| record.settled_by)
     }
     /// The original temporal position.
     pub fn position(&self) -> Option<u64> {
