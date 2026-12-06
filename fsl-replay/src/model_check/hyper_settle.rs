@@ -34,12 +34,13 @@ use crate::witness::FamilyPayload;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_semantics::check::HyperForm;
 use ix_trace_rs::implements;
 
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
-    UnavailabilityCause,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    SharedCertificateLocus, TerminalValue, UnavailabilityCause,
 };
 
 /// Whether a limit's value came from the request or from its published
@@ -119,6 +120,14 @@ pub enum HyperSettleRefusal {
     /// The core could not reconstruct the original proof request.
     #[error(transparent)]
     Certificate(#[from] crate::ProductClosureRefusal),
+    /// Sharing the original rejection locus exceeded the request's admission.
+    #[error("certificate rejection retention stopped: {failure:?}")]
+    CertificateRetention {
+        /// The complete original rejection, returned without copying its locus.
+        rejection: crate::CertificateRejection,
+        /// The original cumulative request-owner denial.
+        failure: OutputAdmissionFailure,
+    },
     /// A reduction whose preservation row reads "no" for a hyper form settles
     /// `ReductionNotPreserving` naming that form (ADR-023 section 5), and the
     /// cause's `form` member is a `PropertyForm`, which has no hyper member.
@@ -163,6 +172,7 @@ impl HyperSettleRefusal {
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(SmtEncodingRefusal::Allocation { requested }) => Some(*requested),
             Self::CertificateRequestMissing
+            | Self::CertificateRetention { .. }
             | Self::ReductionFormNotRepresentable
             | Self::ProductMismatch { .. }
             | Self::ItemIdentity(_)
@@ -227,12 +237,15 @@ impl ProductMember {
 ///
 /// [`HyperSettleRefusal`] when a holding outcome lacks its original request,
 /// reconstruction fails, or a reduction cannot be represented.
+/// Rejection-locus retention uses the originating request's output owner;
+/// denial returns the complete original rejection and admission failure.
 #[implements("FR-182-AC-1")]
 pub fn settle_hyper_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: Option<&crate::ProductClosureRequest<'_>>,
+    output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
@@ -241,6 +254,7 @@ pub fn settle_hyper_check(
         limits,
         requested,
         certificate.map(CertificateInputs::Product),
+        output,
         cancel,
         replay,
     )
@@ -257,6 +271,7 @@ pub fn settle_model_relation_check(
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: &crate::ModelRelationClosureRequest<'_>,
+    output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
@@ -265,6 +280,7 @@ pub fn settle_model_relation_check(
         limits,
         requested,
         Some(CertificateInputs::Relation(certificate)),
+        output,
         cancel,
         replay,
     )
@@ -280,6 +296,7 @@ pub fn settle_package_hyper_check(
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: &crate::PackageHyperClosureRequest<'_>,
+    output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
@@ -288,6 +305,7 @@ pub fn settle_package_hyper_check(
         limits,
         requested,
         Some(CertificateInputs::PackageHyper(certificate)),
+        output,
         cancel,
         replay,
     )
@@ -300,6 +318,20 @@ enum CertificateInputs<'a, 'p> {
     Relation(&'a crate::ModelRelationClosureRequest<'p>),
 }
 
+fn certificate_rejection_cause(
+    rejection: crate::CertificateRejection,
+    output: &mut OutputAdmission,
+) -> Result<InconclusiveCause, HyperSettleRefusal> {
+    let crate::CertificateRejection { rule, at } = rejection;
+    match SharedCertificateLocus::try_new(at, output) {
+        Ok(at) => Ok(InconclusiveCause::CertificateRejected { rule, at }),
+        Err((at, failure)) => Err(HyperSettleRefusal::CertificateRetention {
+            rejection: crate::CertificateRejection { rule, at },
+            failure,
+        }),
+    }
+}
+
 #[implements("FR-090-AC-27")]
 #[implements("FR-182-AC-1")]
 fn settle_hyper_check_with(
@@ -307,6 +339,7 @@ fn settle_hyper_check_with(
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: Option<CertificateInputs<'_, '_>>,
+    output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
@@ -383,10 +416,9 @@ fn settle_hyper_check_with(
                 match checked {
                     crate::ProductClosureCheck::Accepted => {}
                     crate::ProductClosureCheck::Rejected(rejection) => {
-                        stopped = Some(Row::inconclusive(InconclusiveCause::CertificateRejected {
-                            rule: rejection.rule,
-                            at: rejection.at,
-                        }));
+                        stopped = Some(Row::inconclusive(certificate_rejection_cause(
+                            rejection, output,
+                        )?));
                         break;
                     }
                     crate::ProductClosureCheck::Stopped { cause, tuple } => {
@@ -854,4 +886,69 @@ fn with_hyper_replay<T>(
         cancel,
     };
     Ok(run(&replay))
+}
+
+#[cfg(test)]
+mod rejection_retention_tests {
+    use super::*;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn certificate_rejection_retention_keeps_the_owner_and_original_on_denial() {
+        let bytes = u64::try_from(SharedCertificateLocus::retained_bytes()).unwrap();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: bytes,
+        });
+        let point = "/proof/first".to_owned();
+        let original = point.as_ptr();
+        let cause = certificate_rejection_cause(
+            crate::CertificateRejection {
+                rule: crate::CertificateRule::ShapeMismatch,
+                at: crate::CertificateLocus::CertificatePointer(point),
+            },
+            &mut output,
+        )
+        .expect("the request funds exactly one retained locus");
+        let InconclusiveCause::CertificateRejected { rule, at } = cause else {
+            panic!("the original certificate rejection must be retained")
+        };
+        assert_eq!(rule, crate::CertificateRule::ShapeMismatch);
+        let crate::CertificateLocus::CertificatePointer(point) = at.as_locus() else {
+            panic!("retention must preserve the native locus kind")
+        };
+        assert_eq!(point.as_ptr(), original);
+        assert_eq!(output.output_bytes(), bytes);
+
+        let point = "/proof/second".to_owned();
+        let original = point.as_ptr();
+        let refusal = certificate_rejection_cause(
+            crate::CertificateRejection {
+                rule: crate::CertificateRule::ShapeMismatch,
+                at: crate::CertificateLocus::CertificatePointer(point),
+            },
+            &mut output,
+        )
+        .expect_err("the same request owner cannot fund a second locus");
+        let HyperSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
+            panic!("the owner denial must retain the original rejection")
+        };
+        assert_eq!(rejection.rule, crate::CertificateRule::ShapeMismatch);
+        let crate::CertificateLocus::CertificatePointer(point) = rejection.at else {
+            panic!("denial must preserve the original native locus")
+        };
+        assert_eq!(point, "/proof/second");
+        assert_eq!(point.as_ptr(), original);
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: bytes,
+                consumed: bytes,
+                requested: bytes,
+            }
+        );
+        assert_eq!(output.output_bytes(), bytes);
+    }
 }
