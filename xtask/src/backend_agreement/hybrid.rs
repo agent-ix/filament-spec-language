@@ -24,11 +24,17 @@ fn refused(code: &str, cause: &str) -> Recheck {
 }
 
 /// A hybrid replay refusal as the gate records it: a trace the claim's model
-/// rejects keeps the FR-750 replay code and cause; every other refusal is a
-/// fault of the checked package, never a verdict.
+/// rejects keeps the FR-750 replay code and cause; an output-owner denial
+/// keeps its native catalog pair. Other refusals are faults of the checked
+/// package, never verdicts.
+#[implements("FR-448-AC-9")]
 fn from_refusal(refusal: &HybridReplayRefusal) -> Recheck {
     match refusal {
         HybridReplayRefusal::Trace(_) => refused("invalid_runtime_input", "invalid-value"),
+        HybridReplayRefusal::CertificateRetention { failure, .. } => {
+            let (code, cause) = fsl_replay::output_admission_catalog(failure);
+            refused(code.as_str(), cause)
+        }
         other => Recheck::Fault {
             detail: format!("{other:?}"),
         },
@@ -47,6 +53,7 @@ fn from_refusal(refusal: &HybridReplayRefusal) -> Recheck {
 /// `undefined-evaluation` counterexample names a term of the emitted package,
 /// which the gate does not emit: it is refused, not compared.
 #[implements("FR-448-AC-1", "FR-448-AC-4", "FR-448-AC-9")]
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     let Some(item_record) = record.record.as_ref() else {
         return Recheck::Inconclusive;
@@ -93,12 +100,19 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
             .ok()
         });
     let mut meter = HybridReplayMeter::new(item.limits.accounting.0.work_units);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: item.limits.accounting.0.work_units,
+            output_bytes: item.limits.spine.package.emit().output_bytes,
+        },
+    );
     match HybridSettlement::from_provider_certified(
         graph,
         claim,
         counterexample,
         certificate.as_ref(),
         &mut meter,
+        &mut output_owner,
     ) {
         Ok(settled) => match settled.value {
             TerminalValue::Refuted => {
