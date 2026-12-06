@@ -708,6 +708,7 @@ impl SeparatingWitnessRecord {
     ///
     /// # Errors
     /// Original ownership, representation, work, storage and cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
     pub fn recording_wire_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         &self,
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,

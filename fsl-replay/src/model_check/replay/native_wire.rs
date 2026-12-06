@@ -2120,6 +2120,7 @@ pub fn project_native_protocol_node_text<M: MemoryModel>(
 }
 /// Fund the existing effective-declaration text owner, using its audited plain
 /// node/package field table rather than a foreign structural-ID serializer.
+#[implements("FR-895-AC-58", "FR-896-AC-12")]
 pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
@@ -2149,6 +2150,7 @@ pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
 /// Original protocol witness projection using its existing typed field owner.
 /// This only owns wire data; recording coverage and closed absence remain with
 /// the actual native assessment and original-session validator.
+#[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
 pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
@@ -2178,6 +2180,7 @@ pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
 
 /// Resolve the caller's actual object-reference triple against this original
 /// model. The result is membership only, not occurrence or lifecycle authority.
+#[implements("FR-896-AC-12", "FR-895-AC-57")]
 pub fn native_protocol_recording_root_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
