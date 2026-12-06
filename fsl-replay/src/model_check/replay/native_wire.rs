@@ -250,6 +250,7 @@ pub fn replay_model_wire(
             let reads = match &formula {
                 Some(formula) => match undefined_letter(&system, &payload, &positions, formula)? {
                     LetterRead::NoValue => return Ok(source.result(no_value())),
+                    LetterRead::Settled(settlement) => return Ok(source.result(settlement)),
                     LetterRead::Read(first) => ItemReads::Authored(first),
                 },
                 None => ItemReads::Deadlock,
