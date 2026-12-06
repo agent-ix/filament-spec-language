@@ -77,6 +77,7 @@ impl StatisticalRecord {
             TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(verdict.decision),
             TerminalValue::Proved { .. }
+            | TerminalValue::ProofView(_)
             | TerminalValue::Tested
             | TerminalValue::Refuted
             | TerminalValue::Declined { .. }
@@ -508,6 +509,34 @@ mod tests {
         Confidence, Coverage, StatisticalBasis, StatisticalLimit, StatisticalProvenance,
         StatisticalVerdict, TestResult, UndecidedCause,
     };
+
+    #[test]
+    #[trace("FR-192-AC-1", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn byte_read_proof_remains_nonmeasurement() {
+        use crate::proof_result::{Certification, ProofBasis};
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10,
+            output_bytes: 4096,
+        });
+        owner.admit_work(2).unwrap();
+        let value = TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 3 },
+            certification: Certification::Certified,
+        }
+        .try_cap_certification_from_bytes(&mut owner)
+        .unwrap();
+        let prefix = (owner.work_units(), owner.output_bytes());
+        let record = StatisticalRecord::of(value);
+        assert_eq!(record.measured(), None);
+        assert_eq!(record.category(), Category::Success);
+        assert_eq!(
+            record.value.certification(),
+            Some(Certification::Uncertified)
+        );
+        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+    }
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("ratio")
