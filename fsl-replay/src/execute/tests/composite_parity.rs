@@ -331,19 +331,19 @@ fn verified(success_checks: u32, refinement: Refinement) -> VerifiedShadow {
 }
 
 fn not_refuted(value: &TerminalValue) {
-    assert_ne!(*value, TerminalValue::Refuted);
+    assert!(!matches!(value, TerminalValue::Refuted));
 }
 
 fn assert_failed(value: &TerminalValue) {
-    assert_eq!(*value, TerminalValue::Failed);
+    assert!(matches!(value, TerminalValue::Failed));
     assert_eq!(value.category(), Category::InternalFailure);
 }
 
 fn assert_resource_exhausted(value: &TerminalValue) {
-    assert_eq!(
-        *value,
+    assert!(matches!(
+        value,
         TerminalValue::Incomplete(crate::proof_result::IncompleteCause::ResourceExhausted)
-    );
+    ));
     assert_eq!(value.category(), Category::Incomplete);
 }
 
@@ -353,10 +353,10 @@ fn assert_refused_input(report: &CompositeParityReport, index: usize) {
     };
     assert_eq!(refusal.index, index);
     assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
-    assert_eq!(
+    assert!(matches!(
         report.terminal_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
-    );
+    ));
 }
 
 /// The settlement of a verified item over `bounds` at `function`.
@@ -753,13 +753,13 @@ fn tc_907_a_covering_harness_proves() {
             "{:?}",
             report.result()
         );
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Proved {
                 basis: crate::ProofBasis::Checks { success_checks: 4 },
-                certification: crate::Certification::Certified,
+                certification: crate::Certification::Certified
             }
-        );
+        ));
         assert_eq!(report.terminal_value().category(), Category::Success);
     };
     let exhausted = verified(4, Refinement::Exhausted);
@@ -819,7 +819,10 @@ fn tc_907_anything_short_of_covering_is_tested() {
             "{what}: {:?}",
             report.result()
         );
-        assert_eq!(report.terminal_value(), TerminalValue::Tested, "{what}");
+        assert!(
+            matches!(report.terminal_value(), TerminalValue::Tested),
+            "{what}"
+        );
         assert_eq!(
             report.terminal_value().category(),
             Category::Success,
@@ -1060,18 +1063,18 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
     );
     assert!(matches!(report.result(), VerifiedShadowResult::Vacuous));
     let terminal = report.terminal_value();
-    assert_eq!(
+    assert!(matches!(
         terminal,
         TerminalValue::Proved {
             basis: crate::ProofBasis::Checks { success_checks: 0 },
-            certification: crate::Certification::Certified,
+            certification: crate::Certification::Certified
         }
-    );
+    ));
     assert_eq!(terminal.category(), Category::Inconclusive);
-    assert_eq!(
+    assert!(matches!(
         terminal.vacuous_proof_cause(),
         Some(crate::proof_result::ReportedInconclusiveCause::KaniVacuousProof)
-    );
+    ));
 }
 
 /// FR-358-AC-7 (TC-907 step 7): a defective bound refuses, naming its key,
