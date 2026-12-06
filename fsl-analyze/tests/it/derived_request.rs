@@ -661,7 +661,7 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
 
     let mut stale = none.model_item();
     stale.replay = Box::new(|payload, cancel, _| {
-        crate::model_settle_support::replay(&at_two, payload.clone(), cancel)
+        crate::model_settle_support::replay(&at_two, payload, cancel)
     });
     let reproduced = crate::model_settle_support::replay(
         &at_two,
