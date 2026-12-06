@@ -1754,7 +1754,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for IdentityValue<'_, '_> {
     }
 }
 
-#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FSpec-FR-492-AC-19")]
 fn graph_locus() -> NativeJoinLocus {
     NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::Package,
