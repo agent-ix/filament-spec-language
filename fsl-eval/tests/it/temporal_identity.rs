@@ -10,8 +10,8 @@
 use filament_eval::{CallAdmissionFailure, CallFailure};
 use filament_exact::{Meter, ScalarLimits};
 use fsl_eval::temporal::evidence::{
-    evaluate_temporal_evidence, CaptureFact, Evicted, EvidenceCounter, EvidenceRequest,
-    EvidenceResult, Payload, Receipt, Relation, TemporalEvidenceLimits,
+    evaluate_temporal_evidence, CaptureFact, EvaluatedEvidence, Evicted, EvidenceCounter,
+    EvidenceRequest, Payload, Receipt, Relation, TemporalEvidenceLimits,
 };
 use fsl_eval::temporal::{
     ClockCover, OrderKey, ProgressClosure, ProgressCompleteness, ProgressLedger, Valuation,
@@ -74,12 +74,16 @@ fn origin_request(env: &Env) -> EvidenceRequest {
     asked
 }
 
-fn evaluated(env: &Env, asked: &EvidenceRequest) -> EvidenceResult {
+fn evaluated(env: &Env, asked: &EvidenceRequest) -> EvaluatedEvidence {
     call(env, &env.subject(&[]), asked).expect("the call returns a result")
 }
 
-fn identity_of(env: &Env, asked: &EvidenceRequest) -> String {
-    format!("{:?}", evaluated(env, asked).result_identity)
+fn identity_of(env: &Env, asked: &EvidenceRequest) -> Vec<u8> {
+    evaluated(env, asked)
+        .result()
+        .result_identity
+        .as_bytes()
+        .to_vec()
 }
 
 /// FR-522-AC-9: a request that agrees on profile, clock name and parameters
@@ -93,7 +97,7 @@ fn an_agreeing_request_is_evaluated_and_reports_the_rows_it_agreed_with() {
         let subject = env.subject(&[]);
         let result = evaluated(&env, &origin_request(&env));
         let row = subject.occurrences[0].clock.expect("a clock row");
-        let authenticated = &result.authenticated;
+        let authenticated = &result.result().authenticated;
         assert_eq!(&*authenticated.package, "recipe", "{kind}");
         assert_eq!(&authenticated.declaration, subject.declaration, "{kind}");
         assert_eq!(authenticated.profile, subject.profile.definition, "{kind}");
@@ -176,7 +180,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
             &asked,
             &mut meter,
         )
-        .map(|issued| issued.result().clone())
         .expect_err("a differing binding is an admission error, never a result");
         assert_eq!(mismatched_dimension(failure), dimension);
         assert!(meter.admitted_charges().is_empty(), "{dimension}");
@@ -196,7 +199,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect_err("another timestamp unit");
     assert_eq!(mismatched_dimension(failure), "TimestampUnit");
     assert!(meter.admitted_charges().is_empty());
@@ -211,7 +213,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect_err("epoch and unit differ");
     assert_eq!(mismatched_dimension(failure), "Epoch");
     assert!(meter.admitted_charges().is_empty());
@@ -229,7 +230,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect_err("another sequence authority");
     assert_eq!(mismatched_dimension(failure), "SequenceAuthority");
     assert!(meter.admitted_charges().is_empty());
@@ -247,7 +247,7 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
 )]
 #[test]
 fn a_request_has_one_result_identity_and_the_three_clause_kinds_have_three() {
-    let identities: Vec<(&str, String)> = kinds()
+    let identities: Vec<(&str, Vec<u8>)> = kinds()
         .into_iter()
         .map(|(kind, env)| {
             let asked = origin_request(&env);
@@ -278,11 +278,11 @@ fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_res
     let base_env = fixed_env("on origin", BODY);
     let base = origin_request(&base_env);
     let first = evaluated(&base_env, &base);
-    let first_bytes = format!("{first:?}");
-    let reference = format!("{:?}", first.result_identity);
+    let first_bytes = first.result().result_identity.as_bytes().to_vec();
+    let reference = first.result().result_identity.as_bytes().to_vec();
     let p = base_env.atom("p");
 
-    let mut variants: Vec<(String, String)> = Vec::new();
+    let mut variants: Vec<(String, Vec<u8>)> = Vec::new();
     // The clock row's members.
     for (name, clock) in [
         ("epoch", fixed_clock("1", "1", "sample")),
@@ -375,9 +375,8 @@ fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_res
             &base,
             &mut meter,
         )
-        .map(|issued| issued.result().clone())
         .expect("a result");
-        format!("{:?}", result.result_identity)
+        result.result().result_identity.as_bytes().to_vec()
     };
     variants.push(("meter ceiling".to_owned(), metered(1_000_000)));
 
@@ -391,7 +390,7 @@ fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_res
     }
     // AC-18: the first request's result is evaluated again after the changed
     // ones, and its bytes equal those it returned before.
-    assert_eq!(format!("{:?}", evaluated(&base_env, &base)), first_bytes);
+    assert_eq!(identity_of(&base_env, &base), first_bytes);
 }
 
 /// FR-522-AC-17 (evidence request members): over a request with deliveries,
@@ -408,7 +407,7 @@ fn each_evidence_member_of_a_request_changes_its_result_identity() {
     let mut base = each_request(&env, p, "t1");
     base.deliveries.push(delivery("t2", "r", "payload", &["5"]));
     let reference = evaluated(&env, &base);
-    let reference_id = format!("{:?}", reference.result_identity);
+    let reference_id = reference.result().result_identity.as_bytes().to_vec();
     let edits: Vec<(&str, RequestEdit)> = vec![
         ("trigger", Box::new(|r| r.trigger = Some(id("t2")))),
         (
@@ -461,9 +460,9 @@ fn each_evidence_member_of_a_request_changes_its_result_identity() {
     earlier.anchor = Some("obs1".to_owned());
     let earlier = evaluated(&env, &earlier);
     let mut original = base.clone();
-    original.ledger = Some(earlier.ledger.clone());
+    original.ledger = Some(earlier.result().ledger.clone());
     let mut superseding = original.clone();
-    superseding.relation = Relation::Superseding(earlier.result_identity.clone());
+    superseding.relation = Relation::Superseding(earlier.result().result_identity.clone());
     seen.push(("relation original".to_owned(), identity_of(&env, &original)));
     seen.push((
         "relation superseding".to_owned(),
@@ -616,26 +615,53 @@ fn a_retry_after_a_counter_stop_equals_a_call_that_never_stopped() {
     asked.trigger = Some(id("o1"));
 
     let never_stopped = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(never_stopped.usage.get(EvidenceCounter::Positions), 3);
+    assert_eq!(
+        never_stopped.result().usage.get(EvidenceCounter::Positions),
+        3
+    );
 
     for counter in EvidenceCounter::ALL {
-        let used = never_stopped.usage.get(counter);
+        let used = never_stopped.result().usage.get(counter);
         if used == 0 {
             continue;
         }
         let mut stopped = asked.clone();
         stopped.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
         let stop = call(&env, &subject, &stopped).expect("a stop is an Ok result");
-        assert_eq!(stop.truth, None, "{}", counter.name());
-        assert!(stop.incomplete.is_some(), "{}", counter.name());
+        assert_eq!(stop.result().truth, None, "{}", counter.name());
+        assert!(stop.result().incomplete.is_some(), "{}", counter.name());
         let retry = call(&env, &subject, &asked).expect("a result");
         assert_eq!(
-            format!("{retry:?}"),
-            format!("{never_stopped:?}"),
+            retry.result().result_identity.as_bytes(),
+            never_stopped.result().result_identity.as_bytes(),
+            "{}",
+            counter.name()
+        );
+        assert_eq!(
+            retry.result().truth,
+            never_stopped.result().truth,
+            "{}",
+            counter.name()
+        );
+        assert_eq!(
+            retry.result().usage,
+            never_stopped.result().usage,
+            "{}",
+            counter.name()
+        );
+        assert_eq!(
+            retry.result().ledger,
+            never_stopped.result().ledger,
             "{}",
             counter.name()
         );
     }
     let retry = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(format!("{retry:?}"), format!("{never_stopped:?}"));
+    assert_eq!(
+        retry.result().result_identity.as_bytes(),
+        never_stopped.result().result_identity.as_bytes()
+    );
+    assert_eq!(retry.result().truth, never_stopped.result().truth);
+    assert_eq!(retry.result().usage, never_stopped.result().usage);
+    assert_eq!(retry.result().ledger, never_stopped.result().ledger);
 }
