@@ -2018,11 +2018,13 @@ impl SharedRecordingOutput {
     pub fn output(&self) -> &ProtocolConformanceOutput {
         &self.raw
     }
+    #[implements("FR-621-AC-42")]
     pub fn raw_handle(&self) -> &std::sync::Arc<ProtocolConformanceOutput> {
         &self.raw
     }
     /// Caller establishes opaque Complete authority separately. Both supplemental
     /// owners were funded before transfer; this moves handles without copying rows.
+    #[implements("FR-990-AC-19")]
     pub fn with_complete_metadata(
         mut self,
         global: std::sync::Arc<ConformanceGlobalOutput>,
@@ -2033,6 +2035,7 @@ impl SharedRecordingOutput {
         self
     }
     /// Move already-funded prefix views into the original publication handle.
+    #[implements("FR-990-AC-19")]
     pub fn with_prefixes(
         mut self,
         prefixes: std::sync::Arc<Vec<SharedConformancePrefixOutput>>,
@@ -2041,9 +2044,11 @@ impl SharedRecordingOutput {
         self
     }
     /// The original prefix views, without copying their rows or metadata.
+    #[implements("FR-990-AC-19")]
     pub fn prefixes(&self) -> Option<&[SharedConformancePrefixOutput]> {
         self.prefixes.as_deref().map(Vec::as_slice)
     }
+    #[implements("FR-621-AC-42")]
     pub fn raw_only(&self) -> Self {
         Self {
             raw: self.raw.clone(),
@@ -2053,18 +2058,23 @@ impl SharedRecordingOutput {
             withheld: false,
         }
     }
+    #[implements("FR-1052-AC-9")]
     pub fn withhold_proofs(&mut self) {
         self.withheld = true;
     }
+    #[implements("FR-990-AC-19")]
     pub fn global(&self) -> Option<&ConformanceGlobalOutput> {
         self.global.as_deref()
     }
+    #[implements("FR-990-AC-19")]
     pub fn summaries(&self) -> Option<&[ConformanceInstanceRecoveryOutput]> {
         self.summaries.as_deref().map(Vec::as_slice)
     }
+    #[implements("FR-1052-AC-9")]
     pub fn proofs_withheld(&self) -> bool {
         self.withheld
     }
+    #[implements("FR-1052-AC-9")]
     pub fn global_label(&self) -> Option<&str> {
         self.global.as_deref().map(|global| {
             if self.withheld && global.label == "proved" {
@@ -2074,6 +2084,7 @@ impl SharedRecordingOutput {
             }
         })
     }
+    #[implements("FR-1052-AC-9")]
     pub fn global_basis(&self) -> Option<&str> {
         self.global.as_deref().map(|global| {
             if self.withheld && global.label == "proved" {
@@ -2083,11 +2094,13 @@ impl SharedRecordingOutput {
             }
         })
     }
+    #[implements("FR-1052-AC-9")]
     pub fn global_complete(&self) -> Option<bool> {
         self.global
             .as_deref()
             .map(|global| global.complete && !(self.withheld && global.label == "proved"))
     }
+    #[implements("FR-1052-AC-9")]
     pub fn global_cause(&self) -> Option<&str> {
         self.global.as_deref().and_then(|global| {
             if self.withheld && global.label == "proved" {
@@ -2099,7 +2112,7 @@ impl SharedRecordingOutput {
     }
 }
 impl serde::Serialize for SharedRecordingOutput {
-    #[implements("FR-621-AC-42")]
+    #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-1052-AC-9")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.raw.serialize_publication(
             serializer,
@@ -2112,6 +2125,7 @@ impl serde::Serialize for SharedRecordingOutput {
 }
 
 impl serde::Serialize for ProtocolConformanceOutput {
+    #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.serialize_publication(
             serializer,
@@ -2123,6 +2137,7 @@ impl serde::Serialize for ProtocolConformanceOutput {
     }
 }
 impl ProtocolConformanceOutput {
+    #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19", "FR-1052-AC-9")]
     fn serialize_publication<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -2165,6 +2180,7 @@ impl ProtocolConformanceOutput {
 // policy using static labels; no post-denial String replacement is required.
 struct ConformanceGlobalPublication<'a>(&'a ConformanceGlobalOutput, bool);
 impl serde::Serialize for ConformanceGlobalPublication<'_> {
+    #[implements("FR-1052-AC-9")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let withheld = self.1 && self.0.label == "proved";
@@ -2205,6 +2221,7 @@ impl SharedConformancePrefixOutput {
     /// The producer independently establishes applicability of native summaries.
     /// Returns `None` for summaries contradicting an actual invalid-request
     /// disposition or an incomplete-input terminal.
+    #[implements("FR-990-AC-19", "FR-621-AC-42")]
     pub fn from_terminal(
         observations: usize,
         raw: std::sync::Arc<ProtocolConformanceOutput>,
@@ -2242,10 +2259,12 @@ impl SharedConformancePrefixOutput {
     }
 
     /// Borrow this prefix's original raw owner.
+    #[implements("FR-990-AC-19", "FR-621-AC-42")]
     pub fn output(&self) -> &ProtocolConformanceOutput {
         &self.raw
     }
 
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
     fn serialize_publication<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -2277,6 +2296,7 @@ impl SharedConformancePrefixOutput {
 }
 
 impl serde::Serialize for SharedConformancePrefixOutput {
+    #[implements("FR-990-AC-19")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.serialize_publication(serializer, false)
     }
@@ -2284,6 +2304,7 @@ impl serde::Serialize for SharedConformancePrefixOutput {
 
 struct SharedPrefixPublication<'a>(&'a SharedConformancePrefixOutput, bool);
 impl serde::Serialize for SharedPrefixPublication<'_> {
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.serialize_publication(serializer, self.1)
     }
@@ -2291,6 +2312,7 @@ impl serde::Serialize for SharedPrefixPublication<'_> {
 
 struct SharedPrefixPublications<'a>(&'a [SharedConformancePrefixOutput], bool);
 impl serde::Serialize for SharedPrefixPublications<'_> {
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
         let mut output = serializer.serialize_seq(Some(self.0.len()))?;
