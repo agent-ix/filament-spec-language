@@ -352,21 +352,12 @@ fn analyze_case_items(
             derived_protocol_item(derived, obligation, item).expect("the derived loop proof"),
         );
     }
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("EN-1 registers"),
-            items,
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().expect("EN-1 registers"),
+        items,
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let (terminals, counterexamples) = split_records(records, &case.checked);
     assert_eq!(
         terminals.len(),

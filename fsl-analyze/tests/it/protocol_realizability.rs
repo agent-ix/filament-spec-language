@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
-use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
+use fsl_analyze::analyze::{analyze_items, AnalyzeRecord, Engines};
 use fsl_analyze::protocol_analysis::{
     self, projection_item, realizability_item, realize, realize_tampered, replay_counterexample,
     replay_strategy, ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityOutcome,
@@ -34,15 +34,6 @@ use ix_trace_rs::trace;
 
 use crate::fill::{instance, model_subject, package, source_memory, Documents, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
-
-fn request_output_admission(
-    request: &RealizabilityRequest<'_>,
-) -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: request.subject.model.simulation.meter.work_units,
-        output_bytes: request.subject.model.simulation.emit.output_bytes,
-    })
-}
 
 const RECORDS: &str = "record Ack { ok: Boolean; }\nrecord PickMsg { ok: Boolean; }\n\
     record CancelMsg { ok: Boolean; }\nrecord Txt { s: String; }\n";
@@ -235,14 +226,7 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
-        let mut output_admission = request_output_admission(&request);
-        realize(
-            &self.admitted,
-            request,
-            &Cancel::new(),
-            &mut output_admission,
-        )
-        .expect("the request is admitted")
+        realize(&self.admitted, request, &Cancel::new()).expect("the request is admitted")
     }
 
     pub(crate) fn run(&self) -> RealizabilityOutcome {
@@ -528,14 +512,8 @@ fn a_premise_that_holds_a_fact_is_refused() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut request = fixture.request(64);
     request.environment = Some(Some(BTreeSet::from(["loss".to_owned()])));
-    let mut output_admission = request_output_admission(&request);
     assert!(matches!(
-        realize(
-            &fixture.admitted,
-            request,
-            &Cancel::new(),
-            &mut output_admission
-        ),
+        realize(&fixture.admitted, request, &Cancel::new()),
         Err(RealizabilityRefusal::PremiseFact("environment"))
     ));
 }
@@ -727,16 +705,9 @@ fn replay(
     fixture: &Fixture,
     counterexample: &RealizabilityCounterexample,
 ) -> Result<(), RealizabilityDisagreement> {
-    let request = fixture.request(64);
-    let mut output_admission = request_output_admission(&request);
-    replay_counterexample(
-        &fixture.admitted,
-        request,
-        counterexample,
-        &mut output_admission,
-    )
-    .expect("admitted")
-    .expect("the request reaches an arena")
+    replay_counterexample(&fixture.admitted, fixture.request(64), counterexample)
+        .expect("admitted")
+        .expect("the request reaches an arena")
 }
 
 /// PA-20 (ADR-018 SM-7): both refutation forms the engine returns replay,
@@ -972,10 +943,8 @@ fn a_history_ending_at_a_finding_is_refused() {
             .unwrap(),
         obligation: finish,
     };
-    let request = tight();
-    let mut output_admission = request_output_admission(&request);
     assert_eq!(
-        replay_counterexample(&costly.admitted, request, &claim, &mut output_admission)
+        replay_counterexample(&costly.admitted, tight(), &claim)
             .expect("admitted")
             .expect("an arena"),
         Err(RealizabilityDisagreement::FindingOnPlay)
@@ -1132,46 +1101,27 @@ fn to_two_sends(fixture: &Fixture) -> (Play, fsl_replay::protocol_analysis::Play
 #[test]
 fn the_engine_settles_an_edited_refutation_inconclusive() {
     let hidden = worked("exactly-once-premise", PICK, "");
-    let request = hidden.request(64);
-    let mut output_admission = request_output_admission(&request);
-    let untouched =
-        realize_tampered(&hidden.admitted, request, &|_| {}, &mut output_admission).unwrap();
+    let untouched = realize_tampered(&hidden.admitted, hidden.request(64), &|_| {}).unwrap();
     assert!(matches!(untouched.outcome, AnalysisOutcome::Refuted(_)));
-    let request = hidden.request(64);
-    let mut output_admission = request_output_admission(&request);
-    let edited = realize_tampered(
-        &hidden.admitted,
-        request,
-        &|ce| {
-            if let RealizabilityCounterexample::IndistinguishableHistories {
-                action_a,
-                action_b,
-                ..
-            } = ce
-            {
-                *action_b = action_a.clone();
-            }
-        },
-        &mut output_admission,
-    )
+    let edited = realize_tampered(&hidden.admitted, hidden.request(64), &|ce| {
+        if let RealizabilityCounterexample::IndistinguishableHistories {
+            action_a, action_b, ..
+        } = ce
+        {
+            *action_b = action_a.clone();
+        }
+    })
     .unwrap();
     assert_eq!(inconclusive(edited), InconclusiveCause::ReplayDisagreed);
     let lossy = worked("at-most-once", PICK, CANCELLED);
-    let request = lossy.request(64);
-    let mut output_admission = request_output_admission(&request);
-    let edited = realize_tampered(
-        &lossy.admitted,
-        request,
-        &|ce| {
-            if let RealizabilityCounterexample::EnvironmentDefeat {
-                defeats_per_branch, ..
-            } = ce
-            {
-                defeats_per_branch.clear();
-            }
-        },
-        &mut output_admission,
-    )
+    let edited = realize_tampered(&lossy.admitted, lossy.request(64), &|ce| {
+        if let RealizabilityCounterexample::EnvironmentDefeat {
+            defeats_per_branch, ..
+        } = ce
+        {
+            defeats_per_branch.clear();
+        }
+    })
     .unwrap();
     assert_eq!(inconclusive(edited), InconclusiveCause::ReplayDisagreed);
 }
@@ -1341,17 +1291,12 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &open.admitted,
         open.request(64),
     ));
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         items,
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
+    );
     assert_eq!(records.len(), 13);
 
     let proved = (
@@ -1498,11 +1443,7 @@ fn written_records_read_back(records: &[AnalyzeRecord]) {
         assert_eq!(read.kind(), kind, "item {at}");
         match witness {
             Some(witness) => {
-                assert!(
-                    read.witness_is(&witness, &mut engine_output_admission)
-                        .expect("the typed witness comparison is admitted"),
-                    "item {at}"
-                );
+                assert!(read.witness_is(&witness), "item {at}");
                 let DecidingElement::Protocol(text) = &witness.deciding_element else {
                     panic!("item {at}: a protocol deciding element");
                 };
@@ -1527,9 +1468,6 @@ fn a_declined_item_writes_no_protocol_analysis_record() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut missing = fixture.request(64);
     missing.definition_key = None;
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         vec![realizability_item(
@@ -1539,9 +1477,7 @@ fn a_declined_item_writes_no_protocol_analysis_record() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
+    );
     assert!(matches!(
         records[0].terminal().map(|record| record.value()),
         Some(TerminalValue::Declined { .. })
@@ -1705,16 +1641,8 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
             .collect();
         request
     };
-    let decided = |capacities: &[(&str, u64)]| {
-        let request = bound(capacities);
-        let mut output_admission = request_output_admission(&request);
-        realize(
-            &fixture.admitted,
-            request,
-            &Cancel::new(),
-            &mut output_admission,
-        )
-    };
+    let decided =
+        |capacities: &[(&str, u64)]| realize(&fixture.admitted, bound(capacities), &Cancel::new());
     let premise = |outcome: &RealizabilityOutcome| {
         let ProtocolAnalysisKey::Realizability(key) = &outcome.key else {
             panic!("a realizability key");
@@ -1764,9 +1692,6 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
         (&[("Other", 1)][..], "unknown-member"),
         (&[("Bound", 1), ("Bound", 2)][..], "duplicate-member"),
     ] {
-        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut engine_output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().expect("they register"),
             vec![realizability_item(
@@ -1776,9 +1701,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut engine_output_admission,
-        )
-        .expect("the declared request owner admits this fixture");
+        );
         let terminal = records[0].terminal().expect("a terminal record");
         assert!(matches!(terminal.value(), TerminalValue::Declined { .. }));
         let diagnostic = terminal.diagnostic().expect("a diagnostic");
@@ -1917,9 +1840,6 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
 
     let hidden = worked("exactly-once-premise", PICK, "");
     let loss = worked("at-most-once", PICK, CANCELLED);
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("engines register"),
         vec![
@@ -1928,9 +1848,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         ],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
+    );
     let expected_keys: Vec<_> = records
         .iter()
         .map(|record| {
@@ -1947,18 +1865,14 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             )
         })
         .collect();
-    let (mut terminals, found) = split_records(records, &hidden.checked);
+    let (terminals, found) = split_records(records, &hidden.checked);
     assert_eq!(found.len(), 2);
     assert!(matches!(
-        fsl_analyze::analyze::analyze_item(&mut terminals[0], &[], &mut engine_output_admission),
+        fsl_analyze::analyze::analyze_item(&terminals[0], &[]),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     assert!(matches!(
-        fsl_analyze::analyze::analyze_item(
-            &mut terminals[0],
-            &found[1..],
-            &mut engine_output_admission
-        ),
+        fsl_analyze::analyze::analyze_item(&terminals[0], &found[1..]),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     for original in &found {
@@ -2026,9 +1940,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         );
         assert!(matches!(
             fsl_analyze::analyze::analyze_item(
-                &mut terminals[original.request_index.get()],
-                &[wrong_backend],
-                &mut engine_output_admission
+                &terminals[original.request_index.get()],
+                &[wrong_backend]
             ),
             Err(fsl_replay::OutcomeItemError::CounterexampleAssociation)
         ));
@@ -2048,9 +1961,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         let wrong_key = entry(original.backend.clone(), substituted, wrong_key_wire);
         assert!(matches!(
             fsl_analyze::analyze::analyze_item(
-                &mut terminals[original.request_index.get()],
-                &[wrong_key],
-                &mut engine_output_admission
+                &terminals[original.request_index.get()],
+                &[wrong_key]
             ),
             Err(fsl_replay::OutcomeItemError::CounterexampleAssociation)
         ));
@@ -2062,9 +1974,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         );
         assert!(matches!(
             fsl_analyze::analyze::analyze_item(
-                &mut terminals[original.request_index.get()],
-                &[swapped_body],
-                &mut engine_output_admission
+                &terminals[original.request_index.get()],
+                &[swapped_body]
             ),
             Err(fsl_replay::OutcomeItemError::CounterexampleBodyMismatch)
         ));
@@ -2074,9 +1985,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             let changed = entry(original.backend.clone(), native.clone(), changed);
             assert!(matches!(
                 fsl_analyze::analyze::analyze_item(
-                    &mut terminals[original.request_index.get()],
-                    &[changed],
-                    &mut engine_output_admission
+                    &terminals[original.request_index.get()],
+                    &[changed]
                 ),
                 Err(fsl_replay::OutcomeItemError::CounterexampleBodyMismatch)
             ));
@@ -2183,8 +2093,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             "the real histories exercise send-record encoding"
         );
     }
-    let document = analyze_document(&mut terminals, &found, &mut engine_output_admission)
-        .expect("refutations have their bodies");
+    let document = analyze_document(&terminals, &found).expect("refutations have their bodies");
     let wire: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
     let items = wire["items"].as_array().unwrap();
     assert_eq!(wire["last_stage"], "S8");
@@ -2213,10 +2122,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
-    let (mut other_terminals, mut other_found) = split_records(records, &hidden.checked);
+    );
+    let (other_terminals, mut other_found) = split_records(records, &hidden.checked);
     assert_eq!(other_found.len(), 1, "the second genuine analysis refutes");
     assert_eq!(
         terminals[0].protocol_analysis_key(),
@@ -2228,12 +2135,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         other_terminals[0].protocol_analysis_root(),
         "the requests name different assessed observation roots"
     );
-    fsl_analyze::analyze::analyze_item(
-        &mut other_terminals[0],
-        &other_found,
-        &mut engine_output_admission,
-    )
-    .expect("the genuine counterexample belongs to its own root");
+    fsl_analyze::analyze::analyze_item(&other_terminals[0], &other_found)
+        .expect("the genuine counterexample belongs to its own root");
     let mut substituted = other_found.pop().unwrap();
     let Counterexample::ProtocolAnalysis(native) = &substituted.counterexample else {
         panic!("a genuine native protocol-analysis counterexample");
@@ -2246,7 +2149,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
     substituted.request_index = terminals[0].request_index();
     assert!(
         matches!(
-            fsl_analyze::analyze::analyze_item(&mut terminals[0], &[substituted], &mut engine_output_admission),
+            fsl_analyze::analyze::analyze_item(&terminals[0], &[substituted]),
             Err(fsl_replay::OutcomeItemError::CounterexampleAssociation)
         ),
         "matching typed evidence and wire from a different assessed root must not attach to the original item"
@@ -2289,10 +2192,6 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
     let (cancel, polls) = crate::protocol_projection::cancel_after_polls(usize::MAX);
     cancel.cancel(CancelCause::Requested);
 
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![realizability_item(
@@ -2302,9 +2201,7 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
+    );
 
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert!(records[0].protocol_analysis.is_none());
@@ -2331,10 +2228,6 @@ fn realizability_stops_at_the_cancelled_work_poll() {
     let request = fixture.request(64);
     let (cancel, polls) = crate::protocol_projection::cancel_after_polls(3);
 
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-
-    let mut engine_output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![realizability_item(
@@ -2344,9 +2237,7 @@ fn realizability_stops_at_the_cancelled_work_poll() {
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut engine_output_admission,
-    )
-    .expect("the declared request owner admits this fixture");
+    );
 
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 3);
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));

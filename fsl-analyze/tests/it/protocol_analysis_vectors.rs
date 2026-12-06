@@ -211,19 +211,12 @@ fn execute(context: &Value, case: &Value) -> Value {
         }
         other => panic!("unserved vector kind {other}"),
     };
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("real engines register"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
-    )
-    .expect("the explicit analysis request admits its output");
+    );
     assert_eq!(records.len(), 1, "{}", case["id"]);
     let artifact = records[0]
         .protocol_analysis

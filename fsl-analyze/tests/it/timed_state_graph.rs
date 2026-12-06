@@ -2355,48 +2355,9 @@ fn fr852_gap_request_item(variant: &str, claim: &str, options: Option<Value>) ->
     item
 }
 
-#[derive(Debug)]
-struct NativeFr852GraphFacts {
-    label: fsl_replay::ResultLabel,
-    basis: fsl_replay::SettlementBasis,
-    execution: fsl_replay::Execution,
-    has_counterexample: bool,
-}
-
-#[derive(Debug)]
-struct NativeFr852Facts {
-    was_terminal: bool,
-    backend_is_en1: bool,
-    backend_is_en6: bool,
-    state_graph: Option<NativeFr852GraphFacts>,
-}
-
-impl NativeFr852Facts {
-    fn of(record: &fsl_analyze::analyze::AnalyzeRecord) -> Self {
-        let backend = record.terminal().and_then(|terminal| terminal.backend());
-        Self {
-            was_terminal: matches!(
-                &record.settlement,
-                fsl_analyze::analyze::Settlement::Terminal(_)
-            ),
-            backend_is_en1: backend.is_some_and(|backend| backend.as_str() == "en-1"),
-            backend_is_en6: backend.is_some_and(|backend| backend.as_str() == "en-6"),
-            state_graph: record
-                .state_graph
-                .as_ref()
-                .map(|graph| NativeFr852GraphFacts {
-                    label: graph.record.label,
-                    basis: graph.record.basis,
-                    execution: graph.record.execution,
-                    has_counterexample: graph.counterexample.is_some(),
-                }),
-        }
-    }
-}
-
 struct Fr852GapRun {
     items: Vec<Value>,
-    records: Vec<NativeFr852Facts>,
+    records: Vec<fsl_analyze::analyze::AnalyzeRecord>,
     wire_loci: Vec<Value>,
 }
 
@@ -2405,7 +2366,7 @@ impl Fr852GapRun {
         self.items[index].clone()
     }
 
-    fn record(&self, index: usize) -> &NativeFr852Facts {
+    fn record(&self, index: usize) -> &fsl_analyze::analyze::AnalyzeRecord {
         &self.records[index]
     }
 
@@ -2467,7 +2428,6 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
     let source_ref = package.graph().source();
     let provision = SourceProvision::single(source_ref, &world.unit);
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let engines = Engines::fsl().expect("the layer-A engines register");
     let selections = items
         .as_array()
@@ -2523,38 +2483,29 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     method,
                 },
                 &filament_exact::Cancel::new(),
-                &mut output_admission,
             )
-            .expect("the state-graph analysis request admits its output")
             .expect("the selected state-graph claim builds an item")
         })
         .collect::<Vec<_>>();
-    let (items, records) = records
-        .into_iter()
-        .map(|mut record| {
-            let facts = NativeFr852Facts::of(&record);
-            let outcome = if let Some(graph) = record.state_graph.take() {
-                let request_index = record.request_index;
-                let mut terminal = match record.settlement {
-                    fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal,
-                    other => panic!("the graph item is terminal: {other:?}"),
-                };
+    let items = records
+        .iter()
+        .map(|record| {
+            let outcome = if let Some(graph) = &record.state_graph {
+                let terminal = record.terminal().expect("the graph item is terminal");
                 let backend = terminal
                     .backend()
-                    .expect("the graph item names its backend");
-                output_admission
-                    .admit_output_materialization(backend.as_str().len())
-                    .expect("the original request admits its output association identity");
-                let backend = backend.clone();
+                    .expect("the graph item names its backend")
+                    .clone();
                 fsl_analyze::analyze::analyze_item(
-                    &mut terminal,
+                    terminal,
                     &[fsl_analyze::analyze::ItemCounterexample {
-                        request_index,
+                        request_index: record.request_index,
                         backend,
-                        counterexample: fsl_analyze::analyze::Counterexample::StateGraph(graph),
+                        counterexample: fsl_analyze::analyze::Counterexample::StateGraph(
+                            graph.clone(),
+                        ),
                         wire: Ok(Value::Null),
                     }],
-                    &mut output_admission,
                 )
                 .expect("the analyzed graph writes FR-286 and FR-393 evidence")
             } else {
@@ -2562,15 +2513,14 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     .outcome_item(package)
                     .expect("the analyzed claim writes an outcome")
                     .unwrap_or_else(|error| {
-                        panic!("the outcome carries FR-286 and FR-393 evidence: {error}; {facts:?}")
+                        panic!(
+                            "the outcome carries FR-286 and FR-393 evidence: {error}; {record:?}"
+                        )
                     })
             };
-            (
-                serde_json::to_value(outcome).expect("the outcome serializes"),
-                facts,
-            )
+            serde_json::to_value(outcome).expect("the outcome serializes")
         })
-        .unzip();
+        .collect();
     Fr852GapRun {
         items,
         records,
@@ -2582,25 +2532,29 @@ fn fr852_gap_assert_undefined_record(
     item: &Value,
     expected_locus: &str,
     expected_position: u64,
-    record: &NativeFr852Facts,
+    record: &fsl_analyze::analyze::AnalyzeRecord,
 ) {
     assert_eq!(item["result"], "refuted", "{item}; {record:?}");
     let graph = record
         .state_graph
         .as_ref()
         .expect("the state-graph item settled its full record");
-    assert_eq!(graph.label, fsl_replay::ResultLabel::Refuted, "{graph:?}");
     assert_eq!(
-        graph.basis,
+        graph.record.label,
+        fsl_replay::ResultLabel::Refuted,
+        "{graph:?}"
+    );
+    assert_eq!(
+        graph.record.basis,
         fsl_replay::SettlementBasis::DecisiveCounterexample,
         "{graph:?}"
     );
     assert_eq!(
-        graph.execution,
+        graph.record.execution,
         fsl_replay::Execution::Completed,
         "a completed refutation includes successful replay: {graph:?}"
     );
-    assert!(graph.has_counterexample, "FR-393 evidence: {graph:?}");
+    assert!(graph.counterexample.is_some(), "FR-393 evidence: {graph:?}");
     let evidence = &item["counterexample"]["undefined"];
     assert_eq!(evidence["type"], "undefined-evaluation", "{item}");
     assert_eq!(evidence["cause"], "division-by-zero", "{item}");
@@ -2640,12 +2594,19 @@ fn fr852_gap_zone_route_refutes_undefined_target_for_always_and_unique() {
     );
     for (index, item) in [run.item(0), run.item(1)].into_iter().enumerate() {
         fr852_gap_assert_undefined_record(&item, "target", 2, run.record(index));
-        assert!(run.record(index).backend_is_en6, "{:?}", run.record(index));
+        assert!(
+            run.record(index)
+                .terminal()
+                .and_then(|terminal| terminal.backend())
+                .is_some_and(|backend| backend.as_str() == "en-6"),
+            "{:?}",
+            run.record(index)
+        );
         assert!(
             run.record(index)
                 .state_graph
                 .as_ref()
-                .is_some_and(|graph| graph.has_counterexample),
+                .is_some_and(|graph| graph.counterexample.is_some()),
             "{:?}",
             run.record(index)
         );
@@ -2673,12 +2634,19 @@ fn fr852_gap_zone_route_refutes_undefined_terminal_and_constraint() {
         );
         let item = run.item(0);
         fr852_gap_assert_undefined_record(&item, locus, 2, run.record(0));
-        assert!(run.record(0).backend_is_en6, "{:?}", run.record(0));
+        assert!(
+            run.record(0)
+                .terminal()
+                .and_then(|terminal| terminal.backend())
+                .is_some_and(|backend| backend.as_str() == "en-6"),
+            "{:?}",
+            run.record(0)
+        );
         assert!(
             run.record(0)
                 .state_graph
                 .as_ref()
-                .is_some_and(|graph| graph.has_counterexample),
+                .is_some_and(|graph| graph.counterexample.is_some()),
             "{:?}",
             run.record(0)
         );
@@ -2710,12 +2678,19 @@ fn fr852_gap_digital_clocks_refutes_all_undefined_sources() {
         );
         let item = run.item(0);
         fr852_gap_assert_undefined_record(&item, locus, position, run.record(0));
-        assert!(run.record(0).backend_is_en1, "{:?}", run.record(0));
+        assert!(
+            run.record(0)
+                .terminal()
+                .and_then(|terminal| terminal.backend())
+                .is_some_and(|backend| backend.as_str() == "en-1"),
+            "{:?}",
+            run.record(0)
+        );
         assert!(
             run.record(0)
                 .state_graph
                 .as_ref()
-                .is_some_and(|graph| graph.has_counterexample),
+                .is_some_and(|graph| graph.counterexample.is_some()),
             "{:?}",
             run.record(0)
         );
@@ -2777,12 +2752,18 @@ fn fr852_gap_digital_clocks_declines_unsupported_forms_for_all_sources() {
         assert!(item.to_string().contains("not_digitisable"), "{item}");
         assert!(item.to_string().contains(expected_name), "{item}");
         assert!(
-            run.record(0).was_terminal,
+            matches!(
+                &run.record(0).settlement,
+                fsl_analyze::analyze::Settlement::Terminal(_)
+            ),
             "the EN-1 request settles its decline: {:?}",
             run.record(0)
         );
         assert!(
-            run.record(0).backend_is_en1,
+            run.record(0)
+                .terminal()
+                .and_then(|terminal| terminal.backend())
+                .is_some_and(|backend| backend.as_str() == "en-1"),
             "the decline uses the EN-1 backend: {:?}",
             run.record(0)
         );
@@ -2976,7 +2957,10 @@ fn fr852_gap_digital_clocks_declines_with_invalid_input_for_all_sources() {
         assert!(item.to_string().contains(form), "{item}");
         assert!(run.record(0).state_graph.is_none(), "{:?}", run.record(0));
         assert!(
-            run.record(0).backend_is_en1,
+            run.record(0)
+                .terminal()
+                .and_then(|terminal| terminal.backend())
+                .is_some_and(|backend| backend.as_str() == "en-1"),
             "the decline uses the EN-1 backend: {:?}",
             run.record(0)
         );

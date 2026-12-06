@@ -38,16 +38,10 @@ fn world(success_weight: u32, threshold: &str, confidence: Option<&str>, event: 
 }
 
 fn exact_value(world: &World) -> Rational {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_exact_engine_report(
         world.request("Cross", ModelCheckLimits::default()),
-        &mut output_owner,
         &Cancel::new(),
-    )
-    .expect("the declared exact request admits terminal settlement");
+    );
     let terminal = record.terminal().expect("EN-5 settles the exact item");
     assert!(matches!(terminal.value(), TerminalValue::Proved { .. }));
     record
@@ -59,16 +53,10 @@ fn exact_value(world: &World) -> Rational {
 }
 
 fn exact_decision(world: &World) -> Decision {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_exact_engine_report(
         world.request("Cross", ModelCheckLimits::default()),
-        &mut output_owner,
         &Cancel::new(),
-    )
-    .expect("the declared exact request admits terminal settlement");
+    );
     let terminal = record.terminal().expect("EN-5 settles the threshold claim");
     match terminal.value() {
         TerminalValue::Proved { .. } => Decision::Accepted,

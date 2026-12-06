@@ -36,23 +36,15 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
         "one Coin::toss draw must have at least two post-states"
     );
 
-    let analysis_request = world.request("Seen", ModelCheckLimits::default());
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            analysis_request,
+            world.request("Seen", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
 
     assert_eq!(

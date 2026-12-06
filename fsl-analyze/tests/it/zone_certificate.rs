@@ -91,7 +91,8 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
         }
     }
     assert!(lowered, "a zone with a finite bound");
-    forged.nodes[target].zone = Zone::from_stored_bounds(dim, bounds).expect("dim * dim bounds");
+    forged.nodes[target].zone =
+        Zone::from_stored_bounds(dim, bounds).expect("dim * dim bounds");
     assert!(!forged.nodes[target].zone.is_canonical());
     forged
 }
@@ -671,18 +672,11 @@ fn zone_loci_are_written_in_their_fr331_forms() {
 #[trace("TC-690")]
 #[test]
 fn a_zone_proof_settles_through_the_core_checker() {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-
     let world = rpc(4);
     let proof = claim(&world, ZoneCheckLimits::default(), &Cancel::new());
-    let mut settle = |outcome: &Outcome| {
+    let settle = |outcome: &Outcome| {
         settle_zone_check(
             ZoneItem::Outcome(outcome),
-            &mut output_admission,
             &Cancel::new(),
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
@@ -723,18 +717,11 @@ fn a_zone_proof_settles_through_the_core_checker() {
 #[trace("TC-690")]
 #[test]
 fn a_settles_proof_settles_through_the_core_checker() {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-
     let world = crate::zone_mitl::settles(4, "[0 ms, 3 ms]");
     let proof = claim(&world, ZoneCheckLimits::default(), &Cancel::new());
-    let mut settle = |outcome: &Outcome| {
+    let settle = |outcome: &Outcome| {
         settle_zone_check(
             ZoneItem::Outcome(outcome),
-            &mut output_admission,
             &Cancel::new(),
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
@@ -1194,21 +1181,14 @@ fn an_identity_mismatch_names_both_identities() {
 #[trace("TC-690")]
 #[test]
 fn a_refused_certificate_check_settles_stale_or_failed() {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-
     let world = rpc(4);
     let proof = claim(&world, ZoneCheckLimits::default(), &Cancel::new());
     let ZoneCheckOutcome::Holds { certificate, .. } = &proof else {
         panic!("a proof");
     };
-    let mut settle = |refusal: fsl_replay::ZoneCertificateRefusal<ItemObligation<&'static str>>| {
+    let settle = |refusal: fsl_replay::ZoneCertificateRefusal<ItemObligation<&'static str>>| {
         settle_zone_check(
             ZoneItem::Outcome(&proof),
-            &mut output_admission,
             &Cancel::new(),
             |_| Err(refusal),
             |_| Err(fault()),

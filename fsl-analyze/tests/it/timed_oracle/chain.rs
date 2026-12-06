@@ -727,28 +727,18 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
         limits,
     };
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let analysis_request = request;
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            analysis_request,
-        )],
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
-    match record.settlement {
-        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
-        other => panic!("a terminal record: {other:?}"),
-    }
+    record
+        .terminal()
+        .expect("a terminal record")
+        .value()
+        .clone()
 }
 
 /// The typed outcome of a refuting-chain search that the work limit stopped.

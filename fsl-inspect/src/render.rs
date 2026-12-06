@@ -1446,6 +1446,14 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
                 value: reached.value,
             }),
         },
+        fsl_replay::RunEnd::StoppedShared { cause, limit } => RunEndJson {
+            kind: "stopped",
+            cause: Some(cause.as_str()),
+            limit: limit.as_ref().map(|reached| ModelCheckLimitJson {
+                limit: reached.limit.as_str(),
+                value: reached.value,
+            }),
+        },
     };
     ModelCheckGraphJson {
         nodes: view

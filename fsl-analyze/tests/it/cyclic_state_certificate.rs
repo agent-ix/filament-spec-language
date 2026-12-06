@@ -78,21 +78,12 @@ fn settle(
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     let mut request = world.request(name, limits);
     adjust(&mut request);
-    {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0)
 }
 
@@ -585,22 +576,13 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         request
     };
     let run = |cancel: &Cancel| {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
         let item = exact_probabilistic_item(RequestIndex::new(0), request());
-        {
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![item],
-                cancel,
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        analyze_items(
+            &engines,
+            vec![item],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0)
     };
     let live = Cancel::new();

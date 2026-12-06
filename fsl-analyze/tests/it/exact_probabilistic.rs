@@ -382,16 +382,12 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
         );
         assert!(matches!(
             (&refusal, &expected),
-            (
-                Err(StatisticalRefusal::EveryScheduler),
-                StatisticalRefusal::EveryScheduler
-            ) | (
-                Err(StatisticalRefusal::ExactOnlyForm),
-                StatisticalRefusal::ExactOnlyForm
-            ) | (
-                Err(StatisticalRefusal::MissingConfidence),
-                StatisticalRefusal::MissingConfidence
-            )
+            (Err(StatisticalRefusal::EveryScheduler), StatisticalRefusal::EveryScheduler)
+                | (Err(StatisticalRefusal::ExactOnlyForm), StatisticalRefusal::ExactOnlyForm)
+                | (
+                    Err(StatisticalRefusal::MissingConfidence),
+                    StatisticalRefusal::MissingConfidence
+                )
         ));
     }
 
@@ -1223,24 +1219,15 @@ fn fair_availability_uses_long_run_limit_and_randomized_refutation() {
     assert!(names[1].contains("repair_slow"));
     assert_eq!(result.fairness, product.fairness);
 
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
-            vec![fsl_analyze::analyze::exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                world.request("AvailFair", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request("AvailFair", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let record = &records[0];
     let terminal = record.terminal().unwrap_or_else(|| {
         panic!(
@@ -2399,24 +2386,15 @@ fn fair_coin_analysis_emits_independently_checked_value_one() {
     use fsl_replay::TerminalValue;
 
     let world = World::new(&prob_world::process(REACH));
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("FSL engines"),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request("FairTerminates", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().expect("FSL engines"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("FairTerminates", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let record = records.into_iter().next().expect("one analyzed claim");
     let terminal = record
         .terminal()
@@ -2454,24 +2432,15 @@ fn malformed_product_key_admission_stops_before_certificate_membership() {
     use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 
     let world = World::new(&prob_world::process(REACH));
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the exact engines are admitted"),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request("FairTerminates", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().expect("the exact engines are admitted"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("FairTerminates", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let bytes = records[0]
         .terminal()
         .expect("the fair exact claim settles")
@@ -2614,30 +2583,21 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
          probabilistic NoFairMin using inf on M over (w: M::W) under every scheduler on origin \
          { probability >= rational(1,2) [ eventually holds(w.g) ] }";
     let world = World::new(&prob_world::fair_bounds_w(CLAIMS));
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("EN-5 is admitted"),
-            ["FairMin", "FairMax", "WeakFairMin", "AboveMax", "NoFairMin"]
-                .into_iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    exact_probabilistic_item(
-                        RequestIndex::new(index),
-                        world.request(name, ModelCheckLimits::default()),
-                    )
-                })
-                .collect(),
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().expect("EN-5 is admitted"),
+        ["FairMin", "FairMax", "WeakFairMin", "AboveMax", "NoFairMin"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                exact_probabilistic_item(
+                    RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let min = records[0].terminal().expect("AC-1 minimum settles");
     let TerminalValue::Proved {
         basis: ProofBasis::ExactValue { value, .. },
@@ -2883,21 +2843,12 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     request.limits.max_rational_bits = 1;
     request.limits.max_precision_bits = 16;
     let limits = request.limits;
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("EN-5 is admitted"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &Engines::fsl().expect("EN-5 is admitted"),
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     let terminal = record
         .terminal()
@@ -3004,21 +2955,12 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     request.limits.max_rational_bits = 1;
     request.limits.max_precision_bits = 16;
     let limits = request.limits;
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("EN-5 is admitted"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &Engines::fsl().expect("EN-5 is admitted"),
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     let TerminalValue::Proved {
         basis: ProofBasis::ValueBounds { upper, .. },
@@ -3212,24 +3154,15 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
          {{ probability >= 0.99 [ eventually holds(p.done) ] }}\n"
     );
     let world = World::new(&prob_world::process(&claims));
-    let valid = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("FSL engines"),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request("FairTerminates", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let valid = analyze_items(
+        &Engines::fsl().expect("FSL engines"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("FairTerminates", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let genuine = valid[0]
         .terminal()
         .expect("the fair Coin proof settles")
@@ -3467,24 +3400,15 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         result.values[start(&product).index()],
         fsl_analyze::exact_probabilistic::ExtRational::Finite(ratio(0, 1))
     );
-    let analyzed = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
-            vec![fsl_analyze::analyze::exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                world.request("StuckFair", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let analyzed = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request("StuckFair", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let record = analyzed.first().expect("one fair refutation");
     let terminal = record.terminal().unwrap_or_else(|| {
         panic!(
@@ -3535,9 +3459,6 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
         .into_iter()
         .find(|action| action.identity.operation.contains("wait"))
         .expect("wait is enabled");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let unfair_item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         fsl_foundation::RequestIndex::new(0),
         world.request("StuckFair", ModelCheckLimits::default()),
@@ -3553,18 +3474,12 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
             );
         },
     );
-    let unfair = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
-            vec![unfair_item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let unfair = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("FSL engines"),
+        vec![unfair_item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert!(
         !matches!(
@@ -3688,24 +3603,15 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
          { probability >= rational(1,4) [ eventually holds(w.g) ] }";
     let world = World::new(&prob_world::fair_drift(CLAIMS));
 
-    let refuted = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("FSL engines"),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request("DriftRefuted", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let refuted = analyze_items(
+        &Engines::fsl().expect("FSL engines"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("DriftRefuted", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert_eq!(
         refuted
@@ -3905,9 +3811,6 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         "s is zero-valued but is not itself in the independently reconstructed U"
     );
 
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let forged_wait = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         world.request("DriftRefuted", ModelCheckLimits::default()),
@@ -3922,18 +3825,12 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             );
         },
     );
-    let forged = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("FSL engines"),
-            vec![forged_wait],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let forged = analyze_items(
+        &Engines::fsl().expect("FSL engines"),
+        vec![forged_wait],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert!(
         !matches!(
@@ -4772,30 +4669,21 @@ fn exact_reachability_accepts_all_product_initial_roots() {
             serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": true}}),
         ],
     );
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
-            ["Lower", "Upper", "Failing"]
-                .into_iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    fsl_analyze::analyze::exact_probabilistic_item(
-                        fsl_foundation::RequestIndex::new(index),
-                        world.request(name, ModelCheckLimits::default()),
-                    )
-                })
-                .collect(),
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        ["Lower", "Upper", "Failing"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert!(matches!(
         records[0]
             .terminal()
@@ -4893,30 +4781,21 @@ fn exact_expected_reward_checks_every_product_initial_root() {
             serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": true}}),
         ],
     );
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
-            ["Lower", "Upper"]
-                .into_iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    fsl_analyze::analyze::exact_probabilistic_item(
-                        fsl_foundation::RequestIndex::new(index),
-                        world.request(name, ModelCheckLimits::default()),
-                    )
-                })
-                .collect(),
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        ["Lower", "Upper"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     for record in &records {
         let terminal = record.terminal();
         assert!(
@@ -4994,24 +4873,15 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
             serde_json::json!({"done": {"boolean": false}, "stuck": {"boolean": true}}),
         ],
     );
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
-            vec![fsl_analyze::analyze::exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                world.request("Lower", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request("Lower", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     let terminal = record.terminal().unwrap_or_else(|| {
         panic!(
@@ -5135,30 +5005,21 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
             serde_json::json!({"phase": {"integer": "1"}, "attempts": {"integer": "0"}}),
         ],
     );
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
-            ["Lower", "Upper"]
-                .into_iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    fsl_analyze::analyze::exact_probabilistic_item(
-                        fsl_foundation::RequestIndex::new(index),
-                        world.request(name, ModelCheckLimits::default()),
-                    )
-                })
-                .collect(),
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = fsl_analyze::analyze::analyze_items(
+        &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+        ["Lower", "Upper"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(index),
+                    world.request(name, ModelCheckLimits::default()),
+                )
+            })
+            .collect(),
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     for record in &records {
         assert!(
             matches!(
@@ -5382,25 +5243,16 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
 
     let engines = Engines::fsl().expect("exact EN-5 is registered");
     let exact_value = |world: &World, name: &str| {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             world.request(name, ModelCheckLimits::default()),
         );
-        let mut records = {
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![item],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
+        let mut records = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         assert_eq!(records.len(), 1);
         let record = records.remove(0);
         let terminal = record.terminal().expect("exact analysis settles");
@@ -5420,24 +5272,15 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
     assert_eq!(exact_value(&always, "Minimum"), ratio(1, 4));
     assert_eq!(exact_value(&always, "Maximum"), ratio(3, 4));
 
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                eventual.request("WithinTwo", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            eventual.request("WithinTwo", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     let certificate = record
         .terminal()
@@ -5751,24 +5594,15 @@ fn fair_minimum_over_a_component_with_an_exit_back_into_its_scc_is_refuted() {
          under every scheduler fair strong W::z_go on origin \
          { probability >= rational(2,5) [ eventually holds(w.g) ] }";
     let world = World::new(&prob_world::fair_mec_refinement(CLAIM));
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("FSL engines"),
-            vec![exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                world.request("FairGo", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &Engines::fsl().expect("FSL engines"),
+        vec![exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request("FairGo", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert_eq!(
         record.terminal().map(|terminal| terminal.value()),
@@ -5929,24 +5763,15 @@ fn extrema_over_a_component_holding_the_target_are_decided_and_certified() {
     let engines = Engines::fsl().expect("FSL engines");
     let mut wrong = Vec::new();
     for (index, (name, .., holds)) in cases.into_iter().enumerate() {
-        let record = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![exact_probabilistic_item(
-                    RequestIndex::new(index),
-                    world.request(name, ModelCheckLimits::default()),
-                )],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        let record = analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(
+                RequestIndex::new(index),
+                world.request(name, ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0);
         let settled = record.terminal().map(|terminal| terminal.value());
         let matches = match settled {
@@ -6655,21 +6480,12 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         edit(&mut limits);
         let mut request = world.request(claim, limits);
         request.subject.simulation.meter.work_units = work;
-        {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-                cancel,
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0)
     };
     let work = world
@@ -6770,21 +6586,12 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     // Arithmetic.
     let mut request = world.request("Unused", ModelCheckLimits::default());
     request.subject.simulation.meter.integer_bits = 0;
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert!(
         matches!(

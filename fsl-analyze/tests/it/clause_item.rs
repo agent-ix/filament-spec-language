@@ -61,21 +61,12 @@ fn run(world: &World, limits: ClauseLimits) -> fsl_analyze::analyze::AnalyzeReco
     engines
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
         .expect("one engine");
-    let mut records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![subject.item(RequestIndex::new(0))],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let mut records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert_eq!(records.len(), 1);
     records.remove(0)
 }
@@ -112,21 +103,12 @@ fn run_with_native_budget(
     engines
         .with(Engine::model_check().expect("EN-1's manifest admits"))
         .expect("one engine");
-    let mut records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![subject.item(RequestIndex::new(0))],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let mut records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert_eq!(records.len(), 1);
     records.remove(0)
 }
@@ -155,21 +137,12 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
         engines
             .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
             .expect("one engine");
-        let records = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![subject(&world, ClauseLimits::default()).item(RequestIndex::new(0))],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
+        let records = analyze_items(
+            &engines,
+            vec![subject(&world, ClauseLimits::default()).item(RequestIndex::new(0))],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         fsl_analyze::analyze::split_records(records, &world.package).1
     };
     let [found] = found.as_slice() else {
@@ -247,21 +220,12 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
         engines
             .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
             .expect("one engine");
-        let records = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![subject.item(RequestIndex::new(0))],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
+        let records = analyze_items(
+            &engines,
+            vec![subject.item(RequestIndex::new(0))],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         fsl_analyze::analyze::split_records(records, &world.package)
     };
     let [found_one] = found.as_slice() else {
@@ -319,21 +283,12 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
         engines
             .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
             .expect("one engine");
-        {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![subject(world, ClauseLimits::default()).item(RequestIndex::new(0))],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        analyze_items(
+            &engines,
+            vec![subject(world, ClauseLimits::default()).item(RequestIndex::new(0))],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
     };
     // The real record, its counterexample not handed on.
     let records = item(&world);
@@ -526,21 +481,12 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     subject
         .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
         .expect("the operation-built multi-unit request replays the native candidate");
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the engines register"),
-            vec![subject.item(RequestIndex::new(0))],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().expect("the engines register"),
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0].terminal().expect("terminal record").value(),
@@ -689,21 +635,12 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     engines
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
         .expect("one engine");
-    let mut records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![subject.item(RequestIndex::new(0))],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let mut records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let package = records.remove(0);
     assert_eq!(format!("{package:?}"), format!("{source:?}"));
 }
@@ -803,21 +740,12 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
         engines
             .with(Engine::model_check().expect("EN-1's manifest admits"))
             .expect("one engine");
-        let mut records = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![subject.item(RequestIndex::new(0))],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
+        let mut records = analyze_items(
+            &engines,
+            vec![subject.item(RequestIndex::new(0))],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         assert_eq!(records.len(), 1);
         let package = records.remove(0);
         assert_eq!(
@@ -883,21 +811,12 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             engines
                 .with(Engine::model_check().expect("EN-1's manifest admits"))
                 .expect("one engine");
-            let mut records = {
-                let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                    fsl_analyze::analyze::DeadlineSupply::Unbounded,
-                );
-                let mut output_admission =
-                    crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-                analyze_items(
-                    &engines,
-                    vec![subject.item(RequestIndex::new(0))],
-                    &Cancel::new(),
-                    fsl_replay::CertificationPolicy::AdmitAny,
-                    &mut output_admission,
-                )
-                .expect("the declared analysis output allowance admits this request")
-            };
+            let mut records = analyze_items(
+                &engines,
+                vec![subject.item(RequestIndex::new(0))],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            );
             assert_eq!(records.len(), 1);
             let package = records.remove(0);
             assert_eq!(format!("{package:?}"), format!("{source:?}"));
@@ -944,19 +863,12 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     engines
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
         .expect("one engine");
-    let records = {
-        let output_limits = limits;
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![subject.item(RequestIndex::new(0))],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let terminal = records[0].terminal().expect("a terminal record");
     assert_eq!(terminal.value(), &TerminalValue::Failed, "{terminal:?}");
     assert_eq!(
@@ -1385,21 +1297,12 @@ fn closure_round_trip(formula: &str, stem: usize) {
         engines
             .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
             .expect("one engine");
-        {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![item],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0)
     }
 

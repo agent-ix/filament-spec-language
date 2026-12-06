@@ -164,24 +164,15 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
 fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs() {
     let model = prob_world::link(CLAIM);
     let empty = World::with_objects(&model, &[]);
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                empty.request("Likely", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            empty.request("Likely", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert_eq!(
         records[0]
             .terminal()
@@ -195,24 +186,15 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
         World::with_objects(&model, &["a", "b"]),
         World::new(&prob_world::link(&CLAIM.replace("0.95", "0.97"))),
     ] {
-        let records = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &Engines::fsl().unwrap(),
-                vec![exact_probabilistic_item(
-                    RequestIndex::new(0),
-                    world.request("Likely", ModelCheckLimits::default()),
-                )],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        };
+        let records = analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request("Likely", ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         assert!(records[0].terminal().is_none());
         assert!(
             matches!(&records[0].settlement, Settlement::Disposed(disposal) if disposal.kind == DispositionKind::Unsupported)
@@ -247,24 +229,15 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
             .any(|draw| draw.successors.len() > 1),
         "a self-only postcondition with a type-wide frame leaves other receivers unresolved"
     );
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                invalid.request("Likely", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            invalid.request("Likely", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert!(records[0].terminal().is_none());
     assert!(
         matches!(&records[0].settlement, Settlement::Disposed(disposal) if disposal.kind == DispositionKind::Unsupported)
@@ -278,24 +251,15 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         "self.attempts = pre(self.attempts) and self.delivered = pre(self.delivered)",
     );
     let world = World::with_objects(&model, &["a", "b"]);
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request("Likely", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("Likely", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let terminal = records[0].terminal().unwrap_or_else(|| {
         panic!(
             "actual multi-receiver admission: {:?}",

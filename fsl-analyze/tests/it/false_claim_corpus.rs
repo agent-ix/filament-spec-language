@@ -608,25 +608,16 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     assert!(reference_verdict("TrueBound"));
 
     let engines = Engines::fsl().expect("the analyzer engines are available");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("FalseBound", ModelCheckLimits::default()),
     );
-    let record = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert_eq!(
         record.terminal().expect("the route settles").value(),
@@ -634,25 +625,16 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         "the hand value 1/2 is below the claimed lower bound 3/4"
     );
 
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let proof_item = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("TrueBound", ModelCheckLimits::default()),
     );
-    let proof = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![proof_item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let proof = analyze_items(
+        &engines,
+        vec![proof_item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     let proof_bytes = proof
         .terminal()

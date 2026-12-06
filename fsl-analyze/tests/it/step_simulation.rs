@@ -25,18 +25,6 @@ fn proved(certification: Certification) -> TerminalValue {
     }
 }
 
-fn assert_proved(value: &TerminalValue, certification: Certification) {
-    let TerminalValue::Proved {
-        basis: ProofBasis::Inductive { depth },
-        certification: actual,
-    } = value
-    else {
-        panic!("the original row must retain its inductive proof: {value:?}");
-    };
-    assert_eq!(*depth, 1);
-    assert_eq!(*actual, certification);
-}
-
 /// The results an SMT backend returns when every record's obligation holds.
 fn holding() -> Vec<StepRecordResult> {
     (0..8)
@@ -64,25 +52,25 @@ fn a_verified_certificate_settles_every_record_certified() {
     // proved and certified.
     let entries = world.refinement().step_simulations();
     assert_eq!(entries.len(), 8);
+    let hypotheses: Vec<_> = entries[0]
+        .record()
+        .hypotheses
+        .iter()
+        .map(|clause| (clause.clone(), proved(Certification::Certified)))
+        .collect();
     with_request(&world, |request| {
         let valid = certificate(request, 7);
         for (certificate, certification) in [
             (Some(valid), Certification::Certified),
             (None, Certification::Uncertified),
         ] {
-            let hypotheses: Vec<_> = entries[0]
-                .record()
-                .hypotheses
-                .iter()
-                .map(|clause| (clause.clone(), proved(Certification::Certified)))
-                .collect();
             let settled = settle_step_simulations(
                 StepSimulationItem {
                     request: &crate::refinement_proofs::smt_request(request),
                     backend: backend.clone(),
                     records: holding(),
                     certificate,
-                    hypotheses,
+                    hypotheses: hypotheses.clone(),
                     certificate_limits: CertificateCheckLimits::default(),
                     replay_initial: Box::new(|| panic!("no initial counterexample")),
                 },
@@ -91,12 +79,12 @@ fn a_verified_certificate_settles_every_record_certified() {
             .expect("the records settle");
             assert_eq!(settled.records.len(), 8);
             for (index, record) in settled.records.iter().enumerate() {
-                assert_proved(record.value(), certification);
+                assert_eq!(record.value(), &proved(certification));
                 assert_eq!(record.backend(), Some(&backend));
                 assert_eq!(record.request_index(), RequestIndex::new(index));
             }
-            assert_proved(settled.safety().value, certification);
-            assert_eq!(settled.safety().basis, SettlementBasis::DecisiveWitness);
+            assert_eq!(settled.safety.value, proved(certification));
+            assert_eq!(settled.safety.basis, SettlementBasis::DecisiveWitness);
         }
 
         let mut tested = holding();
@@ -113,11 +101,12 @@ fn a_verified_certificate_settles_every_record_certified() {
             },
             &Cancel::new(),
         );
-        assert!(matches!(
-            refused,
-            Err(StepSimulationRefusal::Result { request_index })
-                if request_index == RequestIndex::new(3)
-        ));
+        assert_eq!(
+            refused.map(|settled| settled.records.len()),
+            Err(StepSimulationRefusal::Result {
+                request_index: RequestIndex::new(3)
+            })
+        );
     });
 }
 
@@ -135,26 +124,18 @@ fn an_empty_base_proof_settles_the_initial_record_inconclusive() {
         empty_base.base.proof.clear();
         let settled = settle(request, holding(), Some(empty_base), Vec::new())
             .expect("the empty proof rejection settles");
-        let assert_rejected = |value: &TerminalValue| {
-            let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-                value
-            else {
-                panic!("the original Base proof rejection is retained: {value:?}");
-            };
-            assert_eq!(*rule, CertificateRule::NotRefutation);
-            assert!(matches!(
-                at.as_locus(),
-                CertificateLocus::Query {
-                    part: QueryPart::Base
-                }
-            ));
-        };
-        assert_rejected(settled.records[0].value());
+        let rejected = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+            rule: CertificateRule::NotRefutation,
+            at: CertificateLocus::Query {
+                part: QueryPart::Base,
+            },
+        });
+        assert_eq!(settled.records[0].value(), &rejected);
         for record in &settled.records[1..] {
-            assert_proved(record.value(), Certification::Uncertified);
+            assert_eq!(record.value(), &proved(Certification::Uncertified));
         }
-        assert_rejected(settled.safety().value);
-        assert_eq!(settled.safety().basis, SettlementBasis::Unsettled);
+        assert_eq!(settled.safety.value, rejected);
+        assert_eq!(settled.safety.basis, SettlementBasis::Unsettled);
     });
 }
 
@@ -193,26 +174,26 @@ fn records_that_are_not_the_refinements_are_refused() {
         for certificate in [None, Some(valid)] {
             let mut initial = holding();
             initial.truncate(1);
-            assert!(matches!(
-                settle(request, initial, certificate, Vec::new()),
+            assert_eq!(
+                settle(request, initial, certificate, Vec::new()).map(|_| ()),
                 Err(StepSimulationRefusal::RecordCount {
                     expected: 8,
                     given: 1
                 })
-            ));
+            );
         }
         let mut nine = holding();
         nine.push(StepRecordResult {
             request_index: RequestIndex::new(8),
             result: Some(proved(Certification::Uncertified)),
         });
-        assert!(matches!(
-            settle(request, nine, None, Vec::new()),
+        assert_eq!(
+            settle(request, nine, None, Vec::new()).map(|_| ()),
             Err(StepSimulationRefusal::RecordCount {
                 expected: 8,
                 given: 9
             })
-        ));
+        );
     });
 }
 
@@ -237,28 +218,27 @@ fn the_hypothesis_items_decide_the_half() {
         panic!("CasInv is the one hypothesis");
     };
     with_request(&world, |request| {
-        assert!(matches!(
-            settle(request, holding(), None, Vec::new()),
+        assert_eq!(
+            settle(request, holding(), None, Vec::new()).map(|_| ()),
             Err(StepSimulationRefusal::Hypotheses)
-        ));
+        );
         let unproved =
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed {
                 depth: 1,
             });
         let settled = settle(request, holding(), None, vec![(cas_inv.clone(), unproved)])
             .expect("the records settle");
-        let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::HypothesesNotEstablished {
-            hypothesis,
-            result,
-        }) = settled.safety().value
-        else {
-            panic!("the unproved actual hypothesis determines the safety half");
-        };
-        assert_eq!(hypothesis, cas_inv);
-        assert_eq!(*result, fsl_replay::ItemLabel::Inconclusive);
-        for record in &settled.records {
-            assert_proved(record.value(), Certification::Uncertified);
-        }
+        assert_eq!(
+            settled.safety.value,
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::HypothesesNotEstablished {
+                hypothesis: cas_inv.clone(),
+                result: fsl_replay::ItemLabel::Inconclusive,
+            })
+        );
+        assert!(settled
+            .records
+            .iter()
+            .all(|record| record.value() == &proved(Certification::Uncertified)));
 
         let settled = settle(
             request,
@@ -267,7 +247,7 @@ fn the_hypothesis_items_decide_the_half() {
             vec![(cas_inv.clone(), proved(Certification::Uncertified))],
         )
         .expect("the records settle");
-        assert_proved(settled.safety().value, Certification::Uncertified);
-        assert_eq!(settled.safety().basis, SettlementBasis::DecisiveWitness);
+        assert_eq!(settled.safety.value, proved(Certification::Uncertified));
+        assert_eq!(settled.safety.basis, SettlementBasis::DecisiveWitness);
     });
 }

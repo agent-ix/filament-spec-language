@@ -2654,7 +2654,7 @@ fn with_settled_items<'u, R>(
             routed
                 .invocation
                 .as_ref()
-                .is_some_and(fsl_foundation::witness::InvocationDocumentRef::is_named),
+                .is_some_and(filament_semantic_value::value_path::InvocationDocumentRef::is_named),
         ) || selects_only_timed_claims(package, routed.items.as_deref())
         {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {

@@ -1452,13 +1452,14 @@ fn assert_scoped_native_incomplete<'scope>(
         matches!(cause.native_stop(), Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
         if limit.configured_bound() == 0 && limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes)
     );
-    assert!(std::ptr::eq(
-        record
-            .protocol_load_buffering_diagnostics()
-            .expect("the original terminal diagnostic link resolves")
-            .expect("the protocol retains its canonical stream"),
-        recorded,
-    ));
+    let model_record = record
+        .protocol_check
+        .as_ref()
+        .expect("same actual EN-1 model record");
+    assert_eq!(
+        model_record.load_buffering_diagnostics.as_ref(),
+        Some(recorded)
+    );
     let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
         panic!("the actual scoped checker settled a terminal");
     };
@@ -1668,7 +1669,7 @@ fn assert_scoped_native_storage_token<'scope>(
     // Restore ONLY that same still-unused original token, by MOVE. No new
     // reservation/allowance/VM is invoked and no consumed token can be reused.
     refused.3 = withheld;
-    let (mut record, outcome, previous, output) =
+    let (record, outcome, previous, output) =
         fsl_analyze::analyze::try_record_native_protocol_record(refused)
             .unwrap_or_else(|_| panic!("same original reservation finishes once"));
     assert!(previous.is_none());
@@ -1688,27 +1689,17 @@ fn assert_scoped_native_storage_token<'scope>(
     };
     assert_eq!(warnings, &endpoints);
     assert_eq!(*actual, usage);
-    assert!(std::ptr::eq(
+    assert_eq!(
         record
-            .protocol_load_buffering_diagnostics()
-            .expect("the original terminal diagnostic link resolves")
-            .expect("the protocol retains its canonical stream"),
-        recorded,
-    ));
+            .protocol_check
+            .as_ref()
+            .unwrap()
+            .load_buffering_diagnostics
+            .as_ref(),
+        Some(recorded)
+    );
     assert_eq!(cancel.charges(), settled_charges);
     assert_eq!(cancel.tripped(), None);
-    // A terminal marker is a checked source link, not an absent stream.
-    // Reuse this same retained record to make its link deliberately invalid.
-    record.settlement =
-        fsl_analyze::analyze::Settlement::Disposed(fsl_analyze::analyze::Disposed {
-            kind: fsl_analyze::analyze::DispositionKind::InvalidRequest,
-            backend: None,
-            diagnostic: None,
-        });
-    let missing = record
-        .protocol_load_buffering_diagnostics()
-        .expect_err("a terminal source marker without its owner is invalid");
-    assert_eq!(missing.request_index, record.request_index);
 }
 
 /// A genuine early work denial has no output token. Its original Accounting

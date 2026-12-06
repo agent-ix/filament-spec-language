@@ -12,9 +12,7 @@ use fsl_analyze::analyze::{
     SubjectBinding, TemporalItem,
 };
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::{
-    CertificateCheckLimits, IncompleteCause, ModelCheckItem, SolverStatus, TerminalValue,
-};
+use fsl_replay::{CertificateCheckLimits, ModelCheckItem, SolverStatus, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
@@ -116,9 +114,6 @@ fn settle_under_statuses(
             .universes
             .clone(),
     };
-    let request_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&request_limits);
     let make_run = || AnalyzeRun {
         selections: &[],
         package: &package,
@@ -132,7 +127,7 @@ fn settle_under_statuses(
             unrouted: false,
         }))],
         engines: &engines,
-        limits: request_limits,
+        limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         certification: Default::default(),
         invocation: None,
     };
@@ -145,15 +140,10 @@ fn settle_under_statuses(
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        Vec::new(),
+        &[],
     )
     .expect("the base temporal run settles");
-    let base_value = base
-        .records
-        .into_iter()
-        .next()
-        .expect("one base record")
-        .into_value();
+    let base_value = base.records[0].value().clone();
 
     let mut outcomes = Vec::new();
     for &status in statuses {
@@ -162,7 +152,6 @@ fn settle_under_statuses(
             Err(status),
             Vec::new(),
             &CertificateCheckLimits::default(),
-            &mut output_admission,
             &cancel,
         )
         .expect("the observed solver status is recorded");
@@ -170,17 +159,12 @@ fn settle_under_statuses(
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            vec![evidence],
+            &[evidence],
         );
         outcomes.push((
             status,
             match result {
-                Ok(settled) => Ok(settled
-                    .records
-                    .into_iter()
-                    .next()
-                    .expect("one settled record")
-                    .into_value()),
+                Ok(settled) => Ok(settled.records[0].value().clone()),
                 Err(fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
                     TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch { status: got, .. },
                 )) => Err(got),
@@ -230,15 +214,11 @@ fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
                 matches!(outcome, Ok(TerminalValue::Inconclusive { .. })),
                 "{status:?} settles inconclusive"
             ),
-            _ => match outcome {
-                Err(actual) => assert_eq!(
-                    actual, status,
-                    "{status:?} cannot preserve a decisive proved record"
-                ),
-                Ok(actual) => {
-                    panic!("{status:?} cannot preserve a decisive proved record: {actual:?}")
-                }
-            },
+            _ => assert_eq!(
+                outcome,
+                Err(status),
+                "{status:?} cannot preserve a decisive proved record"
+            ),
         }
     }
 }
@@ -247,20 +227,13 @@ fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
 #[test]
 fn non_proof_stop_status_cannot_preserve_a_refuted_primary() {
     let (base, outcomes) = settle_under_statuses(2, false, &KEEP_STATUSES);
-    assert!(
-        matches!(base, TerminalValue::Refuted),
-        "the control begins refuted"
-    );
+    assert_eq!(base, TerminalValue::Refuted, "the control begins refuted");
     for (status, outcome) in outcomes {
-        match outcome {
-            Err(actual) => assert_eq!(
-                actual, status,
-                "{status:?} cannot preserve a decisive refuted record"
-            ),
-            Ok(actual) => {
-                panic!("{status:?} cannot preserve a decisive refuted record: {actual:?}")
-            }
-        }
+        assert_eq!(
+            outcome,
+            Err(status),
+            "{status:?} cannot preserve a decisive refuted record"
+        );
     }
 }
 
@@ -272,21 +245,11 @@ fn non_proof_stop_status_keeps_a_non_decisive_primary_as_it_is() {
         !matches!(base, TerminalValue::Proved { .. } | TerminalValue::Refuted),
         "the control begins non-decisive, got {base:?}"
     );
-    let TerminalValue::Incomplete(IncompleteCause::Cancelled {
-        source: base_source,
-    }) = &base
-    else {
-        panic!("the explicitly deadline-cancelled control retains its native source: {base:?}");
-    };
     for (status, outcome) in outcomes {
-        match outcome {
-            Ok(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) => {
-                assert_eq!(
-                    source, *base_source,
-                    "{status:?} keeps the AnalyzeRun record"
-                );
-            }
-            actual => panic!("{status:?} keeps the AnalyzeRun record: {actual:?}"),
-        }
+        assert_eq!(
+            outcome,
+            Ok(base.clone()),
+            "{status:?} keeps the AnalyzeRun record"
+        );
     }
 }

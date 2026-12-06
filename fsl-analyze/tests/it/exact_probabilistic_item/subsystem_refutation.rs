@@ -429,26 +429,17 @@ fn settle_tampered(
     name: &str,
     tamper: impl Fn(&mut ProbabilisticCounterexample) + 'static,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         world.request(name, ModelCheckLimits::default()),
         tamper,
     );
-    {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0)
 }
 

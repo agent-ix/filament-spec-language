@@ -186,24 +186,15 @@ fn ratio(a: i64, b: i64) -> Rational {
     Rational::new(Integer::from(a), Integer::from(b)).unwrap()
 }
 fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request(claim, ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request(claim, ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let record = records.first().unwrap();
     assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
     assert!(record.exact_probabilistic.is_none());
@@ -692,21 +683,12 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                 "expansion" => request.subject.simulation.expansion.max_candidates = 0,
                 _ => unreachable!(),
             }
-            let record = {
-                let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                    fsl_analyze::analyze::DeadlineSupply::Unbounded,
-                );
-                let mut output_admission =
-                    crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-                analyze_items(
-                    &Engines::fsl().unwrap(),
-                    vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-                    &Cancel::new(),
-                    fsl_replay::CertificationPolicy::AdmitAny,
-                    &mut output_admission,
-                )
-                .expect("the declared analysis output allowance admits this request")
-            }
+            let record = analyze_items(
+                &Engines::fsl().unwrap(),
+                vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            )
             .remove(0);
             assert!(record.terminal().is_some(), "{budget}: {record:?}");
             assert!(
@@ -794,21 +776,12 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
                 request.limits.precision_bits = 1;
                 request.limits.max_precision_bits = 1;
             }
-            let record = {
-                let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                    fsl_analyze::analyze::DeadlineSupply::Unbounded,
-                );
-                let mut output_admission =
-                    crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-                analyze_items(
-                    &Engines::fsl().unwrap(),
-                    vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-                    &Cancel::new(),
-                    fsl_replay::CertificationPolicy::AdmitAny,
-                    &mut output_admission,
-                )
-                .expect("the declared analysis output allowance admits this request")
-            }
+            let record = analyze_items(
+                &Engines::fsl().unwrap(),
+                vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            )
             .remove(0);
             if precision_budget {
                 assert!(matches!(
@@ -848,21 +821,12 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         universes: request.subject.simulation.universes.clone(),
         ..world.subject_input()
     });
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
     let witness = record
@@ -939,9 +903,6 @@ fn an_exact_engine_value_cannot_settle_refuted_after_bounded_replay_disagrees() 
     use fsl_replay::InconclusiveCause;
     let world = World::new(&model(CLAIMS));
     for duplicate in [true, false] {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
         let item = exact_probabilistic_item_witness_tampered(
             RequestIndex::new(0),
             world.request("Min", ModelCheckLimits::default()),
@@ -958,18 +919,12 @@ fn an_exact_engine_value_cannot_settle_refuted_after_bounded_replay_disagrees() 
                 }
             },
         );
-        let record = {
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &Engines::fsl().unwrap(),
-                vec![item],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        let record = analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0);
         if duplicate {
             assert!(matches!(
@@ -1056,24 +1011,15 @@ fn an_unwindowed_atom_claim_replays_exactly_as_eventually_at_horizon_zero() {
 }
 
 fn proof_document(world: &World, claim: &str) -> Vec<u8> {
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request(claim, ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request(claim, ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     let terminal = records[0].terminal().expect("a settled claim");
     assert!(
         matches!(terminal.value(), TerminalValue::Proved { .. }),

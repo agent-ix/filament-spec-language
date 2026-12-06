@@ -926,12 +926,6 @@ fn undelayed_failure_into_locked_successor() -> Refining {
 )]
 #[test]
 fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-
     let world = undelayed_failure_into_locked_successor();
     let mut request = safety_request(&world);
     request.limits = LIMITS;
@@ -949,7 +943,6 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
     );
     let record = settle_timed_refinement(
         &outcome,
-        &mut output_admission,
         &Cancel::new(),
         |_| panic!("an undecided producer outcome has no proof certificate"),
         |_| panic!("an undecided producer outcome has no counterexample"),
@@ -1186,12 +1179,6 @@ const FAIR_IDLE: &str = "ensure fair weak A::Call::idle;";
 #[trace("TC-2538")]
 #[test]
 fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-
     let world = polling(DIES_TRUE, FAIR_IDLE);
     assert_liveness_holds(&world);
     let certificate = certified(&world);
@@ -1210,7 +1197,6 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     let outcome = both_halves(&world);
     let record = settle_timed_refinement(
         &outcome,
-        &mut output_admission,
         &Cancel::new(),
         |certificate| {
             check_zone_certificate(

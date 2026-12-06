@@ -19,11 +19,6 @@ use crate::provider_schema_support::{assert_valid, provider_definition};
 
 /// The outcome item of `claim` of `world` decided by Okamoto at seed 7.
 fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = serve_items(
         vec![RoutedItem {
             index: fsl_foundation::RequestIndex::new(0),
@@ -44,8 +39,7 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
     )
     .remove(0)
     .expect("the item settles a record");
-    OutcomeItem::wire_from_terminal_using(&record, &mut output_admission)
-        .expect("the item serializes")
+    serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("the item serializes")
 }
 
 fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses: u32) -> Value {
@@ -55,11 +49,6 @@ fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses
         .probabilistic_model()
         .claim(claim_name)
         .expect("the timed claim checks");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = serve_items(
         vec![RoutedItem {
             index: fsl_foundation::RequestIndex::new(0),
@@ -83,8 +72,7 @@ fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses
     )
     .remove(0)
     .expect("the item settles a record");
-    OutcomeItem::wire_from_terminal_using(&record, &mut output_admission)
-        .expect("the item serializes")
+    serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("the item serializes")
 }
 
 /// The FSpec FR-181 reference of the object whose identity bytes are `hex` and

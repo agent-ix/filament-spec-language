@@ -110,7 +110,6 @@ impl Case {
                 value_occurrences: 16_777_216,
                 work_units: 1_000_000_000,
                 result_units: 16_777_216,
-                projection_bytes: 16_777_216,
             },
             max_candidates: 1_000_000,
         };
@@ -152,7 +151,7 @@ impl Case {
                 cancel: &cancel,
                 diagnostics: &diagnostics,
             };
-            let terminal = fsl_analyze::model_check::check_protocol_finalizing_published(
+            let (_, terminal) = fsl_analyze::model_check::check_protocol_finalizing_published(
                 ProtocolCheckRequest {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
@@ -197,11 +196,6 @@ impl Case {
         Option<fsl_replay::RecordedDiagnosticStream>,
         Option<fsl_replay::DiagnosticStreamReservation>,
     ) {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let engine = fsl_analyze::analyze::Engine::model_check().expect("actual EN-1 registry");
         fsl_analyze::analyze::settle_protocol_item_retaining_native(
             fsl_analyze::analyze::ProtocolItem {
@@ -226,7 +220,6 @@ impl Case {
             },
             None,
             &fsl_route::reductions::Reductions::default(),
-            &mut output_owner,
             cancel,
             (
                 fsl_foundation::RequestIndex::new(0),
@@ -239,7 +232,6 @@ impl Case {
                 input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
             },
         )
-        .expect("the declared parent request admits native protocol settlement")
     }
 
     pub(crate) fn new(body: &str) -> Self {
@@ -905,7 +897,13 @@ struct DiagnosticFinalizer<'borrow, 'subject> {
 }
 
 impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_> {
-    type Output = Result<fsl_replay::TerminalRecord, fsl_analyze::model_check::ModelCheckRefusal>;
+    type Output = Result<
+        (
+            ModelCheckRecord<ProtocolTransition>,
+            fsl_replay::TerminalRecord,
+        ),
+        fsl_analyze::model_check::ModelCheckRefusal,
+    >;
 
     fn unprepared(
         &mut self,
@@ -943,7 +941,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
     ) -> Self::Output {
         use fsl_replay::{DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticStream};
         let outcome = result?;
-        let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
+        let mut record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             &outcome,
             &ModelCheckLimits::default(),
             self.certificate,
@@ -952,7 +950,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         )
         .map_err(fsl_analyze::model_check::ModelCheckRefusal::StateUnobservable)?;
         let terminal = record
-            .into_terminal(
+            .to_terminal(
                 fsl_foundation::RequestIndex::new(0),
                 fsl_foundation::BackendId::new("en-1"),
             )
@@ -997,7 +995,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 "the actual non-RA frontier emits no load-buffering pair"
             );
             assert!(reservation.flatten().is_none());
-            return Ok(terminal);
+            return Ok((record, terminal));
         }
         let stream = match RecordedDiagnosticStream::from_inline(complete) {
             Ok(inline) => inline,
@@ -1006,13 +1004,15 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 .expect("the original producer reserved this non-inline output before work")
                 .finish(original),
         };
-        // This caller observes only the original terminal; move its stream once.
+        // The original reservation admits the model and terminal references.
+        // Main fields were prepared before H; only these original handles move.
+        record.load_buffering_diagnostics = Some(stream.clone());
         let terminal = terminal
             .try_map_load_buffering_diagnostics(|previous| {
                 assert!(previous.is_none());
                 Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(Some(stream))
             })
             .expect("the original diagnostic stream moves into the existing terminal");
-        Ok(terminal)
+        Ok((record, terminal))
     }
 }

@@ -128,21 +128,13 @@ fn settle(world: &World, claim: &str) -> AnalyzeRecord {
             .unwrap_or_else(|| panic!("the claim {claim} checks")),
         limits: ExactProbLimits::default(),
     };
-    let analysis_request = request;
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
     analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 
@@ -270,35 +262,27 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
         simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
         cancel: &Cancel,
     ) -> AnalyzeRecord {
-        let analysis_request = ProductRequest {
-            subject: ModelSubject {
-                simulation,
-                proof_bounds: Vec::new(),
-            },
-            claim: world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim("Overtake")
-                .expect("claim"),
-            limits: ExactProbLimits::default(),
-        };
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("engines"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                analysis_request,
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation,
+                        proof_bounds: Vec::new(),
+                    },
+                    claim: world
+                        .package
+                        .graph()
+                        .probabilistic_model()
+                        .claim("Overtake")
+                        .expect("claim"),
+                    limits: ExactProbLimits::default(),
+                },
             )],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
         .remove(0)
     }
     let mut empty_initial = world.request();
@@ -413,21 +397,13 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
         claim,
         limits: ExactProbLimits::default(),
     };
-    let analysis_request = request;
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines are admitted"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert_eq!(
         record.terminal().map(|terminal| terminal.value()),
@@ -553,23 +529,12 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
             claim,
             limits: ExactProbLimits::default(),
         };
-        let analysis_request = request;
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                analysis_request,
-            )],
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
         .remove(0);
         // `RequiresBound` settles `unsupported`, `unbounded-extent`.
         assert!(record.terminal().is_none(), "{name}: {record:#?}");
@@ -634,23 +599,12 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
             claim,
             limits: ExactProbLimits::default(),
         };
-        let analysis_request = request;
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                analysis_request,
-            )],
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
         .remove(0)
     };
     let record = settle(true);

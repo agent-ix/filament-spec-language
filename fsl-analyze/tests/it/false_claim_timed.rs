@@ -50,22 +50,13 @@ fn product_request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
 /// What analysis settles for `claim`.
 pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = exact_probabilistic_item(RequestIndex::new(0), product_request(world, claim));
-    {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0)
 }
 
@@ -139,26 +130,17 @@ fn seed_qsl_3444_the_reference_fires_the_strict_witness_and_analysis_refutes_the
 fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCounterexample {
     let captured = RefCell::new(None);
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         product_request(world, claim),
         |witness| *captured.borrow_mut() = Some(witness.clone()),
     );
-    let record = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     let terminal = record.terminal().expect("the claim settles");
     assert!(
@@ -264,26 +246,17 @@ fn settle_tampered(
     tamper: impl Fn(&mut ExactProbabilityCertificate),
 ) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = exact_probabilistic_item_tampered(
         RequestIndex::new(0),
         product_request(world, claim),
         tamper,
     );
-    {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0)
 }
 

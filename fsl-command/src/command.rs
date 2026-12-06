@@ -1749,8 +1749,12 @@ impl RunError {
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
             RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
             RunCause::MonitorRefused(refusal) => refusal.document(),
-            RunCause::Replay(failure) => failure.outcome.clone(),
-            RunCause::ReplayOutput { outcome, .. } => outcome.as_ref().clone(),
+            RunCause::Replay(failure) => {
+                fsl_replay::OutcomeDocument::from_replay_refusal(&failure.refusal)
+            }
+            RunCause::ReplayOutput { error, .. } => {
+                fsl_replay::OutcomeDocument::from_replay_output_failure(0, error)
+            }
             RunCause::Source(failure) => OutcomeDocument::new(operation, None, self.category())
                 .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(
                     &failure.diagnostic,
@@ -2055,6 +2059,7 @@ impl RunError {
             | RunCause::AnalyzeRequest { .. }
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
+            | RunCause::PlanOutputAdmission(_)
             | RunCause::AnalyzeFault
             | RunCause::MonitorFault
             | RunCause::MonitorCancelled

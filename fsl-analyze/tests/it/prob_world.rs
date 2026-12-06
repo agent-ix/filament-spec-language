@@ -54,12 +54,7 @@ pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
         }
     });
     slot.set(cancel.clone()).expect("the handle is set once");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let record = settle_exact_engine_report(request, &mut output_owner, &cancel)
-        .expect("the declared exact request admits terminal settlement");
+    let record = settle_exact_engine_report(request, &cancel);
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("cancellation must settle: {:?}", record.settlement));

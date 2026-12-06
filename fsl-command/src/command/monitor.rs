@@ -122,7 +122,7 @@ pub fn validate_summary_context(
 
 /// The `filament.monitor-summary/1` object and the exit code FR-285 assigns
 /// the most severe final category.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MonitorSummary {
     value: Value,
     outcome: fsl_replay::OutcomeDocument,

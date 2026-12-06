@@ -19,28 +19,21 @@ use serde_json::Value;
 
 /// The terminal value the analyzer settles claim `name` of `world` to.
 pub(crate) fn settled(world: &World, name: &str) -> TerminalValue {
-    let analysis_request = world.request(name, ModelCheckLimits::default());
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the analyzer engines are available"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            analysis_request,
+            world.request(name, ModelCheckLimits::default()),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
-    match record.settlement {
-        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
-        other => panic!("{name} settles: {other:?}"),
-    }
+    record
+        .terminal()
+        .unwrap_or_else(|| panic!("{name} settles: {:?}", record.settlement))
+        .value()
+        .clone()
 }
 
 /// The proof document of claim `name` of `world`, as JSON.
@@ -170,23 +163,15 @@ pub(crate) fn rational(numerator: i64, denominator: i64) -> Value {
 /// Whether analysis leaves claim `name` of `world` unproved: it refutes it,
 /// or settles it no terminal at all (a disposal), but never `proved`.
 pub(crate) fn never_proved(world: &World, name: &str) -> bool {
-    let analysis_request = world.request(name, ModelCheckLimits::default());
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the analyzer engines are available"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            analysis_request,
+            world.request(name, ModelCheckLimits::default()),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
     record
         .terminal()

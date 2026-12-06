@@ -281,12 +281,6 @@ const UNDEFINED_TERMINAL: &str =
 #[trace("TC-612", "FR-170-AC-7")]
 #[test]
 fn undefined_subject_evidence_replays_from_its_expression_locus() {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
     for (extra, keys, constraint) in [
         (HALF, &["a"][..], Some("Half")),
         (UNDEFINED_GUARD, AB, None),
@@ -320,18 +314,13 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         );
         request.reductions.constraint = constraint.map(str::to_owned);
         let mut offered = None;
-        let settled = check_and_settle_state_graph(
-            request,
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |instance| {
-                let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-                    panic!("undefined: {:?}", instance.outcome);
-                };
-                offered = Some((stem.clone(), undefined.clone()));
-                replay(stem, undefined)
-            },
-        )
+        let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
+            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+                panic!("undefined: {:?}", instance.outcome);
+            };
+            offered = Some((stem.clone(), undefined.clone()));
+            replay(stem, undefined)
+        })
         .expect("the subject is checked");
         let (stem, undefined) = offered.expect("an undefined evaluation is replayed");
         assert_eq!(stem.steps.len(), 2, "{extra}");
@@ -467,12 +456,6 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
 #[trace("TC-612", "FR-170-AC-7", "FSpec-FR-393-AC-1")]
 #[test]
 fn an_undefined_evaluation_with_no_located_expression_is_read() {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
     let claims = "possible Divides using v over (c: Config::ConfigVersion) \
          { quotient(2 - c.versionNumber) >= 1 }\n";
     let keys = &["a"][..];
@@ -490,27 +473,22 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
         no_samples(),
     );
     let mut offered = None;
-    check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |instance| {
-            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-                panic!("undefined: {:?}", instance.outcome);
-            };
-            offered = Some((stem.clone(), undefined.clone()));
-            world.replay_evidence(
-                claim,
-                GraphEvidence::Undefined {
-                    stem: stem.clone(),
-                    undefined: undefined.clone(),
-                    over: vec![over.clone()],
-                },
-                keys,
-                ReplayLimits::default(),
-            )
-        },
-    )
+    check_and_settle_state_graph(request, &Cancel::new(), |instance| {
+        let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+            panic!("undefined: {:?}", instance.outcome);
+        };
+        offered = Some((stem.clone(), undefined.clone()));
+        world.replay_evidence(
+            claim,
+            GraphEvidence::Undefined {
+                stem: stem.clone(),
+                undefined: undefined.clone(),
+                over: vec![over.clone()],
+            },
+            keys,
+            ReplayLimits::default(),
+        )
+    })
     .expect("the subject is checked");
     let (stem, mut undefined) = offered.expect("an undefined evaluation is replayed");
     assert!(undefined.predicate.is_some());

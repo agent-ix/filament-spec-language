@@ -363,10 +363,6 @@ fn package_state_graph_value(
     fsl_analyze::model_check::StateGraphRun,
     fsl_replay::StateGraphRecord,
 ) {
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-
     let selections = world.package.graph().model_selections();
     assert_eq!(selections.len(), 2, "two selected model identities");
     assert_ne!(selections[0].identity, selections[1].identity);
@@ -411,17 +407,15 @@ fn package_state_graph_value(
             seed: None,
             retained: None,
         },
-        &mut output_admission,
         &Cancel::new(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
-
     let item = PackageStateGraphSubject::new(
         &input,
         &handoff.bytes,
         handoff.supply(),
         world.binding(),
-        output_limits,
+        AnalyzeLimits::published(DeadlineSupply::Unbounded),
         occurrence,
     )
     .expect("the package route rebuilds this claim")
@@ -435,9 +429,7 @@ fn package_state_graph_value(
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .into_iter()
     .next()
     .expect("one package-route record");
@@ -452,13 +444,11 @@ fn package_state_graph_value(
     }
     let state_graph_record = record
         .state_graph
+        .as_ref()
         .expect("the package analysis retains its state-graph record")
-        .record;
-    let value = match record.settlement {
-        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
-        other => panic!("the package claim has a terminal outcome: {other:?}"),
-    };
-    (value, package_run, state_graph_record)
+        .record
+        .clone();
+    (terminal.value().clone(), package_run, state_graph_record)
 }
 
 fn reset_start(world: &mut Two, vault_l: i64, other_l: i64) {
@@ -478,12 +468,6 @@ fn source_state_graph_run(
     world: &Two,
     claim_name: &str,
 ) -> fsl_analyze::model_check::StateGraphRun {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
     let claim = world
         .package
         .graph()
@@ -511,8 +495,7 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    check_state_graph(request, &mut graph_output_owner, &Cancel::new())
-        .expect("the source state graph runs")
+    check_state_graph(request, &Cancel::new()).expect("the source state graph runs")
 }
 
 /// The one unknown terminal is discovered by the fixture's one transition;
@@ -1518,12 +1501,11 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
     let bare = handoff.bare();
     let input = PackageModelInput::of(&bare, &world.packages, ModelNormalizationLimits::default())
         .expect("the package route reads the terminal nodes");
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let items = [
         deadlock_model_item(
             &RunInput::source(&world.package),
             &world.binding(),
-            output_limits,
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &world.source,
             &claim,
             &form,
@@ -1534,7 +1516,7 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
             &handoff.bytes,
             handoff.supply(),
             world.binding(),
-            output_limits,
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &claim,
             &form,
         )
@@ -1556,16 +1538,12 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
             .find(|(request, _)| request.item_kind() == Some(ItemKind::DeadlockFreedom))
             .expect("a subject that reads one identity has its deadlock item");
         let run = derived_model_item(request, obligation, item).expect("the deadlock-freedom run");
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![run],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
         .remove(0)
     })
 }

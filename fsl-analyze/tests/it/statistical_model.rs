@@ -468,10 +468,6 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         assert_eq!(actual_partial, partial);
         assert_eq!(actual_provenance, provenance);
     }
-    let StatisticalStop::Expansion(expansion) = &stop else {
-        panic!("expected an expansion stop, got {stop:?}");
-    };
-    let expansion = *expansion;
     let statistical = settle_statistical(
         StatisticalOutcome::Stopped {
             stop,
@@ -481,36 +477,24 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         limits,
     )
     .expect("the fixture native construction succeeds");
+    let StatisticalStop::Expansion(expansion) = stop else {
+        panic!("expected an expansion stop, got {stop:?}");
+    };
     let exact = settle_exact_prob_build_issue(ExactProbBuildIssue::Expansion(expansion), limits)
         .expect("the fixture native construction succeeds");
-    let (
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: statistical_limit,
-            value: statistical_value,
-            required: statistical_required,
-        }),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: exact_limit,
-            value: exact_value,
-            required: exact_required,
-        }),
-    ) = (&statistical.value, exact.value())
-    else {
-        panic!("the same expansion stop settles native limits on both routes");
-    };
-    assert_eq!(statistical_limit, exact_limit);
-    assert_eq!(statistical_value, exact_value);
-    assert_eq!(statistical_required, exact_required);
+    assert_eq!(statistical.value, exact.value().clone());
     assert_eq!(statistical.measured(), None);
     assert!(statistical.diagnostic.is_none());
     assert_eq!(
-        *statistical_limit,
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        }
+        statistical.value,
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            value: low,
+            required: None,
+        })
     );
-    assert_eq!(*statistical_value, low);
-    assert!(statistical_required.is_none());
     let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = &statistical.value
     else {
         panic!(
@@ -3866,19 +3850,12 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         },
     );
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = fsl_analyze::analyze::analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::RequireCertified,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
     let outcome = serde_json::to_value(
         record
@@ -5674,19 +5651,12 @@ mod time_window_exact {
     fn analyze(item: fsl_analyze::analyze::AnalyzeItem<'_>) -> AnalyzeRecord {
         let engines =
             fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         fsl_analyze::analyze::analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
         .remove(0)
     }
 
@@ -5723,7 +5693,7 @@ mod time_window_exact {
     /// violating paths (each row's paths carry the whole violating mass).
     fn exact_settled(world: &crate::timed_world::World) -> (String, Option<Rational>) {
         let record = settle(world);
-        let Some(_terminal) = record.terminal() else {
+        let Some(terminal) = record.terminal() else {
             // A typed stop settles no terminal record (FR-203-AC-22).
             let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
                 panic!("a terminal record or a disposition: {record:#?}");
@@ -5735,6 +5705,12 @@ mod time_window_exact {
                 .unwrap_or_default();
             return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), None);
         };
+        let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
+            .expect("the outcome serializes");
+        let word = outcome["result"]
+            .as_str()
+            .expect("a result word")
+            .to_owned();
         let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
             Some(evidence.value.clone())
         } else if let Some(value) = subsystem_value(&record) {
@@ -5745,17 +5721,6 @@ mod time_window_exact {
                 .as_ref()
                 .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
         };
-        let outcome = serde_json::to_value(
-            record
-                .outcome_item(&world.package)
-                .expect("the original native terminal writes an outcome")
-                .expect("the outcome is spelled"),
-        )
-        .expect("the outcome serializes");
-        let word = outcome["result"]
-            .as_str()
-            .expect("a result word")
-            .to_owned();
         (word, value)
     }
 

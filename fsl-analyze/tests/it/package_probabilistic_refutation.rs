@@ -749,23 +749,15 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     };
 
     let world = crate::prob_world::World::new(&crate::prob_world::link(claim));
-    let analysis_request = world.request("TooLikely", ModelCheckLimits::default());
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("linked engines"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            analysis_request,
+            world.request("TooLikely", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert_eq!(
         record

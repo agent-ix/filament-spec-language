@@ -3155,6 +3155,15 @@ impl TerminalRecord {
         Self::with_backend(request_index, backend, record.value)
     }
 
+    /// Settle the terminal half of an owner-admitted state-graph value split.
+    pub fn of_state_graph_value(
+        request_index: RequestIndex,
+        backend: BackendId,
+        value: TerminalValue,
+    ) -> Self {
+        Self::with_backend(request_index, backend, value)
+    }
+
     /// The terminal value of a settled hyperproperty item. A refutation
     /// requires the counterexample retained by the replay-gated settlement.
     ///
@@ -3172,6 +3181,21 @@ impl TerminalRecord {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, record.value))
+    }
+
+    /// Settle the terminal half of an owner-admitted hypervalue split.
+    /// A refutation is accepted only when its retained hyper record has the
+    /// replayed counterexample required by the public hyper result contract.
+    pub fn of_hyper_value(
+        request_index: RequestIndex,
+        backend: BackendId,
+        value: TerminalValue,
+        has_counterexample: bool,
+    ) -> Result<Self, TerminalRecordRefusal> {
+        if matches!(value.native_value(), TerminalValue::Refuted) && !has_counterexample {
+            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
+        }
+        Ok(Self::with_backend(request_index, backend, value))
     }
 
     /// The record of `value`, a model-check settlement map's (FR-127's,
@@ -3590,7 +3614,7 @@ impl TerminalRecord {
     /// This record with `diagnostic`, the one diagnostic its settlement
     /// names.
     #[must_use]
-    pub(crate) fn with_diagnostic(mut self, diagnostic: Option<CatalogCode>) -> Self {
+    pub fn with_diagnostic(mut self, diagnostic: Option<CatalogCode>) -> Self {
         self.diagnostic = diagnostic;
         self
     }

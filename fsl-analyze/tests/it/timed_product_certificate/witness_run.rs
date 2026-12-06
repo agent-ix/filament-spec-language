@@ -604,21 +604,13 @@ fn the_search_of_a_tie_is_charged_and_cancellable() {
         if let Some(work_units) = work_units {
             request.subject.simulation.meter.work_units = work_units;
         }
-        let analysis_request = request;
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let item = exact_probabilistic_item(RequestIndex::new(0), request);
         let record = analyze_items(
             &engines,
             vec![item],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
         .remove(0);
         (record, exact_work_checkpoints())
     };

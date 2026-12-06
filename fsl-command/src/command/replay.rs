@@ -136,8 +136,12 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
-    let work_units = request.accounting_limits().work_units;
-    let result = fsl_replay::replay(request, limits);
+    let work_units = request.accounting_limits.work_units;
+    let result = fsl_replay::replay(
+        request,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        limits,
+    );
     match result {
         Ok(mut result) => {
             let mut output_owner = fsl_foundation::budget::OutputAdmission::new(

@@ -577,19 +577,12 @@ impl World {
         engines
             .with(fsl_analyze::analyze::Engine::model_check().expect("EN-1 is registered"))
             .expect("the engine id is unique");
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let mut records = fsl_analyze::analyze::analyze_items(
             &engines,
             vec![analyze_item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the explicit analysis request admits its output");
+        );
         assert_eq!(records.len(), 1);
         records.remove(0)
     }

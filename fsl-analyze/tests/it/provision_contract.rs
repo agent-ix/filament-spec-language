@@ -481,11 +481,6 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         matches!(native, fsl_analyze::value_check::ValueOutcome::Refuted(_)),
         "{native:?}"
     );
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let direct = fsl_analyze::analyze::analyze_items(
         &Engines::fsl().expect("the manifests register"),
         vec![fsl_analyze::analyze::value_item(
@@ -496,9 +491,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
-    )
-    .expect("the explicit analysis request admits its output");
+    );
     assert!(
         matches!(
             direct[0].terminal().map(|record| record.value()),

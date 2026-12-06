@@ -30,24 +30,15 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
     let mut request = world.request(claim, ModelCheckLimits::default());
     request.limits.max_rational_bits = max_rational_bits;
     request.limits.max_precision_bits = 16;
-    {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                request,
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    analyze_items(
+        &Engines::fsl().expect("the linked engines are admitted"),
+        vec![exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0)
 }
 
@@ -241,24 +232,15 @@ fn a_partial_fair_product_settles_no_precision_budget() {
         request.limits.max_rational_bits = 1;
         request.limits.max_precision_bits = 16;
         request.limits.model.limits.max_states = 3;
-        let record = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &Engines::fsl().expect("the linked engines are admitted"),
-                vec![exact_probabilistic_item(
-                    fsl_foundation::RequestIndex::new(0),
-                    request,
-                )],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        let record = analyze_items(
+            &Engines::fsl().expect("the linked engines are admitted"),
+            vec![exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                request,
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0);
         assert_eq!(
             record.terminal().expect("the fair claim settles").value(),
@@ -324,24 +306,15 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
             request.limits.max_precision_bits = 16;
             request.limits.model.limits.max_states = max_states;
             let request_limits = request.limits;
-            let record = {
-                let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                    fsl_analyze::analyze::DeadlineSupply::Unbounded,
-                );
-                let mut output_admission =
-                    crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-                analyze_items(
-                    &Engines::fsl().expect("the linked engines are admitted"),
-                    vec![exact_probabilistic_item(
-                        fsl_foundation::RequestIndex::new(0),
-                        request,
-                    )],
-                    &Cancel::new(),
-                    fsl_replay::CertificationPolicy::AdmitAny,
-                    &mut output_admission,
-                )
-                .expect("the declared analysis output allowance admits this request")
-            }
+            let record = analyze_items(
+                &Engines::fsl().expect("the linked engines are admitted"),
+                vec![exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(0),
+                    request,
+                )],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            )
             .remove(0);
             let terminal = record.terminal().expect("the fair claim settles");
             let TerminalValue::Proved {

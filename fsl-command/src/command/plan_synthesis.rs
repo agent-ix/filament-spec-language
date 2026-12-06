@@ -541,7 +541,7 @@ pub(super) fn run(
     };
     let document = plan_request::plan_outcome(
         header,
-        &result,
+        &mut result,
         rendered.as_ref(),
         Some(&mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
@@ -648,7 +648,7 @@ fn run_hybrid_plan(
             return Ok((plan_request::exit_code(result.status), outcome));
         }
         Err(ScheduleFailure::Cancelled(cause)) => {
-            let result = PlanResult {
+            let mut result = PlanResult {
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
@@ -659,8 +659,8 @@ fn run_hybrid_plan(
                 cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
                 negative_step: None,
             };
-            let outcome =
-                plan_request::plan_outcome(header, &result, None).map_err(plan_failure)?;
+            let outcome = plan_request::plan_outcome(header, &mut result, None, None)
+                .map_err(plan_failure)?;
             return Ok((plan_request::exit_code(result.status), outcome));
         }
         Err(ScheduleFailure::Unsupported) => {

@@ -259,26 +259,17 @@ fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let run = |cancel: &Cancel| {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             world.request("Lower", ModelCheckLimits::default()),
         );
         diagnostic_of(
-            {
-                let mut output_admission =
-                    crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-                analyze_items(
-                    &engines,
-                    vec![item],
-                    cancel,
-                    fsl_replay::CertificationPolicy::AdmitAny,
-                    &mut output_admission,
-                )
-                .expect("the declared analysis output allowance admits this request")
-            }
+            analyze_items(
+                &engines,
+                vec![item],
+                cancel,
+                fsl_replay::CertificationPolicy::AdmitAny,
+            )
             .remove(0),
         )
     };

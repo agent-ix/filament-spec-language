@@ -247,6 +247,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 )),
             )
         }
+        RunCause::PlanOutputAdmission(_) => (types::Stage::Request, types::Details::Empty {}),
         RunCause::Json(error) => (
             types::Stage::Request,
             types::Details::Json {
@@ -1356,7 +1357,7 @@ fn spine_run_document(
 ) -> super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let lifecycle = fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission)
+    let lifecycle = fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission.as_deref_mut())
         .map_err(|error| {
             RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
         })?;
@@ -1464,7 +1465,8 @@ fn spine_run_document(
                     fsl_replay::runtime_value_path_json(path, output_admission.as_deref_mut())
                 })
                 .transpose()
-                .map_err(fsl_replay::spine::NativeRunResultError::Witness)?;
+                .map_err(fsl_replay::spine::NativeRunResultError::Witness)
+                .map_err(super::RunCause::ClauseOutput)?;
             types::SpineOutcome::FamilyIncomplete {
                 code: cause.code.clone(),
                 cause: cause.cause.clone(),

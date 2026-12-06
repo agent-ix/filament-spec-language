@@ -121,19 +121,12 @@ fn exact_item<'a>(
         limits,
     };
     let item = make(RequestIndex::new(0), request);
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .remove(0);
     let verdict = match &record.settlement {
         Settlement::Disposed(disposed) => match disposed.kind {

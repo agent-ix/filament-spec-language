@@ -277,7 +277,7 @@ impl Transfer<'_> {
                 let analyzed = self.analyze(
                     package,
                     concrete_binding,
-                    vec![refinement_premise.resolved.clone()],
+                    vec![clone_claim(&refinement_premise.resolved)?],
                     limits,
                 )?;
                 analyze_record(analyzed.first().ok_or(RunCause::AnalyzeFault)?)?
@@ -291,13 +291,14 @@ impl Transfer<'_> {
         let analyzed = if in_process.is_empty() {
             Vec::new()
         } else {
+            let items = in_process
+                .iter()
+                .map(|index| clone_claim(&claim_premises[*index].resolved))
+                .collect::<Result<Vec<_>>>()?;
             self.analyze(
                 package,
                 abstract_binding,
-                in_process
-                    .iter()
-                    .map(|index| claim_premises[*index].resolved.clone())
-                    .collect(),
+                items,
                 limits,
             )?
         };
@@ -765,6 +766,13 @@ impl Transfer<'_> {
             .and_then(Value::as_array)
             .cloned()
             .ok_or(RunCause::AnalyzeFault)
+    }
+}
+
+fn clone_claim(item: &ResolvedItem) -> Result<ResolvedItem> {
+    match item {
+        ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
+        _ => Err(RunCause::AnalyzeFault),
     }
 }
 

@@ -1637,9 +1637,6 @@ fn settle_mean_document(
     document: &Value,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     let bytes = serde_json::to_vec(document).unwrap();
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         world.request(name, ModelCheckLimits::default()),
@@ -1654,18 +1651,12 @@ fn settle_mean_document(
             ));
         },
     );
-    {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0)
 }
 
@@ -2679,9 +2670,6 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
     );
     let policy = selected.evidence().scheduler.clone();
     let bytes = serde_json::to_vec(&document).unwrap();
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         world.request("Q", ModelCheckLimits::default()),
@@ -2697,18 +2685,12 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
             ));
         },
     );
-    let result = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+    let result = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
     .remove(0);
     assert_eq!(
         result.terminal().unwrap().value(),
@@ -3277,21 +3259,12 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
             request.limits.model.limits.max_states = 1;
             (ModelCheckLimit::ExactProbMaxStates, 1)
         };
-        let record = {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        let record = analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0);
         let terminal = record
             .terminal()
@@ -3323,24 +3296,15 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
     )));
     let engines = Engines::fsl().unwrap();
     let run = |cancel: &Cancel| {
-        {
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &engines,
-                vec![exact_probabilistic_item(
-                    RequestIndex::new(0),
-                    world.request("Q", ModelCheckLimits::default()),
-                )],
-                cancel,
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        }
+        analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request("Q", ModelCheckLimits::default()),
+            )],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
         .remove(0)
     };
     let live = Cancel::new();

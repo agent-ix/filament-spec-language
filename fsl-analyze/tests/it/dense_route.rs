@@ -223,21 +223,12 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
             )
         }),
     };
-    let mut records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the layer-A manifests register"),
-            vec![zone_item(fsl_foundation::RequestIndex::new(0), item).expect("a clause run")],
-            &filament_exact::Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let mut records = analyze_items(
+        &Engines::fsl().expect("the layer-A manifests register"),
+        vec![zone_item(fsl_foundation::RequestIndex::new(0), item).expect("a clause run")],
+        &filament_exact::Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert_eq!(records.len(), 1);
     records.remove(0)
 }

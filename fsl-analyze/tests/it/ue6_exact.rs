@@ -27,21 +27,16 @@ fn world(claim: &str) -> World {
 
 fn record(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().expect("engines");
-    let analysis_request = world.request(name, ModelCheckLimits::default());
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        world.request(name, ModelCheckLimits::default()),
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         CertificationPolicy::AdmitAny,
-        &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
     .into_iter()
     .next()
     .expect("a record")
@@ -51,11 +46,8 @@ fn record(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
 /// value at the reachable state (ADR-018 UE-6): never proved or witnessed.
 fn refutes_at(world: &World, name: &str, locus: impl Fn(&UndefinedLocus) -> bool) {
     let record = record(world, name);
-    let value = record.terminal().map(|terminal| terminal.value());
-    assert!(
-        matches!(value, Some(TerminalValue::Refuted)),
-        "UE-6: refuted"
-    );
+    let value = record.terminal().map(|terminal| terminal.value().clone());
+    assert_eq!(value, Some(TerminalValue::Refuted), "UE-6: refuted");
     let spelled = record
         .probabilistic_counterexample
         .as_ref()
@@ -142,7 +134,7 @@ fn ue6_exact_form_reading_only_position_zero_stays_proved() {
         ),
         "P",
     );
-    let value = record.terminal().map(|terminal| terminal.value());
+    let value = record.terminal().map(|terminal| terminal.value().clone());
     assert!(
         matches!(value, Some(TerminalValue::Proved { .. })),
         "{value:?}"
@@ -176,7 +168,7 @@ fn ue6_exact_bounded_event_stops_at_its_horizon() {
         ),
         "P",
     );
-    let value = record.terminal().map(|terminal| terminal.value());
+    let value = record.terminal().map(|terminal| terminal.value().clone());
     assert!(
         matches!(value, Some(TerminalValue::Proved { .. })),
         "{value:?}"
@@ -198,7 +190,7 @@ fn refused_world(claim: &str) -> World {
 
 fn settles_undecided_successor(claim: &str) {
     let record = record(&refused_world(claim), "P");
-    let value = record.terminal().map(|terminal| terminal.value());
+    let value = record.terminal().map(|terminal| terminal.value().clone());
     assert_eq!(
         value,
         Some(TerminalValue::Inconclusive(
@@ -244,7 +236,7 @@ fn ue6_exact_refused_guard_every_scheduler_stays_proved() {
         ),
         "P",
     );
-    let value = record.terminal().map(|terminal| terminal.value());
+    let value = record.terminal().map(|terminal| terminal.value().clone());
     assert!(
         matches!(value, Some(TerminalValue::Proved { .. })),
         "{value:?}"

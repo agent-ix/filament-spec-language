@@ -106,7 +106,22 @@ pub(super) fn subject_item<'a>(
         let outcome =
             schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
         let miss = miss_wire(&name, &unit, &subject, &outcome);
-        let value = fsl_replay::settle(&subject, outcome, cancel);
+        let settlement_outcome = match &outcome {
+            ClosedFormOutcome::Schedulable(evidence) => {
+                ClosedFormOutcome::Schedulable(evidence.clone())
+            }
+            ClosedFormOutcome::Miss(evidence) => ClosedFormOutcome::Miss(evidence.clone()),
+            ClosedFormOutcome::SufficientTestFailed(evidence) => {
+                ClosedFormOutcome::SufficientTestFailed(evidence.clone())
+            }
+            // The original stop remains in the retained report. Its terminal
+            // category is incomplete; the non-cloneable source stays owned by
+            // the report rather than being copied or discarded.
+            ClosedFormOutcome::Stopped(_) => ClosedFormOutcome::Stopped(
+                fsl_replay::IncompleteCause::ResourceExhausted,
+            ),
+        };
+        let value = fsl_replay::settle(&subject, settlement_outcome, cancel);
         super::accounting::update(&mut accounting, |record| {
             super::accounting::value_stop(record, &value)
         });

@@ -13,24 +13,15 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 fn produce(world: &World, name: &str) -> Vec<u8> {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-    let records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                world.request(name, fsl_replay::ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    };
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request(name, fsl_replay::ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     records[0]
         .terminal()
         .and_then(|t| t.exact_certificate_document())

@@ -2107,6 +2107,7 @@ pub(super) fn execute_value_invariants(
         })
         .map_err(super::analyze::dependency_join_cause)?;
     let cancel = request.cancel.clone();
+    let mut output_owner = output_owner(request.accounting.work_units, request.accounting.projection_bytes);
     let result = fsl_replay::spine::run_bare_value_invariants(
         &bare,
         &packages,
@@ -2114,6 +2115,7 @@ pub(super) fn execute_value_invariants(
         request,
         &mut budget,
         &cancel,
+        &mut output_owner,
     );
     let identity = filament_contract_model::ContractSourceV1 {
         name: package.name().into(),
