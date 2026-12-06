@@ -22,6 +22,15 @@ fn num(value: i64) -> Exp {
     Exp::Number(n(value))
 }
 
+fn output_owner() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    )
+}
+
 fn times(a: Exp, b: Exp) -> Exp {
     Exp::Arithmetic(
         ArithmeticOp::Mul,
@@ -886,8 +895,14 @@ fn cad_replay_work_boundary_is_deterministic_and_both_provider_paths_settle_inco
         &mut HybridReplayMeter::new(work - 1),
     )
     .unwrap();
+    let mut output_owner = output_owner();
     let solver = coupled_solver_result(&lasso)
-        .settle(&unit, checked, &mut HybridReplayMeter::new(work - 1))
+        .settle(
+            &unit,
+            checked,
+            &mut output_owner,
+            &mut HybridReplayMeter::new(work - 1),
+        )
         .unwrap();
     for settled in [provider, solver] {
         assert_eq!(settled.value, expected);
@@ -946,8 +961,14 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
         &mut HybridReplayMeter::new(u64::MAX),
     )
     .unwrap();
+    let mut output_owner = output_owner();
     let solver = coupled_solver_result(&lasso)
-        .settle(&unit, checked, &mut HybridReplayMeter::new(u64::MAX))
+        .settle(
+            &unit,
+            checked,
+            &mut output_owner,
+            &mut HybridReplayMeter::new(u64::MAX),
+        )
         .unwrap();
     for settled in [provider, solver] {
         assert_eq!(settled.value, TerminalValue::Refuted);
