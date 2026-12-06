@@ -1737,35 +1737,21 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     let letters = CellV(is_zero);
 
     let fair = build("");
-    let outcome = fair.check("Echo", &letters);
+    let fair_outcome = fair.check("Echo", &letters);
     let ModelCheckOutcome::Holds {
         certificate: ProofCertificate::Closure(certificate),
         ..
-    } = &outcome
+    } = &fair_outcome
     else {
         panic!(
             "the default scheduler excludes the loop: {:?}",
-            outcome.stats()
+            fair_outcome.stats()
         );
     };
     assert!(matches!(
         closure_check_over(&fair, "Echo", &letters, certificate),
         TemporalCertificateCheck::Accepted
     ));
-    match (fair
-        .record("Echo", &letters, outcome, &mut protocol_owner)
-        .value)
-        .native_value()
-    {
-        TerminalValue::Proved {
-            basis: actual_basis,
-            certification: actual_certification,
-        } => {
-            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
-            assert_eq!(actual_certification, &(Certification::Certified));
-        }
-        actual => panic!("expected proved, got {actual:?}"),
-    };
 
     let adversarial = build("scheduling adversarial;");
     let outcome = adversarial.check("Echo", &letters);
@@ -1855,7 +1841,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
 
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = certificate.states.len() - 1;
-    assert_eq!(
+    crate::protocol_counted_steps::assert_protocol_certificate_fields(
         fsl_replay::check_protocol_closure(
             &fsl_analyze::model_check::protocol_certificate_request(
                 fair.subject("Echo"),
@@ -1867,7 +1853,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
                 None,
                 None,
                 None,
-                None
+                None,
             )
             .expect("the protocol item names its package"),
             certificate,
@@ -1879,8 +1865,22 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
             limit: ModelCheckLimit::MaxStates,
             value: u64::try_from(certificate.states.len() - 1).expect("a small closure"),
             required: None,
-        })
+        }),
     );
+    match (fair
+        .record("Echo", &letters, fair_outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
+        TerminalValue::Proved {
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
+        }
+        actual => panic!("expected proved, got {actual:?}"),
+    };
 }
 
 /// FR-128 (`Echo`): the `on each` clause is false from the activation after
