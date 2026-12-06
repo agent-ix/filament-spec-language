@@ -1215,7 +1215,7 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
         .expect("the certificate request names the subject's package and clause"),
         &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a reduced outcome settles without a replay"),
+        |_, _| panic!("a reduced outcome settles without a replay"),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -1246,17 +1246,19 @@ fn a_completed_partial_order_proof_settles_as_a_reduced_proof() {
     let world = reaches_two();
     let outcome = run_reaches_two(&world, reduced(), None, ModelCheckLimits::default());
     let record = settle(&world, outcome);
-    assert!(matches!(
-        &(record.value),
-        TerminalValue::Proved {
-            basis: ProofBasis::Reduced {
-                reductions: vec![AppliedReduction::PartialOrder {
-                    proviso: Proviso::BreadthFirstRevisit,
-                }],
-            },
-            certification: Certification::Uncertified,
-        }
-    ));
+    let TerminalValue::Proved {
+        basis: ProofBasis::Reduced { reductions },
+        certification: Certification::Uncertified,
+    } = &record.value
+    else {
+        panic!("expected the proved reduced outcome");
+    };
+    assert_eq!(
+        reductions.as_slice(),
+        &[AppliedReduction::PartialOrder {
+            proviso: Proviso::BreadthFirstRevisit,
+        }]
+    );
     assert_eq!(record.label, ResultLabel::Proved);
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
     assert_eq!(record.value.category(), Category::Success);
