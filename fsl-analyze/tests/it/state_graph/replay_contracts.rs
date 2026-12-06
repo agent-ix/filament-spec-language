@@ -121,7 +121,17 @@ fn sampled_and_explored_returned_paths_replay_their_evaluated_targets() {
                 &mut graph_output_owner,
             )
             .expect("the same evidence admits");
-        assert_eq!(second, first);
+        assert!(matches!(
+            (&second.settlement, &first.settlement),
+            (
+                GraphReplaySettlement::Reproduced,
+                GraphReplaySettlement::Reproduced
+            )
+        ));
+        assert_eq!(second.evaluated_predicates, first.evaluated_predicates);
+        assert_eq!(second.closure_nodes, first.closure_nodes);
+        assert_eq!(second.first_target, first.first_target);
+        assert_eq!(second.unique_path, first.unique_path);
     }
 }
 
@@ -168,7 +178,7 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
-    let refused = |paths: &[GraphWitness]| {
+    let mut refused = |paths: &[GraphWitness]| {
         let error = world
             .replay_evidence(
                 world.claim("ReachesTwo"),
@@ -277,7 +287,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
                     },
                     &["g"],
                     ReplayLimits::default(),
-                    &mut graph_output_owner,
+                    replay_owner,
                 )?;
                 observed = Some((
                     matches!(&replay.settlement, GraphReplaySettlement::Reproduced),
@@ -399,7 +409,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
                     panic!("undefined: {:?}", instance.outcome);
                 };
                 offered = Some((stem.clone(), undefined.clone()));
-                replay(stem, undefined, &mut graph_output_owner)
+                replay(stem, undefined, replay_owner)
             },
         )
         .expect("the subject is checked");
@@ -418,7 +428,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         );
         assert_eq!(record.undefined.as_ref(), Some(&undefined));
 
-        let disagrees = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
+        let mut disagrees = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
             let replayed =
                 replay(stem, undefined, &mut graph_output_owner).expect("the evidence is admitted");
             assert!(
@@ -588,7 +598,7 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
                 },
                 keys,
                 ReplayLimits::default(),
-                &mut graph_output_owner,
+                replay_owner,
             )
         },
     )
