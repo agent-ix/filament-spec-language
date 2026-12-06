@@ -170,6 +170,7 @@ impl<'d> NumberHints<'d> {
             path: Vec::new(),
         }
     }
+    #[implements("FR-621-AC-33", "FR-621-AC-35")]
     fn uses_ordinary_numbers(&self, admission: &Admission<'_>) -> Result<bool, ModelKeyError> {
         let Some(ordinary_item) = self.ordinary_item else {
             return Ok(false);
@@ -540,6 +541,7 @@ impl Admission<'_> {
     /// Ordinary numeric leaves retain their existing serde policy. This selector
     /// is supplied by the original item owner, never by candidate metadata, and
     /// supplies no native provenance or reservation hooks for serde internals.
+    #[implements("FR-621-AC-33", "FR-621-AC-35")]
     pub(super) fn recording_json_document_with_ordinary_items<'d>(
         &self,
         document: &'d filament_canonical::Document,
@@ -715,6 +717,7 @@ impl Admission<'_> {
 }
 
 /// The existing ordinary JSON scalar owner, without native allocation claims.
+#[implements("FR-621-AC-33")]
 fn legacy_json_number(
     number: filament_canonical::Number<'_>,
 ) -> Result<serde_json::Number, ModelKeyError> {

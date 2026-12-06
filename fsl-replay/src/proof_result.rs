@@ -2493,6 +2493,7 @@ pub struct RecordingObservationStorage {
     uncertified_basis: Box<ProofBasis>,
 }
 impl RecordingObservationStorage {
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare(
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
@@ -3063,6 +3064,7 @@ impl TerminalRecord {
 
     /// A result-acquisition disposition, independent of original engine execution.
     /// Returns None for a proof or other successful execution value.
+    #[implements("FR-621-AC-42")]
     pub fn recording_acquisition_disposition(
         request_index: RequestIndex,
         value: TerminalValue,
@@ -3950,6 +3952,7 @@ impl TerminalRecord {
     /// Copy the native recording terminal for public observations under the
     /// original resource owner. Shared diagnostic handles do not copy rows or
     /// errors; this method grants no evidence or result provenance.
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn clone_recording_observation(
         &self,
         prepared: RecordingObservationStorage,
@@ -4091,6 +4094,7 @@ impl TerminalRecord {
 
     /// Preserve an original engine Unsupported disposition with its funded
     /// typed diagnostic, without creating a later detail Map.
+    #[implements("FR-990-AC-20", "FR-895-AC-58")]
     pub fn disposition_unsupported_by_recording(
         request_index: RequestIndex,
         backend: BackendId,

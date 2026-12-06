@@ -103,27 +103,20 @@ impl<N> Kids<'_, '_, N> {
     /// # Errors
     /// The marker for the original error retained by the funded runner.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub fn try_push(&mut self, node: N) -> Result<(), Refusal> {
+    pub fn try_push(&mut self, node: N) -> Result<(), ReservationDenied> {
         if self.children.refused() {
-            return Err(Refusal::Denied { requested: 0 });
+            return Err(ReservationDenied);
         }
         let Some(next) = self.pushed.checked_add(1) else {
             return Err(match self.overflow {
-                Some(overflow) => {
-                    let _ = overflow();
-                    Refusal::Allocation { requested: usize::MAX }
-                }
-                None => Refusal::Allocation { requested: usize::MAX },
+                Some(overflow) => overflow(),
+                None => panic!("the ordinary named-child count overflowed"),
             });
         };
         if let Some(before) = self.before {
-            before(ValueFundingRequest::Work { units: 1 })
-                .map_err(|_| Refusal::Denied { requested: 0 })?;
+            before(ValueFundingRequest::Work { units: 1 })?;
             before(ValueFundingRequest::InitializePayload {
                 initialized_bytes: core::mem::size_of::<Slot<N>>(),
-            })
-            .map_err(|_| Refusal::Denied {
-                requested: core::mem::size_of::<Slot<N>>(),
             })?;
         }
         self.children
@@ -131,7 +124,7 @@ impl<N> Kids<'_, '_, N> {
                 node,
                 parent: Some(self.parent),
             })
-            .map_err(|_| Refusal::Denied { requested: 0 })?;
+            .map_err(|_| ReservationDenied)?;
         self.pushed = next;
         Ok(())
     }
@@ -651,7 +644,8 @@ mod tests {
                 self.entered.push(node);
                 if node == 0 {
                     for child in [1, 2] {
-                        kids.try_push(child)?;
+                        kids.try_push(child)
+                            .map_err(|_| Refusal::Denied { requested: 0 })?;
                         self.queued += 1;
                     }
                     Ok(Entered::Open([0; 73]))

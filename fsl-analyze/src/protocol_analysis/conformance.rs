@@ -165,6 +165,7 @@ fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyz
 
 /// Transfer an original native source when the raw/native owner returns before
 /// any retained assessment exists. The legacy borrowed projection stays intact.
+#[implements("FR-531-AC-30", "FR-895-AC-57")]
 fn engine_refusal_owned(refusal: super::recording::RecordingRefusal) -> crate::analyze::Refusal {
     if refusal.native_prefix().is_some() || refusal.native_join().is_some() {
         crate::analyze::Refusal::Recording(Box::new(refusal))
@@ -561,6 +562,7 @@ fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRe
     clippy::too_many_arguments,
     reason = "The original selected recording and native subject retain their existing domain inputs directly."
 )]
+#[implements("FR-895-AC-56", "FR-621-AC-42")]
 fn recording_result_with_subject<'a>(
     index: fsl_foundation::RequestIndex,
     package: &super::recording_input::Input<'a, '_>,
@@ -671,6 +673,7 @@ type RecordingPrefixPublication = (
     clippy::too_many_arguments,
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
 )]
+#[implements("FR-895-AC-56", "FR-621-AC-42")]
 fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     index: fsl_foundation::RequestIndex,
     input: &super::recording_input::Input<'a, '_>,
@@ -1172,6 +1175,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     }))
 }
 
+#[implements("FR-895-AC-58", "FR-896-AC-5", "FR-990-AC-19")]
 fn recording_terminal_for_retained(
     index: fsl_foundation::RequestIndex,
     assessment: &super::recording::RecordingAssessment,
@@ -1208,6 +1212,13 @@ fn recording_terminal_for_retained(
 #[allow(
     clippy::too_many_arguments,
     reason = "move existing original producer owners without a context DTO"
+)]
+#[implements(
+    "FR-895-AC-58",
+    "FR-895-AC-61",
+    "FR-896-AC-5",
+    "FR-990-AC-19",
+    "FR-621-AC-42"
 )]
 fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::MemoryModel>(
     index: fsl_foundation::RequestIndex,
@@ -1373,6 +1384,13 @@ type RecordingCounterexampleOwner = (
     serde_json::Value,
 );
 
+#[implements(
+    "FR-895-AC-58",
+    "FR-895-AC-60",
+    "FR-895-AC-61",
+    "FR-896-AC-12",
+    "FR-991-AC-4"
+)]
 fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryModel>(
     assessment: &super::recording::RecordingAssessment,
     admitted: &super::recording::AdmittedRecording,
@@ -1509,6 +1527,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
 
 /// Preserve the original post-raw lifecycle refusal and its original document
 /// association using only storage admitted before the native prefix.
+#[implements("FR-990-AC-20", "FR-895-AC-57", "FR-895-AC-58")]
 fn recording_evidence_terminal(
     index: fsl_foundation::RequestIndex,
     refusal: &super::recording::RecordingRefusal,
@@ -1564,6 +1583,7 @@ fn recording_evidence_terminal(
 /// Project actual native stop fields into storage admitted before the prefix.
 /// The original typed error remains on the immutable assessment; it is never
 /// cloned, replaced by a manufactured ReferenceOutputError, or string-parsed.
+#[implements("FR-990-AC-20", "FR-895-AC-57")]
 fn recording_native_stop_terminal(
     index: fsl_foundation::RequestIndex,
     failure: &fsl_replay::NativeProtocolPrefixRefusal,
@@ -1712,6 +1732,7 @@ fn recording_native_stop_terminal(
 
 /// Settle an original post-admission owner refusal without cloning its source
 /// or creating an owned detail map after the original admission denied.
+#[implements("FR-990-AC-20", "FR-895-AC-57", "FR-895-AC-58")]
 fn recording_owner_refusal_terminal(
     index: fsl_foundation::RequestIndex,
     refusal: &super::recording::RecordingRefusal,
@@ -1763,6 +1784,7 @@ fn recording_owner_refusal_terminal(
         .expect("the original owner terminal retains its exact diagnostic catalog")
 }
 
+#[implements("FR-895-AC-1", "FR-895-AC-56")]
 fn recording_complete_terminal(
     index: fsl_foundation::RequestIndex,
     assessment: &super::recording::RecordingAssessment,
@@ -1809,6 +1831,7 @@ fn recording_complete_terminal(
     )
 }
 
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
 fn recording_incomplete_input_with_backend(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,

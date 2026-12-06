@@ -170,6 +170,7 @@ pub(in crate::command) struct RetainedRecordingResult {
     items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
 }
 impl RetainedRecordingResult {
+    #[implements("FR-621-AC-42")]
     pub(in crate::command) fn items(&self) -> &std::sync::Arc<Vec<fsl_replay::OutcomeItem>> {
         &self.items
     }
@@ -319,6 +320,7 @@ impl<'a> AnalyzeCompute<'a> {
         ))
     }
 
+    #[implements("FR-621-AC-42")]
     fn execute_owned(
         self,
         observe: bool,
@@ -448,6 +450,7 @@ impl<'a> AnalyzeCompute<'a> {
         Ok((result, facts))
     }
 
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     fn prepare_recording_observations(
         &self,
         locus: filament_contract_model::NativeJoinLocus,
@@ -535,6 +538,7 @@ impl<'a> AnalyzeCompute<'a> {
     }
 
     /// Fund the existing safe item/header storage before any engine or read denial.
+    #[implements("FR-621-AC-42")]
     fn prepare_recording_storage(
         &self,
         locus: filament_contract_model::NativeJoinLocus,
@@ -666,6 +670,7 @@ struct ReadItem {
 
 /// Finalize from actual retained engine owners before exposing a command failure.
 /// The caller prepared `storage` before executing the original computation.
+#[implements("FR-621-AC-42")]
 fn retain_recording_failure_items(
     records: &[TerminalRecord],
     settlements: &[fsl_analyze::analyze::RecordingSettlement],
@@ -705,6 +710,7 @@ fn retain_recording_failure_items(
 
 /// The original completion and safe rows are bound before facts/results escape.
 /// Only this private one-shot wrapper consumes the prepared failure display.
+#[implements("FR-621-AC-42")]
 fn retain_bound_recording_read_error(
     session: &Rc<AnalyzeSession>,
     sources: &crate::Sources,
@@ -741,6 +747,7 @@ impl<'a> AnalyzeReadContext<'a> {
     /// Admit recording references against this original one-shot completion.
     /// The shared reader supplies structural admission; only this private
     /// session binding supplies the original assessment and native ownership.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-990-AC-17", "FR-990-AC-18")]
     pub fn read_recording_result(
         &self,
         bytes: &[u8],
@@ -757,6 +764,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     /// This pass compares admitted fields to the protected original owners. It
     /// does not parse JSON, replay the engine, or take facts from public state.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-990-AC-17", "FR-990-AC-18")]
     fn validate_bound_recording_document(
         &self,
         document: &OutcomeDocumentRead,
@@ -887,6 +895,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     /// Fund the one possible attributed pointer/value set before candidate read.
     /// Oversize candidates reach the original canonical byte refusal directly.
+    #[implements("FR-621-AC-42")]
     fn prepare_recording_read_detail(
         &self,
         bytes: usize,
@@ -931,6 +940,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     /// Validate the original command wrapper's immutable recording result once.
     /// The read uses the same original controls and never replays an evaluator.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-621-AC-42", "FR-990-AC-17")]
     pub(super) fn validate_original_recording_result(
         &self,
         result: &RunResult,
@@ -965,6 +975,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     /// Read shape from the actual immutable result. Native contextual admission
     /// remains a separate check against this privately bound completion's facts.
+    #[implements("FR-621-AC-42", "FR-621-AC-35")]
     fn read_bound_fresh_recording_shape(
         &self,
         result: &RunResult,
@@ -1012,6 +1023,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     /// Validate candidate bytes against this operation's privately retained native
     /// completion. Numeric hints authorize representation only, never row truth.
+    #[implements("FR-621-AC-34", "FR-621-AC-35", "FR-990-AC-20")]
     fn read_bound_recording_shape(
         &self,
         bytes: &[u8],
@@ -1033,6 +1045,7 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     /// Bind only the original private compute result before observations escape.
+    #[implements("FR-621-AC-42")]
     fn bind_recording_completion(
         &self,
         owner: OriginalAnalyzeCompletion,
@@ -1044,6 +1057,7 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     /// Retain the same original session and pre-funded safe items on acquisition failure.
+    #[implements("FR-621-AC-42")]
     fn recording_result_error_retaining(
         &self,
         error: AnalyzeReadError,

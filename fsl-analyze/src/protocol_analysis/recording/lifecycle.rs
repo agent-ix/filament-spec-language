@@ -28,6 +28,7 @@ pub(crate) struct AdmittedRecording {
 
 impl AdmittedRecording {
     /// The actual local observation count of this admitted prefix owner.
+    #[implements("FR-895-AC-61")]
     pub(crate) fn observation_count(&self) -> usize {
         self.observations.len()
     }

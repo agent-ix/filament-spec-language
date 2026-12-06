@@ -1072,6 +1072,7 @@ pub struct RecordedRecordingAccounting {
     cell: std::sync::Arc<std::sync::OnceLock<Result<ItemAccounting, AccountingError>>>,
 }
 impl RecordingAccountingStorage {
+    #[implements("FR-621-AC-42")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1093,6 +1094,7 @@ impl RecordingAccountingStorage {
     }
 
     /// This uncloneable storage has no other initializer or exposed cell.
+    #[implements("FR-621-AC-42")]
     pub fn record(
         self,
         original: Result<ItemAccounting, AccountingError>,
@@ -1102,6 +1104,7 @@ impl RecordingAccountingStorage {
     }
 }
 impl RecordedRecordingAccounting {
+    #[implements("FR-621-AC-42")]
     pub fn original(&self) -> &Result<ItemAccounting, AccountingError> {
         // Only record(), which initializes before constructing Self, constructs this type.
         self.cell
@@ -1145,6 +1148,7 @@ impl OutcomeAccounting {
     pub(super) fn core(&self) -> Result<Option<&ItemAccounting>, &AccountingError> {
         self.core.as_ref().map(Option::as_ref)
     }
+    #[implements("FR-621-AC-42")]
     pub(super) fn from_recording_owner(original: RecordedRecordingAccounting) -> Self {
         Self {
             core: Ok(None),
@@ -1155,6 +1159,7 @@ impl OutcomeAccounting {
 
     /// Chosen only by the original partial acquisition-failure attachment.
     /// The actual Err remains owned; direct serialization still fails on it.
+    #[implements("FR-621-AC-42", "FR-990-AC-20")]
     pub(super) fn from_partial_recording_failure(original: RecordedRecordingAccounting) -> Self {
         Self {
             core: Ok(None),
@@ -1163,6 +1168,7 @@ impl OutcomeAccounting {
         }
     }
 
+    #[implements("FR-621-AC-42")]
     pub(super) fn from_original_recording(core: Result<ItemAccounting, AccountingError>) -> Self {
         Self {
             core: core.map(Some),

@@ -2074,6 +2074,7 @@ pub fn materialize_recording_read_json(
 /// # Errors
 /// Preserves canonical admission, strict number-hint mismatch, and the original
 /// resource, poison and cancellation sources without replacing their allowance.
+#[implements("FR-621-AC-33", "FR-621-AC-35")]
 pub fn materialize_recording_read_json_with_ordinary_items(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
@@ -2094,6 +2095,7 @@ pub fn materialize_recording_read_json_with_ordinary_items(
     )
 }
 
+#[implements("FR-895-AC-57", "FR-895-AC-58", "FR-621-AC-35")]
 fn materialize_recording_read_json_core(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
