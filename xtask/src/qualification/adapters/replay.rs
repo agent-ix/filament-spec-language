@@ -8,6 +8,7 @@ use std::path::{Component, Path};
 use fsl_command::unique_json::{self, Deep};
 use fsl_foundation::{SettingLimits, SettingName};
 use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{document, from_document, Execution, Failure, InputKind, Inputs};
@@ -18,6 +19,7 @@ impl From<fsl_command::replay_request::RequestDefect> for Failure {
     }
 }
 
+#[implements("FR-350-AC-11", "FSpec-FR-331-AC-87")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     root: &Path,
@@ -78,9 +80,42 @@ pub(super) fn execute(
     let packages =
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
             .map_err(|refusal| Failure::decode("", format!("model package intake: {refusal:?}")))?;
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: request.accounting_limits.work_units,
+            output_bytes: limits.spine.package.emit().output_bytes,
+        },
+    );
     let result = fsl_replay::replay(request, &packages, limits.replay);
+    let mut outcome_document = None;
     let actual = match &result {
-        Ok(result) => Some(replay_value(result)?),
+        Ok(result) => {
+            let row = match result.to_function_json(Some(&mut output_owner)) {
+                Ok(row) => row,
+                Err(error) => {
+                    return from_document(
+                        fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
+                        None,
+                    );
+                }
+            };
+            let row =
+                unique_json::read(row.as_bytes()).map_err(|error| Failure::decode("", error))?;
+            outcome_document = Some(fsl_replay::OutcomeDocument::from_replay_with_row(
+                result,
+                row.into_inner(),
+            ));
+            let row = match result.to_function_json(Some(&mut output_owner)) {
+                Ok(row) => row,
+                Err(error) => {
+                    return from_document(
+                        fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
+                        None,
+                    );
+                }
+            };
+            Some(replay_value(&row)?)
+        }
         Err(refusal @ (ReplayRefusal::Package(_) | ReplayRefusal::PackageWithIdentity { .. })) => {
             // Corpus diagnostics locate the embedded package in its request;
             // the retained operation bytes keep the native artifact locus.
@@ -104,7 +139,9 @@ pub(super) fn execute(
         }
         Err(_) => None,
     };
-    let mut execution = from_document(fsl_replay::OutcomeDocument::from_replay(&result), actual)?;
+    let document =
+        outcome_document.unwrap_or_else(|| fsl_replay::OutcomeDocument::from_replay(&result));
+    let mut execution = from_document(document, actual)?;
     if result.as_ref().is_ok_and(|result| {
         result.limit().is_some()
             || result.pre_call_limit().is_some_and(|stop| {
@@ -155,10 +192,8 @@ fn corpus_bytes(
     Ok(bytes)
 }
 
-fn replay_value(result: &fsl_replay::ReplayResult) -> Result<Deep, Failure> {
-    let row = result
-        .to_function_json()
-        .map_err(|error| Failure::decode("", error.to_string()))?;
+#[implements("FR-350-AC-11")]
+fn replay_value(row: &str) -> Result<Deep, Failure> {
     let row = unique_json::read(row.as_bytes()).map_err(|error| Failure::decode("", error))?;
     // Moved, not written through `json!`, which would walk the row again.
     let results = Value::Array(vec![row.into_inner()]);
