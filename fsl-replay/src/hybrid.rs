@@ -357,10 +357,10 @@ impl SolverResult {
         &self,
         graph: &CheckedGraph,
         claim: &CheckedHybridClaim,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         meter: &mut HybridReplayMeter,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
-        self.settle_certified(graph, claim, None, output_owner, meter)
+        self.settle_certified(graph, claim, None, meter, output_owner)
     }
 
     /// [`Self::settle`] with the provider's FSpec FR-652 `certificate`
@@ -376,8 +376,8 @@ impl SolverResult {
         graph: &CheckedGraph,
         claim: &CheckedHybridClaim,
         certificate: Option<&HybridCertificate>,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         meter: &mut HybridReplayMeter,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
         let value = self.terminal_value(&ClaimHorizon::of(claim));
         let Some(trace) = self.outcome.trace() else {
@@ -718,7 +718,7 @@ impl HybridSettlement {
         counterexample: HybridCounterexample,
         meter: &mut HybridReplayMeter,
     ) -> Result<Self, HybridReplayRefusal> {
-        Self::from_provider_certified_inner(graph, claim, counterexample, None, None, meter)
+        Self::from_provider_certified_inner(graph, claim, counterexample, None, meter, None)
     }
 
     /// [`Self::from_provider_counterexample`] with the entry's
@@ -735,16 +735,16 @@ impl HybridSettlement {
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         meter: &mut HybridReplayMeter,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, HybridReplayRefusal> {
         Self::from_provider_certified_inner(
             graph,
             claim,
             counterexample,
             certificate,
-            Some(output_owner),
             meter,
+            Some(output_owner),
         )
     }
 
@@ -753,8 +753,8 @@ impl HybridSettlement {
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
-        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
         meter: &mut HybridReplayMeter,
+        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, HybridReplayRefusal> {
         let exhausted = |meter: &HybridReplayMeter| Self::without_counterexample(work_stop(meter));
         let unchecked = certificate.map(CertificateRecord::unchecked);
@@ -2009,8 +2009,8 @@ mod tests {
             .settle(
                 &graph,
                 &claim,
-                &mut output_owner,
                 &mut HybridReplayMeter::new(u64::MAX),
+                &mut output_owner,
             )
             .expect("the no-initial-state result requires no replay");
         assert_eq!(settlement.value, expected);
