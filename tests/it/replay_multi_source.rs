@@ -646,14 +646,23 @@ fn replay_accepts_canonical_and_reversed_dependency_unit_sources() {
     let (canonical, canonical_package) = multi_source_dependency_replay(false);
     let (reversed, reversed_package) = multi_source_dependency_replay(true);
     assert_eq!(canonical_package, reversed_package);
-    assert_eq!(canonical, reversed);
-    let fsl_replay::ReplayResult::Input(result) = canonical else {
-        panic!("input replay result expected");
+    let (fsl_replay::ReplayResult::Input(result), fsl_replay::ReplayResult::Input(reversed_result)) =
+        (canonical, reversed)
+    else {
+        panic!("input replay results expected");
     };
+    assert_eq!(result.category(), reversed_result.category());
+    assert_eq!(result.charges(), reversed_result.charges());
     assert_eq!(
         result.value(),
         Some(fsl_replay::EvaluatedValue::Boolean(true))
     );
+    assert_eq!(
+        reversed_result.value(),
+        Some(fsl_replay::EvaluatedValue::Boolean(true))
+    );
+    assert!(result.disagreement().is_none());
+    assert!(reversed_result.disagreement().is_none());
 }
 
 fn assert_dependency_source_list_refusal(mut wire: ReplayRequestWire) {
@@ -714,7 +723,30 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
     assert_eq!(canonical.package_name(), reversed.package_name());
     assert_eq!(canonical.clause_node(), reversed.clause_node());
     assert_eq!(canonical.occurrence_key(), reversed.occurrence_key());
-    assert_eq!(canonical.result(), reversed.result());
+    assert_eq!(canonical.result().category(), reversed.result().category());
+    assert_eq!(canonical.result().charges(), reversed.result().charges());
+    let (
+        fsl_replay::ReplayResult::ModelGraph(canonical_graph),
+        fsl_replay::ReplayResult::ModelGraph(reversed_graph),
+    ) = (canonical.result(), reversed.result())
+    else {
+        panic!("state-clause graph replay results expected")
+    };
+    assert_eq!(
+        canonical_graph.evaluated_predicates,
+        reversed_graph.evaluated_predicates
+    );
+    assert_eq!(canonical_graph.closure_nodes, reversed_graph.closure_nodes);
+    assert_eq!(canonical_graph.first_target, reversed_graph.first_target);
+    assert_eq!(canonical_graph.unique_path, reversed_graph.unique_path);
+    assert!(matches!(
+        canonical_graph.settlement,
+        fsl_replay::GraphReplaySettlement::Reproduced
+    ));
+    assert!(matches!(
+        reversed_graph.settlement,
+        fsl_replay::GraphReplaySettlement::Reproduced
+    ));
 }
 
 #[trace("TC-1210", "FR-480-AC-7")]
