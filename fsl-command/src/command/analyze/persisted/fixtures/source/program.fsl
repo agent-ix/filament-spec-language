@@ -1,0 +1,29 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.timed/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+record Attempt { n: Int[0,0]; }
+record Recovery { bal: Int[0,1]; }
+pre IncPre using v on M::Cell::inc { self.v < 3 }
+post IncPost using v on M::Cell::inc { self.v - pre(self.v) = 1 }
+pre DecPre using v on M::Cell::dec { self.v >= 1 }
+post DecPost using v on M::Cell::dec { pre(self.v) - self.v = 1 }
+protocol Pay using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+compensate Refund for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+run sequence Main {
+attempt C by w on M::Cell::inc contracts [IncPre, IncPost] as (charged: Boolean) { true };
+effect Paid of Main::C as (pd: M::Cell) { true };
+event Fail by w as (failed: Boolean) { true };
+}
+finish Done as (d: Boolean) { d };
+}

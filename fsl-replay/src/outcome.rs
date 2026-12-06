@@ -2374,6 +2374,32 @@ impl RecordingHeaderStorage {
         true
     }
 
+    /// Format an original typed value into its already funded field buffer.
+    /// Capacity denial never grows the buffer or publishes a partial member.
+    pub fn set_display(&mut self, field: &str, value: impl std::fmt::Display) -> bool {
+        struct BoundedText<'a>(&'a mut String);
+        impl std::fmt::Write for BoundedText<'_> {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                if text.len() > self.0.capacity().saturating_sub(self.0.len()) {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push_str(text);
+                Ok(())
+            }
+        }
+        let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
+            return false;
+        };
+        let slot = &mut self.detail.values[position];
+        slot.text.clear();
+        if std::fmt::write(&mut BoundedText(&mut slot.text), format_args!("{value}")).is_err() {
+            return false;
+        }
+        slot.scalar = RecordingHeaderScalar::Text;
+        self.detail.used |= 1 << position;
+        true
+    }
+
     /// Borrow an actual catalog/setting/invariant spelling with static lifetime.
     /// It owns no dynamic bytes and requires no post-denial text allocation.
     pub fn set_static(&mut self, field: &str, value: &'static str) -> bool {

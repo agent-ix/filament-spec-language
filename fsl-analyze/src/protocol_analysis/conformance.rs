@@ -115,12 +115,23 @@ mod recording_payload_tests {
     }
 }
 
-/// The refusal of a recording whose assessment the engine could not carry
-/// out: a bound it keeps (`stage_limit_exceeded`, the bound named in `fact`)
-/// or an evaluator fault (`runtime_invariant`), never a defect of the
-/// recording. `detail` names the join.
+/// Preserve the typed recording owner's ordinary input, assessment-bound or
+/// evaluator-fault classification. Retained lifecycle evidence is projected
+/// separately from its admitted assessment.
 #[implements("FR-531-AC-30")]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
+    if refusal.is_recording_input() {
+        return crate::analyze::Refusal::declined_with_detail(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            refusal.code(),
+            refusal
+                .pointer()
+                .map(|pointer| ("pointer".to_owned(), serde_json::json!(pointer)))
+                .into_iter()
+                .collect(),
+        );
+    }
     if refusal.is_unavailable() {
         return crate::analyze::Refusal::unsupported_with_detail(
             refusal.code(),

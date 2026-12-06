@@ -1,0 +1,52 @@
+{
+  "format": "filament.checked-handoff.selection/1",
+  "package": {
+    "contract_version": "filament.checked-package/v2",
+    "package_name": "analyze-unit",
+    "unit": "sources/source:program.fsl",
+    "source_identity": {
+      "authority": "test",
+      "identity": "analyze-unit"
+    },
+    "execution_points": {},
+    "read_limits": {
+      "bytes": 1048576,
+      "nodes": 10000,
+      "edges": 100000,
+      "occurrences": 100000,
+      "diagnostics": 10000,
+      "work": 1000000
+    },
+    "evidence": {
+      "models": [
+        {
+          "file": "models/0.json",
+          "identity": "test/fill"
+        }
+      ],
+      "libraries": []
+    },
+    "node_counts": {
+      "claim/hyperproperty": 0,
+      "protocol/compensation": 1,
+      "protocol/protocol_clause": 1,
+      "temporal/temporal_clause": 0
+    }
+  },
+  "clauses": [],
+  "compensations": [
+    {
+      "node": {
+        "package": "analyze-unit",
+        "path": [
+          "Pay",
+          "compensate",
+          "Refund"
+        ],
+        "ordinal": 0
+      },
+      "name": "Refund",
+      "binding": null
+    }
+  ]
+}
