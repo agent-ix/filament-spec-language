@@ -1926,9 +1926,11 @@ mod replay_materialization_settlement_tests {
 
 #[cfg(test)]
 mod family_incomplete_settlement_tests {
-    use super::{ClosureRefusal, Execution, Row, SharedCertificateLocus};
-    use crate::certificate::CertificateRejection;
+    use super::{
+        ClosureRefusal, Execution, ModelCheckSettlementError, Row, SharedCertificateLocus,
+    };
     use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use crate::CertificateRejection;
     use crate::TemporalCertificateCheck;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
@@ -1994,9 +1996,10 @@ mod family_incomplete_settlement_tests {
             value_path: None,
             source: None,
         };
+        let code_ptr = cause.code.as_ptr();
         let mut owner = output_owner();
         let row = Row::of_check(
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)),
             || panic!("an incomplete certificate is not accepted"),
             &mut owner,
         )
@@ -2004,11 +2007,21 @@ mod family_incomplete_settlement_tests {
 
         assert_eq!(row.basis, SettlementBasis::Unavailable);
         assert_eq!(row.limit_reached, None);
+        let TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual)) =
+            &row.value
+        else {
+            panic!("the original semantic incomplete remains the terminal cause");
+        };
+        assert_eq!(actual.code, "unavailable_observation");
+        assert_eq!(actual.code.as_ptr(), code_ptr);
+        assert_eq!(actual.cause, "missing-required-valuation");
         assert!(matches!(
-            row.value,
-            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
-                if actual.as_ref() == &cause
+            &actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
         ));
+        assert_eq!(actual.occurrence_index, Some(2));
+        assert!(actual.value_path.is_none());
+        assert!(actual.source.is_none());
     }
     #[trace("FR-259-AC-7", "FR-259-AC-8")]
     #[test]
@@ -2037,7 +2050,7 @@ mod family_incomplete_settlement_tests {
                     &mut owner,
                 );
                 if let EncodingRefusal::Allocation { requested } = &error {
-                    let Err(stop) = settled else {
+                    let Err(ModelCheckSettlementError::NativeConstruction(stop)) = settled else {
                         panic!("a physical allocator failure publishes no record");
                     };
                     assert_eq!(stop.allocation_requested, Some(*requested));
@@ -2112,6 +2125,7 @@ mod diagnostic_handoff_tests {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
             max_candidates: 0,
         };
@@ -2208,6 +2222,7 @@ mod diagnostic_handoff_tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         };
         let grant = DiagnosticGrant {
             retained_bytes: 0,
@@ -2300,6 +2315,7 @@ mod diagnostic_handoff_tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         })
         .with_cancel(caller.clone());
         meter
