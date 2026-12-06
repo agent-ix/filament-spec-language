@@ -90,9 +90,8 @@ fn refuted(world: &World, name: &str) {
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("expected refutation: {:?}", record.settlement));
-    assert_eq!(
-        terminal.value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(terminal.value().native_value(), TerminalValue::Refuted),
         "{:?}",
         terminal.value()
     );
@@ -593,9 +592,8 @@ fn measure_and_fraction_undefined_reads_replay_the_unadvanced_control() {
         let terminal = record
             .terminal()
             .unwrap_or_else(|| panic!("{:?}", record.settlement));
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Refuted,
+        assert!(
+            matches!(terminal.value().native_value(), TerminalValue::Refuted),
             "{form}: {:?}",
             terminal.value()
         );
@@ -898,9 +896,11 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
         "independent denominator: {checked:?}"
     );
     let too_fast = settle(&world, "TooFast", ModelCheckLimits::default());
-    assert_eq!(
-        too_fast.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            too_fast.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{:?}",
         too_fast.settlement
     );
@@ -941,9 +941,11 @@ fn an_undefined_measure_after_merged_draws_replays_a_real_positive_draw() {
     model.body.push_str(source);
     let world = World::new(&model);
     let record = settle(&world, "Q", ModelCheckLimits::default());
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{:?}",
         record.settlement
     );
@@ -1317,9 +1319,11 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     );
     let world = World::new(&retry(&claims));
     let record = settle(&world, "No", ModelCheckLimits::default());
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{:?}",
         record.settlement
     );
@@ -1464,7 +1468,10 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
         ("MaxNo", ratio(5, 12), &fast.identity),
     ] {
         let record = settle(&world, name, ModelCheckLimits::default());
-        assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+        assert!(matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ));
         let token = record.probabilistic_counterexample.as_ref().unwrap();
         let witness = token.evidence();
         let document: Value =
@@ -1686,9 +1693,11 @@ fn bounded_mean_refutation_roles_accept_upper_minimum_and_partial_lower_maximum(
         ));
         for (name, lower) in [("Min", false), ("Max", true)] {
             let baseline = settle(&world, name, ModelCheckLimits::default());
-            assert_eq!(
-                baseline.terminal().unwrap().value(),
-                &TerminalValue::Refuted,
+            assert!(
+                matches!(
+                    baseline.terminal().unwrap().value().native_value(),
+                    TerminalValue::Refuted
+                ),
                 "{:?}",
                 baseline.settlement
             );
@@ -2181,9 +2190,11 @@ fn mean_bound_policy_hints_constrain_search_and_absence_reconstructs_internal_ch
         .replace("terminal Done using v on M when { self.delivered };", "");
     let world = World::new(&model);
     let record = settle(&world, "Min", ModelCheckLimits::default());
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{:?}",
         record.settlement
     );
@@ -2296,9 +2307,11 @@ fn valid_mean_bounds_on_the_threshold_and_wrong_bound_roles_are_rejected() {
         ("Le", true, json!({"numerator":"2","denominator":"5"})),
     ] {
         let record = settle(&world, name, ModelCheckLimits::default());
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Refuted,
+        assert!(
+            matches!(
+                record.terminal().unwrap().value().native_value(),
+                TerminalValue::Refuted
+            ),
             "{:?}",
             record.settlement
         );
@@ -2404,8 +2417,8 @@ fn valid_mean_bounds_on_the_threshold_and_wrong_bound_roles_are_rejected() {
                 record.terminal().unwrap().value(),
                 TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
                     rule: CertificateRule::Malformed,
-                    at: CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Kind)
-                })
+                    at,
+                }) if matches!(at.as_locus(), CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Kind))
             ),
             "{:?}",
             record.settlement
@@ -2435,9 +2448,11 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
     let subject = world.checker();
     for name in ["Event", "Quantile"] {
         let record = settle(&world, name, ModelCheckLimits::default());
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Refuted,
+        assert!(
+            matches!(
+                record.terminal().unwrap().value().native_value(),
+                TerminalValue::Refuted
+            ),
             "{:?}",
             record.settlement
         );
@@ -2547,9 +2562,11 @@ fn a_residual_undefined_measure_keeps_its_pending_policy_and_unadvanced_control(
     let model = prob_world::tossed_coin("probabilistic Q using ev on M over (c:M::Coin) under every scheduler on origin { quantile 0.5 of (steps from holds(c.v = 0) until holds(c.v = 1) within 2) <= 1 }");
     let world = World::new(&model);
     let record = settle(&world, "Q", ModelCheckLimits::default());
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{:?}",
         record.settlement
     );
@@ -2710,9 +2727,11 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
-        result.terminal().unwrap().value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            result.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ),
         "{:?}",
         result.settlement
     );
@@ -2813,7 +2832,10 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
     model.body += "\nreward R on Coin::drop = 0;\n";
     let world = World::new(&model);
     let record = settle(&world, "Q", ModelCheckLimits::default());
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        record.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
 
     let token = record.probabilistic_counterexample.as_ref().unwrap();
     let undefined = token.undefined().expect("replayed FractionValue");
@@ -2882,9 +2904,11 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
         model.body += "\nreward duration on Coin::drop = 0;\n";
         let world = World::new(&model);
         let record = settle(&world, "Q", ModelCheckLimits::default());
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Refuted,
+        assert!(
+            matches!(
+                record.terminal().unwrap().value().native_value(),
+                TerminalValue::Refuted
+            ),
             "{:?}",
             record.settlement
         );
@@ -3126,7 +3150,10 @@ fn terminal_initial_undecided_fraction_synthesizes_stutter_without_a_hint() {
     model.initial = json!({"delivered":{"boolean":true}});
     let world = World::new(&model);
     let record = settle(&world, "Min", ModelCheckLimits::default());
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        record.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
     let witness = record
         .probabilistic_counterexample
         .as_ref()
@@ -3192,10 +3219,10 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
         "mean of (fraction holds(m.delivered) over [0,2]) <= rational(1,4)",
     )));
     let baseline = settle(&world, "Q", ModelCheckLimits::default());
-    assert_eq!(
-        baseline.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        baseline.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
     let mut offered = baseline
         .probabilistic_counterexample
         .as_ref()
@@ -3296,13 +3323,15 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
         let terminal = record
             .terminal()
             .unwrap_or_else(|| panic!("{name}: {:?}", record.settlement));
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit,
-                value,
-                required: None
-            }),
+        assert!(
+            matches!(
+                terminal.value().native_value(),
+                TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: actual_limit,
+                    value: actual_value,
+                    required: None
+                }) if *actual_limit == limit && *actual_value == value
+            ),
             "{name}: {:?}",
             record.settlement
         );
@@ -3374,11 +3403,13 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
         let terminal = stopped
             .terminal()
             .unwrap_or_else(|| panic!("{:?}", stopped.settlement));
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            }),
+        assert!(
+            matches!(
+                terminal.value().native_value(),
+                TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                    source: CancelCause::Deadline
+                })
+            ),
             "cutoff{cutoff}: {:?}",
             stopped.settlement
         );
@@ -3428,10 +3459,10 @@ fn partial_lower_restores_detached_terminal_undecided_and_pending_rows() {
         }
         let world = World::new(&model);
         let baseline = settle(&world, "Q", ModelCheckLimits::default());
-        assert_eq!(
-            baseline.terminal().unwrap().value(),
-            &TerminalValue::Refuted
-        );
+        assert!(matches!(
+            baseline.terminal().unwrap().value().native_value(),
+            TerminalValue::Refuted
+        ));
         let mut offered = baseline
             .probabilistic_counterexample
             .as_ref()
@@ -3575,10 +3606,10 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         .push_str("invariant Seen using v on M::Msg at current { self.delivered }\n");
     let world = World::new(&model);
     let baseline = settle(&world, "Q", ModelCheckLimits::default());
-    assert_eq!(
-        baseline.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        baseline.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
     let mut offered = baseline
         .probabilistic_counterexample
         .as_ref()
