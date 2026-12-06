@@ -73,24 +73,147 @@ fn original_controls() -> (ReferenceBudget, Cancel) {
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FixtureModel {
+    Fill,
+    Litmus,
+}
+
+enum FixtureDocuments {
+    Fill(
+        crate::fill::Documents,
+        fsl_semantics::model::observation::DocumentRef,
+    ),
+    Litmus(crate::litmus::Documents),
+}
+
+impl FixtureDocuments {
+    fn new(model: FixtureModel) -> Self {
+        match model {
+            FixtureModel::Fill => {
+                let mut documents = crate::fill::Documents::new();
+                let initial = documents.start("pay-start", &[("c", 0)]);
+                Self::Fill(documents, initial)
+            }
+            FixtureModel::Litmus => Self::Litmus(crate::litmus::Documents::new()),
+        }
+    }
+    fn model_document(&self) -> Vec<u8> {
+        match self {
+            Self::Fill(..) => crate::fill::document(),
+            Self::Litmus(_) => crate::litmus::document(),
+        }
+    }
+    fn snapshots(&self) -> &fsl_semantics::model::observation::DocumentProvision {
+        match self {
+            Self::Fill(documents, _) => &documents.snapshots,
+            Self::Litmus(documents) => &documents.snapshots,
+        }
+    }
+    fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
+        match self {
+            Self::Fill(documents, _) => &documents.packages,
+            Self::Litmus(documents) => &documents.packages,
+        }
+    }
+    fn set_packages(&mut self, packages: fsl_semantics::model::intake::ModelPackageInput) {
+        match self {
+            Self::Fill(documents, _) => documents.packages = packages,
+            Self::Litmus(documents) => documents.packages = packages,
+        }
+    }
+    fn subject<'a>(
+        &'a self,
+        checked: &'a fsl_package::CheckedPackage,
+        protocol: &str,
+    ) -> fsl_eval::model_subject::ProtocolSubject<'a> {
+        let mut subject = match self {
+            Self::Fill(documents, initial) => {
+                crate::fill::subject(checked, documents, vec![initial.clone()], protocol, "c")
+            }
+            Self::Litmus(documents) => documents.subject(checked, protocol, &[]),
+        };
+        let model = match self {
+            Self::Fill(..) => "test/fill",
+            Self::Litmus(_) => "test/litmus",
+        };
+        subject.roles = checked
+            .graph()
+            .protocol(protocol)
+            .expect("actual checked protocol")
+            .roles
+            .iter()
+            .map(|role| fsl_eval::model_subject::RoleBinding {
+                role: role.name.clone(),
+                model: model.to_owned(),
+            })
+            .collect();
+        subject
+    }
+}
+
 pub(super) fn with_fixture_routes(
     inspect: impl Fn(&str, &Workspace, &ProtocolSystem<'_, Sc>, &ReferenceBudget, &Cancel, &NodeKey),
 ) {
+    with_fixture_routes_for(
+        PAY,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, workspace, system, budget, cancel, definitions| {
+            inspect(
+                route,
+                workspace,
+                system,
+                budget,
+                cancel,
+                definitions.get(&0).expect("the declared Refund definition"),
+            );
+        },
+    );
+}
+
+pub(super) fn with_fixture_routes_for(
+    source_text: &str,
+    protocol: &str,
+    model: FixtureModel,
+    clock: Option<(&str, &str)>,
+    inspect: impl Fn(
+        &str,
+        &Workspace,
+        &ProtocolSystem<'_, Sc>,
+        &ReferenceBudget,
+        &Cancel,
+        &std::collections::BTreeMap<usize, NodeKey>,
+    ),
+) {
     let ws = Workspace::new("recording-origin-handoff");
-    let mut documents = crate::fill::Documents::new();
-    let initial = documents.start("pay-start", &[("c", 0)]);
+    let mut documents = FixtureDocuments::new(model);
+    let roles = match model {
+        FixtureModel::Fill => json!({"w": {"type": "model-binding", "selection": "test/fill"}}),
+        FixtureModel::Litmus => json!({
+            "Buyer": {"type": "model-binding", "selection": "test/litmus"},
+            "Seller": {"type": "model-binding", "selection": "test/litmus"}}),
+    };
+    let (population, over) = match model {
+        FixtureModel::Fill => ("ix://test/fill/cells", "c"),
+        FixtureModel::Litmus => ("ix://test/litmus/cores", "core"),
+    };
+    let mut options = json!({"subject": {"protocol": {"protocol": protocol,
+        "over": {"reference": {"population": population, "key": over}}, "roles": roles}},
+        "items": [{"claim": protocol, "kind": "global-conformance",
+            "execution_instance": {"authority": "test/workflow", "kind": "workflow-instance",
+                "identity": EXECUTION_INSTANCE}}]});
+    if let Some((name, unit)) = clock {
+        options["clocks"] = json!({});
+        options["clocks"][name] = json!({"kind": "timed", "unit": unit});
+    }
     let path = request_over(
         &ws,
-        PAY,
-        &crate::fill::document(),
-        &documents.snapshots.values().cloned().collect::<Vec<_>>(),
-        json!({"clocks": {"c": {"kind": "timed", "unit": "s"}},
-            "subject": {"protocol": {"protocol": "Pay",
-                "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
-                "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
-            "items": [{"claim": "Pay", "kind": "global-conformance",
-                "execution_instance": {"authority": "test/workflow", "kind": "workflow-instance",
-                    "identity": EXECUTION_INSTANCE}}]}),
+        source_text,
+        &documents.model_document(),
+        &documents.snapshots().values().cloned().collect::<Vec<_>>(),
+        options,
     );
     let request: Value = serde_json::from_slice(&std::fs::read(path).expect("source request"))
         .expect("source request JSON");
@@ -108,16 +231,15 @@ pub(super) fn with_fixture_routes(
         package_bytes,
         std::fs::read(ws.path("handoff/checked-package.json")).expect("emitted package")
     );
-    documents.packages = compiled.packages().clone();
-    let definition = &compiled
+    documents.set_packages(compiled.packages().clone());
+    let definitions = &compiled
         .checked()
         .graph()
-        .protocol_node_keys("Pay")
-        .expect("the original checked protocol keys")
-        .compensations[&0];
+        .protocol_node_keys(protocol)
+        .expect("original checked protocol keys")
+        .compensations;
     let (source_budget, source_cancel) = original_controls();
-    let mut source =
-        crate::fill::subject(compiled.checked(), &documents, vec![initial], "Pay", "c");
+    let mut source = documents.subject(compiled.checked(), protocol);
     source.model.simulation.input = source
         .model
         .simulation
@@ -135,7 +257,7 @@ pub(super) fn with_fixture_routes(
         &source_system,
         &source_budget,
         &source_cancel,
-        definition,
+        definitions,
     );
 
     let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
@@ -167,24 +289,18 @@ pub(super) fn with_fixture_routes(
         .expect("admitted original package supply");
     let input = PackageModelInput::of(
         &bare,
-        &documents.packages,
+        documents.packages(),
         source.model.simulation.normalization,
     )
     .expect("package model input");
-    let mut package = crate::fill::subject(
-        compiled.checked(),
-        &documents,
-        source.model.simulation.initial.clone(),
-        "Pay",
-        "c",
-    );
+    let mut package = documents.subject(compiled.checked(), protocol);
     let (package_budget, package_cancel) = original_controls();
     package.model.simulation.input = input
         .input()
         .with_reference_budget(Arc::clone(&package_budget.0), package_budget.1);
     package.memory = ResolvedMemory::resolve_package(
         &bare
-            .protocol_execution_named("Pay")
+            .protocol_execution_named(protocol)
             .expect("package protocol selection")
             .expect("Pay"),
         &[],
@@ -206,7 +322,7 @@ pub(super) fn with_fixture_routes(
         &package_system,
         &package_budget,
         &package_cancel,
-        definition,
+        definitions,
     );
 }
 
@@ -396,6 +512,33 @@ pub(super) fn authored_checkpoint(
     definition: &NodeKey,
     final_checkpoint: FinalCheckpoint,
 ) -> Value {
+    authored_checkpoint_with_retry(system, budget, cancel, definition, final_checkpoint, false)
+}
+
+pub(super) fn authored_retry_checkpoint(
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    definition: &NodeKey,
+) -> Value {
+    authored_checkpoint_with_retry(
+        system,
+        budget,
+        cancel,
+        definition,
+        FinalCheckpoint::Recovered,
+        true,
+    )
+}
+
+fn authored_checkpoint_with_retry(
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    definition: &NodeKey,
+    final_checkpoint: FinalCheckpoint,
+    retry_failed_first: bool,
+) -> Value {
     let (selector, mut state) = system
         .initial_iter()
         .enumerate()
@@ -473,6 +616,24 @@ pub(super) fn authored_checkpoint(
     prefix.push(raw_step(system, &fail, &next));
     state = next;
 
+    let mut recovery_observation = None;
+    if retry_failed_first {
+        let (failed, next) = advance(system, &state, |step| step.kind() == StepKind::CFail);
+        assert_eq!(failed.compensation_outcome(), Some("failed"));
+        let mut observation = authored_observation(
+            "compensation-attempt",
+            "Pay::Main::Paid",
+            json!({"compensation_attempt": "a-1", "registration": "registration-1"}),
+        );
+        observation["record"] = json!({"n": 0});
+        observation["outcome"] = json!("failed");
+        observation["clocks"] = json!({"c": "1"});
+        let at = observations.len();
+        observations.push(observation);
+        bindings.push(json!({"observation": at, "transition": prefix.len()}));
+        prefix.push(raw_step(system, &failed, &next));
+        state = next;
+    }
     if let Some(balance) = final_checkpoint.balance() {
         let (attempt, next) = advance(system, &state, |step| step.kind() == StepKind::CAttempt);
         assert_eq!(attempt.compensation_outcome(), Some("successful"));
@@ -488,11 +649,16 @@ pub(super) fn authored_checkpoint(
             "Pay::Main::Paid",
             json!({"compensation_attempt": "a-1", "registration": "registration-1"}),
         );
+        if retry_failed_first {
+            observation["keys"]["compensation_attempt"] = json!("a-2");
+            observation["keys"]["retry_of"] = json!("a-1");
+        }
         observation["record"] = json!({"n": 0});
         observation["outcome"] = json!("successful");
         observation["clocks"] = json!({"c": "1"});
+        let at = observations.len();
         observations.push(observation);
-        bindings.push(json!({"observation": 4, "transition": prefix.len()}));
+        bindings.push(json!({"observation": at, "transition": prefix.len()}));
         prefix.push(raw);
         state = next;
 
@@ -519,8 +685,10 @@ pub(super) fn authored_checkpoint(
                 unreachable!("activated checkpoints have no completion label"),
         });
         recovery["evidence"] = json!({"checkpoint": prefix.len() + 1});
+        let at = observations.len();
+        recovery_observation = Some(at);
         observations.push(recovery);
-        bindings.push(json!({"observation": 5, "transition": prefix.len()}));
+        bindings.push(json!({"observation": at, "transition": prefix.len()}));
         prefix.push(raw_step(system, &completion, &next));
         state = next;
     }
@@ -557,6 +725,16 @@ pub(super) fn authored_checkpoint(
                 .expect("native registration view");
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].status(), expected_status);
+            if retry_failed_first {
+                let attempts = rows[0].attempts().collect::<Vec<_>>();
+                assert_eq!(attempts.len(), 2);
+                assert_eq!(attempts[0].retry_of(), None);
+                assert_eq!(
+                    attempts[1].retry_of(),
+                    Some(1),
+                    "native predecessor is one-based"
+                );
+            }
             assert_eq!(
                 rows[0].live_compensation_threads().count(),
                 usize::from(matches!(final_checkpoint, FinalCheckpoint::Activated))
@@ -579,7 +757,8 @@ pub(super) fn authored_checkpoint(
     .expect("the original funded factory validates every real full-key step");
     observations[3]["evidence"]["definition"] = definition.clone();
     if final_checkpoint.balance().is_some() {
-        observations[5]["evidence"]["definition"] = definition;
+        observations[recovery_observation.expect("the actual appended recovery")]["evidence"]
+            ["definition"] = definition;
     }
     assert_eq!(
         system.recording_recovery_summary(&state, native_instance),

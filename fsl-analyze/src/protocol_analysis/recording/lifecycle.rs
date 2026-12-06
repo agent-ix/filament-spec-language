@@ -12,6 +12,7 @@ use super::{Observation, ObservationKind, RecordingRefusal};
 /// Closure and decided rows remain owned by the same RecordingAssessment.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AdmittedRecording {
+    pub(super) join_tables: Option<super::JoinTables>,
     pub(super) input_bytes: usize,
     pub(super) recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(super) protocol: String,
@@ -563,6 +564,10 @@ mod tests {
         let mut document: super::super::RecordingDocument = serde_json::from_slice(&bytes).unwrap();
         super::super::bind_evidence_ranges(&mut document, &bytes).unwrap();
         AdmittedRecording {
+            join_tables: match document.join_tables {
+                std::borrow::Cow::Owned(tables) => Some(tables),
+                std::borrow::Cow::Borrowed(_) => None,
+            },
             recording_identity: document._identity,
             input_bytes,
             protocol: document.protocol,
@@ -726,7 +731,10 @@ mod tests {
 use filament_contract_model::NativeJoinChargeKind as ChargeKind;
 type MetadataCharge<'a> = dyn FnMut(ChargeKind, u128) -> Result<(), RecordingRefusal> + 'a;
 
-fn metadata_text(value: &str, charge: &mut MetadataCharge<'_>) -> Result<String, RecordingRefusal> {
+pub(super) fn metadata_text(
+    value: &str,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<String, RecordingRefusal> {
     charge(ChargeKind::Work, value.len() as u128 + 1)?;
     charge(ChargeKind::Storage, value.len() as u128)?;
     let mut result = String::new();
@@ -1941,6 +1949,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 let retry = match attempt.retry_of() {
                     Some(index) => usize::try_from(index)
                         .ok()
+                        .and_then(|index| index.checked_sub(1))
                         .and_then(|index| generation.attempts.get(index))
                         .and_then(|position| {
                             document.observations[*position]
@@ -2788,6 +2797,13 @@ fn own_recording<M: MemoryModel>(
         fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
+    if let Some(tables) = document.join_tables.as_ref() {
+        charge(NativeJoinChargeKind::Work, tables.len() as u128 + 1)?;
+        for (name, values) in tables {
+            own_text(system, original, cancel, locus, name)?;
+            charge(NativeJoinChargeKind::Storage, values.len() as u128)?;
+        }
+    }
     own_text(system, original, cancel, locus, &document.protocol)?;
     charge(
         NativeJoinChargeKind::Storage,
