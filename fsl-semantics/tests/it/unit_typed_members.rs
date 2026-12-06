@@ -577,14 +577,13 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
     else {
         panic!("the original declaration refusal is retained: {malformed_record:?}");
     };
-    assert_eq!(actual_node, &node("D"));
+    assert_eq!(actual_node, &node("D/minLength"));
     assert_eq!(
         member,
         &MemberPath::type_definition()
             .name("constraints")
             .index(0)
-            .name("operands")
-            .name("value")
+            .name("keyword")
     );
     let refusal = format!(
         "{:?}",

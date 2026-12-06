@@ -504,10 +504,8 @@ fn fcd_refusal(
             },
         )
     } else {
-        (
-            fsl_foundation::Code::InvalidModelBinding,
-            ModelRefusalCause::MalformedDeclaration,
-        )
+        let located = fcd_validation_refusal(std::slice::from_ref(diagnostic));
+        (located.code, located.cause)
     };
 
     ModelRefusal {
