@@ -31,6 +31,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 100_000,
     work_units: 100_000,
     result_units: 100_000,
+    projection_bytes: 0,
 };
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 100_000,

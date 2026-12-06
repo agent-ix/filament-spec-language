@@ -28,6 +28,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 100_000,
     work_units: 1_000_000,
     result_units: 100_000,
+    projection_bytes: 0,
 };
 
 pub(super) fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {

@@ -361,6 +361,7 @@ mod tests {
             value_occurrences: 37,
             work_units: 41,
             result_units: 43,
+            projection_bytes: 0,
         }
     }
 
@@ -674,7 +675,8 @@ mod tests {
     #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
     #[test]
     fn native_diagnostic_accounting_preserves_each_original_scalar_denial() {
-        let caps = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43];
+        let caps = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 0];
+        assert_eq!(LimitKind::ALL.len(), caps.len());
         for (kind, cap) in LimitKind::ALL.into_iter().zip(caps) {
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(0, limits(), &request);
@@ -683,6 +685,7 @@ mod tests {
             let charge = match kind {
                 LimitKind::WorkUnits => charge.work(Integer::from(cap + 1)),
                 LimitKind::ResultUnits => charge.results(cap + 1),
+                LimitKind::ProjectionBytes => charge.projection_bytes(cap + 1),
                 LimitKind::IntegerBits
                 | LimitKind::DecimalDigits
                 | LimitKind::ScaleExpansion

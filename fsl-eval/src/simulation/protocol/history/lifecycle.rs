@@ -471,6 +471,7 @@ mod tests {
             value_occurrences: 64,
             work_units: 100_000,
             result_units: 64,
+            projection_bytes: 0,
         }
     }
 

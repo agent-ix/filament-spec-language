@@ -495,6 +495,7 @@ mod funded_location_tests {
             value_occurrences: 4096,
             work_units: work,
             result_units: 4096,
+            projection_bytes: 0,
         }
     }
 

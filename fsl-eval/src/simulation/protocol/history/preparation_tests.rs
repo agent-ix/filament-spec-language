@@ -30,6 +30,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 100_000,
     work_units: 10_000_000,
     result_units: 100_000,
+    projection_bytes: 0,
 };
 
 /// All fixture admission is explicit setup outside the measured diagnostic

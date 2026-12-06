@@ -25,6 +25,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 100_000,
     work_units: 100_000,
     result_units: 100_000,
+    projection_bytes: 0,
 };
 const IDENTITY: IdentityLimits = IdentityLimits {
     input_bytes: 100_000,

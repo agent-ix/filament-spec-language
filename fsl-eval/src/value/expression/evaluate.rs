@@ -605,9 +605,9 @@ pub(super) fn authored_bound_refusal(
     }))
 }
 
-/// The limits of the scratch meter the ordering-part numeric-equality
-/// decision runs on: nothing is bounded, and nothing it charges reaches the
-/// evaluation's own meter (FR-397 "Evaluate once").
+/// The scratch meter for the ordering-part numeric-equality decision. Its
+/// charges do not reach the evaluation's own meter (FR-397 "Evaluate once"),
+/// and this decision retains no projection bytes.
 const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
@@ -619,6 +619,7 @@ const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: 0,
 };
 
 /// `function.call`: one work unit per checked call.

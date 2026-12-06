@@ -753,6 +753,7 @@ mod funded_order_tests {
             value_occurrences: 10_000,
             work_units: 10_000,
             result_units: 10_000,
+            projection_bytes: 0,
         })
     }
 

@@ -4282,6 +4282,7 @@ mod prepared_native_frame_tests {
         value_occurrences: 1_000_000,
         work_units: 1_000_000,
         result_units: 1_000_000,
+        projection_bytes: 0,
     };
     const SESSION: SessionLimits = SessionLimits {
         live_occurrences: 4096,
