@@ -81,7 +81,7 @@ pub struct RealizabilityRequest<'a> {
 /// A request the engine refuses before any analysis.
 #[derive(Debug, thiserror::Error)]
 pub enum RealizabilityRefusal {
-    /// The original typed refusal of a request-funded record comparison.
+    /// The original typed refusal of request-funded observations or witness comparison.
     #[error(transparent)]
     Comparison(fsl_replay::ReplayRefusal),
     /// A key member or the assessed-subject root is absent.
@@ -131,6 +131,9 @@ impl From<ArenaError> for RealizabilityRefusal {
         match error {
             ArenaError::WitnessComparison(refusal) => Self::Comparison(refusal),
             ArenaError::Protocol(refusal) => Self::Protocol(refusal),
+            ArenaError::Admission(failure) => {
+                Self::Comparison(fsl_replay::ReplayRefusal::OutputAdmission(failure))
+            }
             ArenaError::View(refusal) => Self::View(refusal),
             ArenaError::Stopped(stop) => Self::Stopped(stop),
             ArenaError::UnnamedNode(path) => Self::UnnamedNode(path),
@@ -268,7 +271,10 @@ impl Game<'_, '_> {
 
     /// Explore the arena to the bounds and evaluate every node (PA-17).
     #[implements("FR-276-AC-7")]
-    fn explore(&self) -> Result<Result<Vec<Node>, RunLimit>, RealizabilityRefusal> {
+    fn explore(
+        &self,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Result<Vec<Node>, RunLimit>, RealizabilityRefusal> {
         let mut nodes: Vec<Node> = Vec::new();
         let mut edges = 0usize;
         let roles = self.arena.names.roles().len();
@@ -302,7 +308,7 @@ impl Game<'_, '_> {
             if let Some((from, at)) = parent {
                 nodes[from].moves[at].child = id;
             }
-            let seen = self.arena.bind(&state, seen)?;
+            let seen = self.arena.bind(&state, seen, output_admission)?;
             let max_live_instances = fsl_eval::simulation::protocol::live_instance_bound(None);
             let instance_bound_reached = self.arena.system.instance_limited(&state)?;
             let (expansion, terminal) = self.arena.system.successors_and_terminal(&state)?;
@@ -313,7 +319,7 @@ impl Game<'_, '_> {
                 lost: None,
                 leaf: true,
                 value: Value::Cut(Open::Horizon),
-                observations: seen.observations(),
+                observations: seen.observations(output_admission)?,
             };
             let finding = finding_value(&expansion.findings);
             if finding == Some(Value::Lose) {
@@ -351,13 +357,13 @@ impl Game<'_, '_> {
                     return Ok(Err(limit));
                 }
                 for (at, (transition, next)) in expansion.successors.into_iter().enumerate().rev() {
-                    let step = self.arena.classify(&transition)?;
+                    let step = self.arena.classify(&transition, output_admission)?;
                     stack.push((
                         next,
                         Some((id, at)),
                         initial,
                         depth + 1,
-                        seen.extended(step.as_ref()),
+                        seen.extended(step.as_ref(), output_admission)?,
                     ));
                     node.moves.push(Move {
                         step,
@@ -761,7 +767,7 @@ fn search(
         budget,
         cancel: cancel.clone(),
     };
-    let nodes = match game.explore()? {
+    let nodes = match game.explore(output_admission)? {
         Ok(nodes) => nodes,
         Err(limit) => return Ok(Settled::Failed(limit)),
     };
@@ -813,7 +819,7 @@ fn search(
     if unforced {
         return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
     }
-    game.gate(key, strategies, admitted.open_range)
+    game.gate(key, strategies, admitted.open_range, output_admission)
 }
 
 /// Settle the strategy table of `witness` over the request's arena by the
@@ -848,7 +854,12 @@ pub fn replay_strategy(
                 budget,
                 cancel: Cancel::new(),
             };
-            game.gate(&key, witness.strategies.clone(), admitted.open_range)
+            game.gate(
+                &key,
+                witness.strategies.clone(),
+                admitted.open_range,
+                output_admission,
+            )
         }
     };
     Ok(result(&key, metered(&meter, settled)?))
@@ -1033,8 +1044,9 @@ impl Game<'_, '_> {
         key: &ProtocolAnalysisKey,
         strategies: Vec<RoleStrategy>,
         open_range: bool,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Settled, RealizabilityRefusal> {
-        let closure = match self.walk(&strategies)? {
+        let closure = match self.walk(&strategies, output_admission)? {
             Ok(closure) => closure,
             Err(WalkFailure::Limit(limit)) => return Ok(Settled::Failed(limit)),
             Err(WalkFailure::NotShown) => {
@@ -1060,6 +1072,7 @@ impl Game<'_, '_> {
     fn walk(
         &self,
         strategies: &[RoleStrategy],
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Result<Closure, WalkFailure>, RealizabilityRefusal> {
         let roles = self.arena.names.roles().len();
         let mut plays = 0u64;
@@ -1082,14 +1095,14 @@ impl Game<'_, '_> {
             {
                 return Ok(Err(WalkFailure::Limit(limit)));
             }
-            let seen = self.arena.bind(&state, seen)?;
+            let seen = self.arena.bind(&state, seen, output_admission)?;
             let (expansion, terminal) = self.arena.system.successors_and_terminal(&state)?;
             if finding_value(&expansion.findings).is_some() || self.too_long(&seen) {
                 return Ok(Err(WalkFailure::NotShown));
             }
             // A class the table lacks matters only where the role acts.
             let committed: Vec<Option<StrategyAction>> = seen
-                .observations()
+                .observations(output_admission)?
                 .iter()
                 .enumerate()
                 .map(|(role, class)| self.committed(strategies, role, class))
@@ -1099,7 +1112,7 @@ impl Game<'_, '_> {
             // act).
             let mut allowed = Vec::new();
             for (transition, next) in expansion.successors {
-                let step = self.arena.classify(&transition)?;
+                let step = self.arena.classify(&transition, output_admission)?;
                 if let Some(step) = &step {
                     match &committed[step.role] {
                         Some(action) if *action == step.action => {}
@@ -1123,7 +1136,11 @@ impl Game<'_, '_> {
                 return Ok(Err(WalkFailure::NotShown));
             }
             for (next, step) in allowed.into_iter().rev() {
-                stack.push((next, depth + 1, seen.extended(step.as_ref())));
+                stack.push((
+                    next,
+                    depth + 1,
+                    seen.extended(step.as_ref(), output_admission)?,
+                ));
             }
         }
         Ok(Ok(Closure {
