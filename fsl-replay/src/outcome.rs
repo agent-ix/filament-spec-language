@@ -5027,10 +5027,6 @@ impl OutcomeDocument {
     pub fn operation(&self) -> Operation {
         self.operation
     }
-    /// The greatest stage the original operation entered.
-    pub fn last_stage(&self) -> Option<OutcomeStage> {
-        self.last_stage
-    }
     /// The original typed execute result.
     pub fn execute_result(&self) -> Option<&ExecuteResult> {
         match self.result.as_ref()? {
