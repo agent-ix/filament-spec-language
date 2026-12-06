@@ -225,6 +225,16 @@ impl<'de> Visitor<'de> for Seed<'_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut items = Vec::new();
         loop {
+            if let Some(context) = self.context {
+                // A separator and at most 20 decimal digits for a u64 index.
+                let path_bytes = self.path.len() as u128 + 21;
+                if let Err(error) = context.charge(path_bytes, path_bytes, "planner_json_pointer") {
+                    *self.failure.borrow_mut() = Some(error);
+                    return Err(serde::de::Error::custom(
+                        "original planner allowance stopped",
+                    ));
+                }
+            }
             let seed = Seed {
                 path: format!("{}/{}", self.path, items.len()),
                 duplicate: self.duplicate,
@@ -243,9 +253,12 @@ impl<'de> Visitor<'de> for Seed<'_> {
         let mut members = Map::new();
         while let Some(name) = map.next_key::<String>()? {
             if let Some(context) = self.context {
+                // Escaping can double the member name. Both the visitor's
+                // pointer and its child's retained path must be paid first.
+                let path_bytes = self.path.len() as u128 + 1 + 2 * name.len() as u128;
                 if let Err(error) = context.charge(
-                    1,
-                    (std::mem::size_of::<String>() + name.len()) as u128,
+                    1 + path_bytes,
+                    (std::mem::size_of::<String>() + name.len()) as u128 + 2 * path_bytes,
                     "planner_json_member",
                 ) {
                     *self.failure.borrow_mut() = Some(error);
@@ -400,6 +413,49 @@ fn write_canonical(value: &Value, out: &mut String) {
 mod deep_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-492-AC-19")]
+    fn accounted_json_pointer_growth_preserves_original_storage_denial() {
+        let name = "x".repeat(1024);
+        let mut value = Value::Null;
+        for _ in 0..6 {
+            value = Value::Object(Map::from_iter([(name.clone(), value)]));
+        }
+        let bytes = serde_json::to_vec(&value).unwrap();
+        const STORAGE: u64 = 8192;
+        assert!(bytes.len() < STORAGE as usize);
+        let original = (
+            std::sync::Arc::new(std::sync::Mutex::new(
+                filament_contract_model::NativeJoinBudget::new(1_000_000, STORAGE),
+            )),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        let context =
+            super::super::accounting::Context::new(&original, &filament_exact::Cancel::new());
+        let error = parse_strict_accounted(&bytes, Some(&context)).unwrap_err();
+        let super::super::RequestRefusal::Native {
+            denied,
+            configured_bound,
+            locus: Some(locus),
+            attempted_total,
+        } = error
+        else {
+            panic!("original storage denial: {error:?}")
+        };
+        assert_eq!(
+            denied.kind,
+            filament_contract_model::NativeJoinChargeKind::Storage
+        );
+        assert_eq!(configured_bound, STORAGE);
+        assert_eq!(locus.form, "planner_json_member");
+        assert!(
+            denied.amount > 2 * name.len() as u128,
+            "the growing retained paths are paid before allocation"
+        );
+        assert!(attempted_total > u128::from(STORAGE));
+        assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(denied));
+    }
 
     /// FR-356-AC-5: a value nested 100,000 deep is written on a 512 KiB stack.
     #[trace("FR-356-AC-5")]
