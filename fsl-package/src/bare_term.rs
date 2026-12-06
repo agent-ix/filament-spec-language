@@ -221,6 +221,14 @@ pub enum BareClauseFormRefusal {
     /// An exact formula use has no source association, or its owner refused.
     #[error(transparent)]
     Use(#[from] crate::occurrence_source::UseSourceRefusal),
+    /// Original native continuation allocation, in its owner's byte units.
+    #[error("native clause continuation allocation of {requested} bytes failed: {source}")]
+    NativeAllocation {
+        /// Original whole native reservation request.
+        requested: usize,
+        /// Original physical allocator refusal.
+        source: std::collections::TryReserveError,
+    },
 }
 
 impl From<BareClauseRefusal> for BareClauseFormRefusal {
@@ -236,6 +244,12 @@ impl From<crate::checked_views::ClauseBodyRefusal> for BareClauseFormRefusal {
             crate::checked_views::ClauseBodyRefusal::Allocation(refusal) => {
                 Self::Allocation(refusal)
             }
+            crate::checked_views::ClauseBodyRefusal::NativeAllocation { requested, source } => {
+                Self::NativeAllocation { requested, source }
+            }
+            crate::checked_views::ClauseBodyRefusal::Unpaid => unreachable!(
+                "the scope reader restores its original native denial before returning"
+            ),
         }
     }
 }
@@ -245,6 +259,7 @@ struct FormParts<'a, 'p> {
     activation: &'a Activation,
     captures: &'a [CheckedNodeId],
     capture_names: &'a [String],
+    capture_parameters: &'a [Option<&'p CheckedNodeId>],
     formula: &'a [crate::checked_views::FormulaNodeUse<'p>],
     profile: &'p filament_contract_model::CheckedSelection,
 }
@@ -2290,6 +2305,7 @@ impl<'p> BarePackage<'p> {
                     activation: &body.activation,
                     captures: &body.captures,
                     capture_names: &body.capture_names,
+                    capture_parameters: &body.capture_parameters,
                     formula: &body.formula,
                     profile: body.profile,
                 },
@@ -2568,6 +2584,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-337-AC-12", "FR-338-AC-27")]
     fn read_temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -2602,6 +2619,7 @@ impl<'p> BarePackage<'p> {
                 activation: view.activation(),
                 captures: view.captures(),
                 capture_names: view.capture_names(),
+                capture_parameters: view.capture_parameters(),
                 formula: view.formula_graph(),
                 profile: view.profile(),
             },
@@ -2629,6 +2647,7 @@ impl<'p> BarePackage<'p> {
 
     #[ix_trace_rs::string_edge]
     #[implements("FR-531-AC-76", "FR-212-AC-3")]
+    #[implements("FR-337-AC-12", "FR-338-AC-27")]
     fn finish_temporal_clause_form<'n, W: FormWork>(
         &self,
         row: &filament_contract_model::TemporalClauseName,
@@ -2707,11 +2726,20 @@ impl<'p> BarePackage<'p> {
         };
         work.items(parts.captures.len())?;
         let mut captures = Vec::with_capacity(parts.captures.len());
-        for (initializer, capture) in parts.captures.iter().zip(parts.capture_names) {
+        for (index, (initializer, capture)) in
+            parts.captures.iter().zip(parts.capture_names).enumerate()
+        {
             work.visit()?;
             let value_type = self
                 .exact_type_projections()
-                .get(initializer)
+                .get(
+                    parts
+                        .capture_parameters
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(initializer),
+                )
                 .and_then(|projected| projected.as_ref().ok())
                 .map(|projected| projected.value_type())
                 .ok_or_else(malformed)?;
