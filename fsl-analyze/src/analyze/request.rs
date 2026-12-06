@@ -637,6 +637,7 @@ pub fn analyze(
             cancel,
             certification: request.certification,
             source_read: None,
+            subjects: None,
         },
     )
 }
@@ -696,6 +697,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         cancel,
         certification,
         source_read,
+        subjects,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     let needs_invocation = requested
@@ -868,8 +870,30 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let items = requested
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
-            Some(component) => work(component, binding, provision, item, engines, limits, None),
-            None => work(&own_run, binding, provision, item, engines, limits, shared),
+            Some(component) => work(
+                component,
+                binding,
+                provision,
+                item,
+                engines,
+                limits,
+                None,
+                subjects
+                    .as_ref()
+                    .and_then(|subjects| subjects.get(&item.item.request_index)),
+            ),
+            None => work(
+                &own_run,
+                binding,
+                provision,
+                item,
+                engines,
+                limits,
+                shared,
+                subjects
+                    .as_ref()
+                    .and_then(|subjects| subjects.get(&item.item.request_index)),
+            ),
         })
         .collect::<Vec<_>>();
     let requirements = items
@@ -965,6 +989,16 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
+    /// Original native selections; absence never invents initial-state or universe labels.
+    pub(crate) subjects: Option<
+        BTreeMap<
+            RequestIndex,
+            (
+                super::document::SubjectSelection,
+                fsl_route::CandidateOutcome,
+            ),
+        >,
+    >,
     /// The original acquisition when document reduction admission needed it
     /// before negotiation; no reader or allowance is restarted for execution.
     pub(crate) source_read: Option<(
@@ -1358,6 +1392,11 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-968-AC-5")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "retain the original subject selection beside the existing source and admitted-read context"
+)]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1366,6 +1405,10 @@ fn work<'a>(
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
     shared: Option<crate::provider::Shared<'a>>,
+    source_subject: Option<&(
+        super::document::SubjectSelection,
+        fsl_route::CandidateOutcome,
+    )>,
 ) -> super::AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
     use super::AnalyzeItem;
@@ -1651,7 +1694,47 @@ fn work<'a>(
                 },
                 form.proof_bounds.clone(),
             ) {
-                Ok(subject) => subject.configured(form.clone()).item(item.request_index),
+                Ok(subject) => {
+                    let subject = subject.configured(form.clone());
+                    match negotiated.disposition.target().filter(|backend| {
+                        engines
+                            .get(backend.id())
+                            .is_some_and(|engine| engine.provider().is_some())
+                    }) {
+                        Some(backend) => match source_subject {
+                            Some((selected, candidates)) => {
+                                let routed = crate::provider::routed_temporal_item(
+                                    package,
+                                    engines.registrations(),
+                                    item.request_index,
+                                    &item.claim,
+                                    item.backend.as_ref(),
+                                    candidates,
+                                )
+                                .map(|routed| {
+                                    routed.with_options(item.options.backend_options.clone())
+                                });
+                                crate::provider::temporal_provider_item_over(
+                                    item.request_index,
+                                    backend.id(),
+                                    package,
+                                    binding.packages,
+                                    routed,
+                                    (limits.emit, limits.read),
+                                    crate::provider::TemporalTarget::new(
+                                        subject,
+                                        item.clone(),
+                                        selected.clone(),
+                                    ),
+                                    shared,
+                                    &item.claim,
+                                )
+                            }
+                            None => absent(),
+                        },
+                        None => subject.item(item.request_index),
+                    }
+                }
                 Err(_) => absent(),
             }
         }
@@ -2022,7 +2105,9 @@ fn work<'a>(
     if let (Some(expected), fsl_route::routing::Disposition::Supported(candidate)) =
         (expected, &negotiated.disposition)
     {
-        if candidate.id().as_str() != expected {
+        if candidate.id().as_str() != expected
+            && !matches!(built.work, Some(super::ItemWork::Provider(_)))
+        {
             built.diagnostic_grant_required = false;
             built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
                 Ok(super::EngineReport::Refused(super::Refusal::Unsupported(
@@ -2368,6 +2453,7 @@ mod tests {
                     &negotiated,
                     &engines,
                     &limits,
+                    None,
                     None,
                 );
                 if backend == crate::contract_check::manifest::BACKEND_ID {

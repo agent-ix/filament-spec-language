@@ -129,6 +129,7 @@ pub fn run(
             cancel,
             certification,
             source_read: None,
+            subjects: None,
         },
     ) {
         Ok(staged) => {
@@ -476,6 +477,8 @@ impl<'r> ProviderRequest<'r> {
 
 /// The typed claim target paired with an FR-331 provider request item.
 pub enum ProviderTarget<'r> {
+    /// An authored temporal clause over its original model subject and request selection.
+    Temporal(&'r TemporalTarget<'r>),
     /// A composition: its derived premise slot keys travel with the item
     /// (FSpec FR-348-AC-3). There is nothing to replay for it.
     Composition(&'r CompositionTarget),
@@ -484,6 +487,57 @@ pub enum ProviderTarget<'r> {
     Value(&'r ValueTarget<'r>),
     /// An operation-contract claim selected by FR-485.
     Contract(&'r fsl_replay::contract_check::ContractClaim),
+}
+
+/// The checked clause target and original native selection of a temporal provider item.
+/// The clause arm owns model construction and replay; these are its original inputs.
+pub struct TemporalTarget<'a> {
+    subject: crate::analyze::ClauseSubject<'a>,
+    item: crate::analyze::ClaimItem,
+    selection: crate::analyze::document::SubjectSelection,
+}
+
+impl<'a> TemporalTarget<'a> {
+    #[implements("FR-968-AC-5")]
+    pub(crate) fn new(
+        subject: crate::analyze::ClauseSubject<'a>,
+        item: crate::analyze::ClaimItem,
+        selection: crate::analyze::document::SubjectSelection,
+    ) -> Result<Self, Refusal> {
+        if let Some(refusal) = subject.configuration_refusal() {
+            return Err(refusal);
+        }
+        if matches!(&item.form, Some(crate::analyze::ItemForm::Temporal(form))
+            if !form.reductions.is_empty() || form.pending_reductions.is_some())
+        {
+            // This boundary has no reduced temporal certificate/replay settlement.
+            // Refuse the selected obligation before dispatch rather than erase its reductions.
+            return Err(Refusal::Unsupported(CatalogCode::new(
+                "unsupported_construct",
+                "not-yet-implemented",
+            )));
+        }
+        Ok(Self {
+            subject,
+            item,
+            selection,
+        })
+    }
+
+    /// The linked clause arm's original checked source, binding, limits and replay owner.
+    pub fn subject(&self) -> &crate::analyze::ClauseSubject<'a> {
+        &self.subject
+    }
+
+    /// The original typed requested item, including its temporal limits and fairness.
+    pub fn item(&self) -> &crate::analyze::ClaimItem {
+        &self.item
+    }
+
+    /// The original initial-state and universe document selections, including both labels.
+    pub fn selection(&self) -> &crate::analyze::document::SubjectSelection {
+        &self.selection
+    }
 }
 
 /// The members of a `composition` provider item beside its claim (FSpec
@@ -551,8 +605,10 @@ impl CompositionTarget {
 
 impl ProviderTarget<'_> {
     /// The exact occurrence named by the paired provider request item.
+    #[implements("FR-968-AC-5")]
     pub fn claim(&self) -> &OccurrenceKey {
         match self {
+            Self::Temporal(target) => &target.item.claim,
             Self::Value(target) => target.claim(),
             Self::Contract(target) => target.claim(),
             Self::Composition(target) => target.claim(),
@@ -704,6 +760,7 @@ fn proof_bound_wire(
 /// request named one, since the named backend is part of request identity
 /// (FR-331 "Identity and validation").
 #[implements("FR-1044-AC-11")]
+#[implements("FR-968-AC-5")]
 fn request_item_wire(
     graph: &WireGraph,
     components: &BTreeMap<String, WireGraph>,
@@ -764,6 +821,15 @@ fn request_item_wire(
         }
         if !item.options().is_empty() {
             members.insert("options".to_owned(), serde_json::json!(item.options()));
+        }
+        if let ProviderTarget::Temporal(target) = target {
+            let original = target.item.request_item_wire(&target.selection)?;
+            let temporal = original.get("temporal").ok_or_else(|| {
+                serde_json::Error::custom(
+                    "a temporal provider target has no temporal request member",
+                )
+            })?;
+            members.insert("temporal".to_owned(), temporal.clone());
         }
         if let ProviderTarget::Composition(composition) = target {
             members.insert(
@@ -1281,6 +1347,26 @@ pub(crate) fn routed_package_clause_item<'d>(
     ))
 }
 
+/// The admitted requirement of an authored temporal clause and its actual candidates.
+#[implements("FR-968-AC-5")]
+pub(crate) fn routed_temporal_item<'d>(
+    package: &CheckedPackage,
+    registrations: impl IntoIterator<Item = &'d BackendDescriptor>,
+    index: RequestIndex,
+    claim: &OccurrenceKey,
+    named: Option<&BackendId>,
+    candidates: &CandidateOutcome,
+) -> Option<RequirementItem> {
+    let mut registry = Registry::new();
+    for descriptor in registrations {
+        registry.register(descriptor.clone()).ok()?;
+    }
+    fsl_route::request::items_from_requirements(package.graph().requirements(), &registry, named)
+        .into_iter()
+        .find(|item| item.occurrence() == claim && item.kind() == Capability::TemporalSatisfaction)
+        .map(|item| RequirementItem::from_parts(item.at_index(index).parts(), candidates.clone()))
+}
+
 /// The FR-331 request item for an operation-contract claim, with candidates
 /// computed from the current provider registrations (FR-968).
 pub(crate) fn routed_contract_item<'d>(
@@ -1354,6 +1440,7 @@ pub(crate) struct ProviderWork<'a> {
 
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
+    Temporal(Result<Box<TemporalTarget<'a>>, Refusal>),
     Composition(CompositionTarget),
     Value(Result<Box<ValueTarget<'a>>, Selection>),
     Contract(
@@ -1365,16 +1452,21 @@ enum ProviderSelection<'a> {
 }
 
 impl ProviderSelection<'_> {
+    #[implements("FR-968-AC-5")]
     fn is_err(&self) -> bool {
         match self {
+            Self::Temporal(selection) => selection.is_err(),
             Self::Composition(_) => false,
             Self::Value(selection) => selection.is_err(),
             Self::Contract(selection) => selection.is_err(),
         }
     }
 
+    #[implements("FR-968-AC-5")]
     fn target(&self) -> Option<ProviderTarget<'_>> {
         match self {
+            Self::Temporal(Ok(target)) => Some(ProviderTarget::Temporal(target)),
+            Self::Temporal(Err(_)) => None,
             Self::Composition(target) => Some(ProviderTarget::Composition(target)),
             Self::Value(Ok(target)) => Some(ProviderTarget::Value(target)),
             Self::Contract(Ok(request)) => Some(ProviderTarget::Contract(&request.claim)),
@@ -1531,6 +1623,40 @@ pub(crate) fn contract_provider_item_over<'a>(
             emit,
             read,
             selection: ProviderSelection::Contract(selection.map(Box::new)),
+        },
+    )
+}
+
+/// The existing external-provider work for a selected authored temporal clause.
+#[implements("FR-968-AC-5")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "bind the original package, admitted read and temporal target to one existing provider work item"
+)]
+pub(crate) fn temporal_provider_item_over<'a>(
+    index: RequestIndex,
+    backend: &BackendId,
+    package: &'a CheckedPackage,
+    packages: &'a ModelPackageInput,
+    routed: Option<RequirementItem>,
+    (emit, read): (EmitLimits, fsl_package::V2ReadLimits),
+    selection: Result<TemporalTarget<'a>, Refusal>,
+    shared: Option<Shared<'a>>,
+    claim: &OccurrenceKey,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_provider(
+        index,
+        claim_family(package, ItemKind::Formula, claim),
+        Capability::TemporalSatisfaction,
+        backend.as_str(),
+        ProviderWork {
+            package: WorkPackage::Checked(package),
+            shared,
+            packages,
+            routed,
+            emit,
+            read,
+            selection: ProviderSelection::Temporal(selection.map(Box::new)),
         },
     )
 }
@@ -1931,6 +2057,7 @@ pub(crate) fn settle_items(
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
 #[implements("FR-1044-AC-14", "FR-281-AC-27")]
+#[implements("FR-968-AC-5")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
     settled: Option<Result<ProviderAnswer, Refusal>>,
@@ -1952,6 +2079,8 @@ pub(crate) fn finish(
     };
     let mut contract = None;
     let target = match work.selection {
+        ProviderSelection::Temporal(Ok(_)) => None,
+        ProviderSelection::Temporal(Err(refusal)) => return EngineReport::Refused(refusal),
         ProviderSelection::Value(Ok(target)) => Some(*target),
         ProviderSelection::Value(Err(Selection::NoForm))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::NoForm)) =>
