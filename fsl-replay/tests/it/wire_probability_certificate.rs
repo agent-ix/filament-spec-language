@@ -136,6 +136,10 @@ fn wire_and_item(
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/probability-certificate-coin".to_owned(),
+        }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -308,6 +312,10 @@ fn conflicting_identity_wire(
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
+        }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/probability-certificate-conflict".to_owned(),
         }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
