@@ -1496,7 +1496,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
     >(&wire, &operations)
     .expect("the auditor's reader reads the written lasso");
     assert_eq!(
-        read, unbound,
+        &read, &*unbound,
         "the reader returns the lasso the engine wrote"
     );
     read.over_binding = found.over_binding.clone();
