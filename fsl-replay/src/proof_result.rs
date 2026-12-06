@@ -53,6 +53,8 @@ mod graph_retention_tests;
 #[cfg(test)]
 mod refusal_value_tests;
 mod retention;
+mod read_proof_cap;
+pub use read_proof_cap::RetainedProofView;
 pub use retention::RetainedUncertifiedProof;
 pub(crate) use retention::shared_storage_bytes;
 mod warning_retention;
@@ -1882,6 +1884,9 @@ pub enum TerminalValue {
     /// Storage-only sharing of one request-admitted original native value.
     /// This never introduces a distinct result or cause on the wire.
     Shared(std::sync::Arc<TerminalValue>),
+    /// Storage-only byte-read proof view over the same admitted original source.
+    /// Logical result/basis stay unchanged; certification has its read ceiling.
+    ProofView(RetainedProofView),
     /// A proof carrying its strength and exactly one certification.
     /// A zero-check `Checks` basis is vacuous (category `inconclusive`);
     /// every other basis maps to `success`, with any certification.
@@ -1994,6 +1999,7 @@ impl TerminalValue {
     pub fn category(&self) -> Category {
         match self {
             Self::Shared(original) => original.category(),
+            Self::ProofView(view) => view.original_value().category(),
             Self::Inconclusive(InconclusiveCause::TemporalPending) => Category::Pending,
             Self::Inconclusive(InconclusiveCause::TemporalIndeterminate) => Category::Indeterminate,
             Self::Proved {
@@ -2038,11 +2044,8 @@ impl TerminalValue {
     /// The typed cause of a vacuous proof, if this value is one.
     #[implements("FR-069-AC-1")]
     pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
-        match self.native_value() {
-            Self::Proved {
-                basis: ProofBasis::Checks { success_checks: 0 },
-                ..
-            } => Some(ReportedInconclusiveCause::KaniVacuousProof),
+        match self.proof_basis() {
+            Some(ProofBasis::Checks { success_checks: 0 }) => Some(ReportedInconclusiveCause::KaniVacuousProof),
             _ => None,
         }
     }
@@ -2058,7 +2061,7 @@ impl TerminalValue {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
             Self::Inconclusive(cause) => Some(ReportedInconclusiveCause::Cause(cause)),
-            Self::Proved { .. } => self.vacuous_proof_cause(),
+            Self::Proved { .. } | Self::ProofView(_) => self.vacuous_proof_cause(),
             Self::Tested
             | Self::Refuted
             | Self::Declined { .. }
@@ -2086,19 +2089,13 @@ impl TerminalValue {
     /// Borrow the original proof basis through storage-only sharing.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn proof_basis(&self) -> Option<&ProofBasis> {
-        match self.native_value() {
-            Self::Proved { basis, .. } => Some(basis),
-            _ => None,
-        }
+        self.proof_view().map(|(basis, _)| basis)
     }
 
     /// Read the original proof certification through storage-only sharing.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn certification(&self) -> Option<Certification> {
-        match self.native_value() {
-            Self::Proved { certification, .. } => Some(*certification),
-            _ => None,
-        }
+        self.proof_view().map(|(_, certification)| certification)
     }
 
     /// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's
@@ -2151,6 +2148,7 @@ impl TerminalValue {
     fn measured_bytes(&self) -> usize {
         match self {
             Self::Shared(original) => original.measured_bytes(),
+            Self::ProofView(view) => view.original_value().measured_bytes(),
             Self::Inconclusive(cause) => cause.measured_bytes(),
             Self::Proved { .. }
             | Self::Tested
