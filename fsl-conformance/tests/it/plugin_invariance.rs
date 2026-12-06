@@ -5,7 +5,7 @@
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_analyze::analyze::{analyze_items, Engine, Engines};
+use fsl_analyze::analyze::{analyze_items, AnalyzeRefusal, Engine, Engines};
 use fsl_analyze::provider::{
     provider_item, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict,
 };
@@ -238,7 +238,10 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
-    );
+    )
+    .unwrap_or_else(|refusal: AnalyzeRefusal| {
+        panic!("plugin analysis was refused: {refusal:?}")
+    });
     let terminal = records[0].terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(BackendId::as_str), Some(PLUGIN));
     assert!(matches!(
