@@ -1717,7 +1717,7 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let StateGraphOutcome::WitnessedUnchecked { paths, end, .. } = &instance.outcome else {
+    let StateGraphOutcome::WitnessedUnchecked { paths, .. } = &instance.outcome else {
         panic!("unchecked: {:?}", instance.outcome);
     };
     let sources: Vec<WitnessSource> = paths.iter().map(|path| path.source.clone()).collect();
@@ -1749,7 +1749,14 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
     );
     assert_eq!(record.limit_reached, Some(reached));
     match record.end.as_ref() {
-        Some(actual) => crate::state_graph::assert_end_fields(actual, end, &mut graph_output_owner),
+        Some(actual) => crate::state_graph::assert_end_fields(
+            actual,
+            &RunEnd::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: Some(reached),
+            },
+            &mut graph_output_owner,
+        ),
         None => panic!("the sampled witnesses retain their stopped end"),
     }
 
@@ -2182,7 +2189,8 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
 
     use fsl_foundation::Setting;
     let world = config_world(REACHES_TWO, &[(0, 0)]);
-    let run_with = |bound: Option<u64>, output_owner| {
+    let run_with = |bound: Option<u64>,
+                    output_owner: &mut fsl_foundation::budget::OutputAdmission| {
         let mut engines = fsl_analyze::analyze::EngineBounds::default();
         if let Some(bound) = bound {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
