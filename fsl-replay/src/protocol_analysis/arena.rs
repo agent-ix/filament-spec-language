@@ -16,6 +16,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package::protocol_view::ViewRefusal;
+use ix_trace_rs::implements;
 
 use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 
@@ -201,6 +202,7 @@ pub struct Seen {
 impl Seen {
     /// Nothing shown to any of `roles` roles.
     #[must_use]
+    #[implements("FR-571-AC-4")]
     pub fn new(roles: usize) -> Self {
         Self {
             captures: Vec::new(),
@@ -208,6 +210,7 @@ impl Seen {
         }
     }
 
+    #[implements("FR-571-AC-4")]
     fn bind_capture(&mut self, instance: u64, payload: Vec<u8>) {
         if let Err(index) = self
             .captures
@@ -227,6 +230,7 @@ impl Seen {
     /// # Panics
     /// `step` must name an existing role, as every step classified by the arena does.
     #[must_use]
+    #[implements("FR-571-AC-4")]
     pub fn extended(
         &self,
         step: Option<&RoleStep>,
@@ -279,6 +283,7 @@ impl Seen {
     /// step order (PA-16). The one function the search, the strategy walk
     /// and the counterexample replay compute classes with.
     #[must_use]
+    #[implements("FR-571-AC-4")]
     pub fn observations(
         &self,
         owner: &mut OutputAdmission,
@@ -309,6 +314,7 @@ impl Seen {
 
     /// Whether this role's observation class matches another under the
     /// request's funded work budget, without copying either class.
+    #[implements("FR-571-AC-4")]
     pub(crate) fn same_observations(
         &self,
         other: &Self,
@@ -554,6 +560,7 @@ impl Arena<'_, '_> {
     /// # Errors
     ///
     /// [`ArenaError::Stopped`] when a capture does not evaluate.
+    #[implements("FR-571-AC-4")]
     pub fn bind(
         &self,
         state: &ProtocolState<Sc>,
