@@ -43,7 +43,7 @@ pub enum BareStateObjectFailure {
 #[derive(Clone, Debug)]
 pub struct BareWorld {
     owner: std::sync::Arc<()>,
-    types: TypeEnvironment,
+    types: std::sync::Arc<TypeEnvironment>,
     source_enums: SourceEnumCatalog,
     ieee_profile: bool,
 }
@@ -77,9 +77,11 @@ impl BareWorld {
             .cloned()
             .collect();
         objects.push(declaration);
-        self.types = TypeEnvironment::new(self.types.composites().cloned(), objects)
-            .map_err(|_| ())?
-            .with_units(self.types.units().clone());
+        self.types = std::sync::Arc::new(
+            TypeEnvironment::new(self.types.composites().cloned(), objects)
+                .map_err(|_| ())?
+                .with_units(self.types.units().clone()),
+        );
         Ok(self)
     }
 
@@ -92,7 +94,7 @@ impl BareWorld {
         sources: &[fsl_semantics::check::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
     ) -> Result<(), fsl_semantics::check::AssemblyRefusal> {
-        self.types = model.read_dense_data_types(sources, units)?.clone();
+        self.types = std::sync::Arc::new(model.read_dense_data_types(sources, units)?.clone());
         Ok(())
     }
 
@@ -130,10 +132,12 @@ impl BareWorld {
                 }
             }
         }
-        self.types = model
-            .read_state_object_types(units, cancel)
-            .map_err(BareStateObjectFailure::Types)?
-            .clone();
+        self.types = std::sync::Arc::new(
+            model
+                .read_state_object_types(units, cancel)
+                .map_err(BareStateObjectFailure::Types)?
+                .clone(),
+        );
         Ok(())
     }
 
@@ -689,7 +693,7 @@ impl BarePackage<'_> {
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
         let world = BareWorld {
             owner: self.owner(),
-            types,
+            types: std::sync::Arc::new(types),
             source_enums: self
                 .source_enums
                 .as_ref()
