@@ -155,6 +155,8 @@ pub enum StepCertificationError {
     RejectedLocusAdmission {
         /// The original certificate rejection, including its native locus.
         rejection: CertificateRejection,
+        /// The record the original locus names, when it has one.
+        record: Option<usize>,
         /// Why the output owner could not retain the shared locus.
         failure: OutputAdmissionFailure,
     },
@@ -199,6 +201,7 @@ impl StepCertification {
                 let at = SharedCertificateLocus::try_new(at, &mut output_owner).map_err(
                     |(at, failure)| StepCertificationError::RejectedLocusAdmission {
                         rejection: CertificateRejection { rule, at },
+                        record,
                         failure,
                     },
                 )?;
@@ -334,9 +337,7 @@ mod rejection_admission_tests {
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
-    fn rejected_locus_admission_preserves_the_original_rule_and_native_point() {
-        let point = "/certificate/step/0".to_owned();
-        let original = point.as_ptr();
+    fn rejected_locus_admission_preserves_the_original_rejection_and_record() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
@@ -345,21 +346,31 @@ mod rejection_admission_tests {
         let error = StepCertification::of_check(
             Some(Err(CertificateRejection {
                 rule: CertificateRule::ProofStepInvalid,
-                at: CertificateLocus::CertificatePointer(point),
+                at: CertificateLocus::ProofStep {
+                    part: QueryPart::Step { row: Some(0) },
+                    index: 7,
+                },
             })),
             1,
             owner,
         )
         .expect_err("the zero-capacity owner cannot retain the rejected locus");
 
-        let StepCertificationError::RejectedLocusAdmission { rejection, .. } = error else {
+        let StepCertificationError::RejectedLocusAdmission {
+            rejection, record, ..
+        } = error
+        else {
             panic!("the retention error preserves the native rejection")
         };
         assert_eq!(rejection.rule, CertificateRule::ProofStepInvalid);
-        let CertificateLocus::CertificatePointer(point) = rejection.at else {
-            panic!("the native certificate pointer remains available")
+        assert_eq!(record, Some(1));
+        let CertificateLocus::ProofStep {
+            part: QueryPart::Step { row: Some(0) },
+            index: 7,
+        } = rejection.at
+        else {
+            panic!("the original typed proof-step locus remains available")
         };
-        assert_eq!(point.as_ptr(), original);
     }
 }
 
