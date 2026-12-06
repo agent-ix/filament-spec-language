@@ -87,6 +87,60 @@ impl StateLocus {
         })
     }
 
+    /// Read the existing locus spelling with original pre-admission for its
+    /// decode buffer and both StateKey-owned shared allocations.
+    pub(crate) fn read_with_budget<E: From<fsl_eval::simulation::model::ModelKeyError>>(
+        value: &Value,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+        work: &mut impl FnMut(usize) -> Result<(), E>,
+        defect: &mut impl FnMut(Option<&str>, WireDefectKind) -> Result<E, E>,
+    ) -> Result<Self, E> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let map = super::closed_object_with(value, &Self::MEMBERS, &[], work, defect)?;
+        work(4)?;
+        let Some(text) = map["key"].as_str() else {
+            return Err(defect(Some("key"), WireDefectKind::WrongKind)?);
+        };
+        work(text.len())?;
+        let size = base64::decoded_len_estimate(text.len());
+        // Exact decoded length is bounded by this estimate; the base64 owner
+        // still decides all spelling validity. Check the actual bytes below.
+        let bytes = size
+            .checked_mul(std::mem::size_of::<u8>())
+            .ok_or_else(|| E::from(ModelKeyError::SizeOverflow))?;
+        filament_exact::Reservation::reserve(budget, bytes)
+            .map_err(|_| E::from(ModelKeyError::Denied))?;
+        let mut decoded = Vec::new();
+        decoded.try_reserve_exact(size).map_err(|_| {
+            E::from(ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+            ))
+        })?;
+        decoded.resize(size, 0);
+        let written = match URL_SAFE_NO_PAD.decode_slice(text, &mut decoded) {
+            Ok(written) => written,
+            Err(_) => return Err(defect(Some("key"), WireDefectKind::Invalid)?),
+        };
+        work(1)?;
+        if u64::try_from(written).map_or(true, |written| written > identity.input_bytes) {
+            return Err(E::from(ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::Setting::IdentityInputBytes,
+                        identity.input_bytes,
+                        written as u128,
+                    ),
+                ),
+            )));
+        }
+        decoded.truncate(written);
+        StateKey::from_canonical_bytes_with_budget(decoded, budget, cancel)
+            .map(|key| Self { key })
+            .map_err(E::from)
+    }
+
     /// The locus's members.
     pub const MEMBERS: [&'static str; 1] = ["key"];
 

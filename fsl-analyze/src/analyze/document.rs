@@ -5938,6 +5938,7 @@ fn with_settlement<'a, R>(
                 write_run(
                     SettledParts {
                         output_admission,
+                        shared_recording_outputs: outcome.shared_recording_outputs,
                         records: outcome.records,
                         diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
@@ -6488,6 +6489,7 @@ fn negotiated_routes(
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
     output_admission: fsl_foundation::budget::OutputAdmission,
+    shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     records: Vec<TerminalRecord>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
@@ -6569,6 +6571,8 @@ fn write_run(
         &outcome.counterexamples,
         routes,
         &BTreeMap::new(),
+        &outcome.shared_recording_outputs,
+        &BTreeMap::new(),
         &outcome.item_diagnostics,
         &mut output_admission,
     )
@@ -6603,7 +6607,12 @@ fn write_run(
                 written["counterpart"] = counterpart_member(document);
             }
         }
-        if let Some(output) = outcome.protocol_conformance.get(&index) {
+        if let Some(output) = outcome
+            .shared_recording_outputs
+            .get(&index)
+            .map(fsl_replay::outcome::SharedRecordingOutput::output)
+            .or_else(|| outcome.protocol_conformance.get(&index))
+        {
             if let (Some(record), Ok(Value::Object(members))) =
                 (written.as_object_mut(), serde_json::to_value(output))
             {
@@ -6632,8 +6641,10 @@ fn write_run(
         }
         .map_err(accounting_document_error)?;
         let replay_was_published = outcome
-            .protocol_conformance
+            .shared_recording_outputs
             .get(&index)
+            .map(fsl_replay::outcome::SharedRecordingOutput::output)
+            .or_else(|| outcome.protocol_conformance.get(&index))
             .is_none_or(|conformance| conformance.replay.is_some());
         let target = replay_was_published
             .then(|| {
@@ -7723,6 +7734,7 @@ mod unlisted_rejection_route_tests {
         write_run(
             SettledParts {
                 output_admission,
+                shared_recording_outputs: BTreeMap::new(),
                 records: vec![record],
                 diagnostic_items: Vec::new(),
                 counterexamples: Vec::new(),

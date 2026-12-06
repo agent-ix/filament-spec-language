@@ -899,6 +899,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
         let details = settled.iter_mut().map(super::ItemDetail::of).collect();
+        let shared_recording_outputs = settled
+            .iter()
+            .filter_map(|record| {
+                record.shared_recording_output.clone().map(|output| (record.request_index, output))
+            })
+            .collect();
         let protocol_conformance = settled
             .iter()
             .filter_map(|record| {
@@ -941,6 +947,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         };
         let (records, counterexamples) = super::split_records(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
+            shared_recording_outputs,
             records,
             diagnostic_items,
             counterexamples,

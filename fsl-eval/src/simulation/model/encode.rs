@@ -4141,111 +4141,302 @@ impl Enc {
         &self,
         scope: &super::OwnershipScope<'_>,
     ) -> Result<(), super::ModelKeyError> {
-        enum Task<'a> {
-            Enc(&'a Enc),
-            EncArray(std::slice::Iter<'a, Enc>),
-            EncObject(std::slice::Iter<'a, (&'static str, Enc)>),
-            EncMap(std::slice::Iter<'a, (Enc, Enc)>),
-            Json(&'a Json),
-            JsonArray(std::slice::Iter<'a, Json>),
-            JsonObject(serde_json::map::Iter<'a>),
-        }
-        let mut tasks = scope.scratch()?;
-        scope.push(&mut tasks, Task::Enc(self))?;
-        loop {
-            scope.visit()?;
-            let Some(task) = tasks.pop() else { break };
-            match task {
-                Task::Enc(value) => {
-                    scope.visit()?;
-                    match value.owned_parts() {
-                        OwnedEnc::Null | OwnedEnc::Bool(_) | OwnedEnc::Unencodable(_) => {}
-                        OwnedEnc::Str(value) => scope.text(|| value)?,
-                        OwnedEnc::Node(_) | OwnedEnc::Shared(_) => scope.shared()?,
-                        OwnedEnc::Effective(value) => super::own_effective(value, scope)?,
-                        OwnedEnc::Declaration(value) => super::own_declaration(value, scope)?,
-                        OwnedEnc::Json(value) => scope.push(&mut tasks, Task::Json(value))?,
-                        OwnedEnc::Array(values) => {
-                            scope.visit()?;
-                            scope.owned(1)?;
-                            scope.push(&mut tasks, Task::EncArray(values.iter()))?;
-                        }
-                        OwnedEnc::Object(values) => {
-                            scope.visit()?;
-                            scope.owned(1)?;
-                            scope.push(&mut tasks, Task::EncObject(values.iter()))?;
-                        }
-                        OwnedEnc::Map(values) => {
-                            scope.visit()?;
-                            scope.owned(1)?;
-                            scope.push(&mut tasks, Task::EncMap(values.iter()))?;
-                        }
-                    }
-                }
-                Task::EncArray(mut values) => {
-                    scope.visit()?;
-                    if let Some(value) = values.next() {
+        admit_owned_payload(OwnershipTask::Enc(self), scope)
+    }
+}
+
+enum OwnershipTask<'a> {
+    Enc(&'a Enc),
+    EncArray(std::slice::Iter<'a, Enc>),
+    EncObject(std::slice::Iter<'a, (&'static str, Enc)>),
+    EncMap(std::slice::Iter<'a, (Enc, Enc)>),
+    Json(&'a Json),
+    JsonArray(std::slice::Iter<'a, Json>),
+    JsonObject(serde_json::map::Iter<'a>),
+}
+/// Admit ownership of a borrowed JSON payload before its authentic owner moves
+/// it. This inspects retained metadata only, without cloning/encoding/parsing
+/// JSON, granting native authority, or accounting for the caller's inline row.
+///
+/// # Errors
+/// Original typed work/storage/cancellation or scratch-allocation refusal.
+pub fn admit_json_payload_ownership(
+    value: &Json,
+    budget: &mut dyn super::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<(), super::ModelKeyError> {
+    let scope = super::OwnershipScope::new(budget, cancel);
+    admit_owned_payload(OwnershipTask::Json(value), &scope)
+}
+
+fn admit_owned_payload(
+    seed: OwnershipTask<'_>,
+    scope: &super::OwnershipScope<'_>,
+) -> Result<(), super::ModelKeyError> {
+    let mut tasks = scope.scratch()?;
+    scope.push(&mut tasks, seed)?;
+    loop {
+        scope.visit()?;
+        let Some(task) = tasks.pop() else { break };
+        match task {
+            OwnershipTask::Enc(value) => {
+                scope.visit()?;
+                match value.owned_parts() {
+                    OwnedEnc::Null | OwnedEnc::Bool(_) | OwnedEnc::Unencodable(_) => {}
+                    OwnedEnc::Str(value) => scope.text(|| value)?,
+                    OwnedEnc::Node(_) | OwnedEnc::Shared(_) => scope.shared()?,
+                    OwnedEnc::Effective(value) => super::own_effective(value, scope)?,
+                    OwnedEnc::Declaration(value) => super::own_declaration(value, scope)?,
+                    OwnedEnc::Json(value) => scope.push(&mut tasks, OwnershipTask::Json(value))?,
+                    OwnedEnc::Array(values) => {
+                        scope.visit()?;
                         scope.owned(1)?;
-                        scope.push(&mut tasks, Task::EncArray(values))?;
-                        scope.push(&mut tasks, Task::Enc(value))?;
+                        scope.push(&mut tasks, OwnershipTask::EncArray(values.iter()))?;
                     }
-                }
-                Task::EncObject(mut values) => {
-                    scope.visit()?;
-                    if let Some((_, value)) = values.next() {
-                        scope.owned(1)?; // names are static borrowed strings
-                        scope.push(&mut tasks, Task::EncObject(values))?;
-                        scope.push(&mut tasks, Task::Enc(value))?;
-                    }
-                }
-                Task::EncMap(mut values) => {
-                    scope.visit()?;
-                    if let Some((key, value)) = values.next() {
-                        scope.owned(1)?; // one tuple entry, not two inline rows
-                        scope.push(&mut tasks, Task::EncMap(values))?;
-                        scope.push(&mut tasks, Task::Enc(value))?;
-                        scope.push(&mut tasks, Task::Enc(key))?;
-                    }
-                }
-                Task::Json(value) => {
-                    scope.visit()?;
-                    match value {
-                        Json::Null | Json::Bool(_) => {}
-                        // The declared arbitrary_precision feature retains
-                        // this owned literal; its borrowed view is not parsed.
-                        Json::Number(value) => scope.text(|| value.as_str())?,
-                        Json::String(value) => scope.text(|| value)?,
-                        Json::Array(values) => {
-                            scope.visit()?;
-                            scope.owned(1)?;
-                            scope.push(&mut tasks, Task::JsonArray(values.iter()))?;
-                        }
-                        Json::Object(values) => {
-                            scope.visit()?;
-                            scope.owned(1)?;
-                            scope.push(&mut tasks, Task::JsonObject(values.iter()))?;
-                        }
-                    }
-                }
-                Task::JsonArray(mut values) => {
-                    scope.visit()?;
-                    if let Some(value) = values.next() {
+                    OwnedEnc::Object(values) => {
+                        scope.visit()?;
                         scope.owned(1)?;
-                        scope.push(&mut tasks, Task::JsonArray(values))?;
-                        scope.push(&mut tasks, Task::Json(value))?;
+                        scope.push(&mut tasks, OwnershipTask::EncObject(values.iter()))?;
                     }
-                }
-                Task::JsonObject(mut values) => {
-                    scope.visit()?;
-                    if let Some((name, value)) = values.next() {
+                    OwnedEnc::Map(values) => {
+                        scope.visit()?;
                         scope.owned(1)?;
-                        scope.text(|| name)?;
-                        scope.push(&mut tasks, Task::JsonObject(values))?;
-                        scope.push(&mut tasks, Task::Json(value))?;
+                        scope.push(&mut tasks, OwnershipTask::EncMap(values.iter()))?;
                     }
                 }
             }
+            OwnershipTask::EncArray(mut values) => {
+                scope.visit()?;
+                if let Some(value) = values.next() {
+                    scope.owned(1)?;
+                    scope.push(&mut tasks, OwnershipTask::EncArray(values))?;
+                    scope.push(&mut tasks, OwnershipTask::Enc(value))?;
+                }
+            }
+            OwnershipTask::EncObject(mut values) => {
+                scope.visit()?;
+                if let Some((_, value)) = values.next() {
+                    scope.owned(1)?; // names are static borrowed strings
+                    scope.push(&mut tasks, OwnershipTask::EncObject(values))?;
+                    scope.push(&mut tasks, OwnershipTask::Enc(value))?;
+                }
+            }
+            OwnershipTask::EncMap(mut values) => {
+                scope.visit()?;
+                if let Some((key, value)) = values.next() {
+                    scope.owned(1)?; // one tuple entry, not two inline rows
+                    scope.push(&mut tasks, OwnershipTask::EncMap(values))?;
+                    scope.push(&mut tasks, OwnershipTask::Enc(value))?;
+                    scope.push(&mut tasks, OwnershipTask::Enc(key))?;
+                }
+            }
+            OwnershipTask::Json(value) => {
+                scope.visit()?;
+                match value {
+                    Json::Null | Json::Bool(_) => {}
+                    // The declared arbitrary_precision feature retains
+                    // this owned literal; its borrowed view is not parsed.
+                    Json::Number(value) => scope.text(|| value.as_str())?,
+                    Json::String(value) => scope.text(|| value)?,
+                    Json::Array(values) => {
+                        scope.visit()?;
+                        scope.owned(1)?;
+                        scope.push(&mut tasks, OwnershipTask::JsonArray(values.iter()))?;
+                    }
+                    Json::Object(values) => {
+                        scope.visit()?;
+                        scope.owned(1)?;
+                        scope.push(&mut tasks, OwnershipTask::JsonObject(values.iter()))?;
+                    }
+                }
+            }
+            OwnershipTask::JsonArray(mut values) => {
+                scope.visit()?;
+                if let Some(value) = values.next() {
+                    scope.owned(1)?;
+                    scope.push(&mut tasks, OwnershipTask::JsonArray(values))?;
+                    scope.push(&mut tasks, OwnershipTask::Json(value))?;
+                }
+            }
+            OwnershipTask::JsonObject(mut values) => {
+                scope.visit()?;
+                if let Some((name, value)) = values.next() {
+                    scope.owned(1)?;
+                    scope.text(|| name)?;
+                    scope.push(&mut tasks, OwnershipTask::JsonObject(values))?;
+                    scope.push(&mut tasks, OwnershipTask::Json(value))?;
+                }
+            }
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod json_ownership_tests {
+    use super::*;
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+    use ix_trace_rs::trace;
+
+    struct Budget {
+        work: u64,
+        physical: u128,
+        owned: u128,
+        work_limit: u64,
+        owned_limit: u128,
+        stopped: bool,
+        after_stop: usize,
+    }
+    impl Budget {
+        fn funded() -> Self {
+            Self {
+                work: 0,
+                physical: 0,
+                owned: 0,
+                work_limit: u64::MAX,
+                owned_limit: u128::MAX,
+                stopped: false,
+                after_stop: 0,
+            }
+        }
+    }
+    impl Reservation for Budget {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            if self.stopped {
+                self.after_stop += 1;
+                return Err(ReservationDenied);
+            }
+            self.physical = self
+                .physical
+                .checked_add(bytes as u128)
+                .ok_or(ReservationDenied)?;
+            Ok(())
+        }
+    }
+    impl IntegerDecimalBudget for Budget {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            if self.stopped {
+                self.after_stop += 1;
+                return Err(ReservationDenied);
+            }
+            match self.work.checked_add(units) {
+                Some(next) if next <= self.work_limit => {
+                    self.work = next;
+                    Ok(())
+                }
+                _ => {
+                    self.stopped = true;
+                    Err(ReservationDenied)
+                }
+            }
+        }
+    }
+    impl super::super::ModelKeyBudget for Budget {
+        fn integer(&mut self, _: &filament_exact::Integer) -> Result<(), ReservationDenied> {
+            panic!("owned JSON literal inspection must not parse a semantic Integer")
+        }
+        fn owned_storage(&mut self, units: u128) -> Result<(), super::super::ModelKeyError> {
+            if self.stopped {
+                self.after_stop += 1;
+                return Err(super::super::ModelKeyError::Denied);
+            }
+            match self.owned.checked_add(units) {
+                Some(next) if next <= self.owned_limit => {
+                    self.owned = next;
+                    Ok(())
+                }
+                _ => {
+                    self.stopped = true;
+                    Err(super::super::ModelKeyError::Denied)
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-58")]
+    fn json_payload_ownership_counts_actual_owned_fields_without_duplicate_inline_rows() {
+        let value: Json = serde_json::from_str(
+            r#"{"payload":["A",123456789012345678901234567890,null,true,{"x":"é"}]}"#,
+        )
+        .expect("actual arbitrary-precision JSON payload");
+        let cancel = Cancel::new();
+        // Two object containers, one array container, seven initialized entries,
+        // and owned buffers: payload=8, A=2, thirty-digit literal=31, x=2, é=3.
+        let mut budget = Budget {
+            owned_limit: 56,
+            ..Budget::funded()
+        };
+        admit_json_payload_ownership(&value, &mut budget, &cancel)
+            .expect("exact genuine logical payload allowance");
+        assert_eq!(budget.owned, 56);
+        assert!(
+            budget.physical > 0,
+            "admitted visitor scratch is separate from moved payload units"
+        );
+        let wrapped = Enc::Json(value.clone());
+        let mut original = Budget::funded();
+        wrapped
+            .admit_prefix_ownership(&super::super::OwnershipScope::new(&mut original, &cancel))
+            .expect("existing Enc owner route");
+        assert_eq!(
+            original.owned, 56,
+            "one identical original ownership decomposition"
+        );
+        assert_eq!(
+            original.physical, budget.physical,
+            "same task layout and working stack"
+        );
+        assert!(
+            original.work > budget.work,
+            "Enc route retains its original extra dispatch work"
+        );
+    }
+
+    #[test]
+    #[trace("FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
+    fn json_payload_ownership_borrows_wide_number_metadata_and_stops_before_unpaid_work() {
+        let cancel = Cancel::new();
+        for literal in ["7".to_owned(), "9".repeat(8000)] {
+            let value: Json =
+                serde_json::from_str(&literal).expect("actual original number buffer");
+            let mut budget = Budget::funded();
+            fsv_failing_allocator::begin_counting();
+            let result = admit_json_payload_ownership(&value, &mut budget, &cancel);
+            let allocations = fsv_failing_allocator::end_counting();
+            result.expect("borrowed metadata requires no numeric conversion");
+            assert_eq!(budget.owned, 1 + literal.len() as u128);
+            assert_eq!(
+                allocations, 1,
+                "only the admitted task-stack allocation; no number copy or format"
+            );
+        }
+        let value: Json =
+            serde_json::from_str("123456789012345678901234567890").expect("owned original literal");
+        let mut work = Budget {
+            work_limit: 0,
+            ..Budget::funded()
+        };
+        fsv_failing_allocator::begin_counting();
+        let result = admit_json_payload_ownership(&value, &mut work, &cancel);
+        let allocations = fsv_failing_allocator::end_counting();
+        assert_eq!(result, Err(super::super::ModelKeyError::Denied));
+        assert_eq!(
+            (allocations, work.physical, work.owned, work.after_stop),
+            (0, 0, 0, 0)
+        );
+        let mut storage = Budget {
+            owned_limit: 0,
+            ..Budget::funded()
+        };
+        assert_eq!(
+            admit_json_payload_ownership(&value, &mut storage, &cancel),
+            Err(super::super::ModelKeyError::Denied)
+        );
+        assert_eq!(storage.owned, 0);
+        assert_eq!(
+            storage.after_stop, 0,
+            "no inspection or callback after the original unpaid field"
+        );
     }
 }

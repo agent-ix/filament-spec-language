@@ -202,7 +202,7 @@ impl StateKey {
     /// The Vec was admitted by its producer; these are the two new shared
     /// allocations performed by the original `from_canonical_bytes` owner.
     #[implements("FR-120-AC-42")]
-    pub(crate) fn from_canonical_bytes_with_budget(
+    pub fn from_canonical_bytes_with_budget(
         bytes: Vec<u8>,
         budget: &mut dyn crate::simulation::model::ModelKeyBudget,
         cancel: &filament_exact::Cancel,

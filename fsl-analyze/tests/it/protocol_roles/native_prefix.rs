@@ -1040,3 +1040,382 @@ fn native_prefix_codec_same_scope_admission_latches_cancel_before_capacity() {
         "ignored callback refusal remains latched"
     );
 }
+
+#[test]
+#[trace("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_reader_owned_step_preserves_original_shape_key_and_payload_ownership() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let (mut raw, expected_key) = raw_step(&system, 0);
+    raw["send_record"] =
+        serde_json::json!({"retained":"original supplied payload, not native authority"});
+    let expected =
+        fsl_replay::read_protocol_step(&raw, "/lifecycle/prefix/7").expect("legacy shape reader");
+    let transition_pointer = raw["transition"]["type"]
+        .as_str()
+        .expect("actual alphabet")
+        .as_ptr();
+    let send_pointer = raw["send_record"]["retained"]
+        .as_str()
+        .expect("original supplied text")
+        .as_ptr();
+    let read = fsl_replay::read_native_protocol_step_owned(
+        &system,
+        &allowance,
+        &cancel,
+        raw,
+        "/lifecycle/prefix/7".into(),
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(7),
+            form: "recording-prefix-read",
+        },
+    )
+    .expect("funded original decoder/retention owner");
+    assert_eq!(read.pointer(), expected.pointer());
+    assert_eq!(read.transition(), expected.transition());
+    assert_eq!(read.send_record(), expected.send_record());
+    assert_eq!(read.post_state(), &expected_key);
+    assert_eq!(
+        read.transition()["type"]
+            .as_str()
+            .expect("moved transition")
+            .as_ptr(),
+        transition_pointer
+    );
+    assert_eq!(
+        read.send_record().expect("moved send")["retained"]
+            .as_str()
+            .expect("moved original text")
+            .as_ptr(),
+        send_pointer
+    );
+    let guard = allowance.0.lock().expect("original ledger released");
+    assert!(guard.consumed().work > 0 && guard.consumed().storage > 0);
+}
+
+#[test]
+#[trace("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_reader_malformed_parity_and_first_denial_before_diagnostic() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let valid =
+        serde_json::json!({"transition":{"type":"protocol-transition"},"post_state":{"key":"W10"}});
+    let mut unknown = valid.clone();
+    unknown["unknown"] = Json::Null;
+    let mut foreign = valid.clone();
+    foreign["transition"]["type"] = Json::from("model-transition");
+    let mut absent_type = valid.clone();
+    absent_type["transition"] = serde_json::json!({});
+    let mut invalid_key = valid.clone();
+    invalid_key["post_state"]["key"] = Json::from("bad=padding");
+    let mut unknown_key = valid.clone();
+    unknown_key["post_state"]["extra"] = Json::Null;
+    let mut absent_key = valid.clone();
+    absent_key["post_state"] = serde_json::json!({});
+    let mut wrong_key = valid.clone();
+    wrong_key["post_state"]["key"] = Json::Bool(true);
+    let mut wrong_transition = valid.clone();
+    wrong_transition["transition"] = Json::Bool(false);
+    let mut missing_transition = valid.clone();
+    missing_transition
+        .as_object_mut()
+        .expect("wrapper")
+        .remove("transition");
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(3),
+        form: "recording-prefix-read",
+    };
+    for raw in [
+        Json::Null,
+        unknown,
+        foreign,
+        absent_type,
+        invalid_key,
+        unknown_key,
+        absent_key,
+        wrong_key,
+        wrong_transition,
+        missing_transition,
+    ] {
+        let expected = fsl_replay::read_protocol_step(&raw, "/lifecycle/prefix/3")
+            .expect_err("authored malformed closed member");
+        assert_eq!(
+            fsl_replay::read_native_protocol_step_owned(
+                &system,
+                &allowance,
+                &cancel,
+                raw,
+                "/lifecycle/prefix/3".into(),
+                locus
+            )
+            .expect_err("same strict shape refusal"),
+            NativeProtocolPrefixRefusal::StepWire(expected)
+        );
+    }
+    // Base pointer is already escaped; only the raw unknown token is escaped.
+    let base = "/lifecycle/already~1escaped/3";
+    for in_state in [false, true] {
+        let mut escaped = valid.clone();
+        if in_state {
+            escaped["post_state"]["f/x~y"] = Json::Null;
+        } else {
+            escaped["f/x~y"] = Json::Null;
+        }
+        let expected = fsl_replay::TemporalCounterexampleReadRefusal::MalformedWire {
+            cause: "unknown-member",
+            pointer: format!(
+                "{base}{}f~1x~0y",
+                if in_state { "/post_state/" } else { "/" }
+            ),
+        };
+        assert_eq!(
+            fsl_replay::read_protocol_step(&escaped, base)
+                .expect_err("legacy route applies RFC6901 token spelling once"),
+            expected
+        );
+        assert_eq!(
+            fsl_replay::read_native_protocol_step_owned(
+                &system,
+                &allowance,
+                &cancel,
+                escaped,
+                base.into(),
+                locus
+            )
+            .expect_err("same admitted raw-token spelling"),
+            NativeProtocolPrefixRefusal::StepWire(expected)
+        );
+    }
+    let no_storage = budget(WORK, 0);
+    let storage_system = original(&world, Some(&no_storage), Some(&cancel));
+    let mut unknown = valid;
+    let name = "x".repeat(4096);
+    unknown[name.clone()] = Json::Null;
+    let denied = fsl_replay::read_native_protocol_step_owned(
+        &storage_system,
+        &no_storage,
+        &cancel,
+        unknown,
+        "/p/3".into(),
+        locus,
+    )
+    .expect_err("diagnostic bytes must be admitted before formatting");
+    assert!(
+        matches!(denied, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. }
+        if denied.kind == NativeJoinChargeKind::Storage && denied.amount == ("/p/3".len()+1+name.len()) as u128 && actual == locus)
+    );
+    cancel.cancel(CancelCause::Requested);
+    let stopped = fsl_replay::read_native_protocol_step_owned(
+        &storage_system,
+        &no_storage,
+        &cancel,
+        Json::Null,
+        "/p/3".into(),
+        locus,
+    )
+    .expect_err("original unpaid diagnostic precedes later cancellation");
+    assert_eq!(stopped, denied);
+}
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_reader_node_text_and_plain_output_share_original_controls() {
+    #[derive(serde::Serialize, filament_canonical::FixedShape)]
+    struct Plain<'a> {
+        label: &'a str,
+        count: u64,
+        ready: bool,
+    }
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let keys = world
+        .checked
+        .graph()
+        .protocol_node_keys("R")
+        .expect("actual checked keys");
+    let expected = keys
+        .nodes
+        .values()
+        .next()
+        .expect("actual original control key");
+    let text = serde_json::to_string(&fsl_foundation::node_wire::NodeId(expected.clone()))
+        .expect("prepare genuine raw node fixture outside reader");
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(5),
+        form: "recording-node-read",
+    };
+    assert_eq!(
+        fsl_replay::read_native_protocol_node_key(&system, &allowance, &cancel, &text, locus)
+            .expect("original budgeted node text owner"),
+        *expected
+    );
+    assert!(matches!(
+        fsl_replay::read_native_protocol_node_key(&system, &allowance, &cancel, "{}", locus),
+        Err(NativeProtocolPrefixRefusal::NodeWire(_))
+    ));
+    let output = fsl_replay::project_native_protocol_output(
+        &system,
+        &allowance,
+        &cancel,
+        &Plain {
+            label: "actual plain output",
+            count: 7,
+            ready: true,
+        },
+        locus,
+    )
+    .expect("same original funded canonical sink and JSON builder");
+    assert_eq!(
+        output,
+        serde_json::json!({"label":"actual plain output","count":7,"ready":true})
+    );
+    let short = budget(0, STORAGE);
+    let short_system = original(&world, Some(&short), Some(&cancel));
+    let denied =
+        fsl_replay::read_native_protocol_node_key(&short_system, &short, &cancel, &text, locus)
+            .expect_err("original allowance before parser");
+    assert!(
+        matches!(denied, NativeProtocolPrefixRefusal::Budget { locus: Some(actual), .. } if actual == locus)
+    );
+    assert_eq!(
+        fsl_replay::project_native_protocol_output(
+            &short_system,
+            &short,
+            &cancel,
+            &Plain {
+                label: "unpaid",
+                count: 0,
+                ready: false
+            },
+            locus
+        ),
+        Err(denied)
+    );
+    cancel.cancel(CancelCause::Deadline);
+    assert!(matches!(
+        fsl_replay::read_native_protocol_node_key(&system, &allowance, &cancel, &text, locus),
+        Err(NativeProtocolPrefixRefusal::Cancelled(
+            CancelCause::Deadline
+        ))
+    ));
+}
+
+#[test]
+#[trace("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
+fn native_prefix_json_payload_ownership_preserves_original_ledger_and_token() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let payload: Json = serde_json::from_str(r#"{"record":[123456789012345678901234567890,"actual retained field"],"clock":{"seen":true}}"#).expect("original owned JSON fields");
+    let original_text = payload["record"][1]
+        .as_str()
+        .expect("owned string")
+        .as_ptr();
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(8),
+        form: "recording-retained-json",
+    };
+    fsl_replay::admit_native_protocol_json_ownership(&system, &allowance, &cancel, &payload, locus)
+        .expect("original pre-prefix logical payload ownership");
+    let before_read = allowance
+        .0
+        .lock()
+        .expect("original private session ledger")
+        .consumed();
+    fsl_replay::admit_recording_read_charge(
+        &allowance,
+        &cancel,
+        NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )
+    .expect("resource-only contextual read requires no reconstructed system");
+    let after_read = allowance
+        .0
+        .lock()
+        .expect("charge releases original ledger")
+        .consumed();
+    assert_eq!(after_read.work, before_read.work + 1);
+    assert_eq!(after_read.storage, before_read.storage);
+    with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
+        let before = allowance
+            .0
+            .lock()
+            .expect("original ledger released")
+            .consumed();
+        prefix
+            .admit_json_ownership(&payload)
+            .expect("same callback scope, no new ledger");
+        let after = allowance
+            .0
+            .lock()
+            .expect("visitor drops original ledger guard")
+            .consumed();
+        assert!(after.work > before.work && after.storage > before.storage);
+        assert_eq!(
+            payload["record"][1]
+                .as_str()
+                .expect("still owned by input")
+                .as_ptr(),
+            original_text,
+            "metadata admission neither moves nor clones JSON"
+        );
+    })
+    .expect("authentic callback owner");
+    for (work, storage, expected) in [
+        (0, STORAGE, NativeJoinChargeKind::Work),
+        (WORK, 0, NativeJoinChargeKind::Storage),
+    ] {
+        let short = budget(work, storage);
+        let short_system = original(&world, Some(&short), Some(&cancel));
+        let denied = fsl_replay::admit_native_protocol_json_ownership(
+            &short_system,
+            &short,
+            &cancel,
+            &payload,
+            locus,
+        )
+        .expect_err("original owner allowance bounds payload inspection/transfer");
+        assert!(
+            matches!(denied, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == expected && actual == locus)
+        );
+        assert_eq!(fsl_replay::admit_recording_read_charge(&short, &cancel, NativeJoinChargeKind::Storage, 0,
+            NativeJoinLocus { source: NativeJoinLocusSource::AdapterRow(999), form: "later-contextual-read" }), Err(denied),
+            "private resource-only repeated calls preserve the original first unpaid charge and locus");
+    }
+    let foreign = budget(WORK, STORAGE);
+    assert_eq!(
+        fsl_replay::admit_native_protocol_json_ownership(
+            &system, &foreign, &cancel, &payload, locus
+        ),
+        Err(NativeProtocolPrefixRefusal::ForeignBudget)
+    );
+    cancel.cancel(CancelCause::Deadline);
+    assert!(matches!(
+        fsl_replay::admit_recording_read_charge(
+            &allowance,
+            &cancel,
+            NativeJoinChargeKind::Work,
+            1,
+            locus
+        ),
+        Err(NativeProtocolPrefixRefusal::Cancelled(
+            CancelCause::Deadline
+        ))
+    ));
+    assert!(matches!(
+        fsl_replay::admit_native_protocol_json_ownership(
+            &system, &allowance, &cancel, &payload, locus
+        ),
+        Err(NativeProtocolPrefixRefusal::Cancelled(
+            CancelCause::Deadline
+        ))
+    ));
+}

@@ -1362,6 +1362,12 @@ fn with_package_settlement<R>(
                     .map(|diagnostic| (record.request_index, diagnostic))
             })
             .collect();
+        let shared_recording_outputs = records
+            .iter()
+            .filter_map(|record| {
+                record.shared_recording_output.clone().map(|output| (record.request_index, output))
+            })
+            .collect();
         let protocol_conformance = records
             .iter()
             .filter_map(|record| {
@@ -1433,6 +1439,7 @@ fn with_package_settlement<R>(
         Ok(write_run(
             SettledParts {
                 output_admission,
+                shared_recording_outputs,
                 records,
                 diagnostic_items,
                 counterexamples,

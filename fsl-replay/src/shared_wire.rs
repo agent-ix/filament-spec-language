@@ -89,22 +89,116 @@ fn closed_object<'v>(
     required: &[&str],
     optional: &[&str],
 ) -> Result<&'v Map<String, Value>, WireDefect> {
-    let map = value
-        .as_object()
-        .ok_or_else(|| WireDefect::new("", WireDefectKind::WrongKind))?;
-    if let Some(name) = required.iter().find(|name| !map.contains_key(**name)) {
-        return Err(WireDefect::new(format!("/{name}"), WireDefectKind::Missing));
+    closed_object_with(
+        value,
+        required,
+        optional,
+        &mut |_| Ok(()),
+        &mut |name, kind| {
+            Ok(WireDefect::new(
+                name.map_or_else(String::new, |name| join_pointer(&["/"], Some(name))),
+                kind,
+            ))
+        },
+    )
+}
+
+/// Join unchanged pointer bases/literals and, separately, one raw member token.
+/// The token is RFC6901 escaped once; the existing base is never respelled.
+pub(crate) fn join_pointer(parts: &[&str], token: Option<&str>) -> String {
+    let result: Result<String, std::convert::Infallible> = join_pointer_with(
+        parts,
+        token,
+        &mut |_| Ok(()),
+        &mut |bytes| Ok(String::with_capacity(bytes)),
+        &mut || panic!("JSON pointer capacity overflow"),
+    );
+    match result {
+        Ok(pointer) => pointer,
+        Err(never) => match never {},
     }
-    match map
-        .keys()
-        .find(|name| !required.contains(&name.as_str()) && !optional.contains(&name.as_str()))
-    {
-        Some(name) => Err(WireDefect::new(
-            format!("/{name}"),
-            WireDefectKind::UnknownMember,
-        )),
-        None => Ok(map),
+}
+
+/// The shared pointer spelling with admission before actual token scans,
+/// output capacity and copies. Allocation ownership stays with the caller.
+pub(crate) fn join_pointer_with<E>(
+    parts: &[&str],
+    token: Option<&str>,
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+    reserve: &mut impl FnMut(usize) -> Result<String, E>,
+    overflow: &mut impl FnMut() -> E,
+) -> Result<String, E> {
+    let mut bytes = 0usize;
+    for part in parts {
+        work(1)?;
+        bytes = bytes.checked_add(part.len()).ok_or_else(&mut *overflow)?;
     }
+    if let Some(token) = token {
+        work(token.len())?;
+        bytes = bytes.checked_add(token.len()).ok_or_else(&mut *overflow)?;
+        for byte in token.as_bytes() {
+            if matches!(*byte, b'/' | b'~') {
+                bytes = bytes.checked_add(1).ok_or_else(&mut *overflow)?;
+            }
+        }
+    }
+    work(bytes)?;
+    let mut pointer = reserve(bytes)?;
+    for part in parts {
+        pointer.push_str(part);
+    }
+    if let Some(token) = token {
+        for ch in token.chars() {
+            match ch {
+                '/' => pointer.push_str("~1"),
+                '~' => pointer.push_str("~0"),
+                ch => pointer.push(ch),
+            }
+        }
+    }
+    Ok(pointer)
+}
+
+/// One closed-object validator; strict callers admit each lookup/scan and
+/// construct their original diagnostic through their admitted pointer owner.
+pub(crate) fn closed_object_with<'v, E>(
+    value: &'v Value,
+    required: &[&str],
+    optional: &[&str],
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+    defect: &mut impl FnMut(Option<&str>, WireDefectKind) -> Result<E, E>,
+) -> Result<&'v Map<String, Value>, E> {
+    work(1)?;
+    let Some(map) = value.as_object() else {
+        return Err(defect(None, WireDefectKind::WrongKind)?);
+    };
+    let height = (usize::BITS - map.len().leading_zeros()) as usize;
+    for name in required {
+        work(
+            name.len()
+                .saturating_add(1)
+                .saturating_mul(height.saturating_mul(2).saturating_add(1)),
+        )?;
+        if !map.contains_key(*name) {
+            return Err(defect(Some(name), WireDefectKind::Missing)?);
+        }
+    }
+    let mut names = map.keys();
+    loop {
+        work(1)?;
+        let Some(name) = names.next() else {
+            break;
+        };
+        work(
+            name.len()
+                .saturating_add(1)
+                .saturating_mul(required.len().saturating_add(optional.len())),
+        )?;
+        if !required.contains(&name.as_str()) && !optional.contains(&name.as_str()) {
+            return Err(defect(Some(name), WireDefectKind::UnknownMember)?);
+        }
+    }
+    Ok(map)
 }
 
 fn member<'v>(map: &'v Map<String, Value>, name: &str) -> Result<&'v Value, WireDefect> {
