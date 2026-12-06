@@ -1166,7 +1166,7 @@ impl UnavailabilityCause {
 /// MV-1), with no vacuous-proof member, because a vacuous proof has basis
 /// `Checks { success_checks: 0 }`
 /// (ADR-013 C-09) and a second spelling of it must be unrepresentable.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum InconclusiveCause {
     /// The primary SMT solver and its independent cross-check disagree.
     CrossCheckDisagreement {
@@ -1703,14 +1703,14 @@ impl InconclusiveCause {
 /// FR-331's `inconclusive` cause as an envelope reports it (ADR-013 O-16
 /// inconclusive row): a closed set covering Kani and ValueValidity vacuity,
 /// as well as the other typed inconclusive causes.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ReportedInconclusiveCause {
+#[derive(Debug)]
+pub enum ReportedInconclusiveCause<'a> {
     /// `kani_vacuous_proof`: either a `Proved` run with zero SUCCESS checks,
     /// derived from its `Checks { success_checks: 0 }` basis, or a
     /// ValueValidity inconclusive result whose premises admit no assignment.
     KaniVacuousProof,
     /// The cause of a `TerminalValue::Inconclusive`.
-    Cause(InconclusiveCause),
+    Cause(&'a InconclusiveCause),
 }
 
 /// The code a `declined` result carries, in the registry it belongs to.
@@ -1797,7 +1797,7 @@ pub struct SpillStorageFailure {
     pub segment: Option<u64>,
 }
 
-impl ReportedInconclusiveCause {
+impl ReportedInconclusiveCause<'_> {
     /// The cause's wire spelling: a vacuous proof's, or the cause's own.
     pub const fn as_str(&self) -> &'static str {
         match self {
@@ -1880,7 +1880,7 @@ impl TerminalValue {
     }
 
     /// The typed cause of a vacuous proof, if this value is one.
-    pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause> {
+    pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self {
             Self::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
@@ -1893,12 +1893,12 @@ impl TerminalValue {
     /// The typed cause of this value's `inconclusive` category: a vacuous
     /// proof's `KaniVacuousProof`, or an `Inconclusive` value's own cause;
     /// `None` for every other value.
-    pub fn inconclusive_cause(&self) -> Option<ReportedInconclusiveCause> {
+    pub fn inconclusive_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self {
             Self::Inconclusive(InconclusiveCause::KaniVacuousProof) => {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
-            Self::Inconclusive(cause) => Some(ReportedInconclusiveCause::Cause(cause.clone())),
+            Self::Inconclusive(cause) => Some(ReportedInconclusiveCause::Cause(cause)),
             Self::Proved { .. } => self.vacuous_proof_cause(),
             Self::Tested
             | Self::Refuted
@@ -2266,9 +2266,9 @@ impl TerminalRecord {
     pub fn new(
         request_index: RequestIndex,
         backend: BackendId,
-        replay: &ReplayResult,
+        replay: ReplayResult,
     ) -> Result<Self, TerminalRecordRefusal> {
-        match replay {
+        match &replay {
             ReplayResult::Witness(arm) => match arm.settlement() {
                 WitnessSettlement::ReproducedWithEvaluatedWitness
                     if arm.category() == Category::Violation => {}
@@ -2293,7 +2293,7 @@ impl TerminalRecord {
             request_index,
             backend: Some(backend),
             value: TerminalValue::Refuted,
-            replay: Some(replay.clone()),
+            replay: Some(replay),
             protocol_analysis_key: None,
             protocol_analysis_root: None,
             diagnostic: None,
@@ -2587,11 +2587,11 @@ impl TerminalRecord {
     pub fn of_protocol_analysis(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: &crate::protocol_analysis::ProtocolAnalysisSettlement,
+        settlement: crate::protocol_analysis::ProtocolAnalysisSettlement,
         key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
         root: Option<crate::RuntimeValuePath>,
     ) -> Self {
-        let mut record = Self::with_backend(request_index, backend, settlement.value.clone());
+        let mut record = Self::with_backend(request_index, backend, settlement.value);
         record.protocol_analysis_key = key;
         record.protocol_analysis_root = root;
         record
@@ -2959,9 +2959,9 @@ impl TerminalRecord {
     pub fn of_state_graph(
         request_index: RequestIndex,
         backend: BackendId,
-        record: &crate::StateGraphRecord,
+        record: crate::StateGraphRecord,
     ) -> Self {
-        Self::with_backend(request_index, backend, record.value.clone())
+        Self::with_backend(request_index, backend, record.value)
     }
 
     /// The terminal value of a settled hyperproperty item. A refutation
@@ -2973,16 +2973,12 @@ impl TerminalRecord {
     pub fn of_hyper(
         request_index: RequestIndex,
         backend: BackendId,
-        record: &crate::HyperRecord,
+        record: crate::HyperRecord,
     ) -> Result<Self, TerminalRecordRefusal> {
         if matches!(record.value, TerminalValue::Refuted) && record.counterexample.is_none() {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
-        Ok(Self::with_backend(
-            request_index,
-            backend,
-            record.value.clone(),
-        ))
+        Ok(Self::with_backend(request_index, backend, record.value))
     }
 
     /// The record of `value`, a model-check settlement map's (FR-127's,
@@ -3409,7 +3405,7 @@ pub struct ProofResultEnvelope<'a> {
     record: &'a TerminalRecord,
     source: &'a BackendProviderSource,
     backend: BackendId,
-    inconclusive_cause: Option<ReportedInconclusiveCause>,
+    inconclusive_cause: Option<ReportedInconclusiveCause<'a>>,
 }
 
 impl ProofResultEnvelope<'_> {
@@ -3434,7 +3430,7 @@ impl ProofResultEnvelope<'_> {
     /// typed inconclusive cause; `None` for every other category.
     /// A consumer that reads `category() == Inconclusive` never re-derives
     /// the cause from [`Self::record`] itself.
-    pub fn inconclusive_cause(&self) -> Option<&ReportedInconclusiveCause> {
+    pub fn inconclusive_cause(&self) -> Option<&ReportedInconclusiveCause<'_>> {
         self.inconclusive_cause.as_ref()
     }
 }
@@ -3481,7 +3477,7 @@ pub enum ProofResultRefusal {
 /// is never read from bytes, so it carries no contract version or
 /// vocabulary member: the version check belongs to a byte reader, and none
 /// exists yet.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BackendProviderSource {
     /// The provider identity, as the FR-331 manifest states it.
     pub backend_identity: String,

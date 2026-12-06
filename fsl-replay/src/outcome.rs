@@ -3722,7 +3722,7 @@ impl From<&CallIncomplete> for ResultLimit {
 /// requested items. `last_stage` is `null` when no stage is known to have
 /// run. `result` is always written, either `null` or the operation's result
 /// payload. `artifacts` is always written as an empty array.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct OutcomeDocument {
     #[cfg(feature = "filament-extraction")]
     native_fences: Option<crate::spine::NativeFenceReport>,
@@ -5586,6 +5586,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::DependencySelections(_)
         | ReplayRefusal::DependencyInput(_)
         | ReplayRefusal::UnknownFunction { .. }
+        | ReplayRefusal::UnknownRefinement { .. }
+        | ReplayRefusal::RefinementSubject(_)
         | ReplayRefusal::UnknownOwner { .. }
         | ReplayRefusal::NotImportable { .. }
         | ReplayRefusal::ImportedFunctionTarget { .. }
