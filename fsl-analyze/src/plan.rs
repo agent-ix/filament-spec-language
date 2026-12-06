@@ -1360,15 +1360,10 @@ mod tests {
     fn proof_status_preserves_zero_success_through_shared_certification_views() {
         use std::sync::Arc;
 
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
         use fsl_replay::{Certification, ProofBasis};
 
-        // The shared proofs are authored fixture inputs. Capping these existing
-        // sources must retain their basis without allocating another source.
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        // The shared proofs are authored inputs. The consuming cap preserves
+        // their original basis while exposing the effective certification.
         for success_checks in [0, 1] {
             let expected = if success_checks == 0 {
                 PlanStatus::Inconclusive
@@ -1395,9 +1390,7 @@ mod tests {
                 Some(Certification::Certified)
             );
 
-            let capped = shared
-                .try_cap_certification_from_bytes(&mut owner)
-                .expect("an already shared proof needs no new retention grant");
+            let capped = shared.cap_certification_from_bytes();
             let TerminalValue::ProofView(view) = capped.value() else {
                 panic!("the certification ceiling must retain the original proof view");
             };
@@ -1421,8 +1414,6 @@ mod tests {
             assert_eq!(source.certification(), Some(Certification::Certified));
             assert_eq!(status(&capped), expected);
         }
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
     }
 
     /// A plan of `steps` (name, prerequisites) over one placeholder claim;
