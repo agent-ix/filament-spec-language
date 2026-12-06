@@ -368,10 +368,10 @@ fn assert_initial_value_rejected(world: &World, claim: &str, value: Rational) {
         panic!("the certificate is rejected: {:?}", terminal.value());
     };
     assert_eq!(*rule, CertificateRule::InequalityFails);
-    assert_eq!(
-        *at,
-        CertificateLocus::ProbabilityProductState(initial.clone())
-    );
+    let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+        panic!("the rejection names the forged product state");
+    };
+    assert_eq!(actual, initial);
 }
 
 /// Seed QSL-3324 (FR-1051 seed table, R-18 timed product, region): the claim
@@ -422,8 +422,9 @@ fn rows_of_a_monitor_reading_inside_a_delay_name_keys_the_checker_does_not_reach
             terminal.value(),
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::Malformed,
-                at: CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values),
-            })
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values))
+
         ),
         "the delay-reading rows are rejected: {:?}",
         terminal.value()
@@ -865,7 +866,7 @@ fn seed_qsl_3445_a_forged_region_certificate_of_margin_one_tenth_is_rejected() {
             panic!("the forged certificate is rejected: {:?}", terminal.value());
         };
         assert_eq!(*rule, CertificateRule::InequalityFails, "lie {lie:?}");
-        let CertificateLocus::ProbabilityProductState(key) = at else {
+        let CertificateLocus::ProbabilityProductState(key) = at.as_locus() else {
             panic!("the rejection names a product state: {at:?}");
         };
         assert!(
