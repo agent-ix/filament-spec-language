@@ -538,7 +538,12 @@ impl SmtProofSettlement {
         Option<Vec<[u8; 32]>>,
         Option<crate::CrossCheckRun>,
     ) {
-        (self.value, self.checker, self.query_digests, self.cross_check)
+        (
+            self.value,
+            self.checker,
+            self.query_digests,
+            self.cross_check,
+        )
     }
 
     /// The cross-check run CG handed beside the outcome, for FR-290's table.
@@ -1340,7 +1345,8 @@ impl Row {
                     | IncompleteCause::RouteUnavailableRegionMdp
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
-                    IncompleteCause::FamilySemanticIncomplete(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
             }
