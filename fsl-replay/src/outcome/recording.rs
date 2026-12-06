@@ -3,6 +3,7 @@
 
 use super::{ConformanceAttemptOutcomeOutput, OutcomeReadError};
 use fsl_foundation::{WorkflowInstanceKey, WorkflowKeyCode};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -177,6 +178,13 @@ fn key(value: &Value, pointer: &str) -> Result<WorkflowInstanceKey, OutcomeReadE
 ///
 /// # Errors
 /// Returns `invalid_result` with a typed catalog cause and entry-relative pointer.
+#[implements(
+    "FSpec-FR-059-AC-15",
+    "FSpec-FR-059-AC-17",
+    "FR-990-AC-16",
+    "FR-990-AC-17",
+    "FR-990-AC-18"
+)]
 pub fn read_recording_result_entry(value: &Value) -> Result<(), OutcomeReadError> {
     let Some(entry) = value.as_object() else {
         return Ok(());
@@ -272,6 +280,7 @@ pub(crate) fn is_recording_result_member(name: &str) -> bool {
     )
 }
 
+#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FSpec-FR-059-AC-17")]
 fn read_payload(
     entry: &Map<String, Value>,
     pointer: &str,
@@ -347,6 +356,7 @@ fn read_payload(
     Ok(())
 }
 
+#[implements("FR-990-AC-15", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
 fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), OutcomeReadError> {
     let row = object(value, pointer)?;
     let obligation_pointer = child(pointer, "obligation");
@@ -576,6 +586,7 @@ fn ordered(
     Ok(())
 }
 
+#[implements("FSpec-FR-059-AC-15")]
 fn read_summaries(value: &Value, pointer: &str) -> Result<(), OutcomeReadError> {
     let mut previous = None;
     for (position, value) in array(value, pointer)?.iter().enumerate() {

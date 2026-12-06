@@ -1363,6 +1363,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,

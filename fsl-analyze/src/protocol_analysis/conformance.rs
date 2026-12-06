@@ -61,6 +61,7 @@ fn empty_population_report(
     }))
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<Vec<u8>, String> {
     filament_canonical::read(bytes, max_input_bytes)
         .map_err(|error| format!("recording document admission: {error}"))?;
@@ -171,6 +172,7 @@ fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::R
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-37")]
 #[implements("FR-1032-AC-1", "FR-1032-AC-2")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn recording_result(
     index: fsl_foundation::RequestIndex,
     package: &super::recording_input::Input<'_>,
@@ -383,6 +385,7 @@ fn recording_result(
     report.with_accounting(accounting)
 }
 
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
 fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
     TerminalRecord::declined_with(
         index,
@@ -398,6 +401,7 @@ fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRe
     clippy::too_many_arguments,
     reason = "one recording binds its selected protocol, subject, document, population, and replay limits"
 )]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(crate) fn global_recording_item<'a>(
     index: fsl_foundation::RequestIndex,
     package: &'a fsl_package::CheckedPackage,
@@ -448,6 +452,7 @@ pub(crate) struct PackageRecordingRequest<'a> {
     pub(crate) compensation_limits: crate::analyze::request::RecordingCompensationLimits,
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(crate) fn package_global_recording_item<'a>(
     index: fsl_foundation::RequestIndex,
     request: PackageRecordingRequest<'a>,
@@ -659,6 +664,7 @@ pub(crate) fn package_global_behavior_item<'a>(
     clippy::too_many_arguments,
     reason = "one recording binds its selected protocol, subject, document, population, and replay limits"
 )]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn global_recording_item_in<'a>(
     index: fsl_foundation::RequestIndex,
     package: super::recording_input::Input<'a>,
@@ -713,6 +719,7 @@ fn global_recording_item_in<'a>(
     )
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(crate) fn recording_subject<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
     binding: &crate::analyze::SubjectBinding<'a>,
@@ -736,6 +743,7 @@ pub(crate) fn recording_subject<'a>(
     .map(Some)
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub(crate) fn recording_subject_refusal<'a>(
     index: fsl_foundation::RequestIndex,
     refusal: super::SubjectRefusal,
@@ -1790,6 +1798,7 @@ impl ConformanceReplayRefusal {
 /// subject cannot build its protocol system.
 #[ix_trace_rs::string_edge]
 #[implements("FR-255-AC-49")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub fn replay_counterexample(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
@@ -1865,7 +1874,7 @@ fn replay_protocol_counterexample_in(
         }
     }
 }
-
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn replay_counterexample_in(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
@@ -2116,6 +2125,7 @@ fn behavior_obligations(
 }
 
 /// Convert a recording assessment to the shared FR-990 item representation.
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
 pub(crate) fn recording_output(
     assessment: super::recording::RecordingAssessment,
     recording_identity: &fsl_semantics::model::observation::DocumentRef,

@@ -4362,6 +4362,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-64")]
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));

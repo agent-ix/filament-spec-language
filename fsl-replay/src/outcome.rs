@@ -2010,6 +2010,7 @@ pub struct ConformancePrefixOutput {
 impl ConformancePrefixOutput {
     /// Project an actual incomplete-input terminal without changing raw rows.
     /// Other terminal families return `None` rather than manufacturing a disposition.
+    #[implements("FR-990-AC-19")]
     pub fn with_incomplete_input(mut self, terminal: &TerminalRecord) -> Option<Self> {
         if !matches!(
             terminal.value(),
@@ -4823,6 +4824,7 @@ pub enum OutcomeReadError {
 #[implements("FSpec-FR-331-AC-81")]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
+#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     read_outcome_document_in_context(bytes, None, None)
 }
