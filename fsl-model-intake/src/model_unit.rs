@@ -1331,7 +1331,7 @@ fn validate_nonobject_links(
     }
     super::parse_and_validate(encoded)
         .map(|_| ())
-        .map_err(|refusal| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])
+        .map_err(|(refusal, _)| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])
 }
 
 fn project_link_refusal(
