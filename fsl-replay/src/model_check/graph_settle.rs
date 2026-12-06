@@ -380,7 +380,7 @@ fn settle_shared_state_graph(
         StateGraphOutcome::NoDecision {
             end: RunEnd::StoppedShared { cause, limit },
             ..
-        } => stopped_shared_row(cause, *limit),
+        } => Row::stopped_shared_run(cause, *limit),
         StateGraphOutcome::NoDecision {
             end: RunEnd::Stopped { .. },
             ..
@@ -417,24 +417,6 @@ fn settle_shared_state_graph(
         StateGraphOutcome::NoInstance => Row::inconclusive(InconclusiveCause::NoInstance),
     };
     Ok(record_of(row, walks_stopped, method, end, undefined))
-}
-
-/// Project a named resource limit only in the terminal row; every other stop
-/// forwards the original source handle, leaving retained run evidence intact.
-#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
-fn stopped_shared_row(cause: &std::sync::Arc<IncompleteCause>, limit: Option<ReachedLimit>) -> Row {
-    if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
-        return Row::stopped_run(IncompleteCause::ResourceExhausted, limit);
-    }
-    Row {
-        value: TerminalValue::IncompleteShared(std::sync::Arc::clone(cause)),
-        label: ResultLabel::Failed,
-        basis: SettlementBasis::Unavailable,
-        execution: Execution::ResourceIncomplete,
-        truth: Truth::Unavailable,
-        limit_reached: limit,
-        canonical_refusal: None,
-    }
 }
 
 /// Forward only the handle of a run end normalized by the owned entry.
@@ -575,7 +557,7 @@ mod stop_custody_tests {
             panic!("evidence forwards the existing stop handle")
         };
         assert!(Arc::ptr_eq(&cause, &held));
-        let row = stopped_shared_row(&cause, None);
+        let row = Row::stopped_shared_run(&cause, None);
         assert_eq!(row.label, ResultLabel::Failed);
         assert_eq!(row.execution, Execution::ResourceIncomplete);
         assert_eq!(row.truth, Truth::Unavailable);
@@ -599,7 +581,7 @@ mod stop_custody_tests {
             limit: crate::ModelCheckLimit::MaxStates,
             value: 3,
         };
-        let row = stopped_shared_row(&cause, Some(reached));
+        let row = Row::stopped_shared_run(&cause, Some(reached));
         assert_eq!(row.limit_reached, Some(reached));
         assert!(matches!(
             row.value,
@@ -610,7 +592,7 @@ mod stop_custody_tests {
             })
         ));
         assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
-        let row = stopped_shared_row(&cause, None);
+        let row = Row::stopped_shared_run(&cause, None);
         let TerminalValue::IncompleteShared(terminal) = row.value else {
             panic!("an unnamed resource stop preserves its original shared source")
         };
