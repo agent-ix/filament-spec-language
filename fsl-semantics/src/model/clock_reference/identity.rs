@@ -262,30 +262,9 @@ pub(super) fn position_with_preparation<
 
 impl PlaceIdentity {
     /// Encode the complete canonical text under the caller's byte ceiling.
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     pub fn encode(&self, limits: Limits) -> Result<String, IdentityError> {
-        self.validate_indices()?;
-        let components = [
-            filament_canonical::to_vec(&self.population, limits)?,
-            filament_canonical::to_vec(&self.owner, limits)?,
-            filament_canonical::to_vec(&self.template.scope, limits)?,
-            filament_canonical::to_vec(&Path(&self.template.path), limits)?,
-            filament_canonical::to_vec(&Indices(&self.indices), limits)?,
-        ];
-        let mut text = String::from("place/v2");
-        for component in components {
-            let required = text
-                .len()
-                .saturating_add(1)
-                .saturating_add(component.len().saturating_mul(2));
-            check_bytes(required, limits)?;
-            text.push('/');
-            for byte in component {
-                const HEX: &[u8; 16] = b"0123456789abcdef";
-                text.push(char::from(HEX[usize::from(byte >> 4)]));
-                text.push(char::from(HEX[usize::from(byte & 15)]));
-            }
-        }
-        Ok(text)
+        encoding::encode::<dyn filament_exact::IntegerDecimalBudget>(self, limits, None)
     }
 
     /// Decode only v2, preserving exact decimal strings and requiring a byte
