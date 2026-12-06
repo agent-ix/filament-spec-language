@@ -410,13 +410,10 @@ fn a_library_without_a_direct_import_refuses_unknown_import() {
             "Call a function of a library that the unit imports directly, or add the import.",
             "{diagnostic}"
         );
-        assert_eq!(
-            TerminalValue::from_call_site_refusal(&refusal),
-            TerminalValue::Declined {
+        assert!(matches!((TerminalValue::from_call_site_refusal(&refusal)).native_value(), TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::MissingImport),
-            }
-        );
+            }));
     }
 }
 
