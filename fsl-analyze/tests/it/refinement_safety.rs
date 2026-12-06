@@ -182,7 +182,7 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     else {
         panic!("the run is stopped");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         limit,
         Some(ReachedLimit {
@@ -205,12 +205,12 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     else {
         panic!("the run is cancelled");
     };
-    assert_eq!(
+    assert!(matches!(
         cause,
         IncompleteCause::Cancelled {
             source: CancelCause::Requested
         }
-    );
+    ));
     assert_eq!(limit, None);
 }
 
@@ -220,7 +220,23 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
 #[test]
 fn the_same_request_gives_the_same_outcome() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
-    assert_eq!(run(&world), run(&world));
+    let first = run(&world);
+    let second = run(&world);
+    let (
+        SafetyOutcome::Violated {
+            counterexample: first_counterexample,
+            stats: first_stats,
+        },
+        SafetyOutcome::Violated {
+            counterexample: second_counterexample,
+            stats: second_stats,
+        },
+    ) = (&first, &second)
+    else {
+        panic!("the same lost-update request violates: {first:?} / {second:?}");
+    };
+    assert_eq!(first_counterexample, second_counterexample);
+    assert_eq!(first_stats, second_stats);
 }
 
 /// The safety half of the ring world `world`, under the default limits.
