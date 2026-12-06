@@ -436,7 +436,7 @@ fn run_in(
     key: &OccurrenceKey,
     function: &str,
     ask: Ask,
-) -> AnalyzeRecord {
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let request = ValueTarget::select(package, function, key).map(|target| ValueRequest {
         target,
         max_cases: ask.max_cases.and_then(NonZeroU64::new),
@@ -447,7 +447,7 @@ fn run_in(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    analyze_items(
+    let record = analyze_items(
         engines,
         vec![value_item(index(), package, key, request)],
         &guarded(),
@@ -455,7 +455,8 @@ fn run_in(
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output")
-    .remove(0)
+    .remove(0);
+    (record, output_admission)
 }
 
 fn run(
@@ -463,7 +464,7 @@ fn run(
     key: &OccurrenceKey,
     function: &str,
     max_cases: Option<u64>,
-) -> AnalyzeRecord {
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     run_in(
         &Engines::fsl().unwrap(),
         package,
@@ -484,17 +485,25 @@ fn terminal(record: &AnalyzeRecord) -> &TerminalValue {
 }
 
 /// The item `record` writes over `package`.
-fn item_of(record: AnalyzeRecord, package: &CheckedPackage) -> OutcomeItem {
+fn item_of(
+    record: AnalyzeRecord,
+    package: &CheckedPackage,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> OutcomeItem {
     record
-        .outcome_item(package)
+        .outcome_item(package, output_owner)
         .expect("a terminal item")
         .expect("the counterexample is spelled")
 }
 
 /// The item's FR-331 result label, as the outcome writer renders it.
-fn label(record: AnalyzeRecord, package: &CheckedPackage) -> String {
+fn label(
+    record: AnalyzeRecord,
+    package: &CheckedPackage,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> String {
     let item = record
-        .outcome_item(package)
+        .outcome_item(package, output_owner)
         .expect("a terminal item")
         .expect("the counterexample is spelled");
     serde_json::to_value(&item).unwrap()["result"]
@@ -557,6 +566,7 @@ fn assert_matches_vector(
     record: AnalyzeRecord,
     package: &CheckedPackage,
     claim_node: &str,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     let id = id_of(case);
     let expected = &case["outcome"]["results"][0];
@@ -616,7 +626,7 @@ fn assert_matches_vector(
         }
         other => panic!("{id}: the vector says {result}, the arm settled {other:?}"),
     }
-    let item = serde_json::to_value(item_of(record, package)).unwrap();
+    let item = serde_json::to_value(item_of(record, package, output_owner)).unwrap();
     assert_eq!(item["result"], result, "{id}: the result");
     if let Some(reason) = undefined_reason {
         assert_eq!(
@@ -691,7 +701,7 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
             .as_ref()
             .is_none_or(|c| violations(model).contains(&named(model, c)));
         if candidate_violates {
-            let record = run_in(
+            let (record, mut _record_output_owner) = run_in(
                 &engines,
                 &package,
                 &key,
@@ -701,12 +711,19 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
                     reported: None,
                 },
             );
-            assert_matches_vector(&case, model, record, &package, &node);
+            assert_matches_vector(
+                &case,
+                model,
+                record,
+                &package,
+                &node,
+                &mut _record_output_owner,
+            );
         }
         // The vector's candidate reaches the arm as an engine's report, and
         // the native replay settles it.
         if let Some(candidate) = candidate {
-            let record = run_in(
+            let (record, mut _record_output_owner) = run_in(
                 &engines,
                 &package,
                 &key,
@@ -738,7 +755,14 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
                 );
                 assert!(record.value_check.is_none(), "{id}");
             }
-            assert_matches_vector(&case, model, record, &package, &node);
+            assert_matches_vector(
+                &case,
+                model,
+                record,
+                &package,
+                &node,
+                &mut _record_output_owner,
+            );
         }
     }
 }
@@ -763,7 +787,7 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
         let model = &case["model"];
         let package = package_of(&declarations_of(model));
         let key = marked_scalar_key(&package, model);
-        let record = run(&package, &key, "subject", None);
+        let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
         match id {
             "VV-05" => {
                 let found = record.value_check.as_ref().unwrap();
@@ -772,7 +796,7 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                 assert_eq!(at.reason, NATIVE_ZERO_DIVISOR_CAUSE);
                 // The vector's candidate (b = 0) replays to the same locus.
                 let candidate = candidate_of(model, &case["candidate"]);
-                let replayed = run_in(
+                let (replayed, mut _replayed_output_owner) = run_in(
                     &Engines::fsl().unwrap(),
                     &package,
                     &key,
@@ -784,7 +808,10 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                 );
                 let again = replayed.value_check.as_ref().unwrap();
                 assert_eq!(again.reproduced.violation(), found.reproduced.violation());
-                assert_eq!(label(replayed, &package), "refuted");
+                assert_eq!(
+                    label(replayed, &package, &mut _replayed_output_owner),
+                    "refuted"
+                );
             }
             "VV-04" | "VV-06" => {
                 assert_eq!(case["outcome"]["results"][0]["result"], "proved");
@@ -799,7 +826,7 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                     candidate.as_slice(),
                     [Value::Integer(value)] if value.to_string() == "0"
                 ));
-                let replayed = run_in(
+                let (replayed, mut _replayed_output_owner) = run_in(
                     &Engines::fsl().unwrap(),
                     &package,
                     &key,
@@ -811,7 +838,10 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                 );
                 let again = replayed.value_check.as_ref().unwrap();
                 assert_eq!(again.reproduced.violation(), found.reproduced.violation());
-                assert_eq!(label(replayed, &package), "refuted");
+                assert_eq!(
+                    label(replayed, &package, &mut _replayed_output_owner),
+                    "refuted"
+                );
             }
             "VV-10" => {
                 assert!(
@@ -827,7 +857,7 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
             }
             other => panic!("unexpected scalar vector {other}"),
         }
-        let outcome = label(record, &package);
+        let outcome = label(record, &package, &mut _record_output_owner);
         match id {
             "VV-05" | "VV-08" => assert_eq!(outcome, "refuted"),
             "VV-04" | "VV-06" => {
@@ -855,7 +885,7 @@ fn a_case_clause_enumerates_union_members_and_replays_the_payload() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", None);
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
     assert!(matches!(terminal(&record), TerminalValue::Refuted));
     let counterexample = record.value_check.as_ref().unwrap();
     let Value::Union(union) = &counterexample.reproduced.assignment()[0] else {
@@ -878,7 +908,7 @@ fn a_large_union_domain_stops_at_the_item_case_budget() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", Some(2));
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", Some(2));
     assert!(matches!(
         terminal(&record),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -952,7 +982,7 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", None);
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
     assert!(matches!(terminal(&record), TerminalValue::Refuted));
     let found = record.value_check.as_ref().unwrap();
     let at = found.reproduced.violation().undefined.as_ref().unwrap();
@@ -977,7 +1007,7 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
     let first = [integer(-1), integer(0)];
     assert_eq!(found.reproduced.assignment().len(), first.len());
     assert!(matches!(&found.reproduced.assignment()[1], Value::Integer(b) if b.to_string() == "0"));
-    let written = serde_json::to_value(item_of(record, &package))
+    let written = serde_json::to_value(item_of(record, &package, &mut _record_output_owner))
         .expect("the item has a wire representation");
     assert_eq!(written["cause"]["kind"], "undefined-evaluation");
     assert_eq!(written["cause"]["cause"], NATIVE_ZERO_DIVISOR_CAUSE);
@@ -998,7 +1028,7 @@ fn an_undefinedness_inside_a_callee_is_located_in_the_callees_body() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", None);
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
     assert!(
         matches!(terminal(&record), TerminalValue::Refuted),
         "{:?}",
@@ -1067,7 +1097,7 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         "{:?}",
         record.settlement
     );
-    let item = serde_json::to_value(item_of(record, &package)).unwrap();
+    let item = serde_json::to_value(item_of(record, &package, &mut output_admission)).unwrap();
     assert_eq!(item["result"], "inconclusive", "{item}");
     assert_eq!(item["category"], "inconclusive", "{item}");
     assert_eq!(item["cause"]["kind"], "kani-vacuous-proof", "{item}");
@@ -1208,12 +1238,15 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
         ValueTarget::select(&package, "b", &clause_of_a),
         Err(Selection::NoForm)
     ));
-    let record = run(&package, &clause_of_a, "b", None);
+    let (record, mut _record_output_owner) = run(&package, &clause_of_a, "b", None);
     let TerminalValue::Declined { cause, .. } = terminal(&record) else {
         panic!("declined, not {:?}", record.settlement)
     };
     assert_eq!(cause.as_str(), "invalid-input");
-    assert_eq!(label(record, &package), "declined");
+    assert_eq!(
+        label(record, &package, &mut _record_output_owner),
+        "declined"
+    );
 }
 
 // ---- the budget ----
@@ -1237,11 +1270,12 @@ fn the_item_limit_replaces_the_descriptor_default_and_the_descriptor_default_app
     };
     // The descriptor publishes 50: no item limit stops at 50.
     let engines = engines_with(50);
-    let by_default = run_in(&engines, &package, &key, "subject", Ask::search());
+    let (by_default, mut _by_default_output_owner) =
+        run_in(&engines, &package, &key, "subject", Ask::search());
     assert_eq!(limit(&by_default), Some(50));
     // The item's 100 replaces the default of 50, and replaces a default of
     // 10,000 the other way: distinct values on both sides.
-    let item = run_in(
+    let (item, mut _item_output_owner) = run_in(
         &engines,
         &package,
         &key,
@@ -1253,7 +1287,7 @@ fn the_item_limit_replaces_the_descriptor_default_and_the_descriptor_default_app
     );
     assert_eq!(limit(&item), Some(100));
     let large = engines_with(10_000);
-    let small_item = run_in(
+    let (small_item, mut _small_item_output_owner) = run_in(
         &large,
         &package,
         &key,
@@ -1266,9 +1300,9 @@ fn the_item_limit_replaces_the_descriptor_default_and_the_descriptor_default_app
     assert_eq!(limit(&small_item), Some(30));
     // Each of 256 assignments and its function-body evaluation consumes one
     // case; the exact budget finishes and one short does not.
-    let exact = run(&package, &key, "subject", Some(512));
+    let (exact, mut _exact_output_owner) = run(&package, &key, "subject", Some(512));
     assert_eq!(limit(&exact), None);
-    let short = run(&package, &key, "subject", Some(511));
+    let (short, mut _short_output_owner) = run(&package, &key, "subject", Some(511));
     assert_eq!(limit(&short), Some(511));
     // The production default is the descriptor's own.
     let production = Engines::fsl().unwrap();
@@ -1296,7 +1330,7 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
         "wide",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let stopped = run(&package, &wide, "wide", Some(1_000));
+    let (stopped, mut _stopped_output_owner) = run(&package, &wide, "wide", Some(1_000));
     assert!(matches!(
         terminal(&stopped),
         TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 1_000, .. })
@@ -1382,7 +1416,7 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", None);
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
     let Settlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
@@ -1435,13 +1469,16 @@ fn a_parameter_the_arm_does_not_enumerate_is_unsupported_not_proved() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", None);
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
     assert!(
         matches!(terminal(&record), TerminalValue::Unsupported(_)),
         "{:?}",
         record.settlement
     );
-    assert_eq!(label(record, &package), "unsupported");
+    assert_eq!(
+        label(record, &package, &mut _record_output_owner),
+        "unsupported"
+    );
 }
 
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-7")]
@@ -1807,7 +1844,7 @@ fn a_reported_candidate_outside_the_domain_is_replay_parity_not_a_failure() {
         vec![Value::Boolean(true), integer(3)],
     ];
     for candidate in candidates {
-        let record = run_in(
+        let (record, mut _record_output_owner) = run_in(
             &Engines::fsl().unwrap(),
             &package,
             &key,
@@ -1947,7 +1984,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         )
     };
     for candidate in [at.to_vec(), vec![integer(7), integer(2)]] {
-        let record = reported(candidate.clone());
+        let (record, mut _record_output_owner) = reported(candidate.clone());
         let Settlement::Disposed(disposed) = &record.settlement else {
             panic!("{candidate:?}: a disposition, not {:?}", record.settlement)
         };
@@ -1960,7 +1997,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
 
     // With only the bounded arm in the lock the obligation is never settled
     // `proved` or `refuted`.
-    let record = run(&violated, &key, "q", None);
+    let (record, mut _record_output_owner) = run(&violated, &key, "q", None);
     let Settlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
@@ -2067,14 +2104,18 @@ fn engines_under(
     (engines, calls)
 }
 
-fn provider_run(engines: &Engines, package: &CheckedPackage, key: &OccurrenceKey) -> AnalyzeRecord {
+fn provider_run(
+    engines: &Engines,
+    package: &CheckedPackage,
+    key: &OccurrenceKey,
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let target = ValueTarget::select(package, "q", key);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    analyze_items(
+    let record = analyze_items(
         engines,
         vec![provider_item(
             index(),
@@ -2100,7 +2141,8 @@ fn provider_run(engines: &Engines, package: &CheckedPackage, key: &OccurrenceKey
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output")
-    .remove(0)
+    .remove(0);
+    (record, output_admission)
 }
 
 /// FSpec FR-331-AC-33: a provider item whose checked package does not emit
@@ -2326,7 +2368,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     let (engines, calls) = engines_with_provider(ProviderVerdict::Refuted {
         counterexample: at.clone(),
     });
-    let record = provider_run(&engines, &package, &key);
+    let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let terminal = record.terminal().expect("a terminal record");
     assert_eq!(terminal.value(), &TerminalValue::Refuted);
@@ -2341,7 +2383,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     // The replay reproduced the division by zero at those integers, and the
     // counterexample is written as the canonical assignments.
     assert!(kept.reproduced.violation().undefined.is_some());
-    let item = serde_json::to_value(item_of(record, &package)).unwrap();
+    let item = serde_json::to_value(item_of(record, &package, &mut _record_output_owner)).unwrap();
     let wire = &item["counterexample"];
     assert_eq!(wire["type"], "assignments");
     assert_eq!(
@@ -2353,7 +2395,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     let package = package_of(GUARDED);
     let key = only_scalar_key(&package, "q");
     let (engines, _) = engines_with_provider(ProviderVerdict::Proved);
-    let record = provider_run(&engines, &package, &key);
+    let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     let terminal = record.terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(|b| b.as_str()), Some(SMT));
     assert_eq!(
@@ -2382,7 +2424,7 @@ fn a_provider_counterexample_that_does_not_replay_is_not_refuted() {
         let (engines, calls) = engines_with_provider(ProviderVerdict::Refuted {
             counterexample: counterexample.clone(),
         });
-        let record = provider_run(&engines, &package, &key);
+        let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(
             matches!(
@@ -2395,7 +2437,7 @@ fn a_provider_counterexample_that_does_not_replay_is_not_refuted() {
         assert!(record.value_check.is_none(), "{counterexample:?}");
     }
     let (engines, _) = engines_with_provider(ProviderVerdict::Unknown);
-    let record = provider_run(&engines, &package, &key);
+    let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert!(matches!(
         terminal(&record),
         TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
@@ -2413,7 +2455,8 @@ fn registering_a_provider_leaves_the_bounded_arms_unbounded_item_requires_bound(
     let key = only_scalar_key(&package, "q");
     let (with_provider, calls) = engines_with_provider(ProviderVerdict::Proved);
     let settled = |engines: &Engines| {
-        let record = run_in(engines, &package, &key, "q", Ask::search());
+        let (record, mut _record_output_owner) =
+            run_in(engines, &package, &key, "q", Ask::search());
         let Settlement::Disposed(disposed) = &record.settlement else {
             panic!("a disposition, not {:?}", record.settlement)
         };
@@ -2471,7 +2514,7 @@ fn a_provider_proof_is_uncertified_first_party_and_trusted_as_a_plugin() {
             ProviderVerdict::Proved,
             smt_descriptor_of(Mode::Unbounded, origin, None),
         );
-        let record = provider_run(&engines, &package, &key);
+        let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
         assert_eq!(
             terminal(&record),
             &TerminalValue::Proved {
@@ -2517,7 +2560,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
         refuted.clone(),
         smt_descriptor_of(Mode::Unbounded, fsl_route::ProviderOrigin::Linked, Some(1)),
     );
-    let record = provider_run(&engines, &package, &key);
+    let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert!(
         matches!(
             terminal(&record),
@@ -2584,7 +2627,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
             .unwrap(),
         )
         .unwrap();
-    let record = provider_run(&engines, &package, &key);
+    let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert!(
         matches!(
             terminal(&record),
@@ -2612,7 +2655,7 @@ fn a_source_enum_parameter_counterexample_is_spelled() {
         "subject",
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
-    let record = run(&package, &key, "subject", None);
+    let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
     assert!(matches!(terminal(&record), TerminalValue::Refuted));
     let found = record.value_check.as_ref().expect("a counterexample");
     let [parameter] = found.parameters.as_slice() else {
@@ -2624,7 +2667,7 @@ fn a_source_enum_parameter_counterexample_is_spelled() {
         "value": {"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": "red"},
     }]});
-    let item = serde_json::to_value(item_of(record, &package))
+    let item = serde_json::to_value(item_of(record, &package, &mut _record_output_owner))
         .expect("the item has a wire representation");
     assert_eq!(item["counterexample"], expected);
 }

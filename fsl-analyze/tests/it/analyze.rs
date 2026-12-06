@@ -572,6 +572,11 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
     };
     counterexample.kind = CounterexampleKind::UndefinedEvaluation(evaluation.clone());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let settled = settle_model_check(
         ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample.clone()),
@@ -579,8 +584,9 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         },
         &ModelCheckLimits::default(),
         &case.request(),
+        &mut output_admission,
         &Cancel::new(),
-        |payload| {
+        |payload, _output_owner| {
             let mut result = replay(
                 &case,
                 crate::model_settle_support::counterexample(&case),
@@ -598,7 +604,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.
     let mut item = case.model_item();
-    item.replay = Box::new(|payload, cancel| {
+    item.replay = Box::new(|payload, cancel, _output_owner| {
         let mut result = replay(
             &case,
             crate::model_settle_support::counterexample(&case),
@@ -611,11 +617,6 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         Ok(result)
     });
     let mut record = only({
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &en1(),
             vec![derived_deadlock(item)],
@@ -642,7 +643,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         node, origin,
     ));
     let item = record
-        .outcome_item(case.checked())
+        .outcome_item(case.checked(), &mut output_admission)
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);
@@ -682,12 +683,12 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     assert_eq!(evaluation.site.position, 2);
     assert!(evaluation.site.transition.is_some());
 
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut record = only({
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &en1(),
             vec![derived_deadlock(case.model_item())],
@@ -715,7 +716,7 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     ));
 
     let item = record
-        .outcome_item(case.checked())
+        .outcome_item(case.checked(), &mut output_admission)
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);

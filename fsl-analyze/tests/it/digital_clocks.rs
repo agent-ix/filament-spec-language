@@ -1555,9 +1555,9 @@ fn free_delay_refusal_names_product_key_and_transition() {
         },
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![item],
@@ -1594,7 +1594,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
     assert_eq!(product_key[0], "filament.probability-product-key/v1");
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert_eq!(outcome["cause"]["kind"], "not-stochastic");
@@ -1634,9 +1634,9 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
         },
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = {
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![item],
@@ -1655,7 +1655,7 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
     ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert!(outcome.get("measured").is_none(), "{outcome}");

@@ -113,7 +113,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
-fn settle(world: &World, claim: &str) -> AnalyzeRecord {
+fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let request = ProductRequest {
         subject: ModelSubject {
@@ -135,7 +135,7 @@ fn settle(world: &World, claim: &str) -> AnalyzeRecord {
     let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    analyze_items(
+    let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
@@ -143,7 +143,8 @@ fn settle(world: &World, claim: &str) -> AnalyzeRecord {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output")
-    .remove(0)
+    .remove(0);
+    (record, output_admission)
 }
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
@@ -169,7 +170,7 @@ fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, Probabil
 /// EN-5 stops the claim `incomplete` naming `cause`, and the checker admits
 /// no certificate route for it.
 fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -182,7 +183,7 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
     assert_eq!(record.region_cause, Some(cause), "{claim}");
     assert!(record.exact_probabilistic.is_none(), "{claim}");
     let outcome = record
-        .outcome_item(&world.package)
+        .outcome_item(&world.package, &mut _record_output_owner)
         .expect("the analysis has a terminal outcome")
         .expect("the route-unavailable result spells without evidence");
     let wire = serde_json::to_value(outcome).expect("the incomplete outcome serializes");
@@ -203,7 +204,7 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
 /// EN-5 does not leave digital clocks for the claim, and the checker gives the
 /// digital route.
 fn assert_digital(world: &World, claim: &str) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert_eq!(record.region_cause, None, "{claim}: {record:#?}");
     let found = checker(world, claim);
     assert!(
@@ -213,7 +214,7 @@ fn assert_digital(world: &World, claim: &str) {
 }
 
 fn assert_digital_proof(world: &World, claim: &str) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -239,7 +240,7 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
         "under W",
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
-    let record = settle(&world, "Overtake");
+    let (record, mut _record_output_owner) = settle(&world, "Overtake");
     assert_eq!(
         record.terminal().map(|terminal| terminal.value()),
         Some(&TerminalValue::Incomplete(
@@ -704,7 +705,7 @@ fn admitted_rows_are_digital_for_the_engine_and_the_checker() {
 /// EN-5 builds the claim on the region process, and the checker gives the
 /// region route: the table's cause is built (QSL-3495 6.4).
 fn assert_region(world: &World, claim: &str) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert_eq!(record.region_cause, None, "{claim}: {record:#?}");
     let found = checker(world, claim);
     assert!(
@@ -745,7 +746,7 @@ fn a_free_subject_read_from_a_later_position_is_decided_on_regions() {
         "Later",
         "quantile 0.4 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) <= 1 ms",
     ));
-    let record = settle(&world, "Later");
+    let (record, mut _record_output_owner) = settle(&world, "Later");
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -783,7 +784,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
         "probability >= 0.4 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ]",
     ));
     assert_region(&dual, "Dual");
-    let record = settle(&dual, "Dual");
+    let (record, mut _record_output_owner) = settle(&dual, "Dual");
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -800,7 +801,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
 /// the exact value `value` (the bound is read at that extremum).
 fn assert_region_proved(world: &World, claim: &str, value: Rational) {
     assert_region(world, claim);
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -816,7 +817,7 @@ fn assert_region_proved(world: &World, claim: &str, value: Rational) {
 /// The claim is decided on the region process and refuted.
 fn assert_region_refuted(world: &World, claim: &str) {
     assert_region(world, claim);
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -964,7 +965,7 @@ fn a_strict_subject_takes_the_region_route() {
             "probability <= 0.5 [ eventually[0 ms, 4 ms] holds(c.late) ]",
         ),
     );
-    let record = settle(&world, "Strict");
+    let (record, mut _record_output_owner) = settle(&world, "Strict");
     assert_eq!(record.region_cause, None);
     let found = checker(&world, "Strict");
     assert!(
@@ -1043,7 +1044,7 @@ fn a_strict_single_window_keeps_the_grid_walk() {
             "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
         )),
     );
-    let record = settle(&strict_given, "Window");
+    let (record, mut _record_output_owner) = settle(&strict_given, "Window");
     assert_eq!(record.region_cause, None, "{record:#?}");
     let found = checker(&strict_given, "Window");
     assert!(

@@ -945,18 +945,23 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
         None,
     )
     .expect("the deadlock-freedom item has a protocol request");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_protocol_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("NoInitialState has no replay"),
+        |_, _owner| panic!("NoInitialState has no replay"),
     )
     .expect("the empty protocol settles without native construction failure");
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        record.value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
-    );
+    ));
 }
 
 /// EN-1 identifies the second distinct protocol root before settling it.

@@ -47,7 +47,7 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);
     let mut item = case.model_item();
     let calls = std::cell::Cell::new(0);
-    item.replay = Box::new(|payload, _cancel| {
+    item.replay = Box::new(|payload, _cancel, _output_owner| {
         assert!(!payload.prefix.is_empty(), "actual native counterexample");
         calls.set(calls.get() + 1);
         Err(allocation_refusal(7331))
@@ -1068,10 +1068,10 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
         let observed = &called;
         let mut item = case.model_item();
         let native_replay = item.replay;
-        item.replay = Box::new(move |payload, supplied| {
+        item.replay = Box::new(move |payload, supplied, output_owner| {
             observed.set(true);
             supplied.cancel(cause);
-            native_replay(payload, supplied)
+            native_replay(payload, supplied, output_owner)
         });
         let records = {
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

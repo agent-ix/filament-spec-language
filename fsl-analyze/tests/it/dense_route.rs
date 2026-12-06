@@ -164,7 +164,10 @@ fn an_item_over_an_untimed_subject_keeps_its_candidates() {
 /// The record `analyze` settles for `world`'s one clause on EN-6, through
 /// `zone_item`: the zone search, FR-245's certificate check and FR-237's
 /// replay, under the package identity `package`.
-fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
+fn analyzed(
+    world: &World,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     use fsl_analyze::analyze::{analyze_items, zone_item, Engines, TimedItem};
     use fsl_analyze::zone_check::{ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
     use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
@@ -202,7 +205,7 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
             },
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|payload, cancel| {
+        replay: Box::new(|payload, cancel, _output_owner| {
             let request = world.request();
             let subject = fsl_replay::checked_subject(&request, Vec::new())
                 .expect("the native timed subject");
@@ -224,17 +227,12 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
         }),
     };
     let mut records = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![zone_item(fsl_foundation::RequestIndex::new(0), item).expect("a clause run")],
             &filament_exact::Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
+            output_admission,
         )
         .expect("the declared analysis output allowance admits this request")
     };
@@ -250,6 +248,11 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
 #[test]
 fn a_dense_clause_settles_on_en6_through_analyze() {
     use fsl_replay::{Certification, ProofBasis, TerminalValue};
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let claim = "temporal NoLateReply using inf over (c: M::Call) clock \"model-steps\" on origin \
          { always holds(not c.late) }\n";
     for (t, value) in [
@@ -262,14 +265,30 @@ fn a_dense_clause_settles_on_en6_through_analyze() {
         ),
         (3, TerminalValue::Refuted),
     ] {
-        let record = analyzed(&rpc_claim(t, INFINITE, claim));
+        let record = analyzed(&rpc_claim(t, INFINITE, claim), &mut output_admission);
         let terminal = record.terminal().expect("a terminal record");
         assert_eq!(
             terminal.backend().map(fsl_foundation::BackendId::as_str),
             Some(en6::BACKEND_ID),
             "T = {t}"
         );
-        assert_eq!(*terminal.value(), value, "T = {t}");
+        match (terminal.value(), value) {
+            (
+                TerminalValue::Proved {
+                    basis,
+                    certification,
+                },
+                TerminalValue::Proved {
+                    basis: expected_basis,
+                    certification: expected_certification,
+                },
+            ) => {
+                assert_eq!(*basis, expected_basis, "T = {t}");
+                assert_eq!(*certification, expected_certification, "T = {t}");
+            }
+            (TerminalValue::Refuted, TerminalValue::Refuted) => {}
+            _ => panic!("unexpected dense verdict at T = {t}"),
+        }
     }
 }
 
@@ -386,14 +405,19 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{CounterexampleKind, TerminalValue};
     let world = crate::zone_search::ticker(false);
-    let mut record = analyzed(&world);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut record = analyzed(&world, &mut output_admission);
     let node = &world.package.graph().temporal_clauses()[0];
     record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node.identity(),
         node.claim().clone(),
     ));
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(*terminal.value(), TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(
         terminal.backend().map(fsl_foundation::BackendId::as_str),
         Some(en6::BACKEND_ID)
@@ -406,7 +430,7 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     };
     assert_eq!(undefined.site.position, 2);
     let item = record
-        .outcome_item(&world.package)
+        .outcome_item(&world.package, &mut output_admission)
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);

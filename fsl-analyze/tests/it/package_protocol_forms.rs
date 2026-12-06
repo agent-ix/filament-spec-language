@@ -690,12 +690,19 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 None,
             )
             .expect("the protocol item names its package");
-            let failed = settle_protocol_check(&outcome, &limits, &certificate, &cancel, |_| {
-                Err(ReplayRefusal::Fault(InternalFault::new(
-                    "test",
-                    "compensation-replay-port",
-                )))
-            })
+            let failed = settle_protocol_check(
+                outcome,
+                &limits,
+                &certificate,
+                &mut output_admission,
+                &cancel,
+                |_, _owner| {
+                    Err(ReplayRefusal::Fault(InternalFault::new(
+                        "test",
+                        "compensation-replay-port",
+                    )))
+                },
+            )
             .expect("the fixture native construction succeeds");
             assert_eq!(failed.label, ResultLabel::Failed);
 
@@ -710,11 +717,15 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 },
                 ..certificate
             };
-            let normal =
-                settle_protocol_check(&safe, &limits, &sibling_certificate, &cancel, |_| {
-                    panic!("the proved sibling does not replay a counterexample")
-                })
-                .expect("the fixture native construction succeeds");
+            let normal = settle_protocol_check(
+                safe,
+                &limits,
+                &sibling_certificate,
+                &mut output_admission,
+                &cancel,
+                |_, _owner| panic!("the proved sibling does not replay a counterexample"),
+            )
+            .expect("the fixture native construction succeeds");
             assert_eq!(normal.label, ResultLabel::Proved);
             let backend_name = fsl_analyze::model_check::manifest::BACKEND_ID;
             output_admission
