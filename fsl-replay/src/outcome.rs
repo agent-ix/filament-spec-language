@@ -8337,14 +8337,17 @@ mod tests {
             Vec::new(),
             default_accounting(0),
         );
-        assert_eq!(
+        assert!(matches!(
             replay.disagreement(),
-            Some(&DisagreementCause::Verdicts { proved, replayed })
-        );
+            Some(DisagreementCause::Verdicts { proved: actual_proved, replayed: actual_replayed })
+                if *actual_proved == proved && *actual_replayed == replayed
+        ));
         let written = serde_json::to_value(record(
             0,
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                replay.disagreement().unwrap().clone(),
+                replay
+                    .into_disagreement()
+                    .expect("the original disagreement moves"),
             )),
         ))
         .unwrap();

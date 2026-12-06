@@ -4627,8 +4627,11 @@ mod tests {
             },
         );
         assert_eq!(replay.settlement(), WitnessSettlement::Inconclusive);
-        let expected = DisagreementCause::Verdicts { proved, replayed };
-        assert_eq!(replay.disagreement(), Some(&expected));
+        assert!(matches!(
+            replay.disagreement(),
+            Some(DisagreementCause::Verdicts { proved: actual_proved, replayed: actual_replayed })
+                if *actual_proved == proved && *actual_replayed == replayed
+        ));
         // The proof reader consumes a supplied terminal record and retains
         // the replay's typed disagreement without reclassifying it.
         let source = BackendProviderSource {
@@ -4636,19 +4639,22 @@ mod tests {
             items: vec![TerminalRecord::from_value(
                 RequestIndex::new(0),
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                    replay.disagreement().unwrap().clone(),
+                    replay
+                        .into_disagreement()
+                        .expect("the original disagreement moves"),
                 )),
             )],
         };
         let envelopes = read_backend_provider_envelope(&source, ReplayLimits::default()).unwrap();
         assert_eq!(envelopes.len(), 1);
         assert_eq!(envelopes[0].category(), Category::Inconclusive);
-        assert_eq!(
+        assert!(std::ptr::eq(envelopes[0].record(), &source.items[0]));
+        assert!(matches!(
             envelopes[0].inconclusive_cause(),
-            Some(&ReportedInconclusiveCause::Cause(
-                InconclusiveCause::ReplayParity(expected)
-            ))
-        );
+            Some(ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayParity(
+                DisagreementCause::Verdicts { proved: actual_proved, replayed: actual_replayed }
+            ))) if *actual_proved == proved && *actual_replayed == replayed
+        ));
         assert_eq!(
             envelopes[0].inconclusive_cause().unwrap().as_str(),
             "replay-parity"
