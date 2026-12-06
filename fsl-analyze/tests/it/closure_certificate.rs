@@ -59,6 +59,31 @@ mod tp3_each;
 const GUARDED: &str = "pre CanInc using v on M::Counter::inc { 6 mod (2 - self.value) >= 0 }\n\
                        post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n";
 
+fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
+fn settle_without_replay(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    request: &CertificateRequest<'_>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &Cancel,
+) -> fsl_replay::SettledModelCheck {
+    fsl_replay::settle_model_check_with_source(
+        outcome,
+        limits,
+        request,
+        output_owner,
+        cancel,
+        |_, _output_owner| panic!("a proof replays nothing"),
+    )
+    .expect("the fixture native construction succeeds")
+}
+
 /// A Counter subject over the counters `keys`, from one initial snapshot.
 pub(crate) struct World {
     body: String,
@@ -549,6 +574,26 @@ fn assert_temporal_check_values(
     }
 }
 
+fn assert_temporal_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificateCheck) {
+    match (actual, expected) {
+        (TemporalCertificateCheck::Accepted, TemporalCertificateCheck::Accepted) => {}
+        (
+            TemporalCertificateCheck::Rejected(actual),
+            TemporalCertificateCheck::Rejected(expected),
+        ) => {
+            assert_eq!(actual.rule, expected.rule);
+            assert_certificate_locus(&actual.at, &expected.at);
+        }
+        (
+            TemporalCertificateCheck::Stopped(actual),
+            TemporalCertificateCheck::Stopped(expected),
+        ) => assert_fixed_check_stop(actual, expected),
+        _ => panic!(
+            "the checker must return the fixture's exact native variant: {actual:?}, {expected:?}"
+        ),
+    }
+}
+
 macro_rules! assert_temporal_check {
     ($actual:expr, $expected:expr $(,)?) => {
         assert_temporal_check_values($actual, $expected, format_args!(""))
@@ -944,32 +989,17 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
 
     let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut fixture_output_admission(),
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(record.value.native_value(), TerminalValue::Failed));
     assert_eq!(record.label, ResultLabel::Failed);
     assert_eq!(record.execution, Execution::Failed);
-}
-
-/// The settlement of `outcome` for `claim` over `world`.
-fn settled(
-    world: &World,
-    claim: &Invariant,
-    outcome: &ModelCheckOutcome,
-) -> fsl_replay::ModelCheckRecord {
-    settle_model_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &claim.request(world, UNLIMITED),
-        &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
-    )
-    .expect("the fixture native construction succeeds")
 }
 
 /// A TP-3 past clause is keyed by its monitor's viable configurations: over
@@ -1002,8 +1032,16 @@ fn a_past_clause_proof_carries_monitor_keys_the_core_accepts() {
         check(&request, &full),
         TemporalCertificateCheck::Accepted
     ));
+    let mut output_owner = fixture_output_admission();
+    let settled_full = settle_without_replay(
+        outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_owner,
+        &Cancel::new(),
+    );
     assert!(matches!(
-        settled(&world, &claim, &outcome).value.native_value(),
+        settled_full.record().value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
@@ -1089,15 +1127,26 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
         check(&request, &full),
         TemporalCertificateCheck::Accepted
     ));
+    let mut output_owner = fixture_output_admission();
+    let settled_full = settle_without_replay(
+        outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_owner,
+        &Cancel::new(),
+    );
     assert!(matches!(
-        settled(&world, &claim, &outcome).value.native_value(),
+        settled_full.record().value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
         }
     ));
 
-    let ModelCheckOutcome::Holds { stats, .. } = outcome else {
+    let ModelCheckOutcome::Holds { stats, .. } = settled_full
+        .into_source()
+        .expect("the original holding source is retained")
+    else {
         panic!("a proof");
     };
     let at = full
@@ -1110,11 +1159,17 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
         certificate: ProofCertificate::Closure(ClosureCertificate { states: Vec::new() }),
         stats,
     };
-    let record = settled(&world, &claim, &emptied);
+    let record = settle_without_replay(
+        emptied,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_owner,
+        &Cancel::new(),
+    );
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule,
         at: actual_at,
-    }) = record.value.native_value()
+    }) = record.record().value.native_value()
     else {
         panic!("the emptied certificate must retain the original rejection");
     };
@@ -1318,26 +1373,27 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     let request = invariant.request(&world, UNLIMITED);
-    let settle = |outcome: &ModelCheckOutcome, cancel: &Cancel| {
-        settle_model_check(
-            outcome,
-            &ModelCheckLimits::default(),
-            &request,
-            cancel,
-            |_| panic!("a proof replays nothing"),
-        )
-        .expect("the fixture native construction succeeds")
-    };
-    let proved = settle(&outcome, &Cancel::new());
+    let mut output_owner = fixture_output_admission();
+    let proved = settle_without_replay(
+        outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_owner,
+        &Cancel::new(),
+    );
     assert!(matches!(
-        proved.value.native_value(),
+        proved.record().value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
         }
     ));
     assert_eq!(
-        (proved.label, proved.basis, proved.execution),
+        (
+            proved.record().label,
+            proved.record().basis,
+            proved.record().execution
+        ),
         (
             ResultLabel::Proved,
             SettlementBasis::ClosedScope,
@@ -1345,7 +1401,10 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
         )
     );
 
-    let ModelCheckOutcome::Holds { certificate, stats } = outcome else {
+    let ModelCheckOutcome::Holds { certificate, stats } = proved
+        .into_source()
+        .expect("the original holding certificate is retained")
+    else {
         panic!("a proof");
     };
     let mut tampered = closure_proof(&certificate).clone();
@@ -1356,37 +1415,46 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
         .position(|state| state.model_state == one)
         .expect("value 1 is certified");
     let at = tampered.states.remove(index);
-    let record = settle(
-        &ModelCheckOutcome::Holds {
+    let record = settle_without_replay(
+        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Closure(tampered),
             stats,
         },
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_owner,
         &Cancel::new(),
     );
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule,
         at: actual_at,
-    }) = record.value.native_value()
+    }) = record.record().value.native_value()
     else {
         panic!("the missing successor must retain the original rejection");
     };
     assert_eq!(*rule, CertificateRule::SuccessorMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     assert_eq!(
-        (record.label, record.basis),
+        (record.record().label, record.record().basis),
         (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
     );
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
-    let stopped = settle(&ModelCheckOutcome::Holds { certificate, stats }, &cancel);
+    let stopped = settle_without_replay(
+        ModelCheckOutcome::Holds { certificate, stats },
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_owner,
+        &cancel,
+    );
     assert!(matches!(
-        stopped.value.incomplete_cause(),
+        stopped.record().value.incomplete_cause(),
         Some(IncompleteCause::Cancelled {
             source: CancelCause::Deadline
         })
     ));
-    assert_eq!(stopped.execution, Execution::ResourceIncomplete);
+    assert_eq!(stopped.record().execution, Execution::ResourceIncomplete);
 }
 
 /// FR-127-AC-7 end to end through the settlement map, on FR-338's two-counter
@@ -1405,33 +1473,33 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     let world = world(CONTRACT, &[("a", 0), ("b", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
-    let settle =
-        |outcome: &ModelCheckOutcome, limits: &ModelCheckLimits, meter, cancel: &Cancel| {
-            settle_model_check(
-                outcome,
-                limits,
-                &invariant.request(&world, meter),
-                cancel,
-                |_| panic!("a proof replays nothing"),
-            )
-            .expect("the fixture native construction succeeds")
-        };
     let defaults = ModelCheckLimits::default();
+    let request = invariant.request(&world, UNLIMITED);
+    let mut output_owner = fixture_output_admission();
 
-    let accepted = settle(&outcome, &defaults, UNLIMITED, &Cancel::new());
+    let accepted = settle_without_replay(
+        outcome,
+        &defaults,
+        &request,
+        &mut output_owner,
+        &Cancel::new(),
+    );
     assert!(matches!(
-        accepted.value.native_value(),
+        accepted.record().value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
         }
     ));
     assert_eq!(
-        (accepted.label, accepted.basis),
+        (accepted.record().label, accepted.record().basis),
         (ResultLabel::Proved, SettlementBasis::ClosedScope)
     );
 
-    let ModelCheckOutcome::Holds { certificate, stats } = &outcome else {
+    let ModelCheckOutcome::Holds { certificate, stats } = accepted
+        .into_source()
+        .expect("the original holding source is retained")
+    else {
         panic!("a proof");
     };
     let a = invariant.translation(&world.objects()[0]);
@@ -1439,85 +1507,114 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         model_state: world.state_key(&[1, 0]),
         automaton_state: a.key(SafetyState::Carried).expect("encodes"),
     };
-    let mut tampered = closure_proof(certificate).clone();
+    let mut tampered = closure_proof(&certificate).clone();
     tampered.states.retain(|state| *state != at);
     assert_eq!(
         tampered.states.len(),
-        closure_proof(certificate).states.len() - 1
+        closure_proof(&certificate).states.len() - 1
     );
-    let rejected = settle(
-        &ModelCheckOutcome::Holds {
+    let rejected = settle_without_replay(
+        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Closure(tampered),
-            stats: *stats,
+            stats,
         },
         &defaults,
-        UNLIMITED,
+        &request,
+        &mut output_owner,
         &Cancel::new(),
     );
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule,
         at: actual_at,
-    }) = rejected.value.native_value()
+    }) = rejected.record().value.native_value()
     else {
         panic!("the missing successor must retain the original rejection");
     };
     assert_eq!(*rule, CertificateRule::SuccessorMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     assert_eq!(
-        (rejected.label, rejected.basis),
+        (rejected.record().label, rejected.record().basis),
         (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
     );
 
+    let mut source = ModelCheckOutcome::Holds { certificate, stats };
     let mut small = defaults;
     small.limits.max_states = 2;
-    let max_states = settle(&outcome, &small, UNLIMITED, &Cancel::new());
-    let work_units = settle(&outcome, &defaults, ZERO, &Cancel::new());
-    let requested = Cancel::new();
-    requested.cancel(CancelCause::Requested);
-    let deadline = Cancel::new();
-    deadline.cancel(CancelCause::Deadline);
-    let cancelled_requested = settle(&outcome, &defaults, UNLIMITED, &requested);
-    let cancelled_deadline = settle(&outcome, &defaults, UNLIMITED, &deadline);
+    let max_states =
+        settle_without_replay(source, &small, &request, &mut output_owner, &Cancel::new());
+    assert!(matches!(
+        max_states.record().value.incomplete_cause(),
+        Some(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::MaxStates,
+            value: 2,
+            required: None
+        })
+    ));
+    assert_eq!(
+        max_states.record().limit_reached,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 2
+        })
+    );
+    assert_eq!(max_states.record().execution, Execution::ResourceIncomplete);
+    assert!(!matches!(
+        max_states.record().value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ));
+    source = max_states
+        .into_source()
+        .expect("the original holding source is restored");
 
     let meter = ModelCheckLimit::EvaluationMeter {
         counter: filament_exact::LimitKind::ValueOccurrences,
     };
-    let limit_stops = [
-        (
-            &max_states,
-            ModelCheckLimit::MaxStates,
-            2,
-            "model_check.max_states",
-        ),
-        (&work_units, meter, 0, "accounting.value_occurrences"),
-    ];
-    for (record, limit, value, setting) in limit_stops {
-        assert!(
-            matches!(record.value.incomplete_cause(), Some(IncompleteCause::LimitReached { limit: actual_limit, value: actual_value, required: None }) if *actual_limit == limit && *actual_value == value)
-        );
-        assert_eq!(record.limit_reached, Some(ReachedLimit { limit, value }));
-        assert_eq!(limit.setting(), setting);
-    }
-    for (record, source) in [
-        (&cancelled_requested, CancelCause::Requested),
-        (&cancelled_deadline, CancelCause::Deadline),
-    ] {
-        assert!(
-            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
-        );
-        assert_eq!(record.limit_reached, None);
-    }
-    for stopped in [
-        &max_states,
-        &work_units,
-        &cancelled_requested,
-        &cancelled_deadline,
-    ] {
-        assert_eq!(stopped.execution, Execution::ResourceIncomplete);
+    let work_units = settle_without_replay(
+        source,
+        &defaults,
+        &invariant.request(&world, ZERO),
+        &mut output_owner,
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        work_units.record().value.incomplete_cause(),
+        Some(IncompleteCause::LimitReached { limit, value: 0, required: None }) if *limit == meter
+    ));
+    assert_eq!(
+        work_units.record().limit_reached,
+        Some(ReachedLimit {
+            limit: meter,
+            value: 0
+        })
+    );
+    assert_eq!(meter.setting(), "accounting.value_occurrences");
+    assert_eq!(work_units.record().execution, Execution::ResourceIncomplete);
+    assert!(!matches!(
+        work_units.record().value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ));
+    source = work_units
+        .into_source()
+        .expect("the original holding source is restored");
+
+    for source_cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        cancel.cancel(source_cause);
+        let stopped =
+            settle_without_replay(source, &defaults, &request, &mut output_owner, &cancel);
+        assert!(matches!(
+            stopped.record().value.incomplete_cause(),
+            Some(IncompleteCause::Cancelled { source }) if *source == source_cause
+        ));
+        assert_eq!(stopped.record().limit_reached, None);
+        assert_eq!(stopped.record().execution, Execution::ResourceIncomplete);
         assert!(!matches!(
-            stopped.value.native_value(),
+            stopped.record().value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
         ));
+        source = stopped
+            .into_source()
+            .expect("the original holding source is restored");
     }
 }
 
@@ -1537,17 +1634,9 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     let outcome = invariant.run(&world);
     let request = invariant.request(&world, UNLIMITED);
     let clock_selections = tcb_01_event_position_selection(&invariant.package);
-    let settle = |cancel: &Cancel| {
-        settle_model_check(
-            &outcome,
-            &ModelCheckLimits::default(),
-            &request,
-            cancel,
-            |_| panic!("a proof replays nothing"),
-        )
-        .expect("the fixture native construction succeeds")
-    };
-    let counted = |run: &dyn Fn(&Cancel)| {
+    let mut holding_source = Some(outcome);
+    let mut output_owner = fixture_output_admission();
+    let counted = |run: &mut dyn FnMut(&Cancel)| {
         let polls = Arc::new(AtomicU32::new(0));
         let seen = Arc::clone(&polls);
         run(&Cancel::observing(move || {
@@ -1555,7 +1644,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         }));
         polls.load(Ordering::Relaxed)
     };
-    let emission = counted(&|cancel| {
+    let emission = counted(&mut |cancel| {
         fsl_package::emit_checked_with_temporal_selections_and_cancel(
             &invariant.package,
             &clock_selections,
@@ -1564,8 +1653,17 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         )
         .expect("emits with the fixture's selected temporal clock");
     });
-    let total = counted(&|cancel| {
-        settle(cancel);
+    let total = counted(&mut |cancel| {
+        let settled = settle_without_replay(
+            holding_source
+                .take()
+                .expect("the original holding source is restored"),
+            &ModelCheckLimits::default(),
+            &request,
+            &mut output_owner,
+            cancel,
+        );
+        holding_source = settled.into_source();
     });
     assert!(
         total > emission,
@@ -1584,12 +1682,21 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
             }
         });
         assert!(handle.set(cancel.clone()).is_ok());
-        let record = settle(&cancel);
+        let settled = settle_without_replay(
+            holding_source
+                .take()
+                .expect("the original holding source is restored"),
+            &ModelCheckLimits::default(),
+            &request,
+            &mut output_owner,
+            &cancel,
+        );
         assert_eq!(cancel.cause(), Some(source));
         assert!(
-            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
+            matches!(settled.record().value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
         );
-        assert_eq!(record.limit_reached, None);
+        assert_eq!(settled.record().limit_reached, None);
+        holding_source = settled.into_source();
     }
 }
 
@@ -1656,9 +1763,14 @@ fn a_stopped_check_names_what_stopped_it() {
         );
     }
 
-    let record = settle_model_check(&outcome, &states, &request, &Cancel::new(), |_| {
-        panic!("a proof replays nothing")
-    })
+    let record = settle_model_check(
+        outcome,
+        &states,
+        &request,
+        &mut fixture_output_admission(),
+        &Cancel::new(),
+        |_, _output_owner| panic!("a proof replays nothing"),
+    )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         record.value.incomplete_cause(),
@@ -1716,7 +1828,7 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let outcome = invariant.run(&world);
     assert!(matches!(
-        outcome,
+        &outcome,
         ModelCheckOutcome::Undecided {
             cause: UndecidedCause::NoInstance,
             stats,
@@ -1724,11 +1836,12 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
     ));
     let request = invariant.request(&world, UNLIMITED);
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut fixture_output_admission(),
         &Cancel::new(),
-        |_| panic!("no instance replays nothing"),
+        |_, _output_owner| panic!("no instance replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1762,14 +1875,15 @@ fn a_subject_with_no_initial_state_is_never_certified() {
         Err(ClosureRefusal::NoInitialState)
     ));
     let record = settle_model_check(
-        &ModelCheckOutcome::Holds {
+        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Closure(empty),
             stats: fsl_replay::RunStats::default(),
         },
         &ModelCheckLimits::default(),
         &request,
+        &mut fixture_output_admission(),
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1890,6 +2004,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
         .expect("translates")
         .key(SafetyState::Carried)
         .expect("encodes");
+    let mut output_owner = fixture_output_admission();
     for refused_key in [
         deadlock,
         imported(valid.replacen(",", ", ", 1)),
@@ -1906,14 +2021,15 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
             rejected(CertificateRule::ShapeMismatch, at.clone())
         );
         let record = settle_model_check(
-            &ModelCheckOutcome::Holds {
+            ModelCheckOutcome::Holds {
                 certificate: ProofCertificate::Closure(certificate),
                 stats: outcome.stats(),
             },
             &ModelCheckLimits::default(),
             &request,
+            &mut output_owner,
             &Cancel::new(),
-            |_| panic!("a proof replays nothing"),
+            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -2315,8 +2431,6 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                     rule: CertificateRule::Malformed,
                     at: CertificateLocus::CertificateMember(CertificateMember::Components),
                 }),
-                "form {:?}, empty closure {empty}",
-                proof.form,
             );
         }
     }
@@ -2328,7 +2442,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
 #[test]
 fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     use crate::hyper_world::{non_interference, Vault, World, EQUAL_INPUTS, STARTS};
-    use fsl_replay::{settle_hyper_check, HyperOutcome, ProductClosureRequest};
+    use fsl_replay::{settle_hyper_check_with_source, HyperOutcome, ProductClosureRequest};
 
     let world = World::new(
         Vault::Secure,
@@ -2337,7 +2451,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         &non_interference(EQUAL_INPUTS),
     );
     let cancel = Cancel::new();
-    let outcome = world
+    let mut outcome = world
         .run(ModelCheckLimits::default(), &cancel)
         .expect("proof");
     let subjects = [world.subject()];
@@ -2358,20 +2472,27 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         },
         meter: UNLIMITED,
     };
-    let settle = |outcome: &HyperOutcome, limits: &ModelCheckLimits| {
-        settle_hyper_check(outcome, limits, &[], Some(&request), &cancel, |_| {
-            panic!("a holding outcome has no counterexample to replay")
-        })
-        .expect("settled core check")
-    };
     let limits = ModelCheckLimits::default();
-    let mut forged = outcome.clone();
-    let certificates = match &mut forged {
+    let mut output_owner = fixture_output_admission();
+    let original_members = match &mut outcome {
         HyperOutcome::HoldsReduced { certificates, .. } => certificates,
         other => panic!("copy-swap proof: {other:?}"),
-    };
-    product_members_mut(&mut certificates[0]).clear();
-    let record = settle(&forged, &limits);
+    }
+    .first_mut()
+    .map(product_members_mut)
+    .map(std::mem::take)
+    .expect("one reduced product certificate");
+    let settled_forged = settle_hyper_check_with_source(
+        outcome,
+        &limits,
+        &[],
+        Some(&request),
+        &mut output_owner,
+        &cancel,
+        |_, _output_owner| panic!("a holding outcome has no counterexample to replay"),
+    )
+    .expect("settled core check");
+    let record = settled_forged.record();
     assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -2381,6 +2502,13 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     ));
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert!(record.certificates.is_empty());
+    let mut outcome = settled_forged
+        .into_source()
+        .expect("the rejected original holding source is retained");
+    let HyperOutcome::HoldsReduced { certificates, .. } = &mut outcome else {
+        panic!("the original reduced proof source is restored: {outcome:?}");
+    };
+    *product_members_mut(&mut certificates[0]) = original_members;
     let tight = ModelCheckLimits {
         limits: fsl_eval::simulation::Limits {
             max_states: 1,
@@ -2388,7 +2516,17 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         },
         ..limits
     };
-    let record = settle(&outcome, &tight);
+    let settled_tight = settle_hyper_check_with_source(
+        outcome,
+        &tight,
+        &[],
+        Some(&request),
+        &mut output_owner,
+        &cancel,
+        |_, _output_owner| panic!("a holding outcome has no counterexample to replay"),
+    )
+    .expect("settled core check");
+    let record = settled_tight.record();
     assert!(matches!(
         record.value.incomplete_cause(),
         Some(IncompleteCause::LimitReached {
